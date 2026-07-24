@@ -6,7 +6,12 @@
       <!-- ⚙ 系统配置 -->
       <el-tab-pane name="config"><template #label><el-icon><Setting /></el-icon> 系统配置</template>
         <el-form label-width="140px" style="max-width: 700px">
-          <h3 style="margin: 16px 0 12px; font-size: 15px; color: #1e293b">Zabbix 对接配置</h3>
+          <h3 style="margin: 16px 0 8px; font-size: 15px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
+          <div class="form-hint">
+            此处配置<b>系统级 Zabbix 凭据</b>，供<b>定时巡检、周期日报 / 周报 / 月报等后台任务</b>使用——后台任务没有登录用户，无法复用你的会话令牌。
+            手动新建巡检、查看报告等交互操作，默认复用你<b>登录时的 Zabbix 会话令牌</b>，因此即便本处留空，界面连接状态仍可能显示绿色。
+            建议在下方填写凭据，以保证后端重启 / 登出后，以及所有后台定时任务都能正常连接 Zabbix。
+          </div>
           <el-form-item label="API 地址">
             <el-input v-model="form.zabbix_api_url" placeholder="https://zabbix74-web:8443/api_jsonrpc.php" />
           </el-form-item>
@@ -17,7 +22,7 @@
             <el-switch v-model="form.zabbix_verify_ssl" :active-value="'true'" :inactive-value="'false'" />
           </el-form-item>
           <el-divider style="margin:8px 0" />
-          <h3 style="margin: 0 0 8px; font-size: 14px; color: #1e293b">认证方式 <span style="font-size:11px;color:#96aabf">（用于定时巡检等后台任务）</span></h3>
+          <h3 style="margin: 0 0 8px; font-size: 14px; color: var(--c-heading)">认证方式</h3>
           <el-form-item label="用户名">
             <el-input v-model="form.zabbix_username" placeholder="Admin" />
           </el-form-item>
@@ -40,14 +45,33 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">显示设置</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">显示设置</h3>
           <el-form-item label="系统名称">
             <el-input v-model="form.system_title" placeholder="ITOps-Watch" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
           </el-form-item>
           <el-form-item label="系统 Logo">
-            <el-input v-model="form.logo_url" placeholder="https://example.com/logo.png" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">图片 URL，留空则使用默认蓝色圆点。建议 56x56px PNG</div>
+            <div class="logo-edit">
+              <el-upload
+                class="logo-uploader"
+                :show-file-list="false"
+                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+                :before-upload="beforeLogoUpload"
+                :http-request="uploadLogo"
+              >
+                <el-button size="small" :loading="uploadingLogo">
+                  <el-icon><UploadFilled /></el-icon> 上传图片
+                </el-button>
+              </el-upload>
+              <span class="logo-sep">或</span>
+              <el-input v-if="!isDataUrl" v-model="form.logo_url" placeholder="填写图片 URL" style="flex: 1" clearable />
+              <el-tag v-else type="info" effect="plain">已上传本地图片（data URL）</el-tag>
+            </div>
+            <div v-if="logoPreview" class="logo-preview">
+              <img :src="logoPreview" class="logo-preview-img" />
+              <el-button link type="danger" size="small" @click="clearLogo">移除</el-button>
+            </div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">支持上传本地图片（PNG/JPG/GIF/WebP/SVG，≤200KB），或直接填图片 URL；留空则使用默认蓝色圆点</div>
           </el-form-item>
 
           <el-divider />
@@ -78,7 +102,7 @@
       <!-- 🔔 通知配置 -->
       <el-tab-pane name="notify"><template #label><el-icon><Bell /></el-icon> 通知配置</template>
         <el-form label-width="140px" style="max-width: 600px">
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">消息推送</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">消息推送</h3>
           <el-form-item label="企业微信 Webhook">
             <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
           </el-form-item>
@@ -87,7 +111,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">邮件服务器</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">邮件服务器</h3>
           <el-form-item label="SMTP 服务器">
             <el-input v-model="notify.smtp_host" placeholder="smtp.example.com" />
           </el-form-item>
@@ -96,11 +120,11 @@
           </el-form-item>
           <el-form-item label="发件人邮箱">
             <el-input v-model="notify.smtp_from" placeholder="patrol@example.com" />
-            <div style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 4px;">收件人看到的发件地址，也是 SMTP 登录的默认账号</div>
+            <div style="font-size: 12px; color: var(--c-text-sub); line-height: 1.5; margin-top: 4px;">收件人看到的发件地址，也是 SMTP 登录的默认账号</div>
           </el-form-item>
           <el-form-item label="SMTP 登录用户名">
             <el-input v-model="notify.smtp_user" placeholder="通常与发件人相同，部分服务商不同" />
-            <div style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 4px;">登录 SMTP 的鉴权账号。留空则默认等于发件人邮箱（多数邮箱适用）；仅当服务商要求「鉴权账号 ≠ 发件地址」时才填写</div>
+            <div style="font-size: 12px; color: var(--c-text-sub); line-height: 1.5; margin-top: 4px;">登录 SMTP 的鉴权账号。留空则默认等于发件人邮箱（多数邮箱适用）；仅当服务商要求「鉴权账号 ≠ 发件地址」时才填写</div>
           </el-form-item>
           <el-form-item label="SMTP 密码/授权码">
             <template v-if="!editingSMTP">
@@ -126,10 +150,10 @@
       <!-- 🪄 AI 分析 -->
       <el-tab-pane name="ai"><template #label><el-icon><MagicStick /></el-icon> AI 分析</template>
         <el-form label-width="150px" style="max-width: 760px">
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">基础配置</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">基础配置</h3>
           <el-form-item label="启用 AI 分析">
             <el-switch v-model="ai.ai_enabled" active-value="true" inactive-value="false" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检报告将调用 AI 模型生成分析内容</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告将调用 AI 模型生成分析内容</div>
           </el-form-item>
           <el-form-item label="服务商预设">
             <el-select v-model="ai.ai_provider_preset" style="width: 220px" @change="onPresetChange">
@@ -142,7 +166,7 @@
           </el-form-item>
           <el-form-item label="API 地址">
             <el-input v-model="ai.ai_api_url" placeholder="https://api.deepseek.com" :disabled="ai.ai_enabled !== 'true'" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">切换预设时会自动带出对应默认地址（如 Ollama 默认 http://localhost:11434/v1），你可随时手动改成实际部署地址；预设仅在「切换时」写入一次，之后手动修改不会被覆盖，点「保存」才落库</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">切换预设时会自动带出对应默认地址（如 Ollama 默认 http://localhost:11434/v1），你可随时手动改成实际部署地址；预设仅在「切换时」写入一次，之后手动修改不会被覆盖，点「保存」才落库</div>
           </el-form-item>
           <el-form-item label="API Key">
             <template v-if="!editingAIKey">
@@ -156,7 +180,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">参数与提示词</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">参数与提示词</h3>
           <el-form-item label="温度 (temperature)">
             <el-slider v-model="ai.ai_temperature" :min="0" :max="1" :step="0.1" style="width: 320px" show-input />
           </el-form-item>
@@ -180,15 +204,15 @@
           </el-form-item>
           <el-form-item label="生成总览分析">
             <el-switch v-model="ai.ai_use_overview" active-value="true" inactive-value="false" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检报告生成 Markdown 总览分析</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告生成 Markdown 总览分析</div>
           </el-form-item>
           <el-form-item label="生成问题建议">
             <el-switch v-model="ai.ai_use_suggestions" active-value="true" inactive-value="false" />
-            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检查出问题自动生成处理建议</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检查出问题自动生成处理建议</div>
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">运行状态</h3>
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">运行状态</h3>
           <el-form-item label=" ">
             <el-button size="small" @click="refreshAIStatus" :loading="loadingAIStatus">刷新运行状态</el-button>
           </el-form-item>
@@ -223,7 +247,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { Setting, Lock, Bell, MagicStick } from '@element-plus/icons-vue'
+import { Setting, Lock, Bell, MagicStick, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import http from '@/api/http'
 
@@ -250,6 +274,37 @@ const savingAI = ref(false)
 const loadingLogs = ref(false)
 const loadingAIStatus = ref(false)
 const loginLogs = ref<any[]>([])
+
+const uploadingLogo = ref(false)
+const isDataUrl = computed(() => typeof form.logo_url === 'string' && form.logo_url.startsWith('data:'))
+const logoPreview = computed(() => form.logo_url || '')
+
+function beforeLogoUpload(file: any) {
+  const okType = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'].includes(file.type)
+  if (!okType) { ElMessage.error('仅支持 PNG/JPG/GIF/WebP/SVG 格式'); return false }
+  if (file.size > 200 * 1024) { ElMessage.error('图片请控制在 200KB 以内'); return false }
+  return true
+}
+
+async function uploadLogo(options: any) {
+  uploadingLogo.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', options.file)
+    const res: any = await http.post('/settings/logo', fd)
+    form.logo_url = res.logo_url || ''
+    ElMessage.success('Logo 已上传')
+    options.onSuccess(res)
+  } catch (e: any) {
+    options.onError(e)
+  } finally {
+    uploadingLogo.value = false
+  }
+}
+
+function clearLogo() {
+  form.logo_url = ''
+}
 
 const form = reactive({
   zabbix_api_url: '',
@@ -520,3 +575,44 @@ onMounted(() => {
   loadAI()
 })
 </script>
+
+<style scoped>
+.form-hint {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--c-text-sub);
+  background: var(--c-soft-bg);
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+}
+.form-hint b {
+  color: var(--c-heading);
+  font-weight: 600;
+}
+.logo-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.logo-sep {
+  color: var(--c-text-muted);
+  font-size: 12px;
+}
+.logo-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.logo-preview-img {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: var(--c-soft-bg);
+  border: 1px solid var(--c-border);
+  padding: 2px;
+}
+</style>

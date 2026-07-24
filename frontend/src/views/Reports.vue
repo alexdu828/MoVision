@@ -13,12 +13,12 @@
       >
         <div :class="['score-ring', card.overall_score>=90?'score-green':card.overall_score>=70?'score-amber':'score-red']"><span>{{ card.overall_score || 0 }}</span></div>
         <div style="flex:1;min-width:0">
-          <div style="font-size:12px;font-weight:600;color:#1e293b;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ card.template_name }}</div>
-          <div style="font-size:10px;color:#96aabf;font-family:'JetBrains Mono',monospace;margin-bottom:6px">{{ formatDate(card.finished_at) }}</div>
+          <div style="font-size:12px;font-weight:600;color:var(--c-heading);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ card.template_name }}</div>
+          <div style="font-size:10px;color:var(--c-text-muted);font-family:'JetBrains Mono',monospace;margin-bottom:6px">{{ formatDate(card.finished_at) }}</div>
           <div style="display:flex;gap:10px;font-size:10px">
-            <span style="color:#5a6f8a">{{ card.total_hosts || 0 }} 主机</span>
-            <span :style="{color: ((card.warning_count||0)+(card.error_count||0)+(card.critical_count||0)+(card.total_issues||0)) ? '#d97706' : '#16a34a',fontWeight:'600'}">{{ ((card.warning_count||0)+(card.error_count||0)+(card.critical_count||0)+(card.total_issues||0)) }} 问题</span>
-            <span v-if="card.critical_count" style="color:#dc2626;font-weight:600">{{ card.critical_count }} 严重</span>
+            <span style="color:var(--c-text-sub)">{{ card.total_hosts || 0 }} 主机</span>
+            <span :style="{color: ((card.warning_count||0)+(card.error_count||0)+(card.critical_count||0)+(card.total_issues||0)) ? 'var(--c-warning)' : 'var(--c-ok)',fontWeight:'600'}">{{ ((card.warning_count||0)+(card.error_count||0)+(card.critical_count||0)+(card.total_issues||0)) }} 问题</span>
+            <span v-if="card.critical_count" style="color:var(--c-danger);font-weight:600">{{ card.critical_count }} 严重</span>
           </div>
         </div>
       </div>
@@ -53,7 +53,7 @@
         </el-table-column>
         <el-table-column label="巡检时间" width="170">
           <template #default="{ row }">
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub)">
               {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end)) : formatDate(row._time) }}
             </span>
           </template>
@@ -61,7 +61,7 @@
         <el-table-column label="健康评分" width="140">
           <template #default="{ row }">
             <div style="display:flex;align-items:center;gap:8px">
-              <div style="flex:1;height:5px;background:#e4eaf3;border-radius:3px;overflow:hidden">
+              <div style="flex:1;height:5px;background:var(--c-tag-bg);border-radius:3px;overflow:hidden">
                 <div :style="{width:(row.overall_score||0)+'%',height:'100%',background:scoreBarColor(row.overall_score),borderRadius:'3px'}"/>
               </div>
               <span :style="{color:scoreBarColor(row.overall_score),fontWeight:'700',fontSize:'12px',fontFamily:'JetBrains Mono,monospace'}">{{ row.overall_score ?? '—' }}</span>
@@ -70,17 +70,17 @@
         </el-table-column>
         <el-table-column label="巡检主机" width="90" align="center">
           <template #default="{ row }">
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">{{ row.total_hosts || 0 }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub)">{{ row.total_hosts || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="发现问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{color:(row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0)?'#d97706':'#16a34a',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0) || 0 }}</span>
+            <span :style="{color:(row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0)?'var(--c-warning)':'var(--c-ok)',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0) || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="严重问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{color:row.critical_count?'#dc2626':'#96aabf',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ row.critical_count || 0 }}</span>
+            <span :style="{color:row.critical_count?'var(--c-danger)':'var(--c-text-muted)',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ row.critical_count || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
@@ -118,7 +118,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;align-items:center;gap:12px">
             <span style="font-weight:700;font-size:13px">Zabbix 当前问题</span>
-            <span style="font-size:11px;color:#96aabf">实时只读 · 直接取自 Zabbix 活跃告警</span>
+            <span style="font-size:11px;color:var(--c-text-muted)">实时只读 · 直接取自 Zabbix 活跃告警</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <el-select
@@ -153,7 +153,7 @@
             <el-button size="small" plain @click="aiDrawerVisible = true">
               <el-icon><Document /></el-icon> 查看汇总
             </el-button>
-            <span v-if="aiAllLoading" style="font-size:11px;color:#7c3aed">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
+            <span v-if="aiAllLoading" style="font-size:11px;color:var(--c-purple)">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
           </div>
         </div>
       </template>
@@ -186,7 +186,7 @@
         <span v-for="(cnt, k) in sevCounts" :key="k" :style="{color: sevColor(k), fontWeight:'600'}">
           {{ sevLabel(k) }} {{ cnt }}
         </span>
-        <span v-if="noiseFold && noisyProblems.length" style="color:#94a3b8">· 已折叠 {{ noisyProblems.length }} 条疑似噪音</span>
+        <span v-if="noiseFold && noisyProblems.length" style="color:var(--c-text-muted)">· 已折叠 {{ noisyProblems.length }} 条疑似噪音</span>
       </div>
       <!-- 聚合概览：按问题名 group by，高频置顶 -->
       <div v-if="aggregatedProblems.length" class="zbx-agg">
@@ -225,16 +225,16 @@
         </el-table-column>
         <el-table-column label="影响主机" min-width="160">
           <template #default="{ row }">
-            <span v-for="h in row.hosts" :key="h.hostid" style="display:inline-block;margin:0 4px 2px 0;padding:1px 6px;border-radius:4px;font-size:10px;background:#f1f5f9;color:#475569">{{ h.name }}</span>
+            <span v-for="h in row.hosts" :key="h.hostid" style="display:inline-block;margin:0 4px 2px 0;padding:1px 6px;border-radius:4px;font-size:10px;background:var(--c-tag-bg);color:var(--c-text-sub)">{{ h.name }}</span>
           </template>
         </el-table-column>
         <el-table-column label="发生时间" width="150">
-          <template #default="{ row }"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#5a6f8a">{{ formatTs(row.clock) }}</span></template>
+          <template #default="{ row }"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--c-text-sub)">{{ formatTs(row.clock) }}</span></template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
-            <span v-if="row.acknowledged" style="color:#16a34a;font-size:11px;font-weight:600">已确认</span>
-            <span v-else style="color:#dc2626;font-size:11px;font-weight:600">未确认</span>
+            <span v-if="row.acknowledged" style="color:var(--c-ok);font-size:11px;font-weight:600">已确认</span>
+            <span v-else style="color:var(--c-danger);font-size:11px;font-weight:600">未确认</span>
           </template>
         </el-table-column>
         <el-table-column label="AI" width="110" align="center">
@@ -245,7 +245,7 @@
               trigger="manual"
               :visible="aiVisible[String(row.eventid)]"
             >
-              <div style="font-size:12px;line-height:1.7;color:#334155;white-space:pre-wrap;word-break:break-all">
+              <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
                 <template v-if="zabbixAiCache[String(row.eventid)]">
                   <span class="ai-badge" style="margin-right:6px">AI</span>
                   <AiSuggestionCard
@@ -255,8 +255,8 @@
                   />
                   <div v-if="!aiCacheConfig.autoTrigger && isStale(String(row.eventid))" class="ai-stale-hint">⏰ 已过期 · 点击刷新</div>
                 </template>
-                <span v-else-if="aiLoading[String(row.eventid)]" style="color:#94a3b8">AI 分析中…</span>
-                <span v-else style="color:#94a3b8">点击「AI 分析」获取该问题的处理建议</span>
+                <span v-else-if="aiLoading[String(row.eventid)]" style="color:var(--c-text-muted)">AI 分析中…</span>
+                <span v-else style="color:var(--c-text-muted)">点击「AI 分析」获取该问题的处理建议</span>
               </div>
               <div style="margin-top:10px;text-align:right">
                 <el-button size="small" link @click="aiVisible[String(row.eventid)] = false">关闭</el-button>
@@ -291,7 +291,7 @@
       <template #header>
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-weight:700;font-size:14px">AI 分析汇总</span>
-          <span style="font-size:12px;color:#64748b">已分析 {{ aiAnalyzedCount }} / {{ problems.length }}</span>
+          <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ problems.length }}</span>
           <el-button
             size="small" plain type="primary"
             :loading="aiAllLoading"
@@ -304,11 +304,11 @@
       <div v-if="problems.length" style="display:flex;flex-direction:column;gap:12px">
         <div
           v-for="p in problems" :key="p.eventid"
-          style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;background:#fff"
+          style="border:1px solid var(--c-border);border-radius:8px;padding:12px 14px;background:var(--c-card)"
         >
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
             <span :class="['zbx-sev','zbx-sev-'+p.severity]">{{ p.severity_label }}</span>
-            <span style="font-size:13px;font-weight:600;color:#1e293b;flex:1;word-break:break-all">{{ p.name }}</span>
+            <span style="font-size:13px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ p.name }}</span>
             <el-button
               v-if="zabbixAiCache[String(p.eventid)]"
               size="small" link type="primary"
@@ -317,10 +317,10 @@
               @click="runAi(p, { force: true })"
             ><el-icon><Refresh /></el-icon> 刷新</el-button>
           </div>
-          <div v-if="p.hosts && p.hosts.length" style="font-size:11px;color:#64748b;margin-bottom:8px">
+          <div v-if="p.hosts && p.hosts.length" style="font-size:11px;color:var(--c-text-muted);margin-bottom:8px">
             影响主机：{{ p.hosts.map((h:any)=>h.name).join('、') }}
           </div>
-          <div style="font-size:12px;line-height:1.7;color:#334155;white-space:pre-wrap;word-break:break-all">
+          <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
             <template v-if="zabbixAiCache[String(p.eventid)]">
               <span class="ai-badge" style="margin-right:6px">AI</span>
               <AiSuggestionCard
@@ -330,11 +330,11 @@
               />
               <div v-if="!aiCacheConfig.autoTrigger && isStale(String(p.eventid))" class="ai-stale-hint">⏰ 已过期 · 点击刷新</div>
             </template>
-            <span v-else style="color:#94a3b8">未分析 · 点列表上方「全部分析」批量处理，或逐条点「AI 分析」</span>
+            <span v-else style="color:var(--c-text-muted)">未分析 · 点列表上方「全部分析」批量处理，或逐条点「AI 分析」</span>
           </div>
         </div>
       </div>
-      <div v-else style="color:#94a3b8;font-size:13px;text-align:center;margin-top:40px">暂无问题数据，请先刷新</div>
+      <div v-else style="color:var(--c-text-muted);font-size:13px;text-align:center;margin-top:40px">暂无问题数据，请先刷新</div>
       <template #footer>
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <el-button size="small" :loading="aiAllLoading" @click="runAiAll">全部分析</el-button>
@@ -344,7 +344,7 @@
 
     <!-- Zabbix 噪音规则配置弹窗 -->
     <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" width="520px" append-to-body>
-      <div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:12px">
+      <div style="font-size:12px;color:var(--c-text-muted);line-height:1.6;margin-bottom:12px">
         告警名称包含以下任意<strong>子串</strong>即判定为「噪音」（可折叠/降权）。例如「虚拟机未运行」通常对应测试/POC 机故意关机。
       </div>
       <div style="display:flex;gap:8px;margin-bottom:12px">
@@ -357,7 +357,7 @@
           closable @close="removeNoiseRule(i)"
           style="margin:0 6px 6px 0"
         >{{ r }}</el-tag>
-        <span v-if="!noiseRulesDraft.length" style="color:#94a3b8;font-size:12px">暂无规则（所有告警均按真实告警展示）</span>
+        <span v-if="!noiseRulesDraft.length" style="color:var(--c-text-muted);font-size:12px">暂无规则（所有告警均按真实告警展示）</span>
       </div>
       <template #footer>
         <el-button @click="noiseCfgVisible = false">取消</el-button>
@@ -395,14 +395,14 @@
         </el-table-column>
         <el-table-column label="告警次数" width="92" align="center">
           <template #default="{ row }">
-            <span v-if="row.alert_count >= 3" style="display:inline-block;margin-right:4px;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:600;background:#fef2f2;color:#dc2626;border:1px solid #fecaca">高频</span>
-            <span :style="{color:row.alert_count>1?'#dc2626':'#5a6f8a',fontWeight:'600',fontFamily:'JetBrains Mono,monospace'}">{{ row.alert_count }}</span>
+            <span v-if="row.alert_count >= 3" style="display:inline-block;margin-right:4px;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:600;background:var(--sev-dis-bg);color:var(--c-danger);border:1px solid var(--sev-dis-bd)">高频</span>
+            <span :style="{color:row.alert_count>1?'var(--c-danger)':'var(--c-text-sub)',fontWeight:'600',fontFamily:'JetBrains Mono,monospace'}">{{ row.alert_count }}</span>
           </template>
         </el-table-column>
         <el-table-column label="处理建议" min-width="260">
           <template #default="{ row }">
             <div>
-              <span style="font-size:12px;color:#5a6f8a">{{ row.suggestion }}</span>
+              <span style="font-size:12px;color:var(--c-text-sub)">{{ row.suggestion }}</span>
               <span v-if="row.suggestion_source === 'ai'" class="ai-tag">AI</span>
               <span v-else-if="row.suggestion_source === 'template'" class="ai-tag ai-tag-tpl">模板</span>
             </div>
@@ -448,10 +448,10 @@ const sevLabelMap: Record<number, string> = { 0: '未分类', 1: '信息', 2: '�
 function sevLabel(s: any) { return sevLabelMap[Number(s)] || '未知' }
 function sevColor(s: any) {
   const n = Number(s)
-  if (n >= 4) return '#dc2626'
-  if (n >= 3) return '#ea580c'
-  if (n >= 2) return '#d97706'
-  return '#16a34a'
+  if (n >= 4) return 'var(--c-danger)'
+  if (n >= 3) return 'var(--sev-high-fg)'
+  if (n >= 2) return 'var(--c-warning)'
+  return 'var(--c-ok)'
 }
 // 噪音识别：规则来自后端配置（子串匹配），默认兜底为常见测试机噪音
 const NOISE_RULES_DEFAULT = ['虚拟机未运行', 'VMware Tools 未运行']
@@ -710,9 +710,9 @@ function formatDate(t?: string) {
 
 function scoreBarColor(v: any) {
   const n = Number(v) || 0
-  if (n >= 90) return '#16a34a'
-  if (n >= 70) return '#d97706'
-  return '#dc2626'
+  if (n >= 90) return 'var(--c-ok)'
+  if (n >= 70) return 'var(--c-warning)'
+  return 'var(--c-danger)'
 }
 
 function viewReport(row: any) {
@@ -763,8 +763,8 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
 
 <style scoped>
 .report-kpi-card {
-  background: #fff;
-  border: 1px solid #e4eaf3;
+  background: var(--c-card);
+  border: 1px solid var(--c-border);
   border-radius: 8px;
   padding: 16px 18px;
   display: flex;
@@ -775,9 +775,9 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
 .report-kpi-card:hover {
   box-shadow: 0 2px 8px rgba(0,0,0,0.06);
 }
-.tab-toggle { display:inline-block;padding:2px 8px;border-radius:8px;font-size:10px;cursor:pointer;border:1px solid #e4eaf3;color:#5a6f8a } .tab-toggle:hover { background:#eff4ff;color:#2563eb } .tab-toggle.active { background:#2563eb;color:#fff }
+.tab-toggle { display:inline-block;padding:2px 8px;border-radius:8px;font-size:10px;cursor:pointer;border:1px solid var(--c-border);color:var(--c-text-sub) } .tab-toggle:hover { background:var(--c-blue-soft);color:var(--c-blue) } .tab-toggle.active { background:var(--c-blue);color:var(--c-sidebar) }
 .report-table-card {
-  border: 1px solid #e4eaf3 !important;
+  border: 1px solid var(--c-border) !important;
   border-radius: 10px !important;
 }
 
@@ -790,62 +790,62 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
   font-family: 'JetBrains Mono', monospace;
 }
 .level-critical {
-  background: #fef2f2; color: #dc2626; border: 1px solid #fecaca;
+  background: var(--sev-dis-bg); color: var(--sev-dis-fg); border: 1px solid var(--sev-dis-bd);
 }
 .level-error {
-  background: #fef2f2; color: #dc2626; border: 1px solid #fecaca;
+  background: var(--sev-dis-bg); color: var(--sev-dis-fg); border: 1px solid var(--sev-dis-bd);
 }
-.filter-chip { display:inline-block;padding:2px 10px;border-radius:10px;font-size:10px;font-weight:600;cursor:pointer;border:1px solid #e4eaf3;color:#5a6f8a;transition:all 0.15s } .filter-chip:hover { opacity:0.8 } .filter-chip.active { color:#fff;border-color:transparent } .filter-chip.active.chip-critical { background:#dc2626 } .filter-chip.active.chip-error { background:#dc2626 } .filter-chip.active.chip-warning { background:#d97706 } .filter-chip:not(.active):hover { background:#f1f5f9 }
+.filter-chip { display:inline-block;padding:2px 10px;border-radius:10px;font-size:10px;font-weight:600;cursor:pointer;border:1px solid var(--c-border);color:var(--c-text-sub);transition:all 0.15s } .filter-chip:hover { opacity:0.8 } .filter-chip.active { color:var(--c-sidebar);border-color:transparent } .filter-chip.active.chip-critical { background:var(--c-danger) } .filter-chip.active.chip-error { background:var(--c-danger) } .filter-chip.active.chip-warning { background:var(--c-warning) } .filter-chip:not(.active):hover { background:var(--c-soft-bg) }
 .level-warning {
-  background: #fffbeb; color: #d97706; border: 1px solid #fde68a;
+  background: var(--sev-warn-bg); color: var(--sev-warn-fg); border: 1px solid var(--sev-warn-bd);
 }
-.ai-tag { display:inline-block;margin-left:6px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:#ede9fe;color:#7c3aed;border:1px solid #d8b4fe;vertical-align:middle } .ai-tag-tpl { background:#f1f5f9;color:#64748b;border-color:#e2e8f0 }
+.ai-tag { display:inline-block;margin-left:6px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);vertical-align:middle } .ai-tag-tpl { background:var(--c-soft-bg);color:var(--c-text-sub);border-color:var(--c-border) }
 
 /* AI 一句式建议区（近期巡检发现问题详情）：左侧浅色「AI」徽标 + 右侧建议文本 */
 .ai-suggest-line { margin-top:4px; display:flex; align-items:center; gap:6px; font-size:11px; line-height:1.4; }
-.ai-badge { flex:none; display:inline-block; padding:0 5px; border-radius:3px; font-size:9px; font-weight:600; background:#f5f3ff; color:#7c3aed; border:1px solid #ede9fe; vertical-align:middle; }
-.ai-suggest-text { color:#475569; }
-.ai-suggest-empty { color:#cbd5e1; font-style:italic; }
+.ai-badge { flex:none; display:inline-block; padding:0 5px; border-radius:3px; font-size:9px; font-weight:600; background:var(--c-purple-soft); color:var(--c-purple); border:1px solid var(--c-purple); vertical-align:middle; }
+.ai-suggest-text { color:var(--c-text-sub); }
+.ai-suggest-empty { color:var(--c-text-muted); font-style:italic; }
 
 .src-tag { display:inline-block;padding:1px 8px;border-radius:4px;font-size:10px;font-weight:600 }
-.src-daily { background:#dcfce7;color:#16a34a }
-.src-weekly { background:#dbeafe;color:#2563eb }
-.src-monthly { background:#ede9fe;color:#7c3aed }
-.src-manual { background:#f1f5f9;color:#94a3b8 }
+.src-daily { background:var(--c-ok-soft);color:var(--c-ok) }
+.src-weekly { background:var(--c-blue-soft);color:var(--c-blue) }
+.src-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
+.src-manual { background:var(--c-soft-bg);color:var(--c-text-sub) }
 
 /* Zabbix 当前问题只读面板：严重级别配色 */
 .zbx-sev { display:inline-block;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:600;font-family:'JetBrains Mono',monospace }
-.zbx-sev-0 { background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0 }
-.zbx-sev-1 { background:#eff6ff;color:#2563eb;border:1px solid #bfdbfe }
-.zbx-sev-2 { background:#fffbeb;color:#d97706;border:1px solid #fde68a }
-.zbx-sev-3 { background:#ffedd5;color:#ea580c;border:1px solid #fed7aa }
-.zbx-sev-4 { background:#fef2f2;color:#dc2626;border:1px solid #fecaca }
-.zbx-sev-5 { background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-weight:700 }
+.zbx-sev-0 { background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
+.zbx-sev-1 { background:var(--sev-info-bg);color:var(--sev-info-fg);border:1px solid var(--sev-info-bd) }
+.zbx-sev-2 { background:var(--sev-warn-bg);color:var(--sev-warn-fg);border:1px solid var(--sev-warn-bd) }
+.zbx-sev-3 { background:var(--sev-high-bg);color:var(--sev-high-fg);border:1px solid var(--sev-high-bd) }
+.zbx-sev-4 { background:var(--sev-dis-bg);color:var(--sev-dis-fg);border:1px solid var(--sev-dis-bd) }
+.zbx-sev-5 { background:var(--sev-crit-bg);color:var(--sev-crit-fg);border:1px solid var(--sev-crit-bd);font-weight:700 }
 
 /* Zabbix 当前问题聚合概览 */
-.zbx-agg { margin-bottom:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e4eaf3;border-radius:8px }
-.zbx-agg-title { font-size:11px;font-weight:600;color:#64748b;margin-bottom:6px }
-.zbx-agg-row { display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px;border-bottom:1px dashed #f1f5f9 }
+.zbx-agg { margin-bottom:10px;padding:8px 10px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
+.zbx-agg-title { font-size:11px;font-weight:600;color:var(--c-text-sub);margin-bottom:6px }
+.zbx-agg-row { display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px;border-bottom:1px dashed var(--c-border) }
 .zbx-agg-row:last-child { border-bottom:none }
-.zbx-agg-rank { flex:none;width:18px;height:18px;line-height:18px;text-align:center;border-radius:50%;background:#e2e8f0;color:#475569;font-size:10px;font-weight:700;font-family:'JetBrains Mono',monospace }
-.zbx-agg-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#334155;font-weight:500 }
-.zbx-agg-cnt { flex:none;font-family:'JetBrains Mono',monospace;font-weight:700;color:#dc2626;font-size:12px }
-.zbx-agg-host { flex:none;font-size:10px;color:#96aabf }
-.zbx-agg-hfbadge { flex:none;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:#fef2f2;color:#dc2626;border:1px solid #fecaca }
-.zbx-agg-hf { background:#fff5f5 }
-.zbx-agg-hf .zbx-agg-name { color:#dc2626 }
+.zbx-agg-rank { flex:none;width:18px;height:18px;line-height:18px;text-align:center;border-radius:50%;background:var(--c-soft-bg);color:var(--c-text-sub);font-size:10px;font-weight:700;font-family:'JetBrains Mono',monospace }
+.zbx-agg-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--c-text);font-weight:500 }
+.zbx-agg-cnt { flex:none;font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--c-danger);font-size:12px }
+.zbx-agg-host { flex:none;font-size:10px;color:var(--c-text-muted) }
+.zbx-agg-hfbadge { flex:none;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--c-danger) }
+.zbx-agg-hf { background:var(--c-danger-soft) }
+.zbx-agg-hf .zbx-agg-name { color:var(--c-danger) }
 /* 噪音折叠/降权 */
 .zbx-agg-noise { opacity:0.55 }
-.zbx-agg-noise .zbx-agg-name { color:#94a3b8 }
-.zbx-agg-noisebadge { flex:none;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:#f1f5f9;color:#94a3b8;border:1px solid #e2e8f0 }
-.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:0 0 8px;padding:6px 10px;background:#f8fafc;border:1px dashed #e2e8f0;border-radius:8px;font-size:11px;color:#64748b;cursor:pointer }
-.zbx-noise-fold:hover { background:#f1f5f9 }
+.zbx-agg-noise .zbx-agg-name { color:var(--c-text-sub) }
+.zbx-agg-noisebadge { flex:none;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
+.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:0 0 8px;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px;font-size:11px;color:var(--c-text-sub);cursor:pointer }
+.zbx-noise-fold:hover { background:var(--c-hover-bg) }
 .zbx-noise-ico { font-size:12px }
-.zbx-noise-toggle { margin-left:auto;color:#2563eb;font-weight:600 }
-.zbx-noise-detail { margin-bottom:8px;padding:4px 10px;background:#fcfcfd;border:1px dashed #eef2f7;border-radius:8px }
-.zbx-noise-item { display:flex;align-items:center;gap:6px;padding:2px 0;font-size:11px;color:#94a3b8 }
+.zbx-noise-toggle { margin-left:auto;color:var(--c-blue);font-weight:600 }
+.zbx-noise-detail { margin-bottom:8px;padding:4px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px }
+.zbx-noise-item { display:flex;align-items:center;gap:6px;padding:2px 0;font-size:11px;color:var(--c-text-sub) }
 .zbx-noise-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-.zbx-noise-host { font-size:10px;background:#f1f5f9;color:#94a3b8;padding:0 5px;border-radius:3px }
+.zbx-noise-host { font-size:10px;background:var(--c-soft-bg);color:var(--c-text-sub);padding:0 5px;border-radius:3px }
 
 /* P5：AI 缓存策略可配置条（半透明/玻璃拟态，与现有浅色卡片 UI 一致） */
 .ai-config-bar {
@@ -859,11 +859,11 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
   border: 1px solid rgba(124, 58, 237, 0.14);
   border-radius: 8px;
   font-size: 12px;
-  color: #475569;
+  color: var(--c-text-sub);
 }
-.ai-config-title { font-weight: 700; color: #7c3aed; font-size: 12px; }
+.ai-config-title { font-weight: 700; color: var(--c-purple); font-size: 12px; }
 .ai-config-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.ai-config-hint { margin-left: auto; font-size: 11px; color: #94a3b8; }
+.ai-config-hint { margin-left: auto; font-size: 11px; color: var(--c-text-muted); }
 .ai-stale-hint {
   display: inline-block;
   margin-top: 6px;
@@ -871,9 +871,9 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
   border-radius: 8px;
   font-size: 11px;
   font-weight: 600;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--c-warning);
+  background: var(--c-warn-soft);
+  border: 1px solid var(--c-warning);
 }
 
 /* 移动端轻量响应式：KPI 卡片与列表不溢出，可滚动 */

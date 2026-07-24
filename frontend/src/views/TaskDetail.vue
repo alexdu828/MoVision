@@ -217,11 +217,11 @@ onMounted(async () => {
 }
 
 .device-card {
-  background: #fff;
+  background: var(--c-card);
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   overflow: hidden;
-  border: 1px solid #ebeef5;
+  border: 1px solid var(--c-border);
 }
 
 .device-header {
@@ -229,18 +229,19 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: center;
   padding: 10px 16px;
-  background: #fafafa;
-  border-bottom: 1px solid #ebeef5;
+  background: var(--c-soft-bg);
+  border-bottom: 1px solid var(--c-border);
 }
 
 .device-name {
   font-size: 14px;
   font-weight: 600;
+  color: var(--c-text);
 }
 
 .device-ip {
   font-size: 12px;
-  color: #909399;
+  color: var(--c-text-muted);
 }
 
 .device-score {

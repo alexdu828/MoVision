@@ -42,6 +42,9 @@
             </el-button>
           </div>
           <div class="header-right">
+            <el-button class="theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'">
+              <el-icon><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
+            </el-button>
             <div class="header-clock" v-if="clock">{{ clock }}</div>
             <el-dropdown @command="handleCommand">
               <span class="user-info">
@@ -71,8 +74,12 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Moon, Sunny } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/store/auth'
+import { useTheme } from '@/composables/useTheme'
 import http from '@/api/http'
+
+const { isDark, toggleTheme } = useTheme()
 
 const route = useRoute()
 const router = useRouter()
@@ -125,8 +132,8 @@ function handleCommand(command: string) {
 
 <style scoped>
 .sidebar {
-  background: #fff;
-  border-right: 1px solid #e4eaf3;
+  background: var(--c-sidebar);
+  border-right: 1px solid var(--c-border);
   transition: width 0.2s ease;
   overflow: hidden;
 }
@@ -137,13 +144,13 @@ function handleCommand(command: string) {
   align-items: center;
   padding: 0 18px;
   gap: 10px;
-  border-bottom: 1px solid #e4eaf3;
+  border-bottom: 1px solid var(--c-border);
 }
 
 .logo-img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex-shrink: 0; }
 .logo-dot {
   width: 8px; height: 8px;
-  background: #2563eb;
+  background: var(--c-blue);
   border-radius: 50%;
   flex-shrink: 0;
   animation: pulse-dot 2s infinite;
@@ -152,7 +159,7 @@ function handleCommand(command: string) {
 .logo-name {
   font-weight: 700;
   font-size: 15px;
-  color: #1a2332;
+  color: var(--c-text);
   white-space: nowrap;
 }
 
@@ -170,7 +177,7 @@ function handleCommand(command: string) {
   border-radius: 8px;
   height: 40px;
   line-height: 40px;
-  color: #5a6f8a;
+  color: var(--c-text-sub);
   font-size: 13px;
   padding: 0 12px !important;
   transition: all 0.15s;
@@ -180,13 +187,13 @@ function handleCommand(command: string) {
 }
 
 .sidebar-menu .el-menu-item:hover {
-  background: #eff4ff;
-  color: #2563eb;
+  background: var(--c-blue-soft);
+  color: var(--c-blue);
 }
 
 .sidebar-menu .el-menu-item.is-active {
-  background: #eff4ff;
-  color: #2563eb;
+  background: var(--c-blue-soft);
+  color: var(--c-blue);
   font-weight: 600;
 }
 
@@ -218,20 +225,35 @@ function handleCommand(command: string) {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #e4eaf3;
+  border: 1px solid var(--c-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--c-sidebar);
   cursor: pointer;
-  color: #5a6f8a;
+  color: var(--c-text-sub);
 }
-.collapse-btn:hover { background: #f1f5f9; }
+.collapse-btn:hover { background: var(--c-hover-bg); }
+
+.theme-toggle {
+  width: 32px; height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-sidebar);
+  cursor: pointer;
+  color: var(--c-text-sub);
+  font-size: 15px;
+}
+.theme-toggle:hover { background: var(--c-hover-bg); color: var(--c-blue); }
 
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #fff;
-  border-bottom: 1px solid #e4eaf3;
+  background: var(--c-sidebar);
+  border-bottom: 1px solid var(--c-border);
   padding: 0 20px;
   height: 56px;
 }
@@ -239,11 +261,11 @@ function handleCommand(command: string) {
 .header-clock {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
-  color: #5a6f8a;
-  background: #f8fafc;
+  color: var(--c-text-sub);
+  background: var(--c-soft-bg);
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid #e4eaf3;
+  border: 1px solid var(--c-border);
 }
 
 .header-right {
@@ -258,13 +280,13 @@ function handleCommand(command: string) {
   gap: 6px;
   cursor: pointer;
   font-size: 13px;
-  color: #5a6f8a;
+  color: var(--c-text-sub);
 }
 
 .user-avatar {
   width: 28px; height: 28px;
-  background: #eff4ff;
-  color: #2563eb;
+  background: var(--c-blue-soft);
+  color: var(--c-blue);
   border-radius: 50%;
   font-weight: 700;
   font-size: 12px;
@@ -278,10 +300,10 @@ function handleCommand(command: string) {
   align-items: center;
   gap: 16px;
   padding: 5px 20px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e4eaf3;
+  background: var(--c-soft-bg);
+  border-bottom: 1px solid var(--c-border);
   font-size: 11px;
-  color: #5a6f8a;
+  color: var(--c-text-sub);
 }
 
 .status-item {
@@ -297,11 +319,11 @@ function handleCommand(command: string) {
   border-radius: 50%;
   display: inline-block;
 }
-.status-dot-ok { background: #16a34a; animation: pulse-dot 2s infinite; }
-.status-dot-err { background: #dc2626; animation: pulse-dot 2s infinite; }
+.status-dot-ok { background: var(--c-ok); animation: pulse-dot 2s infinite; }
+.status-dot-err { background: var(--c-danger); animation: pulse-dot 2s infinite; }
 
 .main-content {
-  background: #f0f4f9;
+  background: var(--c-bg);
   padding: 0;
   overflow-y: auto;
 }

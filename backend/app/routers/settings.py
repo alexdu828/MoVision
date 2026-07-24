@@ -2,11 +2,12 @@
 
 import json
 import logging
+import base64
 
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
 from app.routers.auth import require_role
 from sqlalchemy.orm import Session
 
@@ -74,6 +75,37 @@ async def get_settings(
         if k in result and result[k]:
             result[k] = "******"
     return result
+
+
+@router.post("/logo")
+async def upload_logo(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """上传系统 Logo：校验类型与大小后，转为 data URL 存入 logo_url 字段（兼容 URL 与 data URI）。"""
+    content_type = file.content_type or ""
+    allowed = {
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "image/gif": "gif",
+        "image/webp": "webp",
+        "image/svg+xml": "svg",
+    }
+    if content_type not in allowed:
+        raise HTTPException(status_code=400, detail="不支持的图片格式，仅支持 PNG/JPG/GIF/WebP/SVG")
+    raw = await file.read()
+    if len(raw) > 200 * 1024:
+        raise HTTPException(status_code=400, detail="图片过大，请控制在 200KB 以内")
+    data_url = f"data:{content_type};base64," + base64.b64encode(raw).decode("ascii")
+    row = db.query(SystemSetting).filter(SystemSetting.key == "logo_url").first()
+    if row:
+        row.value = data_url
+    else:
+        db.add(SystemSetting(key="logo_url", value=data_url))
+    db.commit()
+    return {"message": "Logo 已上传", "logo_url": data_url}
 
 
 @router.put("")

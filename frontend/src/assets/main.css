@@ -11,6 +11,7 @@
   --c-text:      #1a2332;
   --c-text-sub:  #5a6f8a;
   --c-text-muted:#96aabf;
+  --c-heading:   #1e293b;
   --c-blue:      #2563eb;
   --c-blue-soft: #eff4ff;
   --c-blue-mid:  #dbeafe;
@@ -24,6 +25,62 @@
   --c-purple-soft:#f5f3ff;
   --c-cyan:      #0891b2;
   --c-cyan-soft: #ecfeff;
+  --c-hover-bg:  #f1f5f9;
+  --c-soft-bg:   #f8fafc;
+  --c-tag-bg:    #f1f5f9;
+  --c-stripe-bg: #fafbfc;
+  --c-table-head-bg:#f8fafc;
+  --c-scrollbar: #d0daea;
+  --c-scrollbar-hover:#b0bece;
+  --c-chart-axis: #e2e8f0;
+  --c-chart-split:#f1f5f9;
+  /* Zabbix 严重级别语义变量（适配明暗双主题） */
+  --sev-info-fg:#2563eb; --sev-info-bg:#eff6ff; --sev-info-bd:#bfdbfe;
+  --sev-warn-fg:#d97706; --sev-warn-bg:#fffbeb; --sev-warn-bd:#fde68a;
+  --sev-high-fg:#ea580c; --sev-high-bg:#ffedd5; --sev-high-bd:#fed7aa;
+  --sev-dis-fg:#dc2626;  --sev-dis-bg:#fef2f2;  --sev-dis-bd:#fecaca;
+  --sev-crit-fg:#991b1b; --sev-crit-bg:#fef2f2; --sev-crit-bd:#fecaca;
+}
+
+/* 深色主题：Sci-Fi HUD 风格（参考 stylekit sci-fi-hud tokens）
+   主色 #06B6D4/#22D3EE 青、底色 #020617 深空蓝、绿 #22C55E、紫 #9e74ff */
+[data-theme="dark"] {
+  --c-bg:        #020617;
+  --c-sidebar:   #040b1c;
+  --c-card:      #071022;
+  --c-border:    #12283f;
+  --c-text:      #d3e7f1;
+  --c-text-sub:  #7fa3b8;
+  --c-text-muted:#4e6c81;
+  --c-heading:   #e3f4fb;
+  --c-blue:      #22d3ee;
+  --c-blue-soft: #06283a;
+  --c-blue-mid:  #0ea5e9;
+  --c-danger:    #fb7185;
+  --c-danger-soft:#2b1020;
+  --c-warning:   #fbbf24;
+  --c-warn-soft: #2a2008;
+  --c-ok:        #22c55e;
+  --c-ok-soft:   #05251a;
+  --c-purple:    #9e74ff;
+  --c-purple-soft:#1a1233;
+  --c-cyan:      #22d3ee;
+  --c-cyan-soft: #06283a;
+  --c-hover-bg:  #0a1c31;
+  --c-soft-bg:   #040d20;
+  --c-tag-bg:    #0a1c31;
+  --c-stripe-bg: #050e22;
+  --c-table-head-bg:#060f24;
+  --c-scrollbar: #12314a;
+  --c-scrollbar-hover:#1c4a68;
+  --c-chart-axis: #14324a;
+  --c-chart-split:#0b2136;
+  /* Zabbix 严重级别语义变量（深色 HUD 版） */
+  --sev-info-fg:#67e8f9; --sev-info-bg:#07303f; --sev-info-bd:#22d3ee;
+  --sev-warn-fg:#fbbf24; --sev-warn-bg:#2a2008; --sev-warn-bd:#fbbf24;
+  --sev-high-fg:#fb923c; --sev-high-bg:#2a1606; --sev-high-bd:#fb923c;
+  --sev-dis-fg:#fb7185;  --sev-dis-bg:#2b1020;  --sev-dis-bd:#fb7185;
+  --sev-crit-fg:#fca5a5; --sev-crit-bg:#2b1020; --sev-crit-bd:#fca5a5;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -44,8 +101,8 @@ a:hover { opacity: 0.85; }
 /* 自定义滚动条 */
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #d0daea; border-radius: 2px; }
-::-webkit-scrollbar-thumb:hover { background: #b0bece; }
+::-webkit-scrollbar-thumb { background: var(--c-scrollbar); border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: var(--c-scrollbar-hover); }
 
 /* ── Element Plus 覆盖 ──────────────────────────── */
 
@@ -64,7 +121,7 @@ a:hover { opacity: 0.85; }
 .el-button { font-weight: 500 !important; font-size: 12px !important; }
 .el-button--small { font-size: 11px !important; }
 .el-table th.el-table__cell {
-  background: #f8fafc !important;
+  background: var(--c-table-head-bg) !important;
   color: var(--c-text-sub) !important;
   font-weight: 600 !important;
   font-size: 11px !important;
@@ -75,9 +132,9 @@ a:hover { opacity: 0.85; }
 .el-table td.el-table__cell {
   font-size: 12px !important;
 }
-.el-table tr { border-bottom: 1px solid #f1f5f9 !important; }
+.el-table tr { border-bottom: 1px solid var(--c-border) !important; }
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
-  background: #fafbfc;
+  background: var(--c-stripe-bg);
 }
 
 /* ── 状态标签 (Figma StatusBadge 风格) ─────────── */
@@ -92,7 +149,7 @@ a:hover { opacity: 0.85; }
 .el-tag--success {
   background: var(--c-ok-soft) !important;
   color: var(--c-ok) !important;
-  border-color: #bbf7d0 !important;
+  border-color: var(--c-tag-ok-border, #bbf7d0) !important;
 }
 .el-tag--warning {
   background: var(--c-blue-soft) !important;
@@ -102,12 +159,163 @@ a:hover { opacity: 0.85; }
 .el-tag--danger {
   background: var(--c-danger-soft) !important;
   color: var(--c-danger) !important;
-  border-color: #fecaca !important;
+  border-color: var(--c-tag-danger-border, #fecaca) !important;
 }
 .el-tag--info {
   background: var(--c-purple-soft) !important;
   color: var(--c-purple) !important;
-  border-color: #ede9fe !important;
+  border-color: var(--c-tag-info-border, #ede9fe) !important;
+}
+
+/* ── Sci-Fi HUD 深色增强层 ─────────────────────── */
+
+[data-theme="dark"] {
+  --c-tag-ok-border:     rgba(34, 197, 94, 0.35);
+  --c-tag-danger-border: rgba(251, 113, 133, 0.35);
+  --c-tag-info-border:   rgba(158, 116, 255, 0.35);
+}
+
+/* 卡片：青色描边微光 + 顶部 HUD 扫描线 */
+[data-theme="dark"] .el-card {
+  background:
+    linear-gradient(180deg, rgba(6, 182, 212, 0.05) 0%, rgba(6, 182, 212, 0) 42px),
+    var(--c-card) !important;
+  border-color: var(--c-border) !important;
+  box-shadow:
+    0 0 0 1px rgba(6, 182, 212, 0.06),
+    0 4px 24px rgba(2, 6, 23, 0.6) !important;
+}
+[data-theme="dark"] .el-card:hover {
+  border-color: rgba(6, 182, 212, 0.35) !important;
+  box-shadow:
+    0 0 0 1px rgba(6, 182, 212, 0.14),
+    0 0 18px rgba(6, 182, 212, 0.10),
+    0 4px 24px rgba(2, 6, 23, 0.6) !important;
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+[data-theme="dark"] .el-card__header {
+  border-bottom-color: rgba(6, 182, 212, 0.18) !important;
+  color: var(--c-heading);
+}
+
+/* 表格：HUD 网格线感 */
+[data-theme="dark"] .el-table {
+  --el-table-border-color: var(--c-border);
+  --el-table-tr-bg-color: transparent;
+  background: transparent !important;
+}
+[data-theme="dark"] .el-table th.el-table__cell {
+  color: #22d3ee !important;
+  border-bottom-color: rgba(6, 182, 212, 0.30) !important;
+}
+[data-theme="dark"] .el-table__body tr:hover > td.el-table__cell {
+  background: rgba(6, 182, 212, 0.06) !important;
+}
+
+/* 主按钮：青色霓虹 */
+[data-theme="dark"] .el-button--primary {
+  --el-button-bg-color: rgba(6, 182, 212, 0.16);
+  --el-button-border-color: rgba(6, 182, 212, 0.55);
+  --el-button-text-color: #22d3ee;
+  --el-button-hover-bg-color: rgba(6, 182, 212, 0.30);
+  --el-button-hover-border-color: #22d3ee;
+  --el-button-hover-text-color: #a5f3fc;
+  --el-button-active-bg-color: rgba(6, 182, 212, 0.38);
+}
+[data-theme="dark"] .el-button--primary:not(.is-disabled):hover {
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.35);
+}
+
+/* 默认按钮：HUD 青色描边风（静止态即明显泛青），hover 发光 */
+[data-theme="dark"] .el-button--default:not(.is-link):not(.is-text) {
+  --el-button-bg-color: rgba(6, 182, 212, 0.08);
+  --el-button-border-color: rgba(6, 182, 212, 0.45);
+  --el-button-text-color: #67e8f9;
+  --el-button-hover-bg-color: rgba(6, 182, 212, 0.20);
+  --el-button-hover-border-color: #22d3ee;
+  --el-button-hover-text-color: #a5f3fc;
+  --el-button-active-bg-color: rgba(6, 182, 212, 0.28);
+  --el-button-active-border-color: #22d3ee;
+}
+[data-theme="dark"] .el-button--default:not(.is-link):not(.is-text):not(.is-disabled):hover {
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.30);
+}
+
+/* 输入框 / 选择器 / 文本域：下沉底色 + 明显青色描边 + 聚焦辉光 */
+[data-theme="dark"] .el-select__wrapper,
+[data-theme="dark"] .el-input__wrapper,
+[data-theme="dark"] .el-textarea__inner {
+  background-color: #050e22 !important;
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.30) inset !important;
+}
+[data-theme="dark"] .el-select__wrapper:hover,
+[data-theme="dark"] .el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.55) inset !important;
+}
+[data-theme="dark"] .el-select__wrapper.is-focused,
+[data-theme="dark"] .el-input__wrapper.is-focus,
+[data-theme="dark"] .el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px rgba(6, 182, 212, 0.60) inset,
+    0 0 10px rgba(6, 182, 212, 0.15) !important;
+}
+
+/* 下拉面板选中项：青色高亮 */
+[data-theme="dark"] .el-select-dropdown__item.is-selected {
+  color: #22d3ee !important;
+}
+[data-theme="dark"] .el-select-dropdown__item.is-hovering {
+  background: rgba(6, 182, 212, 0.08) !important;
+}
+
+/* KPI 数值：等宽数字 + 青色微光 */
+[data-theme="dark"] .stat-value {
+  text-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
+}
+
+/* 输入/下拉等表单控件底色下沉 */
+[data-theme="dark"] {
+  --el-fill-color-blank: #050e22;
+  --el-bg-color: #071022;
+  --el-bg-color-overlay: #0a1830;
+  --el-border-color: #12283f;
+  --el-border-color-light: #12283f;
+  --el-border-color-lighter: #0e2136;
+  --el-text-color-primary: #d3e7f1;
+  --el-text-color-regular: #9dbccb;
+  --el-color-primary: #06b6d4;
+  --el-color-primary-light-3: #22d3ee;
+  --el-color-primary-light-5: #0ea5e9;
+  --el-color-primary-light-7: #0b3a4d;
+  --el-color-primary-light-8: #082c3d;
+  --el-color-primary-light-9: #06283a;
+  --el-color-primary-dark-2: #0891b2;
+}
+
+/* 侧边栏激活菜单：左侧青色光标条 + 微光 */
+[data-theme="dark"] .sidebar-menu .el-menu-item.is-active {
+  position: relative;
+  box-shadow: inset 0 0 12px rgba(6, 182, 212, 0.10);
+}
+[data-theme="dark"] .sidebar-menu .el-menu-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 8px; bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: #22d3ee;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.8);
+}
+
+/* 全局背景：HUD 网格 + 顶部青色氛围光 */
+[data-theme="dark"] body,
+[data-theme="dark"] #app {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(6, 182, 212, 0.08), transparent 60%),
+    linear-gradient(rgba(6, 182, 212, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(6, 182, 212, 0.025) 1px, transparent 1px),
+    var(--c-bg);
+  background-size: auto, 32px 32px, 32px 32px, auto;
 }
 
 /* 执行中脉冲指示点 */

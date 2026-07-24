@@ -28,48 +28,48 @@
 
       <el-card shadow="hover" class="card-margin">
         <template #header>
-          <span>巡检清单 <span style="font-size: 12px; color: #909399; font-weight: normal">从左侧可选主机中添加设备到右侧巡检清单</span></span>
+          <span>巡检清单 <span style="font-size: 12px; color: var(--c-text-muted); font-weight: normal">从左侧可选主机中添加设备到右侧巡检清单</span></span>
         </template>
-        <div v-if="!form.host_group_ids.length" style="text-align: center; padding: 40px; color: #909399">请先在上方选择目标主机组</div>
+        <div v-if="!form.host_group_ids.length" style="text-align: center; padding: 40px; color: var(--c-text-muted)">请先在上方选择目标主机组</div>
         <div v-else style="display: flex; gap: 16px; height: 420px; overflow: hidden">
-          <div style="flex: 1; border: 1px solid #e4e7ed; border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
-            <div style="padding: 8px 12px; background: #fafafa; border-bottom: 1px solid #e4e7ed; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
+          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+            <div style="padding: 8px 12px; background: var(--c-soft-bg); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><FolderOpened /></el-icon> 可选主机</span>
-              <span style="font-weight: normal; color: #909399; font-size: 12px">{{ availableHosts.length }} 台</span>
+              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ availableHosts.length }} 台</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
               <el-input v-model="hostSearch" placeholder="搜索主机名..." prefix-icon="Search" clearable size="small" style="flex:1" />
-              <el-button size="small" text @click="addAllToChecklist" :disabled="!availableHosts.length" style="font-size:11px;color:#2563eb;flex-shrink:0">全选</el-button>
+              <el-button size="small" text @click="addAllToChecklist" :disabled="!availableHosts.length" style="font-size:11px;color:var(--c-blue);flex-shrink:0">全选</el-button>
             </div>
             <div style="flex: 1; overflow-y: auto; padding: 4px 0">
               <div v-for="host in availableHosts" :key="host.hostid" class="host-item" :class="{ 'host-item-selected': _selectedHostSet.has(Number(host.hostid)) }" @click="addToChecklist(host)">
                 <div style="display: flex; align-items: center; gap: 8px">
                   <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
-                  <span style="font-size: 11px; color: #909399">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                  <span style="font-size: 11px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
                 </div>
                 <el-tag :type="host.status === '0' ? 'success' : 'danger'" size="small">&#9679;</el-tag>
               </div>
-              <div v-if="!availableHosts.length" style="text-align: center; padding: 20px; color: #909399; font-size: 13px">{{ hostSearch ? '无匹配结果' : '无可选主机' }}</div>
+              <div v-if="!availableHosts.length" style="text-align: center; padding: 20px; color: var(--c-text-muted); font-size: 13px">{{ hostSearch ? '无匹配结果' : '无可选主机' }}</div>
             </div>
           </div>
           <div style="display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 4px">
             <el-button size="small" type="primary" :icon="Plus" :disabled="!availableHosts.length" @click="addAllToChecklist" />
             <el-button size="small" type="danger" :icon="Delete" :disabled="!checklist.length" @click="removeAllFromChecklist" />
           </div>
-          <div style="flex: 1; border: 1px solid #e4e7ed; border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
-            <div style="padding: 8px 12px; background: #f0f9ff; border-bottom: 1px solid #e4e7ed; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
+          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+            <div style="padding: 8px 12px; background: var(--c-blue-soft); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><Search /></el-icon> 巡检清单</span>
-              <span style="font-weight: normal; color: #909399; font-size: 12px">{{ checklist.length }} 台</span>
+              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklist.length }} 台</span>
             </div>
             <div style="flex: 1; overflow-y: auto; padding: 4px 0">
               <div v-for="host in checklist" :key="host.hostid" class="host-item host-item-checked" @click="removeFromChecklist(host)">
                 <div style="display: flex; align-items: center; gap: 8px">
                   <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
-                  <span style="font-size: 11px; color: #909399">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                  <span style="font-size: 11px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
                 </div>
                 <el-tag type="success" size="small">&#10003;</el-tag>
               </div>
-              <div v-if="!checklist.length" style="text-align: center; padding: 40px; color: #909399; font-size: 13px">请从左侧添加要巡检的主机</div>
+              <div v-if="!checklist.length" style="text-align: center; padding: 40px; color: var(--c-text-muted); font-size: 13px">请从左侧添加要巡检的主机</div>
             </div>
           </div>
         </div>
@@ -95,13 +95,13 @@
           @dragend="onDragEnd"
           :class="{ 'drag-over': dragOverIdx === idx && dragIdx !== idx, 'dragging': dragIdx === idx }"
         >
-          <el-card shadow="never" style="border: 1px solid #e4e7ed">
+          <el-card shadow="never" style="border: 1px solid var(--c-border)">
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; align-items: center">
               <div style="display: flex; align-items: center; gap: 8px">
                 <el-icon
                   class="drag-handle"
                   title="拖动手柄：按住此处可上下移动指标"
-                  style="cursor:grab;color:#96aabf"
+                  style="cursor:grab;color:var(--c-text-muted)"
                   @mousedown="dragHandlePressed = true"
                   @mouseup="dragHandlePressed = false"
                   @mouseleave="dragHandlePressed = false"
@@ -139,7 +139,7 @@
                   <div style="display: flex; align-items: center; gap: 4px; width: 100%">
                     <el-select v-if="check._suggestions?.length" v-model="check.item_key" placeholder="选择检测到的 Key" filterable style="flex: 1" @clear="clearSuggestions(check)" clearable>
                       <el-option v-for="s in check._suggestions" :key="s.key_" :label="s.key_" :value="s.key_">
-                        <span>{{ s.key_ }}</span><span style="color: #909399; font-size: 12px; margin-left: 8px">{{ s.name }}</span>
+                        <span>{{ s.key_ }}</span><span style="color: var(--c-text-muted); font-size: 12px; margin-left: 8px">{{ s.name }}</span>
                       </el-option>
                     </el-select>
                     <el-input v-else v-model="check.item_key" placeholder="输入 Key 或点右侧自动检测" style="flex: 1" />
@@ -192,9 +192,9 @@
                   <el-tooltip content="将 Zabbix 返回的原始数值映射为报表中显示的文字，如在线状态 1→在线、0→离线" placement="top">
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                       <template v-for="(m, mi) in (check.value_map || [])" :key="mi">
-                        <span style="font-size:11px;color:#5a6f8a">值</span>
+                        <span style="font-size:11px;color:var(--c-text-sub)">值</span>
                         <el-input v-model="m.value" size="small" placeholder="值" style="width:60px" />
-                        <span style="font-size:11px;color:#5a6f8a">→</span>
+                        <span style="font-size:11px;color:var(--c-text-sub)">→</span>
                         <el-input v-model="m.label" size="small" placeholder="显示" style="width:80px" />
                         <el-button size="small" type="danger" link @click="check.value_map.splice(mi,1)">✕</el-button>
                       </template>
@@ -415,11 +415,11 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.host-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 2px 6px; border-radius: 6px; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; }
-.host-item:hover { background: #f0f5ff; border-color: #d6e4ff; }
-.host-item-selected { background: #f0f5ff; border-color: #d6e4ff; opacity: 0.5; cursor: not-allowed; }
-.host-item-checked { background: #f6ffed; border-color: #b7eb8f; }
-.host-item-checked:hover { background: #d9f7be; }
+.host-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 2px 6px; border-radius: 6px; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; color: var(--c-text); }
+.host-item:hover { background: var(--c-blue-soft); border-color: var(--c-blue-mid); }
+.host-item-selected { background: var(--c-blue-soft); border-color: var(--c-blue-mid); opacity: 0.5; cursor: not-allowed; }
+.host-item-checked { background: var(--c-ok-soft); border-color: var(--c-ok); }
+.host-item-checked:hover { background: var(--c-ok-soft); filter: brightness(1.08); }
 .drag-handle { cursor: grab; opacity: 0.5; transition: opacity 0.15s }
 .drag-handle:hover { opacity: 1 }
 .dragging { opacity: 0.3 }

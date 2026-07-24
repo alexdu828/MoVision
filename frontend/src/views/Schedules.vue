@@ -28,10 +28,10 @@
         </el-table-column>
         <el-table-column label="计划类型" width="80">
           <template #default="{ row }">
-            <span v-if="row.report_period === 'daily'" style="color:#16a34a;font-weight:600">日报计划</span>
-            <span v-else-if="row.report_period === 'weekly'" style="color:#2563eb;font-weight:600">周报计划</span>
-            <span v-else-if="row.report_period === 'monthly'" style="color:#7c3aed;font-weight:600">月报计划</span>
-            <span v-else style="color:#96aabf">—</span>
+            <span v-if="row.report_period === 'daily'" style="color:var(--c-ok);font-weight:600">日报计划</span>
+            <span v-else-if="row.report_period === 'weekly'" style="color:var(--c-blue);font-weight:600">周报计划</span>
+            <span v-else-if="row.report_period === 'monthly'" style="color:var(--c-purple);font-weight:600">月报计划</span>
+            <span v-else style="color:var(--c-text-muted)">—</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -67,14 +67,14 @@
           <template #default="{ row }">
             <div style="display:flex;gap:6px">
               <el-button size="small" @click="editRow(row)" style="background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)">编辑</el-button>
-              <el-button size="small" @click="runNow(row)" style="background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0">执行</el-button>
-              <el-button size="small" @click="showHistory(row)" style="background:#f5f3ff;color:#7c3aed;border:1px solid #ede9fe">历史</el-button>
-              <el-button size="small" @click="toggleEnabled(row, !row.enabled)" :style="row.enabled ? 'background:var(--c-ok-soft);color:var(--c-ok);border:1px solid #bbf7d0' : 'background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)'">
+              <el-button size="small" @click="runNow(row)" style="background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)">执行</el-button>
+              <el-button size="small" @click="showHistory(row)" style="background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple)">历史</el-button>
+              <el-button size="small" @click="toggleEnabled(row, !row.enabled)" :style="row.enabled ? 'background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)' : 'background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)'">
                 {{ row.enabled ? '暂停' : '启用' }}
               </el-button>
               <el-popconfirm title="确定删除此计划？" @confirm="deleteRow(row)">
                 <template #reference>
-                  <el-button size="small" style="background:var(--c-danger-soft);color:var(--c-danger);border:1px solid #fecaca">删除</el-button>
+                  <el-button size="small" style="background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--sev-dis-bd)">删除</el-button>
                 </template>
               </el-popconfirm>
             </div>
@@ -115,7 +115,7 @@
             <el-button size="small" @click="shiftExecWeek(1)">
               下一周<el-icon style="margin-left:2px"><ArrowRight /></el-icon>
             </el-button>
-            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#5a6f8a;background:#f1f5f9;padding:2px 8px;border-radius:5px">{{ execRangeText }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#5a6f8a;background:var(--c-soft-bg);padding:2px 8px;border-radius:5px">{{ execRangeText }}</span>
           </div>
         </div>
       </template>
@@ -233,10 +233,10 @@
         <el-table-column label="结果" width="180">
           <template #default="{ row }">
             <span style="font-size:12px;white-space:nowrap">
-              <span style="color:#16a34a;font-weight:600">{{ row.healthy_count }}健康</span>
-              <span v-if="row.warning_count" style="color:#d97706;font-weight:600;margin-left:6px">{{ row.warning_count }}告警</span>
-              <span v-if="row.error_count" style="color:#dc2626;font-weight:600;margin-left:6px">{{ row.error_count }}错误</span>
-              <span v-if="row.critical_count" style="color:#991b1b;font-weight:600;margin-left:6px">{{ row.critical_count }}严重</span>
+              <span style="color:var(--c-ok);font-weight:600">{{ row.healthy_count }}健康</span>
+              <span v-if="row.warning_count" style="color:var(--c-warning);font-weight:600;margin-left:6px">{{ row.warning_count }}告警</span>
+              <span v-if="row.error_count" style="color:var(--c-danger);font-weight:600;margin-left:6px">{{ row.error_count }}错误</span>
+              <span v-if="row.critical_count" style="color:var(--sev-crit-fg);font-weight:600;margin-left:6px">{{ row.critical_count }}严重</span>
             </span>
           </template>
         </el-table-column>
@@ -246,7 +246,7 @@
         </el-table-column>
         <el-table-column label="执行时间" width="140">
           <template #default="{ row }">
-            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#5a6f8a">{{ formatTime(row.started_at) }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--c-text-sub)">{{ formatTime(row.started_at) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="60">
@@ -564,11 +564,11 @@ function formatHM(t?: string) {
 }
 function scoreColor(v: any) {
   const n = Number(v)
-  if (v == null || isNaN(n)) return '#96aabf'
-  if (n >= 90) return '#16a34a'
-  if (n >= 70) return '#d97706'
-  if (n >= 60) return '#f56c6c'
-  return '#dc2626'
+  if (v == null || isNaN(n)) return 'var(--c-text-muted)'
+  if (n >= 90) return 'var(--c-ok)'
+  if (n >= 70) return 'var(--c-warning)'
+  if (n >= 60) return 'var(--c-danger)'
+  return 'var(--c-danger)'
 }
 function statusText(s: string) {
   return { running: '执行中', completed: '已完成', failed: '失败', pending: '等待中', cancelled: '已取消' }[s] || s
@@ -635,71 +635,71 @@ onMounted(() => {
   font-family: 'JetBrains Mono', monospace;
 }
 .status-on {
-  background: var(--c-ok-soft, #f0fdf4);
-  color: var(--c-ok, #16a34a);
-  border: 1px solid #bbf7d0;
+  background: var(--c-ok-soft);
+  color: var(--c-ok);
+  border: 1px solid var(--c-ok);
 }
 .status-off {
-  background: var(--c-text-muted, #96aabf);
+  background: var(--c-text-muted);
   color: #fff;
-  border: 1px solid #94a3b8;
+  border: 1px solid var(--c-text-muted);
 }
 .status-dot {
   width: 6px; height: 6px;
   border-radius: 50%;
 }
 .dot-on {
-  background: var(--c-ok, #16a34a);
+  background: var(--c-ok);
   animation: pulse-dot 2s infinite;
 }
 .dot-off {
-  background: #94a3b8;
+  background: var(--c-text-muted);
 }
 .run-ok {
-  background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0;
+  background: var(--c-ok-soft); color: var(--c-ok); border: 1px solid var(--c-ok);
 }
 .run-fail {
-  background: #fef2f2; color: #dc2626; border: 1px solid #fecaca;
+  background: var(--sev-dis-bg); color: var(--c-danger); border: 1px solid var(--sev-dis-bd);
 }
 .run-none {
-  background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0;
+  background: var(--c-soft-bg); color: var(--c-text-sub); border: 1px solid var(--c-border);
 }
 .run-run {
-  background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe;
+  background: var(--sev-info-bg); color: var(--c-blue); border: 1px solid var(--sev-info-bd);
 }
 .dot-fail {
-  background: #dc2626;
+  background: var(--c-danger);
 }
 .dot-run {
-  background: #2563eb;
+  background: var(--c-blue);
 }
 
 .cal-day {
-  background: #f8fafc;
-  border: 1px solid #e4eaf3;
+  background: var(--c-soft-bg);
+  border: 1px solid var(--c-border);
   border-radius: 6px;
   padding: 10px 8px;
   text-align: center;
 }
 .cal-today {
-  background: #eff4ff;
-  border-color: #dbeafe;
+  background: var(--c-blue-soft);
+  border-color: var(--c-blue);
 }
 .cal-day-name {
   font-size: 10px;
   font-weight: 600;
-  color: #96aabf;
+  color: var(--c-text-muted);
   margin-bottom: 6px;
 }
-.cal-today .cal-day-name { color: #2563eb; }
+.cal-today .cal-day-name { color: var(--c-blue); }
 .cal-day-num {
   font-size: 14px;
   font-weight: 700;
   font-family: 'JetBrains Mono', monospace;
-  color: #1e293b;
+  color: var(--c-heading);
   margin-bottom: 6px;
 }
-.cal-today .cal-day-num { color: #2563eb; }
+.cal-today .cal-day-num { color: var(--c-blue); }
 .cal-badge {
   border-radius: 3px;
   font-size: 9px;
@@ -709,30 +709,30 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cal-badge-0 { background: #dcfce7; color: #16a34a; }
-.cal-badge-1 { background: #dbeafe; color: #2563eb; }
-.cal-badge-2 { background: #ede9fe; color: #7c3aed; }
-.cal-badge-3 { background: #fef3c7; color: #d97706; }
-.cal-badge-daily { background: #dcfce7; color: #16a34a; }
-.cal-badge-weekly { background: #dbeafe; color: #2563eb; }
-.cal-badge-monthly { background: #ede9fe; color: #7c3aed; }
+.cal-badge-0 { background: var(--c-ok-soft); color: var(--c-ok); }
+.cal-badge-1 { background: var(--c-blue-soft); color: var(--c-blue); }
+.cal-badge-2 { background: var(--c-purple-soft); color: var(--c-purple); }
+.cal-badge-3 { background: var(--c-warn-soft); color: var(--c-warning); }
+.cal-badge-daily { background: var(--c-ok-soft); color: var(--c-ok); }
+.cal-badge-weekly { background: var(--c-blue-soft); color: var(--c-blue); }
+.cal-badge-monthly { background: var(--c-purple-soft); color: var(--c-purple); }
 .cron-chip {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 12px;
   font-size: 11px;
   cursor: pointer;
-  border: 1px solid #e4eaf3;
-  background: #fff;
-  color: #5a6f8a;
+  border: 1px solid var(--c-border);
+  background: var(--c-card);
+  color: var(--c-text-sub);
   transition: all 0.15s;
   font-weight: 500;
 }
-.cron-chip:hover { background: #eff4ff; border-color: #dbeafe; color: #2563eb; }
-.cron-chip-active { background: #eff4ff; border-color: #2563eb; color: #2563eb; font-weight: 600; }
-.tab-toggle { display:inline-block;padding:4px 12px;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid #e4eaf3;color:#5a6f8a;font-weight:500;transition:all .15s } .tab-toggle:hover { background:#eff4ff;color:#2563eb } .tab-toggle.active { background:#2563eb;color:#fff;border-color:#2563eb }
+.cron-chip:hover { background: var(--c-blue-soft); border-color: var(--c-blue); color: var(--c-blue); }
+.cron-chip-active { background: var(--c-blue-soft); border-color: var(--c-blue); color: var(--c-blue); font-weight: 600; }
+.tab-toggle { display:inline-block;padding:4px 12px;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid var(--c-border);color:var(--c-text-sub);font-weight:500;transition:all .15s } .tab-toggle:hover { background:var(--c-blue-soft);color:var(--c-blue) } .tab-toggle.active { background:var(--c-blue);color:#fff;border-color:var(--c-blue) }
 .schedule-card {
-  border: 1px solid #e4eaf3 !important;
+  border: 1px solid var(--c-border) !important;
   border-radius: 10px !important;
 }
 .ex-grid {
@@ -743,8 +743,8 @@ onMounted(() => {
   min-height: 40vh;
 }
 .ex-col {
-  background: #fff;
-  border: 1px solid #e4eaf3;
+  background: var(--c-card);
+  border: 1px solid var(--c-border);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -752,24 +752,24 @@ onMounted(() => {
   transition: box-shadow 0.2s;
 }
 .ex-col:hover { box-shadow: 0 6px 20px rgba(37, 99, 235, 0.08); }
-.ex-col-today { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12); }
+.ex-col-today { border-color: var(--c-blue); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12); }
 .ex-col-head {
   padding: 10px 12px;
-  border-bottom: 1px solid #e4eaf3;
+  border-bottom: 1px solid var(--c-border);
   display: flex;
   align-items: center;
   gap: 6px;
-  background: #f8fafc;
+  background: var(--c-soft-bg);
 }
-.ex-col-head.is-today { background: #eff4ff; }
-.ex-weekday { font-size: 13px; font-weight: 600; color: #1a2332; }
-.ex-date { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #5a6f8a; }
+.ex-col-head.is-today { background: var(--c-blue-soft); }
+.ex-weekday { font-size: 13px; font-weight: 600; color: var(--c-text); }
+.ex-date { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--c-text-sub); }
 .ex-today-tag {
   margin-left: auto;
   font-size: 10px;
-  color: #2563eb;
-  background: #fff;
-  border: 1px solid #2563eb;
+  color: var(--c-blue);
+  background: var(--c-card);
+  border: 1px solid var(--c-blue);
   border-radius: 4px;
   padding: 1px 6px;
 }
@@ -782,16 +782,16 @@ onMounted(() => {
   overflow-y: auto;
 }
 .ex-card {
-  border: 1px solid #eef2f7;
+  border: 1px solid var(--c-border);
   border-radius: 8px;
   padding: 8px 10px;
-  background: #fcfdff;
+  background: var(--c-card);
   cursor: pointer;
   transition: all 0.15s;
 }
 .ex-card:hover {
-  border-color: #2563eb;
-  background: #fff;
+  border-color: var(--c-blue);
+  background: var(--c-card);
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
 }
@@ -801,23 +801,23 @@ onMounted(() => {
   justify-content: space-between;
   margin-bottom: 4px;
 }
-.ex-time { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #5a6f8a; }
+.ex-time { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--c-text-sub); }
 .ex-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
 .ex-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.st-running .ex-dot { background: #2563eb; animation: ex-pulse-dot 1.5s infinite; }
-.st-running { color: #2563eb; }
-.st-completed .ex-dot { background: #16a34a; }
-.st-completed { color: #16a34a; }
-.st-failed .ex-dot { background: #dc2626; }
-.st-failed { color: #dc2626; }
-.st-pending .ex-dot { background: #96aabf; }
-.st-pending { color: #96aabf; }
-.st-cancelled .ex-dot { background: #cbd5e1; }
-.st-cancelled { color: #94a3b8; }
+.st-running .ex-dot { background: var(--c-blue); animation: ex-pulse-dot 1.5s infinite; }
+.st-running { color: var(--c-blue); }
+.st-completed .ex-dot { background: var(--c-ok); }
+.st-completed { color: var(--c-ok); }
+.st-failed .ex-dot { background: var(--c-danger); }
+.st-failed { color: var(--c-danger); }
+.st-pending .ex-dot { background: var(--c-text-muted); }
+.st-pending { color: var(--c-text-muted); }
+.st-cancelled .ex-dot { background: var(--c-text-muted); }
+.st-cancelled { color: var(--c-text-muted); }
 .ex-card-name {
   font-size: 13px;
   font-weight: 600;
-  color: #1a2332;
+  color: var(--c-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -826,10 +826,10 @@ onMounted(() => {
 .ex-card-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; }
 .ex-score { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 13px; }
 .ex-trigger { padding: 1px 7px; border-radius: 4px; font-size: 10px; }
-.tr-manual { color: #2563eb; background: #eff4ff; }
-.tr-sched { color: #7c3aed; background: #f3e8ff; }
-.ex-issues { color: #d97706; font-weight: 600; margin-left: auto; }
-.ex-empty { text-align: center; color: #c3ccda; font-size: 12px; padding: 24px 0; }
+.tr-manual { color: var(--c-blue); background: var(--c-blue-soft); }
+.tr-sched { color: var(--c-purple); background: var(--c-purple-soft); }
+.ex-issues { color: var(--c-warning); font-weight: 600; margin-left: auto; }
+.ex-empty { text-align: center; color: var(--c-text-muted); font-size: 12px; padding: 24px 0; }
 @keyframes ex-pulse-dot {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }

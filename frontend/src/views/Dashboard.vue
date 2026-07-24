@@ -64,11 +64,15 @@
               type="primary"
               :disabled="!quickRunTemplateId"
               :loading="running"
+              style="width: 100%; margin-left: 0"
               @click="quickRun"
             >
               立即巡检
             </el-button>
-            <el-button @click="$router.push('/templates/create')">
+            <el-button
+              style="width: 100%; margin-left: 0"
+              @click="$router.push('/templates/create')"
+            >
               创建新模板
             </el-button>
           </div>
@@ -79,13 +83,13 @@
           <template #header>
             <span>最新巡检</span>
           </template>
-          <div v-if="latestTask" style="font-size: 13px; color: #606266">
+          <div v-if="latestTask" style="font-size: 13px; color: var(--c-text-sub)">
             <p>任务：{{ latestTask.template_name }}</p>
             <p>时间：{{ formatTime(latestTask._time || latestTask.finished_at) }}</p>
             <p>评分：<strong>{{ latestTask.overall_score ?? '—' }}</strong></p>
             <el-button link @click="openReport(latestTask)">查看报告 &rarr;</el-button>
           </div>
-          <div v-else style="color: #909399; font-size: 13px">暂无巡检记录</div>
+          <div v-else style="color: var(--c-text-muted); font-size: 13px">暂无巡检记录</div>
         </el-card>
       </el-col>
     </el-row>
@@ -108,7 +112,7 @@
         </el-table-column>
         <el-table-column label="巡检时间" width="170">
           <template #default="{ row }">
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub)">
               {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end)) : formatDate(row._time) }}
             </span>
           </template>
@@ -116,7 +120,7 @@
         <el-table-column label="健康评分" width="140">
           <template #default="{ row }">
             <div style="display:flex;align-items:center;gap:8px">
-              <div style="flex:1;height:5px;background:#e4eaf3;border-radius:3px;overflow:hidden">
+              <div style="flex:1;height:5px;background:var(--c-border);border-radius:3px;overflow:hidden">
                 <div :style="{width:(row.overall_score||0)+'%',height:'100%',background:scoreBarColor(row.overall_score),borderRadius:'3px'}"/>
               </div>
               <span :style="{color:scoreBarColor(row.overall_score),fontWeight:'700',fontSize:'12px',fontFamily:'JetBrains Mono,monospace'}">{{ row.overall_score ?? '—' }}</span>
@@ -125,7 +129,7 @@
         </el-table-column>
         <el-table-column label="巡检主机" width="90" align="center">
           <template #default="{ row }">
-            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">{{ row.total_hosts || 0 }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub)">{{ row.total_hosts || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="发现问题" width="90" align="center">
@@ -135,7 +139,7 @@
         </el-table-column>
         <el-table-column label="严重问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{color:row.critical_count?'#dc2626':'#96aabf',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ row.critical_count || 0 }}</span>
+            <span :style="{color:row.critical_count?'#dc2626':'var(--c-text-muted)',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ row.critical_count || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="80" fixed="right">
@@ -150,13 +154,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import { templateAPI, inspectionAPI, reportAPI } from '@/api'
 import http from '@/api/http'
+import { useTheme } from '@/composables/useTheme'
 import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
 function openReport(row: any) {
   const token = localStorage.getItem('patrol_token') || ''
@@ -165,6 +170,7 @@ function openReport(row: any) {
 }
 
 const router = useRouter()
+const { isDark } = useTheme()
 const loading = ref(false)
 const running = ref(false)
 const trendChartRef = ref<HTMLElement>()
@@ -180,7 +186,7 @@ const latestTask = computed(() => recentTasks.value[0])
 
 const scoreColor = computed(() => {
   const s = scoreData.value.overall_score
-  if (s === null) return '#909399'
+  if (s === null) return 'var(--c-text-muted)'
   if (s >= 90) return '#67c23a'
   if (s >= 70) return '#e6a23c'
   if (s >= 60) return '#f56c6c'
@@ -254,11 +260,23 @@ async function quickRun() {
   }
 }
 
+let trendChart: any = null
 function initTrendChart() {
-  if (!trendChartRef.value || !scoreData.value.trend.length) return
-  const chart = echarts.init(trendChartRef.value)
+  if (!trendChartRef.value) return
+  if (trendChart) { trendChart.dispose(); trendChart = null }
+  if (!scoreData.value.trend.length) return
+  trendChart = echarts.init(trendChartRef.value)
+  const dark = isDark.value
+  // 深色 = Sci-Fi HUD 青色系；浅色维持原蓝色系
+  const axisLineColor = dark ? '#14324a' : '#e2e8f0'
+  const axisLabelColor = dark ? '#7fa3b8' : '#64748b'
+  const splitColor = dark ? '#0b2136' : '#f1f5f9'
+  const itemBorder = dark ? '#071022' : '#fff'
+  const lineColor = dark ? '#22d3ee' : '#3b82f6'
+  const areaTop = dark ? 'rgba(34,211,238,0.30)' : 'rgba(59,130,246,0.28)'
+  const areaBottom = dark ? 'rgba(34,211,238,0.02)' : 'rgba(59,130,246,0.02)'
   const scores = scoreData.value.trend.map((t) => t.score)
-  chart.setOption({
+  trendChart.setOption({
     tooltip: {
       trigger: 'axis',
       formatter: (ps: any) => {
@@ -273,12 +291,12 @@ function initTrendChart() {
       type: 'category',
       boundaryGap: false,
       data: scoreData.value.trend.map((t) => t.date),
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLine: { lineStyle: { color: axisLineColor } },
       axisTick: { show: false },
       axisLabel: {
         rotate: 35,
         hideOverlap: true,
-        color: '#64748b',
+        color: axisLabelColor,
         fontSize: 11,
         // 后端 date 形如 "07-23 11:34"，只留 MM-DD，彻底避免裁切
         formatter: (v: string) => (v && v.length >= 5 ? v.slice(0, 5) : v),
@@ -289,9 +307,9 @@ function initTrendChart() {
       min: 0,
       max: 100,
       name: '分',
-      nameTextStyle: { color: '#94a3b8', fontSize: 11 },
-      axisLabel: { color: '#64748b', fontSize: 11 },
-      splitLine: { lineStyle: { color: '#f1f5f9' } },
+      nameTextStyle: { color: axisLabelColor, fontSize: 11 },
+      axisLabel: { color: axisLabelColor, fontSize: 11 },
+      splitLine: { lineStyle: { color: splitColor } },
     },
     series: [{
       type: 'line',
@@ -299,12 +317,12 @@ function initTrendChart() {
       symbol: 'circle',
       symbolSize: 6,
       data: scores,
-      lineStyle: { width: 2.5, color: '#3b82f6' },
-      itemStyle: { color: '#3b82f6', borderColor: '#fff', borderWidth: 1 },
+      lineStyle: { width: 2.5, color: lineColor },
+      itemStyle: { color: lineColor, borderColor: itemBorder, borderWidth: 1 },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(59,130,246,0.28)' },
-          { offset: 1, color: 'rgba(59,130,246,0.02)' },
+          { offset: 0, color: areaTop },
+          { offset: 1, color: areaBottom },
         ]),
       },
       markLine: {
@@ -318,13 +336,16 @@ function initTrendChart() {
     }],
   })
   // 点击趋势数据点下钻到当次巡检任务详情（仅数据点触发，空白区不跳）
-  chart.on('click', (params: any) => {
+  trendChart.on('click', (params: any) => {
     if (params.componentType !== 'series' || params.dataIndex == null) return
     const item = scoreData.value.trend[params.dataIndex]
     if (item?.id != null) router.push(`/tasks/${item.id}`)
   })
-  window.addEventListener('resize', () => chart.resize())
+  window.addEventListener('resize', () => trendChart && trendChart.resize())
 }
+
+// 主题切换时重渲染趋势图（销毁重建以套用新的坐标/分隔线配色）
+watch(() => isDark.value, () => nextTick(initTrendChart))
 
 
 onMounted(async () => {

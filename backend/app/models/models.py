@@ -242,7 +242,10 @@ class SystemSetting(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     key = Column(String(100), unique=True, nullable=False, comment="配置键")
-    value = Column(String(500), default="", comment="配置值")
+    # 注意：value 必须支持长文本（如 Logo 的 base64 data URL 可达数百 KB），
+    # 故使用 Text 而非 String(500)，否则上传 Logo 会触发
+    # "value too long for type character varying(500)" 的 500 错误。
+    value = Column(Text, default="", comment="配置值")
     description = Column(String(200), default="", comment="配置说明")
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 

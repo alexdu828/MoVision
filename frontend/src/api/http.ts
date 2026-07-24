@@ -7,9 +7,10 @@ import router from '@/router'
 const http = axios.create({
   baseURL: '/api/v1',
   timeout: 30000,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  // 注意：不要在此设置实例级 Content-Type: application/json。
+  // 否则 axios 会把 FormData（如 Logo 上传）误转为 JSON 字符串发送，
+  // 导致后端收不到文件字段。axios 会自动为对象体设置 JSON，
+  // 为 FormData 体交由浏览器设置 multipart/form-data。
 })
 
 // 请求拦截器：自动添加 Token

@@ -204,12 +204,35 @@ a:hover { opacity: 0.85; }
   --el-table-tr-bg-color: transparent;
   background: transparent !important;
 }
+/* 固定列（操作列 fixed="right"）单元格默认 background:inherit，暗色下
+   --el-table-tr-bg-color:transparent，导致固定列透明、下方「关联巡检计划」
+   文字透出并与编辑/删除按钮重叠。用 Element Plus 实际类名
+   .el-table-fixed-column--right 显式赋予不透明背景。 */
+[data-theme="dark"] .el-table__header-wrapper tr th.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__body-wrapper tr td.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__fixed-right tr td.el-table-fixed-column--right {
+  background: var(--c-card) !important;
+}
+[data-theme="dark"] .el-table__body-wrapper tr.el-table__row--striped td.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__fixed-right tr.el-table__row--striped td.el-table-fixed-column--right {
+  background: var(--c-stripe-bg) !important;
+}
+/* hover：普通单元格用青色高亮（半透明）；固定列必须保持不透明实色，
+   否则下方文字会再次透出。注意：固定列 hover 规则须在通用 hover 规则之后、
+   且通用规则需排除固定列，否则两者同优先级时后者（通用）会覆盖固定列。 */
+[data-theme="dark"] .el-table__body tr:hover > td.el-table__cell:not(.el-table-fixed-column--right),
+[data-theme="dark"] .el-table__body-wrapper tr:hover > td.el-table__cell:not(.el-table-fixed-column--right) {
+  background: rgba(6, 182, 212, 0.06) !important;
+}
+[data-theme="dark"] .el-table__body-wrapper tr:hover > td.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__fixed-right tr.hover-row > td.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__body-wrapper tr.hover-row > td.el-table-fixed-column--right,
+[data-theme="dark"] .el-table__fixed-right tr:hover > td.el-table-fixed-column--right {
+  background: #072134 !important;
+}
 [data-theme="dark"] .el-table th.el-table__cell {
   color: #22d3ee !important;
   border-bottom-color: rgba(6, 182, 212, 0.30) !important;
-}
-[data-theme="dark"] .el-table__body tr:hover > td.el-table__cell {
-  background: rgba(6, 182, 212, 0.06) !important;
 }
 
 /* 主按钮：青色霓虹 */

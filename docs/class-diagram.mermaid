@@ -1,0 +1,83 @@
+classDiagram
+    direction LR
+
+    class ScheduleJob {
+        +int id
+        +String name
+        +String report_period   %% daily/weekly/monthly/空
+        +String notify_method   %% email,wechat,dingtalk
+        +String notify_target
+    }
+
+    class InspectionTask {
+        +int id
+        +int schedule_job_id
+        +String trigger_type
+        +DateTime started_at
+        +DateTime finished_at
+        +Float duration_seconds
+        +Float overall_score
+        +String status
+    }
+
+    class InspectionResult {
+        +int id
+        +int task_id
+        +String host_name
+        +String check_name
+        +String severity        %% healthy/warning/error/critical
+        +DateTime checked_at    %% ≈ 触发时间(trigger)
+        +String current_value
+        +String unit
+    }
+
+    class PeriodicReportTask {
+        +int id
+        +String period_type
+        +DateTime date_start
+        +DateTime date_end
+        +Float avg_score
+        +int total_issues
+        +int recovered_count
+        +JSON summary_json
+    }
+
+    class ReportAlertDTO {
+        <<新增 计算结构, 非 DB 表>>
+        +String host_name
+        +String check_name
+        +String severity
+        +DateTime triggered_at
+        +DateTime resolved_at
+        +bool is_resolved
+        +Float duration_hours
+        +String current_value
+        +String unit
+    }
+
+    class ReportService {
+        +generate_html(task, results, alerts?, mttr?)
+        +generate_periodic_html(ptask, period)
+        +build_periodic_report(db, sid, period)
+        +notify_periodic_report(db, job, ptask, data)
+        +compute_report_alerts(results)  <<新增>>
+    }
+
+    class NotifyService {
+        +dispatch_notify(job, task)
+        +send_mail(subject, html, to)
+        +send_wechat(title, content)
+        +send_dingtalk(title, content)
+    }
+
+    class SchedulerService {
+        +_execute_inspection(template_id, token, sid)
+    }
+
+    ScheduleJob "1" --> "0..*" InspectionTask : schedule_job_id
+    InspectionTask "1" --> "0..*" InspectionResult : task_id
+    ReportService ..> InspectionResult : 读区间数据
+    ReportService ..> PeriodicReportTask : build_periodic_report 落库
+    ReportService ..> ReportAlertDTO : compute_report_alerts 产出
+    SchedulerService ..> NotifyService : dispatch_notify(仅非周期)
+    SchedulerService ..> ReportService : build/notify_periodic_report

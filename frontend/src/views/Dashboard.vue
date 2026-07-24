@@ -1,0 +1,342 @@
+<template>
+  <div class="page-container">
+    <!-- 健康度总览 -->
+    <el-row :gutter="16" class="card-margin">
+      <el-col :span="6">
+        <el-card shadow="hover">
+          <div class="stat-value" :style="{ color: scoreColor }">{{ scoreData.overall_score ?? '—' }}</div>
+          <div class="stat-label">综合健康度</div>
+          <div class="score-level">{{ scoreData.level }}</div>
+        </el-card>
+      </el-col>
+      <el-col :span="6">
+        <el-card shadow="hover">
+          <div class="stat-value color-healthy">{{ scoreData.healthy_count }}</div>
+          <div class="stat-label">健康项</div>
+        </el-card>
+      </el-col>
+      <el-col :span="6">
+        <el-card shadow="hover">
+          <div class="stat-value color-warning">{{ scoreData.warning_count }}</div>
+          <div class="stat-label">告警</div>
+        </el-card>
+      </el-col>
+      <el-col :span="6">
+        <el-card shadow="hover">
+          <div class="stat-value color-error">{{ scoreData.error_count + scoreData.critical_count }}</div>
+          <div class="stat-label">异常</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <el-row :gutter="16" class="card-margin">
+      <!-- 评分趋势图 -->
+      <el-col :span="16">
+        <el-card shadow="hover">
+          <template #header>
+            <span>健康度趋势</span>
+          </template>
+          <div ref="trendChartRef" style="width:100%;height:300px"></div>
+        </el-card>
+      </el-col>
+
+      <!-- 快速操作 -->
+      <el-col :span="8">
+        <el-card shadow="hover">
+          <template #header>
+            <span>快速操作</span>
+          </template>
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <el-select
+              v-model="quickRunTemplateId"
+              placeholder="选择巡检模板"
+              style="width: 100%"
+              filterable
+            >
+              <el-option
+                v-for="t in templates"
+                :key="t.id"
+                :label="t.name"
+                :value="t.id"
+              />
+            </el-select>
+            <el-button
+              type="primary"
+              :disabled="!quickRunTemplateId"
+              :loading="running"
+              @click="quickRun"
+            >
+              立即巡检
+            </el-button>
+            <el-button @click="$router.push('/templates/create')">
+              创建新模板
+            </el-button>
+          </div>
+        </el-card>
+
+        <!-- 最新巡检摘要 -->
+        <el-card shadow="hover" style="margin-top: 16px">
+          <template #header>
+            <span>最新巡检</span>
+          </template>
+          <div v-if="latestTask" style="font-size: 13px; color: #606266">
+            <p>任务：{{ latestTask.template_name }}</p>
+            <p>时间：{{ formatTime(latestTask._time || latestTask.finished_at) }}</p>
+            <p>评分：<strong>{{ latestTask.overall_score ?? '—' }}</strong></p>
+            <el-button link @click="openReport(latestTask)">查看报告 &rarr;</el-button>
+          </div>
+          <div v-else style="color: #909399; font-size: 13px">暂无巡检记录</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- 近期巡检任务 -->
+    <el-card shadow="hover">
+      <template #header>
+        <span>近期巡检任务</span>
+      </template>
+      <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
+        <el-table-column prop="template_name" label="任务名称" min-width="160">
+          <template #default="{ row }">
+            <span style="font-weight:500">{{ row.template_name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="80" align="center">
+          <template #default="{ row }">
+            <span :class="['src-tag','src-'+row._type]">{{ {daily:'日报',weekly:'周报',monthly:'月报',manual:'手动'}[row._type] }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="巡检时间" width="170">
+          <template #default="{ row }">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">
+              {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end)) : formatDate(row._time) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="健康评分" width="140">
+          <template #default="{ row }">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div style="flex:1;height:5px;background:#e4eaf3;border-radius:3px;overflow:hidden">
+                <div :style="{width:(row.overall_score||0)+'%',height:'100%',background:scoreBarColor(row.overall_score),borderRadius:'3px'}"/>
+              </div>
+              <span :style="{color:scoreBarColor(row.overall_score),fontWeight:'700',fontSize:'12px',fontFamily:'JetBrains Mono,monospace'}">{{ row.overall_score ?? '—' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="巡检主机" width="90" align="center">
+          <template #default="{ row }">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5a6f8a">{{ row.total_hosts || 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="发现问题" width="90" align="center">
+          <template #default="{ row }">
+            <span :style="{color:(row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0)?'#d97706':'#16a34a',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0)+(row.total_issues||0) || 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="严重问题" width="90" align="center">
+          <template #default="{ row }">
+            <span :style="{color:row.critical_count?'#dc2626':'#96aabf',fontFamily:'JetBrains Mono,monospace',fontSize:'12px',fontWeight:'600'}">{{ row.critical_count || 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80" fixed="right">
+          <template #default="{ row }">
+            <el-button link @click="openReport(row)">查看</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { previewWithAuth } from '@/utils/download'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import * as echarts from 'echarts'
+import { templateAPI, inspectionAPI, reportAPI } from '@/api'
+import http from '@/api/http'
+import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
+function openReport(row: any) {
+  const token = localStorage.getItem('patrol_token') || ''
+  if (row._isPeriodic) previewWithAuth('/api/v1/reports/periodic/' + row._id + '?fmt=html&period=' + (row.period_type || 'daily'), token)
+  else previewWithAuth('/api/v1/reports/export/' + row._id + '?fmt=html', token)
+}
+
+const router = useRouter()
+const loading = ref(false)
+const running = ref(false)
+const trendChartRef = ref<HTMLElement>()
+const quickRunTemplateId = ref<number | undefined>()
+const templates = ref<InspectionTemplate[]>([])
+const recentTasks = ref<any[]>([])
+const scoreData = ref<HealthScoreData>({
+  overall_score: null, level: '暂无数据',
+  healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
+  total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null, trend: [],
+})
+const latestTask = computed(() => recentTasks.value[0])
+
+const scoreColor = computed(() => {
+  const s = scoreData.value.overall_score
+  if (s === null) return '#909399'
+  if (s >= 90) return '#67c23a'
+  if (s >= 70) return '#e6a23c'
+  if (s >= 60) return '#f56c6c'
+  return '#cf1322'
+})
+
+function formatTime(t?: string) {
+  if (!t) return '—'
+  return new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })
+}
+
+function formatDate(t?: string) {
+  if (!t) return ''
+  const d = new Date(t)
+  return (d.getMonth()+1).toString().padStart(2,'0')+'-'+d.getDate().toString().padStart(2,'0')+' '+d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0')
+}
+
+function scoreBarColor(v: any) {
+  const n = Number(v) || 0
+  if (n >= 90) return '#16a34a'
+  if (n >= 70) return '#d97706'
+  return '#dc2626'
+}
+
+
+async function loadData() {
+  loading.value = true
+  try {
+    const [score, insp, periodic, tmpls] = await Promise.all([
+      reportAPI.getHealthScore(7),
+      inspectionAPI.listTasks({ limit: 12 }),
+      http.get('/periodic-reports/tasks?limit=10'),
+      templateAPI.list(),
+    ])
+    scoreData.value = score
+    const inspectionRows = (insp || []).map((t: any) => ({
+      ...t,
+      _type: t.trigger_type ? (t.trigger_type.startsWith('scheduled_') ? t.trigger_type.slice(10) : 'manual') : 'manual',
+      _time: t.started_at, _id: t.id, _isPeriodic: false,
+    }))
+    const periodicRows = (periodic || []).map((t: any) => ({
+      template_name: ({daily:'日报',weekly:'周报',monthly:'月报'}[t.period_type] || t.period_type),
+      overall_score: t.avg_score, total_hosts: t.total_hosts,
+      warning_count: t.total_issues || 0, error_count: 0, critical_count: 0,
+      total_issues: t.total_issues || 0,
+      _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,
+      period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
+    }))
+    recentTasks.value = [...inspectionRows, ...periodicRows]
+      .sort((a: any, b: any) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime())
+      .slice(0, 12)
+    templates.value = tmpls
+  } catch {
+    // 错误已在拦截器处理
+  } finally {
+    loading.value = false
+  }
+}
+
+async function quickRun() {
+  if (!quickRunTemplateId.value) return
+  running.value = true
+  try {
+    await inspectionAPI.run(quickRunTemplateId.value)
+    ElMessage.success('巡检任务已触发')
+    await loadData()
+  } catch {
+    // 错误已在拦截器处理
+  } finally {
+    running.value = false
+  }
+}
+
+function initTrendChart() {
+  if (!trendChartRef.value || !scoreData.value.trend.length) return
+  const chart = echarts.init(trendChartRef.value)
+  const scores = scoreData.value.trend.map((t) => t.score)
+  chart.setOption({
+    tooltip: {
+      trigger: 'axis',
+      formatter: (ps: any) => {
+        const p = ps[0]
+        const v = p.value
+        const color = v >= 90 ? '#67c23a' : v >= 70 ? '#e6a23c' : '#f56c6c'
+        return `${p.axisValue}<br/><span style="color:${color}">● 健康度 ${v} 分</span>`
+      },
+    },
+    grid: { left: 8, right: 16, bottom: 46, top: 20, containLabel: true },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: scoreData.value.trend.map((t) => t.date),
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisTick: { show: false },
+      axisLabel: {
+        rotate: 35,
+        hideOverlap: true,
+        color: '#64748b',
+        fontSize: 11,
+        // 后端 date 形如 "07-23 11:34"，只留 MM-DD，彻底避免裁切
+        formatter: (v: string) => (v && v.length >= 5 ? v.slice(0, 5) : v),
+      },
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      max: 100,
+      name: '分',
+      nameTextStyle: { color: '#94a3b8', fontSize: 11 },
+      axisLabel: { color: '#64748b', fontSize: 11 },
+      splitLine: { lineStyle: { color: '#f1f5f9' } },
+    },
+    series: [{
+      type: 'line',
+      smooth: true,
+      symbol: 'circle',
+      symbolSize: 6,
+      data: scores,
+      lineStyle: { width: 2.5, color: '#3b82f6' },
+      itemStyle: { color: '#3b82f6', borderColor: '#fff', borderWidth: 1 },
+      areaStyle: {
+        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: 'rgba(59,130,246,0.28)' },
+          { offset: 1, color: 'rgba(59,130,246,0.02)' },
+        ]),
+      },
+      markLine: {
+        silent: true,
+        symbol: 'none',
+        data: [
+          { yAxis: 90, label: { formatter: '健康线', position: 'insideEndTop', color: '#67c23a', fontSize: 11 }, lineStyle: { type: 'dashed', color: '#67c23a' } },
+          { yAxis: 70, label: { formatter: '告警线', position: 'insideEndTop', color: '#e6a23c', fontSize: 11 }, lineStyle: { type: 'dashed', color: '#e6a23c' } },
+        ],
+      },
+    }],
+  })
+  // 点击趋势数据点下钻到当次巡检任务详情（仅数据点触发，空白区不跳）
+  chart.on('click', (params: any) => {
+    if (params.componentType !== 'series' || params.dataIndex == null) return
+    const item = scoreData.value.trend[params.dataIndex]
+    if (item?.id != null) router.push(`/tasks/${item.id}`)
+  })
+  window.addEventListener('resize', () => chart.resize())
+}
+
+
+function openUrl(url: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noopener'
+  a.click()
+}
+
+onMounted(async () => {
+  await loadData()
+  nextTick(initTrendChart)
+})
+</script>

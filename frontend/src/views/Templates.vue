@@ -1,0 +1,111 @@
+<template>
+  <div class="page-container">
+    <!-- 工具栏 -->
+    <div class="toolbar card-margin" style="display: flex; justify-content: space-between">
+      <h2>巡检模板</h2>
+      <el-button type="primary" @click="$router.push('/templates/create')">
+        <el-icon><Plus /></el-icon>新建模板
+      </el-button>
+    </div>
+
+    <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
+      <el-table-column prop="name" label="模板名称" min-width="180" />
+      <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
+      <el-table-column label="主机组" min-width="200">
+        <template #default="{ row }">
+          <el-tag
+            v-for="g in (row.host_group_names || [])"
+            :key="g"
+            size="small"
+            style="margin-right: 4px; margin-bottom: 2px"
+          >
+            {{ g }}
+          </el-tag>
+          <span v-if="!row.host_group_names?.length" style="color: #909399">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="指标数" width="80">
+        <template #default="{ row }">
+          {{ row.checks?.filter((c: any) => c.enabled !== false).length || 0 }}
+        </template>
+      </el-table-column>
+      <el-table-column label="设备数" width="80">
+        <template #default="{ row }">
+          <span v-if="row.host_ids?.length">{{ row.host_ids.length }}</span>
+          <span v-else-if="row.host_count">{{ row.host_count }}</span>
+          <span v-else style="color: #909399">全部</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="enabled" label="状态" width="80">
+        <template #default="{ row }">
+          <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+            {{ row.enabled ? '启用' : '禁用' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="created_at" label="创建时间" width="160">
+        <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+      </el-table-column>
+      <el-table-column label="关联巡检计划" min-width="150">
+        <template #default="{ row }">
+          <template v-if="row.schedule_names?.length">
+            <el-tag v-for="(name, i) in row.schedule_names" :key="i" size="small" type="info" style="margin:1px 2px">{{ name }}</el-tag>
+          </template>
+          <span v-else style="color:#94a3b8;font-size:11px">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="180" fixed="right">
+        <template #default="{ row }">
+          <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
+            编辑
+          </el-button>
+          <el-popconfirm
+            title="确定删除此模板？"
+            @confirm="deleteTemplate(row)"
+          >
+            <template #reference>
+              <el-button type="danger" link>删除</el-button>
+            </template>
+          </el-popconfirm>
+        </template>
+      </el-table-column>
+    </el-table>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
+import { templateAPI, inspectionAPI } from '@/api'
+
+const loading = ref(false)
+const templates = ref<any[]>([])
+
+function formatTime(t?: string) {
+  if (!t) return '—'
+  return new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })
+}
+
+async function loadTemplates() {
+  loading.value = true
+  try {
+    templates.value = await templateAPI.list()
+  } finally {
+    loading.value = false
+  }
+}
+
+
+async function deleteTemplate(template: any) {
+  try {
+    await templateAPI.delete(template.id)
+    ElMessage.success('已删除')
+    await loadTemplates()
+  } catch {
+    // 错误已在拦截器处理
+  }
+}
+
+onMounted(loadTemplates)
+</script>

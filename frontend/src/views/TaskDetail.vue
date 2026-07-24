@@ -1,0 +1,258 @@
+<template>
+  <div class="page-container">
+    <div class="card-margin" style="display: flex; align-items: center; justify-content: space-between">
+      <div style="display: flex; align-items: center; gap: 12px">
+        <el-button @click="$router.push('/tasks')">← 返回</el-button>
+        <h2>巡检详情 #{{ taskId }}</h2>
+      </div>
+      <el-button type="primary" @click="exportReport">
+        <el-icon><Download /></el-icon> 导出报告
+      </el-button>
+    </div>
+
+    <!-- 任务概要 -->
+    <el-card shadow="hover" class="card-margin" v-if="task">
+      <div style="display: flex; gap: 24px; flex-wrap: wrap">
+        <div style="text-align: center; min-width: 80px">
+          <div style="font-size: 36px; font-weight: bold; color: v-bind('scoreColor')">
+            {{ task.overall_score ?? '—' }}
+          </div>
+          <div style="font-size: 12px; color: #909399">综合健康度</div>
+        </div>
+        <el-divider direction="vertical" />
+        <div>
+          <div style="font-size: 14px; font-weight: 500">{{ task.template_name }}</div>
+          <div style="font-size: 12px; color: #909399; margin-top: 4px">
+            {{ formatTime(task.started_at) }} ·
+            耗时 {{ task.duration_seconds?.toFixed(1) }}s ·
+            {{ task.trigger_type === 'scheduled' ? '巡检计划' : '手动执行' }} ·
+            {{ task.total_hosts }} 台设备 / {{ task.total_checks }} 项检查
+          </div>
+        </div>
+        <div style="margin-left: auto; display: flex; gap: 16px; align-items: center">
+          <el-statistic title="健康" :value="task.healthy_count" />
+          <el-statistic title="告警" :value="task.warning_count" />
+          <el-statistic title="错误" :value="task.error_count" />
+          <el-statistic title="严重" :value="task.critical_count" />
+        </div>
+      </div>
+    </el-card>
+
+    <!-- 过滤栏 -->
+    <div style="display: flex; gap: 8px; margin-bottom: 16px; align-items: center">
+      <el-input
+        v-model="searchHost"
+        placeholder="搜索设备名..."
+        prefix-icon="Search"
+        clearable
+        style="width: 200px"
+        size="small"
+      />
+      <el-select v-model="severityFilter" placeholder="筛选异常" clearable size="small" style="width: 130px">
+        <el-option label="全部" value="" />
+        <el-option label="健康" value="healthy" />
+        <el-option label="告警" value="warning" />
+        <el-option label="错误" value="error" />
+        <el-option label="严重" value="critical" />
+      </el-select>
+      <span style="font-size: 12px; color: #909399; margin-left: 8px">
+        共 {{ filteredHosts.length }} 台设备
+      </span>
+    </div>
+
+    <!-- 设备卡片列表 -->
+    <div v-if="loading" v-loading="loading" style="height: 200px" />
+    <div v-else-if="!filteredHosts.length" style="text-align: center; padding: 40px; color: #909399">
+      无匹配结果
+    </div>
+    <div v-else class="device-list">
+      <div v-for="host in filteredHosts" :key="host.name" class="device-card">
+        <!-- 设备头 -->
+        <div class="device-header">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <el-icon style="margin-right:4px"><Monitor /></el-icon><el-icon style="margin-right:4px"><Monitor /></el-icon><span class="device-name">{{ host.name }}</span>
+            <span v-if="host.ip" class="device-ip">{{ host.ip }}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; font-size: 13px">
+            <span style="color:#67c23a;font-weight:600">{{ host.healthy }} 健康</span>
+            <span style="color:#e6a23c;font-weight:600">{{ host.warning }} 告警</span>
+            <span style="color:#f56c6c;font-weight:600">{{ host.error }} 错误</span>
+            <span
+              class="device-score"
+              :style="{ background: hostScoreColor(host.score) }"
+            >{{ host.score }}</span>
+          </div>
+        </div>
+        <!-- 指标表格 -->
+        <el-table :data="host.metrics" stripe size="small" style="width: 100%">
+          <el-table-column prop="check_name" label="指标" min-width="140" />
+          <el-table-column label="当前值" width="130">
+            <template #default="{ row }">{{ row.current_value }} <span style="color: #909399">{{ row.unit }}</span></template>
+          </el-table-column>
+          <el-table-column prop="warning_threshold" label="告警阈值" width="80" />
+          <el-table-column prop="error_threshold" label="严重阈值" width="80" />
+          <el-table-column label="状态" width="80">
+            <template #default="{ row }">
+              <el-tag :type="severityTag(row.severity)" size="small" effect="dark">
+                {{ severityLabel(row.severity) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="趋势" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.has_anomaly" type="danger" size="small" effect="plain">异常</el-tag>
+              <span v-else style="color: #d9d9d9">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { previewWithAuth } from '@/utils/download'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Search, ArrowDown, Monitor } from '@element-plus/icons-vue'
+import { inspectionAPI } from '@/api'
+
+const route = useRoute()
+const taskId = Number(route.params.id)
+
+const task = ref<any>(null)
+const results = ref<any[]>([])
+const loading = ref(false)
+const searchHost = ref('')
+const severityFilter = ref('')
+
+// 按设备分组
+const hostGroups = computed(() => {
+  const map = new Map<string, any>()
+  for (const r of results.value) {
+    const key = r.host_name
+    if (!map.has(key)) {
+      map.set(key, { name: r.host_name, ip: r.host_ip, metrics: [], healthy: 0, warning: 0, error: 0, score: 0 })
+    }
+    const host = map.get(key)!
+    host.metrics.push(r)
+    if (r.severity === 'healthy') host.healthy++
+    else if (r.severity === 'warning') host.warning++
+    else if (r.severity === 'error' || r.severity === 'critical') host.error++
+  }
+  // 计算每台设备评分
+  for (const host of map.values()) {
+    const total = host.healthy + host.warning + host.error
+    host.score = total ? Math.round((host.healthy / total) * 100) : 0
+  }
+  return Array.from(map.values())
+})
+
+// 按搜索和筛选过滤设备
+const filteredHosts = computed(() => {
+  let hosts = hostGroups.value
+  if (searchHost.value) {
+    const q = searchHost.value.toLowerCase()
+    hosts = hosts.filter((h) => h.name.toLowerCase().includes(q))
+  }
+  if (severityFilter.value) {
+    hosts = hosts.map((h) => ({
+      ...h,
+      metrics: h.metrics.filter((m: any) => m.severity === severityFilter.value),
+    })).filter((h) => h.metrics.length > 0)
+  }
+  return hosts
+})
+
+const scoreColor = computed(() => {
+  const s = task.value?.overall_score
+  if (!s) return '#909399'
+  if (s >= 90) return '#67c23a'
+  if (s >= 70) return '#e6a23c'
+  if (s >= 60) return '#f56c6c'
+  return '#cf1322'
+})
+
+function hostScoreColor(s: number) {
+  if (s >= 90) return '#67c23a'
+  if (s >= 70) return '#e6a23c'
+  if (s >= 60) return '#f56c6c'
+  return '#cf1322'
+}
+
+function severityTag(s: string) {
+  return { healthy: 'success', warning: 'warning', error: 'danger', critical: 'danger' }[s] || 'info'
+}
+function severityLabel(s: string) {
+  return { healthy: '健康', warning: '告警', error: '错误', critical: '严重' }[s] || s
+}
+function formatTime(t?: string) {
+  if (!t) return '—'
+  return new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })
+}
+
+function exportReport() {
+  const token = localStorage.getItem('patrol_token') || ''
+  previewWithAuth(`/api/v1/reports/export/${taskId}?fmt=html`, token)
+}
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    const data = await inspectionAPI.getTaskDetail(taskId)
+    task.value = data.task
+    results.value = data.results
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<style scoped>
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.device-card {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  border: 1px solid #ebeef5;
+}
+
+.device-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 16px;
+  background: #fafafa;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.device-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.device-ip {
+  font-size: 12px;
+  color: #909399;
+}
+
+.device-score {
+  display: inline-block;
+  min-width: 32px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 11px;
+  color: #fff;
+  font-weight: bold;
+  font-size: 12px;
+  padding: 0 8px;
+}
+</style>

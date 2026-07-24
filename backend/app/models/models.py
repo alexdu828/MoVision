@@ -1,0 +1,327 @@
+"""巡检系统数据模型
+
+所有表使用 patrol_ 前缀，部署在 Zabbix 的 PostgreSQL 数据库中，
+与 Zabbix 自身数据完全隔离。
+"""
+
+from datetime import datetime
+
+from sqlalchemy import (
+    Column, Integer, String, Text, Float, Boolean, DateTime,
+    JSON, ForeignKey, Enum as SAEnum,
+)
+from sqlalchemy.orm import relationship
+
+from app.database import Base
+
+import enum
+
+
+# ─── 枚举 ───────────────────────────────────────────────
+
+class CheckType(str, enum.Enum):
+    """检查项类型"""
+    CPU_USAGE = "cpu_usage"
+    CPU_LOAD = "cpu_load"
+    MEMORY_USAGE = "memory_usage"
+    MEMORY_AVAILABLE = "memory_available"
+    DISK_USAGE = "disk_usage"
+    DISK_IO = "disk_io"
+    NETWORK_IN = "network_in"
+    NETWORK_OUT = "network_out"
+    PORT_CHECK = "port_check"
+    SERVICE_STATUS = "service_status"
+    SSL_EXPIRY = "ssl_expiry"
+    PING_LOSS = "ping_loss"
+    PING_RESPONSE = "ping_response"
+    SYSTEM_UPTIME = "system_uptime"
+    LOG_ERROR_COUNT = "log_error_count"
+    CUSTOM_ITEM = "custom_item"
+
+
+class CheckOperator(str, enum.Enum):
+    """阈值比较运算符"""
+    GT = "gt"       # 大于
+    LT = "lt"       # 小于
+    GTE = "gte"     # 大于等于
+    LTE = "lte"     # 小于等于
+    EQ = "eq"       # 等于
+    NEQ = "neq"     # 不等于
+
+
+class Severity(str, enum.Enum):
+    """检查结果严重级别"""
+    HEALTHY = "healthy"
+    WARNING = "warning"
+    ERROR = "error"
+    CRITICAL = "critical"
+    UNKNOWN = "unknown"
+
+
+class TaskStatus(str, enum.Enum):
+    """任务执行状态"""
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ScheduleType(str, enum.Enum):
+    """调度类型"""
+    CRON = "cron"
+    INTERVAL = "interval"
+    ONCE = "once"
+
+
+# ─── 巡检模板 ───────────────────────────────────────────
+
+class InspectionTemplate(Base):
+    """巡检模板：定义检查范围和内容"""
+    __tablename__ = "patrol_inspection_templates"
+    __table_args__ = {"schema": "public", "comment": "巡检模板"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="模板名称")
+    description = Column(Text, default="", comment="模板描述")
+    host_group_ids = Column(JSON, nullable=False, comment="目标主机组ID列表 [1,2,3]")
+    host_group_names = Column(JSON, nullable=True, comment="主机组名称（缓存，便于展示）")
+    host_ids = Column(JSON, nullable=True, comment="选中的具体主机ID列表，为空时检查主机组下全部主机")
+    host_names = Column(JSON, nullable=True, comment="选中主机名缓存，便于展示")
+    host_count = Column(Integer, default=0, comment="需巡检设备数量")
+    checks = Column(JSON, nullable=False, comment="检查项配置列表")
+    # checks 格式:
+    # [{
+    #   "type": "cpu_usage",
+    #   "name": "CPU 使用率",
+    #   "item_key": "system.cpu.util",
+    #   "params": {},  # 可选参数（如磁盘检查的挂载点）
+    #   "warning": {"operator": "gt", "value": 80},
+    #   "error": {"operator": "gt", "value": 90},
+    #   "enabled": True,
+    #   "trend_analysis": False
+    # }, ...]
+
+    weight_config = Column(JSON, nullable=True, comment="评分权重配置")
+    # weight_config 格式:
+    # {
+    #   "dimensions": {
+    #     "infra": {"weight": 40, "label": "基础设施"},
+    #     "service": {"weight": 30, "label": "服务可用性"},
+    #     "security": {"weight": 20, "label": "安全合规"},
+    #     "capacity": {"weight": 10, "label": "容量风险"}
+    #   }
+    # }
+
+    enabled = Column(Boolean, default=True, comment="是否启用")
+    created_by = Column(String(100), default="", comment="创建者")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
+
+
+class ScheduleJob(Base):
+    """定时任务调度配置"""
+    __tablename__ = "patrol_schedule_jobs"
+    __table_args__ = {"schema": "public", "comment": "定时任务调度"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="任务名称")
+    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
+    schedule_type = Column(SAEnum(ScheduleType), default=ScheduleType.CRON, comment="调度类型")
+    cron_expression = Column(String(100), default="0 8 * * *", comment="cron 表达式（默认每天早上8点）")
+    interval_seconds = Column(Integer, default=3600, comment="间隔秒数（interval 类型时使用）")
+    enabled = Column(Boolean, default=True, comment="是否启用")
+    last_run_at = Column(DateTime, nullable=True, comment="上次执行时间")
+    next_run_at = Column(DateTime, nullable=True, comment="下次执行时间")
+    notify_method = Column(String(60), default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk")
+    notify_target = Column(String(500), default="", comment="通知目标: 邮箱地址或用户ID")
+    report_period = Column(String(20), default="daily", comment="生成周期性报告: daily/weekly/monthly")
+    report_day_of_week = Column(Integer, default=0, comment="周报：周一0~周日6")
+    report_day_of_month = Column(Integer, default=1, comment="月报：1~28号")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
+    last_run_status = Column(String(20), nullable=True, default=None, comment="上次执行结果: success/failed")
+    last_run_error = Column(Text, nullable=True, comment="上次执行错误信息")
+
+    template = relationship("InspectionTemplate")
+
+
+# ─── 巡检执行记录 ───────────────────────────────────────
+
+class InspectionTask(Base):
+    """巡检执行任务记录"""
+    __tablename__ = "patrol_inspection_tasks"
+    __table_args__ = {"schema": "public", "comment": "巡检执行记录"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
+    template_name = Column(String(200), nullable=False, comment="模板名称（冗余，便于查询）")
+    schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发此任务的调度ID")
+    status = Column(SAEnum(TaskStatus), default=TaskStatus.PENDING, comment="执行状态")
+    trigger_type = Column(String(20), default="manual", comment="触发方式: manual / scheduled")
+    started_at = Column(DateTime, nullable=True, comment="开始时间")
+    finished_at = Column(DateTime, nullable=True, comment="完成时间")
+    duration_seconds = Column(Float, nullable=True, comment="执行耗时（秒）")
+    error_message = Column(Text, nullable=True, comment="错误信息")
+
+    # 汇总统计（巡检完成后更新）
+    total_hosts = Column(Integer, default=0, comment="本次巡检主机数")
+    total_checks = Column(Integer, default=0, comment="本次检查总数")
+    healthy_count = Column(Integer, default=0, comment="健康项数")
+    warning_count = Column(Integer, default=0, comment="告警项数")
+    error_count = Column(Integer, default=0, comment="错误项数")
+    critical_count = Column(Integer, default=0, comment="严重项数")
+    overall_score = Column(Float, nullable=True, comment="综合健康度评分(0-100)")
+
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+
+    template = relationship("InspectionTemplate")
+    schedule_job = relationship("ScheduleJob")
+    results = relationship("InspectionResult", back_populates="task", cascade="all, delete-orphan")
+
+
+class InspectionResult(Base):
+    """单次巡检的单项检查结果"""
+    __tablename__ = "patrol_inspection_results"
+    __table_args__ = {"schema": "public", "comment": "巡检单项检查结果"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey("public.patrol_inspection_tasks.id"), nullable=False, comment="关联任务ID")
+    host_id = Column(Integer, nullable=False, comment="Zabbix 主机ID")
+    host_name = Column(String(200), nullable=False, comment="主机名称")
+    host_ip = Column(String(50), default="", comment="主机IP")
+    host_group_id = Column(Integer, nullable=True, comment="主机组ID")
+    check_type = Column(String(50), nullable=False, comment="检查类型")
+    check_name = Column(String(200), nullable=False, comment="检查项名称")
+    item_key = Column(String(512), default="", comment="Zabbix 监控项 key")
+    item_id = Column(Integer, nullable=True, comment="Zabbix 监控项ID")
+
+    # 采集值
+    current_value = Column(String(200), default="", comment="当前值")
+    raw_value = Column(Float, nullable=True, comment="数值（可用于计算）")
+    unit = Column(String(50), default="", comment="单位")
+
+    # 阈值判断
+    severity = Column(SAEnum(Severity), default=Severity.HEALTHY, comment="严重级别")
+    warning_threshold = Column(String(100), default="", comment="告警阈值描述")
+    error_threshold = Column(String(100), default="", comment="错误阈值描述")
+    operator = Column(String(10), default="", comment="比较运算符")
+
+    # 趋势分析
+    trend_value = Column(Float, nullable=True, comment="趋势值（基线对比）")
+    trend_deviation = Column(Float, nullable=True, comment="偏离幅度（标准差倍数）")
+    has_anomaly = Column(Boolean, default=False, comment="是否存在异常")
+    anomaly_detail = Column(JSON, nullable=True, comment="异常详情")
+
+    # 额外数据
+    detail = Column(JSON, nullable=True, comment="扩展信息（如磁盘分区详情）")
+    checked_at = Column(DateTime, default=datetime.now, comment="检查时间")
+
+    task = relationship("InspectionTask", back_populates="results")
+
+
+# ─── 通知渠道 ───────────────────────────────────────────
+
+class NotifyChannel(Base):
+    """通知渠道配置"""
+    __tablename__ = "patrol_notify_channels"
+    __table_args__ = {"schema": "public", "comment": "通知渠道配置"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="渠道名称")
+    channel_type = Column(String(50), nullable=False, comment="类型: wechat / dingtalk / email")
+    config = Column(JSON, nullable=False, comment="配置（webhook URL / SMTP 等）")
+    enabled = Column(Boolean, default=True, comment="是否启用")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+
+
+class SystemSetting(Base):
+    """系统设置（键值对）"""
+    __tablename__ = "patrol_settings"
+    __table_args__ = {"schema": "public", "comment": "系统设置"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    key = Column(String(100), unique=True, nullable=False, comment="配置键")
+    value = Column(String(500), default="", comment="配置值")
+    description = Column(String(200), default="", comment="配置说明")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class LoginLog(Base):
+    """登录日志"""
+    __tablename__ = "patrol_login_logs"
+    __table_args__ = {"schema": "public", "comment": "登录日志"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(100), nullable=False, comment="登录用户")
+    login_time = Column(DateTime, default=datetime.now, comment="登录时间")
+    ip_address = Column(String(50), default="", comment="IP 地址")
+    status = Column(String(20), default="success", comment="状态: success/failed")
+    user_agent = Column(String(500), default="", comment="浏览器/客户端")
+    fail_reason = Column(String(200), default="", comment="失败原因")
+
+
+class PeriodicReport(Base):
+    """周期性报告配置（日/周/月统一）"""
+    __tablename__ = "patrol_periodic_reports"
+    __table_args__ = {"schema": "public", "comment": "周期性报告配置"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="报告名称")
+    period = Column(String(20), default="daily", comment="daily/weekly/monthly")
+    plan_ids = Column(JSON, nullable=False, comment="关联巡检计划ID列表")
+    cron_expression = Column(String(100), default="0 8 * * *", comment="生成时间Cron")
+    compare_enabled = Column(Boolean, default=True, comment="启用环比对比")
+    notify_method = Column(String(60), default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk")
+    notify_target = Column(String(500), default="", comment="通知目标")
+    enabled = Column(Boolean, default=True, comment="是否启用")
+    last_run_at = Column(DateTime, nullable=True, comment="上次生成时间")
+    next_run_at = Column(DateTime, nullable=True, comment="下次生成时间")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class PeriodicReportTask(Base):
+    """周期性报告实例"""
+    __tablename__ = "patrol_periodic_report_tasks"
+    __table_args__ = {"schema": "public", "comment": "生成的报告实例"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    config_id = Column(Integer, ForeignKey("public.patrol_periodic_reports.id"), nullable=True)
+    period_type = Column(String(20), default="daily", comment="daily/weekly/monthly")
+    date_start = Column(DateTime, nullable=False, comment="统计起始")
+    date_end = Column(DateTime, nullable=False, comment="统计截止")
+    avg_score = Column(Float, nullable=True, comment="平均评分")
+    total_tasks = Column(Integer, default=0, comment="巡检次数")
+    total_hosts = Column(Integer, default=0, comment="去重主机数")
+    total_issues = Column(Integer, default=0, comment="累计问题")
+    recovered_count = Column(Integer, default=0, comment="已恢复数")
+    prev_avg_score = Column(Float, nullable=True, comment="上周期均分")
+    score_delta = Column(Float, nullable=True, comment="评分变化")
+    summary_json = Column(JSON, nullable=True, comment="聚合数据快照")
+    created_at = Column(DateTime, default=datetime.now)
+
+    config = relationship("PeriodicReport")
+
+
+class InspectionSuggestion(Base):
+    """巡检问题 AI 建议缓存"""
+    __tablename__ = "patrol_inspection_suggestions"
+    __table_args__ = {"schema": "public", "comment": "AI 建议缓存"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    result_id = Column(Integer, ForeignKey("public.patrol_inspection_results.id"), nullable=False, unique=True)
+    suggestion = Column(Text, default="", comment="AI 生成的建议")
+    detail_json = Column(JSON, nullable=True, comment="P2: AI 结构化建议 {summary,risk_level,key_findings,recommendations}")
+    source = Column(String(20), default="ai", comment="ai / template")
+    generated_at = Column(DateTime, default=datetime.now)
+
+
+class PatrolUser(Base):
+    """巡检系统用户角色映射（身份来自 Zabbix 登录）"""
+    __tablename__ = "patrol_users"
+    __table_args__ = {"schema": "public", "comment": "用户角色"}
+
+    username = Column(String(100), primary_key=True, comment="Zabbix 登录名")
+    role = Column(String(20), default="viewer", comment="admin/operator/viewer")
+    created_at = Column(DateTime, default=datetime.now)

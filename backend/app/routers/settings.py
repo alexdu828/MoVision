@@ -1,0 +1,367 @@
+"""系统设置路由 - 系统配置 + 登录日志"""
+
+import json
+import logging
+
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from app.routers.auth import require_role
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.models import SystemSetting, LoginLog
+from app.routers.auth import get_current_user, TokenPayload
+from app.zabbix.client import ZabbixClient
+from app.config import settings
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+# ─── 系统设置 ───────────────────────────────────────────
+
+DEFAULT_SETTINGS = {
+    "zabbix_api_url": "https://zabbix74-web:8443/api_jsonrpc.php",
+    "zabbix_api_timeout": "30",
+    "zabbix_verify_ssl": "false",
+    "zabbix_username": "Admin",
+    "zabbix_password": "",
+    "zabbix_api_token": "",
+    "system_title": "ITOps-Watch",
+    "logo_url": "",
+    "dashboard_title": "系统巡检报告",
+    "ai_enabled": "false",
+    "ai_api_url": "https://api.deepseek.com",
+    "ai_api_key": "",
+    "ai_model": "deepseek-chat",
+    # -- AI 高级参数（前端「AI 分析」tab 写入，DB 持久化）--
+    "ai_provider_preset": "deepseek",
+    "ai_temperature": "0.3",
+    "ai_max_tokens": "1500",
+    "ai_timeout": "60",
+    "ai_prompt_overview": "你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。",
+    "ai_prompt_suggestion": "你是一名资深IT运维专家。为给出的若干巡检问题各生成一条精炼、可操作的处理建议（中文，≤30字）。仅返回 JSON 数组，格式 [{\"id\":序号,\"suggestion\":\"建议内容\"}]，不要额外说明。",
+    "ai_use_overview": "true",
+    "ai_use_suggestions": "false",
+    # -- 通知配置（前端 Settings 通知页写入，DB 持久化）--
+    "smtp_host": "",
+    "smtp_port": "587",
+    "smtp_user": "",
+    "smtp_password": "",
+    "smtp_from": "",
+    "wechat_webhook": "",
+    "dingtalk_webhook": "",
+    # -- Zabbix 当前问题面板的噪音规则（子串匹配白名单，JSON 数组，前端可配置）--
+    "zabbix_noise_rules": '["虚拟机未运行","VMware Tools 未运行"]',
+}
+
+
+@router.get("")
+async def get_settings(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """获取所有系统设置"""
+    rows = db.query(SystemSetting).all()
+    result = {r.key: r.value for r in rows}
+    # 补充默认值
+    for k, v in DEFAULT_SETTINGS.items():
+        result.setdefault(k, v)
+    # 脱敏密码/密钥类字段，避免明文外泄
+    SENSITIVE_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token"}
+    for k in SENSITIVE_KEYS:
+        if k in result and result[k]:
+            result[k] = "******"
+    return result
+
+
+@router.put("")
+async def update_settings(
+    settings: dict,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """批量更新系统设置（仅允许预定义键，防止越权写入任意 SystemSetting）"""
+    ALLOWED = set(DEFAULT_SETTINGS.keys())
+    SECRET_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token"}
+    for key, value in settings.items():
+        if key not in ALLOWED:
+            continue
+        # 密钥类字段：传空串或脱敏占位符「******」时视为「不修改」，避免误清空已存密码
+        if key in SECRET_KEYS and (value is None or value == "" or value == "******"):
+            continue
+        row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+        if row:
+            row.value = str(value)
+        else:
+            db.add(SystemSetting(key=key, value=str(value)))
+    db.commit()
+    return {"message": "设置已保存"}
+
+
+# ─── 登录日志 ───────────────────────────────────────────
+
+@router.get("/login-logs")
+async def get_login_logs(
+    limit: int = Query(50, le=200),
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """获取最近的登录日志"""
+    logs = db.query(LoginLog).order_by(LoginLog.id.desc()).limit(limit).all()
+    return [
+        {
+            "id": log.id,
+            "username": log.username,
+            "login_time": log.login_time.isoformat() if log.login_time else None,
+            "ip_address": log.ip_address,
+            "status": log.status,
+            "user_agent": log.user_agent,
+            "fail_reason": log.fail_reason,
+        }
+        for log in logs
+    ]
+
+@router.get("/zabbix-info")
+async def get_zabbix_info(
+    user: TokenPayload = Depends(get_current_user),
+):
+    """获取 Zabbix 系统信息"""
+    info = {"db_version": "PostgreSQL", "agent_version": "—", "host_count": "—"}
+    try:
+        client = ZabbixClient()
+        client._auth_token = user.zabbix_token
+        client._client = __import__('httpx').AsyncClient(timeout=5, verify=settings.ZABBIX_VERIFY_SSL)
+        api_ver = await client.call("apiinfo.version")
+        info["api_version"] = "Zabbix " + api_ver
+        try:
+            cnt = await client.call("host.get", {"countOutput": True})
+            info["host_count"] = str(cnt) + " 台"
+        except Exception as e:
+            logger.debug("获取主机数失败，保持占位: %s", e, exc_info=True)
+        await client._client.aclose()
+    except Exception as e:
+        logger.warning("获取 Zabbix 信息失败，返回默认值: %s", e, exc_info=True)
+    return info
+
+
+@router.post("/test-zabbix")
+async def test_zabbix_connection(config: dict, user: TokenPayload = Depends(get_current_user)):
+    """测试 Zabbix API 连接"""
+    try:
+        api_url = config.get("api_url", ""); api_token = config.get("api_token", "")
+        username = config.get("username", ""); password = config.get("password", "")
+        import httpx; base = api_url.rstrip("/"); url = base + "/api_jsonrpc.php" if base else ""
+        if not url: return {"success": False, "message": "API 地址为空"}
+        h = {"Content-Type": "application/json-rpc"}
+        async with httpx.AsyncClient(timeout=10, verify=settings.ZABBIX_VERIFY_SSL) as client:
+            r = await client.post(url, json={"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}, headers=h)
+            if r.status_code != 200: return {"success": False, "message": f"HTTP {r.status_code}"}
+            d = r.json()
+            if "result" not in d: return {"success": False, "message": "非 Zabbix API"}
+            ver = d["result"]
+            authed = False
+            if api_token:
+                ah = {**h, "Authorization": f"Bearer {api_token}"}
+                r2 = await client.post(url, json={"jsonrpc":"2.0","method":"hostgroup.get","params":{"output":["groupid"],"limit":1},"id":2}, headers=ah)
+                if r2.status_code == 200 and "result" in r2.json(): authed = True
+            if not authed and username:
+                r3 = await client.post(url, json={"jsonrpc":"2.0","method":"user.login","params":{"username":username,"password":password},"id":1}, headers=h)
+                if r3.status_code == 200 and "result" in r3.json():
+                    ah = {**h, "Authorization": f"Bearer {r3.json()['result']}"}
+                    r4 = await client.post(url, json={"jsonrpc":"2.0","method":"hostgroup.get","params":{"output":["groupid"],"limit":1},"id":2}, headers=ah)
+                    if r4.status_code == 200 and "result" in r4.json(): authed = True
+            if authed: return {"success": True, "message": f"Zabbix {ver} 连接成功"}
+            return {"success": False, "message": f"认证失败。{ver} 可达但凭据无效"}
+    except Exception as e:
+        logger.error(f"test zabbix err: {e}")
+        return {"success": False, "message": str(e)[:120]}
+
+
+@router.post("/test-smtp")
+async def test_smtp(
+    config: dict,
+    user: TokenPayload = Depends(get_current_user),
+):
+    """发送测试邮件"""
+    try:
+        host = config.get("host", "")
+        port = int(config.get("port", 587))
+        from_addr = config.get("from_addr", "")
+        login_user = config.get("user", "") or from_addr
+        password = config.get("password", "")
+        to_addr = config.get("to_addr", "")
+        if not host or not from_addr or not to_addr:
+            return {"success": False, "message": "SMTP 服务器 / 发件人 / 收件地址 不能为空"}
+
+        import smtplib
+        from email.mime.text import MIMEText
+
+        msg = MIMEText("这是一封来自 Zabbix 智能巡检系统的测试邮件。\n\n如果您收到此邮件，说明 SMTP 配置正确。", "plain", "utf-8")
+        msg["Subject"] = "Zabbix 巡检系统 - 测试邮件"
+        msg["From"] = from_addr
+        msg["To"] = to_addr
+
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, timeout=15)
+        else:
+            server = smtplib.SMTP(host, port, timeout=15)
+            server.starttls()
+        try:
+            if login_user and password:
+                server.login(login_user, password)
+            server.sendmail(from_addr, [to_addr], msg.as_string())
+        finally:
+            server.quit()
+        return {"success": True, "message": "测试邮件已发送"}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
+
+@router.post("/test-ai")
+async def test_ai_config(config: dict, user: TokenPayload = Depends(get_current_user)):
+    """测试 AI 模型连接 + 试分析一次，确认模型真能返回内容（而非仅连通）"""
+    try:
+        api_url = config.get("api_url", "")
+        api_key = config.get("api_key", "")
+        model = config.get("model", "")
+        if not api_key:
+            return {"success": False, "message": "API Key 为空"}
+        if not api_url:
+            return {"success": False, "message": "API 地址为空"}
+        if not model:
+            return {"success": False, "message": "模型名称为空"}
+
+        # 解析可选高级参数（带合理默认值，向后兼容旧调用方）
+        def _num(val, default, cast):
+            try:
+                return cast(val) if val not in (None, "") else default
+            except (TypeError, ValueError):
+                return default
+
+        temperature = _num(config.get("temperature", "0.3"), 0.3, float)
+        max_tokens = _num(config.get("max_tokens", "1500"), 1500, int)
+        timeout = _num(config.get("timeout", "60"), 60, int)
+        prompt_overview = config.get("prompt_overview", "") or DEFAULT_SETTINGS["ai_prompt_overview"]
+        prompt_suggestion = config.get("prompt_suggestion", "") or DEFAULT_SETTINGS["ai_prompt_suggestion"]
+
+        from app.services.ai_analyzer import AIAnalyzer
+        analyzer = AIAnalyzer(
+            api_url=api_url,
+            api_key=api_key,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            prompt_overview=prompt_overview,
+            prompt_suggestion=prompt_suggestion,
+        )
+
+        # 1) 连通性校验：经 OpenAICompatibleProvider.chat_completion 探针（对齐 provider，非裸 httpx）
+        from app.services.ai.provider import OpenAICompatibleProvider
+        provider = OpenAICompatibleProvider(api_url=api_url, api_key=api_key, model=model, timeout=15)
+        try:
+            probe = await provider.chat_completion(
+                [{"role": "user", "content": "回复 OK"}],
+                max_tokens=5, temperature=0.2,
+            )
+            if not probe or not probe.strip():
+                return {"success": False, "message": "模型未返回有效内容（连通性校验失败）"}
+        except Exception as e:
+            return {"success": False, "message": f"连通性校验失败: {str(e)[:150]}"}
+
+        # 2) 试分析一次：用最小样例数据调一次 analyze，确认模型真能返回内容
+        sample_summary = {
+            "total_hosts": 1,
+            "total_checks": 1,
+            "healthy": 0,
+            "warning": 1,
+            "error": 0,
+            "critical": 0,
+            "overall_score": 80,
+        }
+        sample_alerts = [{
+            "severity": "warning", "host_name": "web-01",
+            "check_name": "CPU 使用率", "current_value": "85", "unit": "%",
+        }]
+        sample_metrics = [{"host_name": "web-01", "metrics_summary": "CPU 85%, 内存 70%"}]
+        try:
+            content = await analyzer.analyze(sample_summary, sample_alerts, sample_metrics)
+        except Exception as e:
+            return {"success": False, "message": f"试分析失败: {str(e)[:200]}"}
+
+        if not content or not content.strip():
+            return {"success": False, "message": "模型返回为空，未生成分析内容"}
+
+        return {
+            "success": True,
+            "message": f"连接成功！模型 {model} 试分析通过，返回 {len(content)} 字符",
+        }
+    except Exception as e:
+        return {"success": False, "message": str(e)[:200]}
+
+
+@router.get("/ai-status")
+async def get_ai_status(user: TokenPayload = Depends(get_current_user)):
+    """AI 分析器状态查询（实例级；模块级全局态已移除，实时状态请用「测试连接」接口）"""
+    return {
+        "ok": None,
+        "error": "",
+        "elapsed": 0.0,
+        "mode": "",
+        "at": "",
+        "note": "模块级全局态已移除；AI 实时连接状态请使用「测试连接」接口",
+    }
+
+
+# ─── Zabbix 当前问题面板：噪音规则（用户可配置）──
+NOISE_RULES_DEFAULT = ["虚拟机未运行", "VMware Tools 未运行"]
+
+
+@router.get("/noise-rules")
+async def get_noise_rules(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """获取 Zabbix 当前问题面板的噪音规则（子串匹配白名单，JSON 数组）"""
+    rules = list(NOISE_RULES_DEFAULT)
+    row = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_noise_rules").first()
+    if row and row.value:
+        try:
+            parsed = json.loads(row.value)
+            if isinstance(parsed, list):
+                rules = [str(x) for x in parsed]
+        except Exception:
+            logger.warning("解析 zabbix_noise_rules 失败，回退默认: %s", row.value)
+    return {"rules": rules}
+
+
+@router.put("/noise-rules")
+async def update_noise_rules(
+    payload: dict,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """更新噪音规则（仅 admin）。payload: {"rules": [...]}"""
+    rules = payload.get("rules", [])
+    if not isinstance(rules, list):
+        raise HTTPException(status_code=400, detail="rules 必须是数组")
+    # 规范化：去空、去重、转字符串、保序
+    norm: list[str] = []
+    seen: set[str] = set()
+    for r in rules:
+        s = str(r).strip()
+        if s and s not in seen:
+            seen.add(s)
+            norm.append(s)
+    val = json.dumps(norm, ensure_ascii=False)
+    row = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_noise_rules").first()
+    if row:
+        row.value = val
+    else:
+        db.add(SystemSetting(key="zabbix_noise_rules", value=val))
+    db.commit()
+    return {"message": "噪音规则已保存", "rules": norm}

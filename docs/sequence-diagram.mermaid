@@ -1,0 +1,42 @@
+sequenceDiagram
+    autonumber
+    participant Sched as SchedulerService._execute_inspection
+    participant Engine as InspectionEngine
+    participant Notify as NotifyService
+    participant Rpt as ReportService
+
+    Sched->>Engine: run(template, db)
+    Engine-->>Sched: task(InspectionTask)
+    Note over Sched: 判断 schedule_job.report_period
+
+    alt report_period 为空 (非周期/手动类定时)
+        Sched->>Notify: dispatch_notify(schedule_job, task)
+        Notify-->>Sched: 一行结果摘要(多渠道)
+    else report_period 非空 (定时周期报告)  %% 需求 P0：去重
+        Note over Sched,Notify: 跳过 dispatch_notify，不再发一行摘要
+        Sched->>Rpt: build_periodic_report(db, sid, period)
+        Rpt-->>Sched: (ptask, data)
+        Sched->>Rpt: notify_periodic_report(db, schedule_job, ptask, data)
+        Rpt-->>Sched: 仅发送正式 HTML 报告(多渠道)
+    end
+
+---
+
+sequenceDiagram
+    autonumber
+    participant FE as 报告预览(previewWithAuth)
+    participant API as /reports/periodic 或 /reports/export
+    participant Rpt as ReportService.generate_periodic_html
+    participant DB as InspectionResult(区间)
+
+    FE->>API: GET 报告 HTML
+    API->>Rpt: generate_periodic_html(ptask, period)
+    Rpt->>DB: 查 date_start~date_end 内 results
+    Rpt->>Rpt: compute_report_alerts(): 按(host,check)分组
+    Note over Rpt: trigger_time=首次非健康.checked_at
+    Note over Rpt: resolve_time=其后首次healthy.checked_at(否则null)
+    Note over Rpt: is_resolved / duration_hours=(resolve or now)-trigger
+    Rpt->>Rpt: mttr = mean(duration_hours of resolved), 1位小数, 无则 "—"
+    Rpt->>Rpt: generate_html(告警列表加[持续时间/解决时间]列 + 顶部MTTR卡)
+    Rpt-->>API: HTML(含响应式 @media ≤768px)
+    API-->>FE: 预览/邮件正文

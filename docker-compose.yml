@@ -1,0 +1,65 @@
+name: zabbix74-patrol
+
+services:
+  # ── 巡检系统后端（FastAPI） ──
+  patrol-backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/backend.Dockerfile
+    container_name: zabbix-patrol-backend
+    environment:
+      - TZ=Asia/Shanghai
+      - PATROL_DB_HOST=zabbix74-postgres
+      - PATROL_DB_PORT=5432
+      - PATROL_DB_USER=zabbix
+      - PATROL_DB_PASSWORD=${POSTGRES_PASSWORD:-zabbix}
+      - PATROL_DB_NAME=zabbix
+      - PATROL_ZABBIX_API_URL=https://zabbix74-web:8443/api_jsonrpc.php
+      - PATROL_ZABBIX_API_TIMEOUT=30
+      - PATROL_ZABBIX_VERIFY_SSL=false
+      - PATROL_JWT_SECRET=${PATROL_JWT_SECRET:-zabbix-patrol-secret-key}
+      - PATROL_CORS_ORIGINS=${PATROL_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+    restart: unless-stopped
+    networks:
+      - zabbix74-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: ${PATROL_BACKEND_MEMORY_LIMIT:-512M}
+        reservations:
+          memory: 128M
+
+  # ── 巡检系统前端（Vue3 + Nginx） ──
+  patrol-frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    container_name: zabbix-patrol-frontend
+    ports:
+      - "${PATROL_PORT:-8081}:80"
+    restart: unless-stopped
+    networks:
+      - zabbix74-net
+    depends_on:
+      - patrol-backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: ${PATROL_FRONTEND_MEMORY_LIMIT:-128M}
+        reservations:
+          memory: 64M
+
+networks:
+  zabbix74-net:
+    external: true
+    name: zabbix74-net

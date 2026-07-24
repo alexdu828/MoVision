@@ -1,0 +1,185 @@
+/* Zabbix 智能巡检系统 - Figma 风格全局样式 */
+
+/* Inter + JetBrains Mono 字体 (同 Figma 设计稿) */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+:root {
+  --c-bg:        #f0f4f9;
+  --c-sidebar:   #ffffff;
+  --c-card:      #ffffff;
+  --c-border:    #e4eaf3;
+  --c-text:      #1a2332;
+  --c-text-sub:  #5a6f8a;
+  --c-text-muted:#96aabf;
+  --c-blue:      #2563eb;
+  --c-blue-soft: #eff4ff;
+  --c-blue-mid:  #dbeafe;
+  --c-danger:    #dc2626;
+  --c-danger-soft:#fef2f2;
+  --c-warning:   #d97706;
+  --c-warn-soft: #fffbeb;
+  --c-ok:        #16a34a;
+  --c-ok-soft:   #f0fdf4;
+  --c-purple:    #7c3aed;
+  --c-purple-soft:#f5f3ff;
+  --c-cyan:      #0891b2;
+  --c-cyan-soft: #ecfeff;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body, #app {
+  height: 100%;
+  font-family: 'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 13px;
+  color: var(--c-text);
+  background: var(--c-bg);
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.5;
+}
+
+a { color: var(--c-blue); text-decoration: none; }
+a:hover { opacity: 0.85; }
+
+/* 自定义滚动条 */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d0daea; border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: #b0bece; }
+
+/* ── Element Plus 覆盖 ──────────────────────────── */
+
+.el-card {
+  border: 1px solid var(--c-border) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+  overflow: hidden;
+}
+.el-card__header {
+  border-bottom: 1px solid var(--c-border) !important;
+  padding: 14px 20px !important;
+  font-weight: 600;
+  font-size: 13px;
+}
+.el-button { font-weight: 500 !important; font-size: 12px !important; }
+.el-button--small { font-size: 11px !important; }
+.el-table th.el-table__cell {
+  background: #f8fafc !important;
+  color: var(--c-text-sub) !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 2px solid var(--c-border) !important;
+}
+.el-table td.el-table__cell {
+  font-size: 12px !important;
+}
+.el-table tr { border-bottom: 1px solid #f1f5f9 !important; }
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: #fafbfc;
+}
+
+/* ── 状态标签 (Figma StatusBadge 风格) ─────────── */
+
+.el-tag {
+  border-radius: 5px !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+  border: 1px solid transparent !important;
+  font-family: 'JetBrains Mono', monospace !important;
+}
+.el-tag--success {
+  background: var(--c-ok-soft) !important;
+  color: var(--c-ok) !important;
+  border-color: #bbf7d0 !important;
+}
+.el-tag--warning {
+  background: var(--c-blue-soft) !important;
+  color: var(--c-blue) !important;
+  border-color: var(--c-blue-mid) !important;
+}
+.el-tag--danger {
+  background: var(--c-danger-soft) !important;
+  color: var(--c-danger) !important;
+  border-color: #fecaca !important;
+}
+.el-tag--info {
+  background: var(--c-purple-soft) !important;
+  color: var(--c-purple) !important;
+  border-color: #ede9fe !important;
+}
+
+/* 执行中脉冲指示点 */
+.el-tag--pulse {
+  position: relative;
+  padding-left: 18px !important;
+}
+.el-tag--pulse::before {
+  content: '';
+  position: absolute;
+  left: 7px; top: 50%;
+  transform: translateY(-50%);
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-dot 1.3s ease-in-out infinite;
+}
+
+/* ── KPI 统计卡片顶部色条 ──────────────────────── */
+
+.kpi-card {
+  position: relative;
+  overflow: hidden;
+}
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  border-radius: 10px 10px 0 0;
+}
+.kpi-card-healthy::before  { background: var(--c-ok); }
+.kpi-card-warning::before  { background: var(--c-warning); }
+.kpi-card-error::before    { background: var(--c-danger); }
+.kpi-card-critical::before { background: #991b1b; }
+.kpi-card-blue::before     { background: var(--c-blue); }
+.kpi-card-cyan::before     { background: var(--c-cyan); }
+.kpi-card-purple::before   { background: var(--c-purple); }
+
+/* ── 工具类 ─────────────────────────────────────── */
+
+.page-container { padding: 24px 28px; }
+.card-margin { margin-bottom: 14px; }
+
+.stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  font-family: 'JetBrains Mono', monospace;
+  letter-spacing: -1px;
+}
+.stat-label {
+  font-size: 11px;
+  color: var(--c-text-muted);
+  margin-top: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.color-healthy  { color: var(--c-ok); }
+.color-warning  { color: var(--c-warning); }
+.color-error    { color: var(--c-danger); }
+.color-critical { color: #991b1b; }
+
+/* ── 动画 ───────────────────────────────────────── */
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+/* build: 1784538112 */

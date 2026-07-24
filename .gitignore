@@ -1,0 +1,15 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.env
+volumes/
+venv/
+.workbuddy/
+.codebuddy/
+
+# 根目录本地工作日志 / 临时 QA 脚本，不纳入源码仓库
+/*.md
+!README.md
+/qa_*.py
+.DS_Store

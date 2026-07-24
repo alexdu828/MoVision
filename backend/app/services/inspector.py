@@ -1,0 +1,428 @@
+"""巡检执行引擎核心
+
+职责：
+1. 接收模板 → 展开为检查任务
+2. 并发采集 Zabbix 数据
+3. 执行阈值判断
+4. 汇总结果并评分
+"""
+
+import asyncio
+import logging
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.models import (
+    InspectionTemplate, InspectionTask, InspectionResult,
+    TaskStatus, Severity,
+)
+from app.zabbix.client import (
+    ZabbixClient, HostService, ItemService, HistoryService, TrendService,
+)
+from app.services.health_scorer import HealthScorer
+
+logger = logging.getLogger(__name__)
+
+# Zabbix 监控项 key 与检查类型的映射
+CHECK_ITEM_MAP = {
+    "cpu_usage": "system.cpu.util[,user]",
+    "cpu_load": "system.cpu.load[all,avg1]",
+    "memory_usage": "vm.memory.size[pused]",
+    "memory_available": "vm.memory.size[available]",
+    "disk_usage": "vfs.fs.size[/,pused]",
+    "disk_io": "vfs.dev.read[/sda,ops]",
+    "network_in": "net.if.in[eth0,bytes]",
+    "network_out": "net.if.out[eth0,bytes]",
+    "system_uptime": "system.uptime",
+    "ping_loss": "icmppingloss",
+    "ping_response": "icmppingsec",
+}
+
+# 默认 key 回退候选：不同主机网卡名/挂载点不一致（eth0/ens192、/ 与 /data 等），
+# 单靠硬编码 key 会导致大量 N/A。给出常见变体，解析时按顺序尝试，命中即止。
+CHECK_ITEM_FALLBACK = {
+    "network_in": [
+        "net.if.in[eth0,bytes]", "net.if.in[eth1,bytes]",
+        "net.if.in[ens160,bytes]", "net.if.in[ens192,bytes]",
+        "net.if.in[em1,bytes]", "net.if.in[bond0,bytes]",
+    ],
+    "network_out": [
+        "net.if.out[eth0,bytes]", "net.if.out[eth1,bytes]",
+        "net.if.out[ens160,bytes]", "net.if.out[ens192,bytes]",
+        "net.if.out[em1,bytes]", "net.if.out[bond0,bytes]",
+    ],
+    "disk_usage": [
+        "vfs.fs.size[/,pused]", "vfs.fs.size[/data,pused]",
+        "vfs.fs.size[/home,pused]", "vfs.fs.size[/var,pused]",
+        "vfs.fs.size[/opt,pused]",
+    ],
+}
+
+
+class InspectionEngine:
+    """巡检执行引擎"""
+
+    def __init__(self, zabbix_token: str):
+        self.zabbix_token = zabbix_token
+
+    async def run(self, template: InspectionTemplate, db: Session) -> InspectionTask:
+        """执行一次巡检"""
+        # 创建任务记录
+        task = InspectionTask(
+            template_id=template.id,
+            template_name=template.name,
+            status=TaskStatus.RUNNING,
+            trigger_type="manual",
+            started_at=datetime.now(),
+        )
+        db.add(task)
+        db.commit()
+        db.refresh(task)
+
+        try:
+            # 执行检查
+            results = await self._execute_checks(template, task)
+
+            # 批量保存结果
+            for r in results:
+                db.add(r)
+            db.commit()
+
+            # 计算评分和统计
+            scorer = HealthScorer(template.weight_config)
+            score_result = scorer.calculate(results)
+
+            # 更新任务汇总
+            task.status = TaskStatus.COMPLETED
+            task.finished_at = datetime.now()
+            task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
+            task.total_hosts = score_result["total_hosts"]
+            task.total_checks = score_result["total_checks"]
+            task.healthy_count = score_result["healthy_count"]
+            task.warning_count = score_result["warning_count"]
+            task.error_count = score_result["error_count"]
+            task.critical_count = score_result["critical_count"]
+            task.overall_score = score_result["overall_score"]
+            db.commit()
+
+        except Exception as e:
+            logger.exception("巡检执行失败")
+            task.status = TaskStatus.FAILED
+            task.error_message = str(e)
+            task.finished_at = datetime.now()
+            db.commit()
+
+        db.refresh(task)
+        return task
+
+    async def _execute_checks(
+        self, template: InspectionTemplate, task: InspectionTask
+    ) -> list[InspectionResult]:
+        """执行模板中的所有巡检指标"""
+        checks = template.checks or []
+        host_group_ids = template.host_group_ids or []
+
+        async with ZabbixClient() as client:
+            client._auth_token = self.zabbix_token
+            host_svc = HostService(client)
+            item_svc = ItemService(client)
+            history_svc = HistoryService(client)
+
+            # 获取目标主机（优先使用 host_ids，否则从主机组获取全部）
+            host_ids = getattr(template, 'host_ids', None) or []
+            if host_ids:
+                hosts = await host_svc.get_hosts(host_ids)
+                # 也获取主机组信息用于过滤
+                all_hosts_in_groups = await host_svc.get_hosts_by_group(host_group_ids)
+                group_host_ids = {h["hostid"] for h in all_hosts_in_groups}
+                hosts = [h for h in hosts if h["hostid"] in group_host_ids]
+            else:
+                hosts = await host_svc.get_hosts_by_group(host_group_ids)
+            if not hosts:
+                logger.warning(f"模板 {template.id} 未匹配到任何主机")
+                return []
+
+            # 为每台主机展开巡检指标
+            all_results = []
+            semaphore = asyncio.Semaphore(settings.INSPECTION_CONCURRENCY)
+
+            async def check_host(host: dict):
+                async with semaphore:
+                    return await self._check_single_host(
+                        host, checks, client, item_svc, history_svc, task
+                    )
+
+            tasks = [check_host(host) for host in hosts]
+            host_results = await asyncio.gather(*tasks)
+
+            for results in host_results:
+                all_results.extend(results)
+
+        return all_results
+
+    async def _check_single_host(
+        self,
+        host: dict,
+        checks: list[dict],
+        client: ZabbixClient,
+        item_svc: ItemService,
+        history_svc: HistoryService,
+        task: InspectionTask,
+    ) -> list[InspectionResult]:
+        """对单台主机执行所有检查"""
+        host_id = int(host["hostid"])
+        host_name = host.get("name", host.get("host", ""))
+        host_ip = ""
+        interfaces = host.get("interfaces", [])
+        if interfaces:
+            host_ip = interfaces[0].get("ip", "")
+
+        results = []
+        host_checks = [c for c in checks if c.get("enabled", True)]
+
+        # 收集候选 item_key（主 key + 回退候选），提升跨主机可移植性
+        check_candidates = []  # (check, [候选 key...])
+        for check in host_checks:
+            keys = self._resolve_item_keys(check)
+            if keys:
+                check_candidates.append((check, keys))
+
+        if not check_candidates:
+            return results
+
+        # 汇总所有候选 key（去重）后批量查询
+        all_keys = []
+        for _, keys in check_candidates:
+            for k in keys:
+                if k not in all_keys:
+                    all_keys.append(k)
+        items = await item_svc.get_by_keys(host_id, all_keys)
+        item_map = {item["key_"]: item for item in items}
+
+        for check, keys in check_candidates:
+            item = None
+            for k in keys:
+                if k in item_map:
+                    item = item_map[k]
+                    break
+            if not item:
+                # 主 key 与所有回退候选均未命中
+                results.append(InspectionResult(
+                    task_id=task.id,
+                    host_id=host_id,
+                    host_name=host_name,
+                    host_ip=host_ip,
+                    check_type=check["type"],
+                    check_name=check.get("name", ""),
+                    item_key="",
+                    severity=Severity.UNKNOWN,
+                    current_value="N/A (监控项不存在)",
+                ))
+                continue
+            item_key = item["key_"]  # 使用实际命中的 key
+
+            # 获取最新值
+            last_value = item.get("lastvalue", "")
+            raw_value = self._parse_float(last_value)
+            unit = check.get("unit") or item.get("units", "")
+            display_value = self._format_value(check, last_value, raw_value, unit)
+
+            # 阈值判断
+            severity = self._evaluate_threshold(raw_value, check)
+            warning_desc = self._describe_threshold(check.get("warning", {}))
+            error_desc = self._describe_threshold(check.get("error", {}))
+
+            result = InspectionResult(
+                task_id=task.id,
+                host_id=host_id,
+                host_name=host_name,
+                host_ip=host_ip,
+                check_type=check["type"],
+                check_name=check.get("name", item.get("name", item_key)),
+                item_key=item_key,
+                item_id=int(item["itemid"]),
+                current_value=display_value,
+                raw_value=raw_value,
+                unit=unit,
+                severity=Severity(severity),
+                warning_threshold=warning_desc,
+                error_threshold=error_desc,
+            )
+
+            # 趋势分析（可选）
+            if check.get("trend_analysis", False) and raw_value is not None:
+                try:
+                    trend_result = await self._analyze_trend(
+                        client, int(item["itemid"]), raw_value
+                    )
+                    result.trend_value = trend_result.get("trend_value")
+                    result.trend_deviation = trend_result.get("deviation")
+                    result.has_anomaly = trend_result.get("is_anomaly", False)
+                    if result.has_anomaly:
+                        result.anomaly_detail = trend_result.get("detail")
+                except Exception as e:
+                    logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
+
+            results.append(result)
+
+        return results
+
+    def _resolve_item_keys(self, check: dict) -> list[str]:
+        '''解析检查项的候选 item_key（主 key + 回退），提升跨主机可移植性。
+
+        用户显式配置的 item_key 优先级最高（不回退）；否则按检查类型从
+        CHECK_ITEM_MAP 取默认 key，并对网络/磁盘类追加常见网卡名/挂载点变体。
+        '''
+        item_key = check.get("item_key", "")
+        if item_key:
+            return [item_key]
+        ctype = check.get("type", "")
+        params = check.get("params", {}) or {}
+        if ctype == "disk_usage" and params.get("mount_point"):
+            return [f"vfs.fs.size[{params['mount_point']},pused]"]
+        if ctype == "disk_io" and params.get("device"):
+            return [f"vfs.dev.read[{params['device']},ops]"]
+        base = CHECK_ITEM_MAP.get(ctype, "")
+        if not base:
+            return []
+        keys = [base]
+        if ctype in CHECK_ITEM_FALLBACK:
+            keys.extend(CHECK_ITEM_FALLBACK[ctype])
+        return keys
+
+    def _format_value(self, check: dict, raw_str: str, raw_val: float | None, unit: str) -> str:
+        """格式化显示值（运行时间转换 / 值映射）"""
+        # 值映射优先（自定义监控项）
+        vmap = check.get("value_map")
+        if vmap and raw_str:
+            rs = raw_str.strip()
+            for m in vmap:
+                mv = str(m.get("value", "")).strip()
+                # 精确匹配 或 包含匹配（如 Zabbix 返回值 "1 (poweredOn)" 匹配 "1"）
+                if mv == rs or (mv and mv in rs):
+                    return m.get("label", raw_str)
+        # 运行时间转换
+        if check.get("type") == "system_uptime" and raw_val is not None:
+            secs = int(raw_val)
+            # 检测是否为 Unix 时间戳（开机时刻）: 大于 2000-01-01 的时间戳
+            if secs > 946684800:
+                from datetime import datetime as dt
+                boot_time = dt.fromtimestamp(secs)
+                now = dt.now()
+                delta = now - boot_time
+                d = delta.days
+                h = delta.seconds // 3600
+                m = (delta.seconds % 3600) // 60
+                parts = []
+                if d: parts.append(f"{d}天")
+                if h: parts.append(f"{h}小时")
+                if m: parts.append(f"{m}分")
+                return "".join(parts) if parts else f"{delta.seconds}秒"
+            # 纯秒数转换
+            days = secs // 86400
+            hours = (secs % 86400) // 3600
+            mins = (secs % 3600) // 60
+            parts = []
+            if days: parts.append(f"{days}天")
+            if hours: parts.append(f"{hours}小时")
+            if mins: parts.append(f"{mins}分")
+            return "".join(parts) if parts else f"{secs}秒"
+        return raw_str or ""
+
+    def _evaluate_threshold(self, value: float | None, check: dict) -> str:
+        """阈值判断"""
+        if value is None:
+            return Severity.UNKNOWN
+
+        error_cfg = check.get("error", {})
+        warning_cfg = check.get("warning", {})
+
+        if error_cfg and error_cfg.get("value") and self._compare(value, error_cfg.get("operator", "gt"), error_cfg.get("value", 0)):
+            return Severity.CRITICAL
+        if warning_cfg and warning_cfg.get("value") and self._compare(value, warning_cfg.get("operator", "gt"), warning_cfg.get("value", 0)):
+            return Severity.WARNING
+
+        return Severity.HEALTHY
+
+    def _compare(self, value: float, operator: str, threshold: float) -> bool:
+        """比较运算"""
+        if operator == "gt":
+            return value > threshold
+        elif operator == "lt":
+            return value < threshold
+        elif operator == "gte":
+            return value >= threshold
+        elif operator == "lte":
+            return value <= threshold
+        elif operator == "eq":
+            return value == threshold
+        return False
+
+    def _describe_threshold(self, cfg: dict) -> str:
+        """生成阈值描述文本"""
+        if not cfg:
+            return ""
+        op_map = {"gt": ">", "lt": "<", "gte": "≥", "lte": "≤", "eq": "="}
+        op = op_map.get(cfg.get("operator", ""), cfg.get("operator", ""))
+        val = cfg.get("value", "")
+        return f"{op} {val}" if op and val else ""
+
+    def _parse_float(self, value: Any) -> float | None:
+        """尝试将值转为浮点数"""
+        if value is None or value == "":
+            return None
+        try:
+            return float(value)
+        except (ValueError, TypeError):
+            return None
+
+    async def _analyze_trend(
+        self, client: ZabbixClient, item_id: int, current_value: float
+    ) -> dict:
+        """趋势分析：计算当前值相对基线的偏离程度"""
+        from datetime import timedelta
+
+        trend_svc = TrendService(client)
+        days = settings.BASELINE_DAYS
+
+        trend_data = await trend_svc.get(
+            item_ids=[item_id],
+            time_from=datetime.now() - timedelta(days=days),
+        )
+
+        if not trend_data:
+            return {"is_anomaly": False}
+
+        # 提取平均值
+        values = [float(t.get("value_avg", 0)) for t in trend_data if t.get("value_avg")]
+
+        if len(values) < 10:  # 数据点太少，不做分析
+            return {"is_anomaly": False}
+
+        import statistics
+        mean = statistics.mean(values)
+        stdev = statistics.stdev(values) if len(values) > 1 else 0
+
+        if stdev == 0:
+            deviation = 0
+        else:
+            deviation = (current_value - mean) / stdev
+
+        # Z-score > 2 或 < -2 视为异常
+        is_anomaly = abs(deviation) > 2
+
+        return {
+            "trend_value": round(mean, 2),
+            "deviation": round(deviation, 2),
+            "is_anomaly": is_anomaly,
+            "detail": {
+                "baseline_mean": round(mean, 2),
+                "baseline_std": round(stdev, 2),
+                "current": current_value,
+                "z_score": round(deviation, 2),
+                "data_points": len(values),
+            } if is_anomaly else None,
+        }

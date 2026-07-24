@@ -1,0 +1,409 @@
+<template>
+  <div class="page-container" style="max-width: 1100px; margin: 0 auto">
+    <h2 class="card-margin">{{ isEdit ? '编辑模板' : '创建巡检模板' }}</h2>
+
+    <el-steps :active="step" simple style="margin-bottom: 20px">
+      <el-step title="选择巡检目标" icon="Monitor" />
+      <el-step title="配置巡检指标" icon="Setting" />
+    </el-steps>
+
+    <!-- Step 1 -->
+    <div v-show="step === 0">
+      <el-card shadow="hover" class="card-margin">
+        <template #header>基本信息</template>
+        <el-form ref="formRef1" :model="form" :rules="rules1" label-width="120px">
+          <el-form-item label="模板名称" prop="name">
+            <el-input v-model="form.name" placeholder="例如：每日基础设施巡检" />
+          </el-form-item>
+          <el-form-item label="描述">
+            <el-input v-model="form.description" type="textarea" :rows="2" placeholder="巡检目标和范围说明" />
+          </el-form-item>
+          <el-form-item label="目标主机组" prop="host_group_ids">
+            <el-select v-model="form.host_group_ids" multiple filterable placeholder="选择主机组" style="width: 100%" :loading="loadingGroups" @change="onGroupChange">
+              <el-option v-for="g in hostGroups" :key="g.groupid" :label="g.name" :value="Number(g.groupid)" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </el-card>
+
+      <el-card shadow="hover" class="card-margin">
+        <template #header>
+          <span>巡检清单 <span style="font-size: 12px; color: #909399; font-weight: normal">从左侧可选主机中添加设备到右侧巡检清单</span></span>
+        </template>
+        <div v-if="!form.host_group_ids.length" style="text-align: center; padding: 40px; color: #909399">请先在上方选择目标主机组</div>
+        <div v-else style="display: flex; gap: 16px; height: 420px; overflow: hidden">
+          <div style="flex: 1; border: 1px solid #e4e7ed; border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+            <div style="padding: 8px 12px; background: #fafafa; border-bottom: 1px solid #e4e7ed; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
+              <span><el-icon><FolderOpened /></el-icon> 可选主机</span>
+              <span style="font-weight: normal; color: #909399; font-size: 12px">{{ availableHosts.length }} 台</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
+              <el-input v-model="hostSearch" placeholder="搜索主机名..." prefix-icon="Search" clearable size="small" style="flex:1" />
+              <el-button size="small" text @click="addAllToChecklist" :disabled="!availableHosts.length" style="font-size:11px;color:#2563eb;flex-shrink:0">全选</el-button>
+            </div>
+            <div style="flex: 1; overflow-y: auto; padding: 4px 0">
+              <div v-for="host in availableHosts" :key="host.hostid" class="host-item" :class="{ 'host-item-selected': _selectedHostSet.has(Number(host.hostid)) }" @click="addToChecklist(host)">
+                <div style="display: flex; align-items: center; gap: 8px">
+                  <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
+                  <span style="font-size: 11px; color: #909399">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                </div>
+                <el-tag :type="host.status === '0' ? 'success' : 'danger'" size="small">&#9679;</el-tag>
+              </div>
+              <div v-if="!availableHosts.length" style="text-align: center; padding: 20px; color: #909399; font-size: 13px">{{ hostSearch ? '无匹配结果' : '无可选主机' }}</div>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 4px">
+            <el-button size="small" type="primary" :icon="Plus" :disabled="!availableHosts.length" @click="addAllToChecklist" />
+            <el-button size="small" type="danger" :icon="Delete" :disabled="!checklist.length" @click="removeAllFromChecklist" />
+          </div>
+          <div style="flex: 1; border: 1px solid #e4e7ed; border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+            <div style="padding: 8px 12px; background: #f0f9ff; border-bottom: 1px solid #e4e7ed; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
+              <span><el-icon><Search /></el-icon> 巡检清单</span>
+              <span style="font-weight: normal; color: #909399; font-size: 12px">{{ checklist.length }} 台</span>
+            </div>
+            <div style="flex: 1; overflow-y: auto; padding: 4px 0">
+              <div v-for="host in checklist" :key="host.hostid" class="host-item host-item-checked" @click="removeFromChecklist(host)">
+                <div style="display: flex; align-items: center; gap: 8px">
+                  <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
+                  <span style="font-size: 11px; color: #909399">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                </div>
+                <el-tag type="success" size="small">&#10003;</el-tag>
+              </div>
+              <div v-if="!checklist.length" style="text-align: center; padding: 40px; color: #909399; font-size: 13px">请从左侧添加要巡检的主机</div>
+            </div>
+          </div>
+        </div>
+      </el-card>
+    </div>
+
+    <!-- Step 2 -->
+    <div v-show="step === 1">
+      <el-card shadow="hover" class="card-margin">
+        <template #header>
+          <span>巡检指标配置</span>
+          <el-button type="primary" link style="margin-left: 12px" @click="addCheck">+ 添加指标</el-button>
+        </template>
+        <div
+          v-for="(check, idx) in form.checks"
+          :key="idx"
+          style="margin-bottom: 16px"
+          draggable="true"
+          @dragstart="onDragStart($event, idx)"
+          @dragover.prevent="onDragOver($event, idx)"
+          @dragleave="onDragLeave"
+          @drop="onDrop($event, idx)"
+          @dragend="onDragEnd"
+          :class="{ 'drag-over': dragOverIdx === idx && dragIdx !== idx, 'dragging': dragIdx === idx }"
+        >
+          <el-card shadow="never" style="border: 1px solid #e4e7ed">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 12px; align-items: center">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <el-icon class="drag-handle" style="cursor:grab;color:#96aabf"><svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg></el-icon>
+                <strong>巡检指标 #{{ idx + 1 }}</strong>
+                <el-button-group>
+                  <el-button size="small" :icon="ArrowUp" :disabled="idx === 0" @click="moveCheck(idx, -1)" />
+                  <el-button size="small" :icon="ArrowDown" :disabled="idx === form.checks.length - 1" @click="moveCheck(idx, 1)" />
+                </el-button-group>
+              </div>
+              <el-button type="danger" link @click="form.checks.splice(idx, 1)">删除</el-button>
+            </div>
+            <el-row :gutter="12">
+              <el-col :span="7">
+                <el-form-item label="类型">
+                  <el-select v-model="check.type" @change="(v) => onCheckTypeChange(check, v)">
+                    <el-option label="CPU 使用率" value="cpu_usage" /><el-option label="CPU 负载" value="cpu_load" />
+                    <el-option label="内存使用率" value="memory_usage" /><el-option label="磁盘使用率" value="disk_usage" />
+                    <el-option label="磁盘 IO" value="disk_io" /><el-option label="网络入流量" value="network_in" />
+                    <el-option label="网络出流量" value="network_out" /><el-option label="PING 丢包率" value="ping_loss" />
+                    <el-option label="系统运行时间" value="system_uptime" /><el-option label="自定义监控项" value="custom_item" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="6">
+                <el-form-item label="显示名称"><el-input v-model="check.name" placeholder="自动填充" /></el-form-item>
+              </el-col>
+              <el-col :span="3">
+                <el-form-item label="单位"><el-input v-model="check.unit" placeholder="auto" style="width:100%" /></el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="监控项 Key">
+                  <div style="display: flex; align-items: center; gap: 4px; width: 100%">
+                    <el-select v-if="check._suggestions?.length" v-model="check.item_key" placeholder="选择检测到的 Key" filterable style="flex: 1" @clear="clearSuggestions(check)" clearable>
+                      <el-option v-for="s in check._suggestions" :key="s.key_" :label="s.key_" :value="s.key_">
+                        <span>{{ s.key_ }}</span><span style="color: #909399; font-size: 12px; margin-left: 8px">{{ s.name }}</span>
+                      </el-option>
+                    </el-select>
+                    <el-input v-else v-model="check.item_key" placeholder="输入 Key 或点右侧自动检测" style="flex: 1" />
+                    <el-tooltip content="从 Zabbix 自动检测" placement="top">
+                      <el-button size="small" type="primary" :icon="Search" :loading="check._detecting" :disabled="!form.host_group_ids.length" @click="detectItemKey(check)" />
+                    </el-tooltip>
+                    <el-button v-if="check._suggestions?.length" size="small" @click="clearSuggestions(check)">&#10005;</el-button>
+                  </div>
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <!-- 阈值（仅需设置阈值的指标类型显示） -->
+            <el-row v-if="isThresholdType(check.type)" :gutter="12">
+              <el-col :span="7">
+                <el-form-item label="告警阈值">
+                  <div style="display: flex; align-items: center; gap: 6px">
+                    <el-switch v-model="check._warningEnabled" size="small" @change="(v) => toggleThreshold(check, 'warning', v)" />
+                    <el-input-number v-model="check.warning!.value" :min="0" :max="100" :disabled="!check._warningEnabled" style="flex: 1" />
+                  </div>
+                </el-form-item>
+              </el-col>
+              <el-col :span="7">
+                <el-form-item label="严重阈值">
+                  <div style="display: flex; align-items: center; gap: 6px">
+                    <el-switch v-model="check._errorEnabled" size="small" @change="(v) => toggleThreshold(check, 'error', v)" />
+                    <el-input-number v-model="check.error!.value" :min="0" :max="100" :disabled="!check._errorEnabled" style="flex: 1" />
+                  </div>
+                </el-form-item>
+              </el-col>
+              <el-col :span="5">
+                <el-form-item label="趋势"><el-switch v-model="check.trend_analysis" /></el-form-item>
+              </el-col>
+              <el-col :span="5">
+                <el-form-item label="启用"><el-switch v-model="check.enabled" /></el-form-item>
+              </el-col>
+            </el-row>
+            <!-- 无需阈值的指标（在线时间/在线状态等）：仅趋势与启用 -->
+            <el-row v-else :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="趋势"><el-switch v-model="check.trend_analysis" /></el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="启用"><el-switch v-model="check.enabled" /></el-form-item>
+              </el-col>
+            </el-row>
+            <!-- 值映射：对所有指标类型开放（在线状态/状态类可直接映射 Zabbix 数值→文字） -->
+            <el-row :gutter="12" style="margin-top:4px">
+              <el-col :span="24">
+                <el-form-item label="值映射">
+                  <el-tooltip content="将 Zabbix 返回的原始数值映射为报表中显示的文字，如在线状态 1→在线、0→离线" placement="top">
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                      <template v-for="(m, mi) in (check.value_map || [])" :key="mi">
+                        <span style="font-size:11px;color:#5a6f8a">值</span>
+                        <el-input v-model="m.value" size="small" placeholder="值" style="width:60px" />
+                        <span style="font-size:11px;color:#5a6f8a">→</span>
+                        <el-input v-model="m.label" size="small" placeholder="显示" style="width:80px" />
+                        <el-button size="small" type="danger" link @click="check.value_map.splice(mi,1)">✕</el-button>
+                      </template>
+                      <el-button size="small" @click="addValueMap(check)">+ 添加映射</el-button>
+                    </div>
+                  </el-tooltip>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-card>
+        </div>
+        <el-empty v-if="!form.checks.length" description="请添加至少一个巡检指标" />
+      </el-card>
+
+      <el-card shadow="hover" class="card-margin">
+        <template #header>评分权重配置</template>
+        <el-alert title="权重说明" type="info" :closable="false" show-icon style="margin-bottom: 16px">
+          <template #default>
+            <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; &Sigma;(维度权重)，各维度权重总和应为 100%。<strong>权重越高，影响越大。</strong></p>
+            <p style="margin: 4px 0; color: #606266; font-size: 13px">示例：基础设施 40% + 服务可用性 30% + 安全合规 20% + 容量风险 10% = 100%</p>
+          </template>
+        </el-alert>
+        <el-row :gutter="24">
+          <el-col v-for="(dim, key) in form.weight_config?.dimensions" :key="key" :span="8">
+            <el-form-item :label="dim.label">
+              <el-input-number v-model="dim.weight" :min="0" :max="100" :formatter="(v: any) => v + '%'" :parser="(v: any) => Number(v.replace('%', ''))" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-card>
+    </div>
+
+    <div style="display: flex; justify-content: space-between; margin-top: 20px">
+      <el-button v-if="step > 0" @click="step--"><el-icon><ArrowLeft /></el-icon> 上一步</el-button>
+      <div v-else />
+      <div style="display: flex; gap: 12px">
+        <el-button @click="$router.back()">取消</el-button>
+        <el-button v-if="step < 1" type="primary" @click="nextStep">下一步 <el-icon><ArrowRight /></el-icon></el-button>
+        <el-button v-else type="primary" :loading="saving" @click="save">{{ isEdit ? '保存修改' : '创建模板' }}</el-button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Search, Plus, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, FolderOpened } from '@element-plus/icons-vue'
+import { templateAPI, hostAPI } from '@/api'
+
+const route = useRoute()
+const router = useRouter()
+const formRef1 = ref()
+const saving = ref(false)
+const loadingGroups = ref(false)
+const hostGroups = ref<any[]>([])
+const hostsInGroups = ref<any[]>([])
+const checklist = ref<any[]>([])
+const hostSearch = ref('')
+const dragIdx = ref<number | null>(null)
+const dragOverIdx = ref<number | null>(null)
+const step = ref(0)
+
+const isEdit = computed(() => !!route.params.id)
+
+const _selectedHostSet = computed(() => new Set(checklist.value.map((h: any) => Number(h.hostid))))
+
+const availableHosts = computed(() => {
+  let list = hostsInGroups.value.filter((h: any) => !_selectedHostSet.value.has(Number(h.hostid)))
+  if (hostSearch.value) {
+    const q = hostSearch.value.toLowerCase()
+    list = list.filter((h: any) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
+  }
+  return list
+})
+
+const form = reactive({
+  name: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
+  checks: [] as any[],
+  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 30, label: '服务可用性' }, security: { weight: 20, label: '安全合规' }, capacity: { weight: 10, label: '容量风险' } } },
+})
+
+const rules1 = { name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }], host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }] }
+
+async function onGroupChange() {
+  checklist.value = []; hostsInGroups.value = []
+  if (!form.host_group_ids.length) return
+  try { hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(',')) } catch {}
+}
+
+function addToChecklist(host: any) {
+  if (!_selectedHostSet.value.has(Number(host.hostid))) { checklist.value.push(host); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+}
+function removeFromChecklist(host: any) {
+  const idx = checklist.value.findIndex((h: any) => Number(h.hostid) === Number(host.hostid))
+  if (idx >= 0) { checklist.value.splice(idx, 1); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+}
+function addAllToChecklist() { availableHosts.value.forEach((h: any) => checklist.value.push(h)); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+function removeAllFromChecklist() { checklist.value = []; form.host_ids = [] }
+
+async function nextStep() {
+  const valid = await formRef1.value?.validate().catch(() => false)
+  if (!valid) return
+  if (!checklist.value.length) { ElMessage.warning('请至少添加一台主机到巡检清单'); return }
+  step.value = 1
+}
+
+function addCheck() {
+  form.checks.push({ type: 'cpu_usage', name: 'CPU 使用率', item_key: '', unit: '', value_map: [], params: {}, warning: { operator: 'gt', value: 80 }, error: { operator: 'gt', value: 90 }, enabled: true, trend_analysis: false, _suggestions: [], _detecting: false, _warningEnabled: true, _errorEnabled: true })
+}
+
+function moveCheck(idx: number, dir: number) {
+  const t = idx + dir; if (t < 0 || t >= form.checks.length) return
+  const tmp = form.checks[t]; form.checks[t] = form.checks[idx]; form.checks[idx] = tmp
+}
+
+function onDragStart(e: DragEvent, idx: number) {
+  dragIdx.value = idx
+  e.dataTransfer!.effectAllowed = 'move'
+}
+function onDragOver(e: DragEvent, idx: number) {
+  dragOverIdx.value = idx
+}
+function onDragLeave() {
+  dragOverIdx.value = null
+}
+function onDrop(_e: DragEvent, idx: number) {
+  const from = dragIdx.value
+  if (from !== null && from !== idx) {
+    const item = form.checks.splice(from, 1)[0]
+    form.checks.splice(idx, 0, item)
+  }
+  dragIdx.value = null
+  dragOverIdx.value = null
+}
+function onDragEnd() {
+  dragIdx.value = null
+  dragOverIdx.value = null
+}
+
+// 需设置阈值的指标类型；其余（在线时间/在线状态等）无需阈值，仅配值映射
+const THRESHOLD_TYPES = new Set<string>(['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','network_in','network_out','ping_loss','ping_response'])
+function isThresholdType(type: string): boolean {
+  return THRESHOLD_TYPES.has(type)
+}
+
+function onCheckTypeChange(check: any, type: string) {
+  const m: Record<string, any> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: 'vfs.fs.size[/,pused]' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: 'net.if.in[eth0,bytes]' }, custom_item: { name: '自定义', key: '' } }
+  const cfg = m[type] || { name: type, key: '' }; check.name = cfg.name; check.item_key = cfg.key
+}
+
+function addValueMap(check: any) {
+  if (!check.value_map) check.value_map = []
+  check.value_map.push({ value: '', label: '' })
+}
+
+function toggleThreshold(check: any, type: 'warning' | 'error', enabled: boolean) {
+  if (enabled) check[type] = { operator: 'gt', value: type === 'warning' ? 80 : 90 }
+  else check[type] = null
+}
+
+async function detectItemKey(check: any) {
+  if (!form.host_group_ids.length) { ElMessage.warning('请先选择目标主机组'); return }
+  check._detecting = true
+  try {
+    const res = await hostAPI.suggestKeys(form.host_group_ids.join(','), check.type, check.item_key || '')
+    check._suggestions = res.items || []
+    if (!check._suggestions.length) { ElMessage.info('未找到匹配的监控项，请手动输入 Key'); return }
+    if (check._suggestions.length === 1) { check.item_key = check._suggestions[0].key_; ElMessage.success('已自动选用: ' + check.item_key); check._suggestions = [] }
+  } catch { check._suggestions = [] } finally { check._detecting = false }
+}
+function clearSuggestions(check: any) { check._suggestions = [] }
+
+async function save() {
+  if (!form.checks.length) { ElMessage.warning('请添加至少一个巡检指标'); return }
+  const emptyKey = form.checks.find((c: any) => c.enabled !== false && !c.item_key?.trim())
+  if (emptyKey) { ElMessage.warning('巡检指标「' + emptyKey.name + '」的监控项 Key 为空，请填写或点击搜索自动检测'); return }
+  saving.value = true
+  // 清理无需阈值类型的残留阈值配置，避免后端误判
+  for (const c of (form.checks as any[])) {
+    if (!isThresholdType(c.type)) { c.warning = null; c.error = null; c._warningEnabled = false; c._errorEnabled = false }
+  }
+  try {
+    if (isEdit.value) { await templateAPI.update(Number(route.params.id), form); ElMessage.success('已保存') }
+    else { await templateAPI.create(form); ElMessage.success('创建成功') }
+    router.push('/templates')
+  } catch {} finally { saving.value = false }
+}
+
+async function loadEditData() {
+  if (!isEdit.value) return
+  try {
+    const t = await templateAPI.get(Number(route.params.id))
+    form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = t.host_ids || []
+    form.checks = (t.checks || []).map((c: any) => ({ ...c, _warningEnabled: c.warning !== null && c.warning !== undefined, _errorEnabled: c.error !== null && c.error !== undefined, _suggestions: [], _detecting: false }))
+    if (t.weight_config) form.weight_config = t.weight_config
+    if (form.host_group_ids.length) {
+      hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(','))
+      if (form.host_ids?.length) { const s = new Set(form.host_ids); checklist.value = hostsInGroups.value.filter((h: any) => s.has(Number(h.hostid))) }
+    }
+  } catch { ElMessage.error('加载模板失败'); router.push('/templates') }
+}
+
+onMounted(async () => {
+  loadingGroups.value = true; try { hostGroups.value = await hostAPI.getGroups() } finally { loadingGroups.value = false }
+  if (!form.checks.length) addCheck(); await loadEditData()
+})
+</script>
+
+<style scoped>
+.host-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 2px 6px; border-radius: 6px; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; }
+.host-item:hover { background: #f0f5ff; border-color: #d6e4ff; }
+.host-item-selected { background: #f0f5ff; border-color: #d6e4ff; opacity: 0.5; cursor: not-allowed; }
+.host-item-checked { background: #f6ffed; border-color: #b7eb8f; }
+.host-item-checked:hover { background: #d9f7be; }
+.drag-handle { cursor: grab; opacity: 0.5; transition: opacity 0.15s }
+.drag-handle:hover { opacity: 1 }
+.dragging { opacity: 0.3 }
+.drag-over .el-card { border-color: #2563eb !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.15) !important }
+</style>

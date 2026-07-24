@@ -1,0 +1,7 @@
+# 构建上下文根目录的忽略规则
+# 避免把宿主机（macOS）的 node_modules / 构建产物 COPY 进镜像，
+# 由 Dockerfile 内的 `npm install` 在容器内重新生成正确的 Linux 依赖。
+frontend/node_modules
+frontend/dist
+**/.DS_Store
+.git

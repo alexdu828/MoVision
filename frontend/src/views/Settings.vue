@@ -1,0 +1,522 @@
+<template>
+  <div class="page-container">
+    <h2 class="card-margin">系统设置</h2>
+
+    <el-tabs v-model="activeTab" type="border-card">
+      <!-- ⚙ 系统配置 -->
+      <el-tab-pane name="config"><template #label><el-icon><Setting /></el-icon> 系统配置</template>
+        <el-form label-width="140px" style="max-width: 700px">
+          <h3 style="margin: 16px 0 12px; font-size: 15px; color: #1e293b">Zabbix 对接配置</h3>
+          <el-form-item label="API 地址">
+            <el-input v-model="form.zabbix_api_url" placeholder="https://zabbix74-web:8443/api_jsonrpc.php" />
+          </el-form-item>
+          <el-form-item label="超时时间 (秒)">
+            <el-input-number v-model="form.zabbix_api_timeout" :min="5" :max="120" />
+          </el-form-item>
+          <el-form-item label="跳过 SSL 验证">
+            <el-switch v-model="form.zabbix_verify_ssl" :active-value="'true'" :inactive-value="'false'" />
+          </el-form-item>
+          <el-divider style="margin:8px 0" />
+          <h3 style="margin: 0 0 8px; font-size: 14px; color: #1e293b">认证方式 <span style="font-size:11px;color:#96aabf">（用于定时巡检等后台任务）</span></h3>
+          <el-form-item label="用户名">
+            <el-input v-model="form.zabbix_username" placeholder="Admin" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <template v-if="!editingPass">
+              <span class="secret-status">{{ form.zabbix_password ? '●●●●●● (已设置)' : '未设置' }}</span>
+              <el-button link size="small" @click="editingPass = true; form.zabbix_password = ''">{{ form.zabbix_password ? '修改' : '设置' }}</el-button>
+            </template>
+            <el-input v-else v-model="form.zabbix_password" type="password" placeholder="Zabbix 登录密码" show-password @blur="editingPass = false" />
+          </el-form-item>
+          <el-form-item label="API Token">
+            <template v-if="!editingToken">
+              <span class="secret-status">{{ form.zabbix_api_token ? '●●●●●● (已设置)' : '未设置' }}</span>
+              <el-button link size="small" @click="editingToken = true; form.zabbix_api_token = ''">{{ form.zabbix_api_token ? '修改' : '设置' }}</el-button>
+            </template>
+            <el-input v-else v-model="form.zabbix_api_token" type="password" placeholder="API Token" show-password @blur="editingToken = false" />
+          </el-form-item>
+          <el-form-item label=" ">
+            <el-button size="small" @click="testConnection" :loading="testing" :type="testResult === 'success' ? 'success' : testResult === 'fail' ? 'danger' : undefined">{{ testResult === 'success' ? '✓ 连接成功 ' + testInfo : testResult === 'fail' ? '✗ 连接失败' : '测试连接' }}</el-button>
+          </el-form-item>
+
+          <el-divider />
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">显示设置</h3>
+          <el-form-item label="系统名称">
+            <el-input v-model="form.system_title" placeholder="ITOps-Watch" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
+          </el-form-item>
+          <el-form-item label="系统 Logo">
+            <el-input v-model="form.logo_url" placeholder="https://example.com/logo.png" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">图片 URL，留空则使用默认蓝色圆点。建议 56x56px PNG</div>
+          </el-form-item>
+
+          <el-divider />
+          <el-button type="primary" :loading="saving" @click="saveConfig">保存设置</el-button>
+        </el-form>
+      </el-tab-pane>
+
+      <!-- 🔐 登录日志 -->
+      <el-tab-pane name="logs"><template #label><el-icon><Lock /></el-icon> 登录日志</template>
+        <el-table :data="loginLogs" v-loading="loadingLogs" stripe style="width: 100%">
+          <el-table-column prop="username" label="登录用户" width="120" />
+          <el-table-column label="登录时间" width="170">
+            <template #default="{ row }">{{ formatTime(row.login_time) }}</template>
+          </el-table-column>
+          <el-table-column prop="ip_address" label="IP 地址" width="150" />
+          <el-table-column label="状态" width="80">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'success' ? 'success' : 'danger'" size="small">
+                {{ row.status === 'success' ? '成功' : '失败' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="user_agent" label="浏览器/客户端" min-width="250" show-overflow-tooltip />
+          <el-table-column prop="fail_reason" label="失败原因" min-width="150" show-overflow-tooltip />
+        </el-table>
+      </el-tab-pane>
+
+      <!-- 🔔 通知配置 -->
+      <el-tab-pane name="notify"><template #label><el-icon><Bell /></el-icon> 通知配置</template>
+        <el-form label-width="140px" style="max-width: 600px">
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">消息推送</h3>
+          <el-form-item label="企业微信 Webhook">
+            <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
+          </el-form-item>
+          <el-form-item label="钉钉 Webhook">
+            <el-input v-model="notify.dingtalk" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
+          </el-form-item>
+
+          <el-divider />
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">邮件服务器</h3>
+          <el-form-item label="SMTP 服务器">
+            <el-input v-model="notify.smtp_host" placeholder="smtp.example.com" />
+          </el-form-item>
+          <el-form-item label="SMTP 端口">
+            <el-input-number v-model="notify.smtp_port" :min="1" :max="65535" />
+          </el-form-item>
+          <el-form-item label="发件人邮箱">
+            <el-input v-model="notify.smtp_from" placeholder="patrol@example.com" />
+            <div style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 4px;">收件人看到的发件地址，也是 SMTP 登录的默认账号</div>
+          </el-form-item>
+          <el-form-item label="SMTP 登录用户名">
+            <el-input v-model="notify.smtp_user" placeholder="通常与发件人相同，部分服务商不同" />
+            <div style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin-top: 4px;">登录 SMTP 的鉴权账号。留空则默认等于发件人邮箱（多数邮箱适用）；仅当服务商要求「鉴权账号 ≠ 发件地址」时才填写</div>
+          </el-form-item>
+          <el-form-item label="SMTP 密码/授权码">
+            <template v-if="!editingSMTP">
+              <span class="secret-status">{{ notify.smtp_password ? '●●●●●● (已设置)' : '未设置' }}</span>
+              <el-button link size="small" @click="editingSMTP = true; notify.smtp_password = ''">{{ notify.smtp_password ? '修改' : '设置' }}</el-button>
+            </template>
+            <el-input v-else v-model="notify.smtp_password" type="password" placeholder="SMTP 密码或授权码" show-password @blur="editingSMTP = false" />
+          </el-form-item>
+          <el-form-item label="接收测试邮件">
+            <el-input v-model="notify.test_email" placeholder="test@example.com" />
+          </el-form-item>
+          <el-form-item label=" ">
+            <el-button size="small" @click="testSMTP" :loading="testingSMTP" :type="smtpResult === 'ok' ? 'success' : smtpResult === 'fail' ? 'danger' : undefined">
+              {{ smtpResult === 'ok' ? '✓ 发送成功' : smtpResult === 'fail' ? '✗ 发送失败: ' + smtpInfo : '发送测试邮件' }}
+            </el-button>
+          </el-form-item>
+
+          <el-divider />
+          <el-button type="primary" @click="saveNotify">保存通知设置</el-button>
+        </el-form>
+      </el-tab-pane>
+
+      <!-- 🪄 AI 分析 -->
+      <el-tab-pane name="ai"><template #label><el-icon><MagicStick /></el-icon> AI 分析</template>
+        <el-form label-width="150px" style="max-width: 760px">
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">基础配置</h3>
+          <el-form-item label="启用 AI 分析">
+            <el-switch v-model="ai.ai_enabled" active-value="true" inactive-value="false" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检报告将调用 AI 模型生成分析内容</div>
+          </el-form-item>
+          <el-form-item label="服务商预设">
+            <el-select v-model="ai.ai_provider_preset" style="width: 220px" @change="onPresetChange">
+              <el-option label="DeepSeek" value="deepseek" />
+              <el-option label="OpenAI 兼容" value="openai" />
+              <el-option label="通义千问" value="qwen" />
+              <el-option label="Ollama" value="ollama" />
+              <el-option label="自定义" value="custom" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="API 地址">
+            <el-input v-model="ai.ai_api_url" placeholder="https://api.deepseek.com" :disabled="ai.ai_enabled !== 'true'" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">切换预设时会自动带出对应默认地址（如 Ollama 默认 http://localhost:11434/v1），你可随时手动改成实际部署地址；预设仅在「切换时」写入一次，之后手动修改不会被覆盖，点「保存」才落库</div>
+          </el-form-item>
+          <el-form-item label="API Key">
+            <template v-if="!editingAIKey">
+              <span class="secret-status">{{ ai.ai_api_key ? '●●●●●● (已设置)' : '未设置' }}</span>
+              <el-button link size="small" :disabled="ai.ai_enabled !== 'true'" @click="editingAIKey = true; ai.ai_api_key = ''">{{ ai.ai_api_key ? '修改' : '设置' }}</el-button>
+            </template>
+            <el-input v-else v-model="ai.ai_api_key" type="password" placeholder="sk-..." show-password :disabled="ai.ai_enabled !== 'true'" @blur="editingAIKey = false" />
+          </el-form-item>
+          <el-form-item label="模型名称">
+            <el-input v-model="ai.ai_model" placeholder="deepseek-chat" :disabled="ai.ai_enabled !== 'true'" />
+          </el-form-item>
+
+          <el-divider />
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">参数与提示词</h3>
+          <el-form-item label="温度 (temperature)">
+            <el-slider v-model="ai.ai_temperature" :min="0" :max="1" :step="0.1" style="width: 320px" show-input />
+          </el-form-item>
+          <el-form-item label="最大 Token">
+            <el-input-number v-model="ai.ai_max_tokens" :min="256" :max="8000" :step="256" />
+          </el-form-item>
+          <el-form-item label="超时 (秒)">
+            <el-input-number v-model="ai.ai_timeout" :min="5" :max="300" />
+          </el-form-item>
+          <el-form-item label="总览提示词">
+            <el-input v-model="ai.ai_prompt_overview" type="textarea" :rows="4" />
+            <div style="margin-top: 4px">
+              <el-button size="small" link type="primary" @click="ai.ai_prompt_overview = DEFAULT_PROMPT_OVERVIEW">恢复默认</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="建议提示词">
+            <el-input v-model="ai.ai_prompt_suggestion" type="textarea" :rows="4" />
+            <div style="margin-top: 4px">
+              <el-button size="small" link type="primary" @click="ai.ai_prompt_suggestion = DEFAULT_PROMPT_SUGGESTION">恢复默认</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="生成总览分析">
+            <el-switch v-model="ai.ai_use_overview" active-value="true" inactive-value="false" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检报告生成 Markdown 总览分析</div>
+          </el-form-item>
+          <el-form-item label="生成问题建议">
+            <el-switch v-model="ai.ai_use_suggestions" active-value="true" inactive-value="false" />
+            <div style="color: #909399; font-size: 12px; margin-top: 4px">开启后巡检查出问题自动生成处理建议</div>
+          </el-form-item>
+
+          <el-divider />
+          <h3 style="margin: 0 0 12px; font-size: 15px; color: #1e293b">运行状态</h3>
+          <el-form-item label=" ">
+            <el-button size="small" @click="refreshAIStatus" :loading="loadingAIStatus">刷新运行状态</el-button>
+          </el-form-item>
+          <el-alert
+            v-if="aiStatus.ok === null"
+            title="暂无运行记录"
+            type="info"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else
+            :title="aiStatus.ok ? '最近一次运行成功' : '最近一次运行失败'"
+            :type="aiStatus.ok ? 'success' : 'error'"
+            :description="aiStatusDescription"
+            :closable="false"
+            show-icon
+          />
+
+          <el-divider />
+          <el-form-item label=" ">
+            <el-button size="small" @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
+              {{ aiTestResult === 'ok' ? '✓ ' + aiTestMsg : aiTestResult === 'fail' ? '✗ ' + aiTestMsg : '测试 AI 连接' }}
+            </el-button>
+            <el-button type="primary" :loading="savingAI" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
+          </el-form-item>
+        </el-form>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { Setting, Lock, Bell, MagicStick } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import http from '@/api/http'
+
+// 提示词默认值，与后端 DEFAULT_SETTINGS 保持一致（用于「恢复默认」）
+const DEFAULT_PROMPT_OVERVIEW = '你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。'
+const DEFAULT_PROMPT_SUGGESTION = '你是一名资深IT运维专家。为给出的若干巡检问题各生成一条精炼、可操作的处理建议（中文，≤30字）。仅返回 JSON 数组，格式 [{"id":序号,"suggestion":"建议内容"}]，不要额外说明。'
+
+const activeTab = ref('config')
+const testing = ref(false)
+const testResult = ref('')
+const testInfo = ref('')
+const testingAI = ref(false)
+const aiTestResult = ref('')
+const aiTestMsg = ref('')
+const testingSMTP = ref(false)
+const smtpResult = ref('')
+const smtpInfo = ref('')
+const editingPass = ref(false)
+const editingToken = ref(false)
+const editingAIKey = ref(false)
+const editingSMTP = ref(false)
+const saving = ref(false)
+const savingAI = ref(false)
+const loadingLogs = ref(false)
+const loadingAIStatus = ref(false)
+const loginLogs = ref<any[]>([])
+
+const form = reactive({
+  zabbix_api_url: 'https://zabbix74-web:8443/api_jsonrpc.php',
+  zabbix_api_timeout: 30,
+  zabbix_verify_ssl: 'false',
+  zabbix_username: '',
+  zabbix_password: '',
+  zabbix_api_token: '',
+  system_title: 'ITOps-Watch',
+  logo_url: '',
+})
+
+const notify = reactive({
+  wechat: '',
+  dingtalk: '',
+  smtp_host: '',
+  smtp_port: 587,
+  smtp_from: '',
+  smtp_user: '',
+  smtp_password: '',
+  test_email: '',
+})
+
+const ai = reactive({
+  ai_enabled: 'false',
+  ai_api_url: 'https://api.deepseek.com',
+  ai_api_key: '',
+  ai_model: 'deepseek-chat',
+  ai_provider_preset: 'deepseek',
+  ai_temperature: 0.3,
+  ai_max_tokens: 1500,
+  ai_timeout: 60,
+  ai_prompt_overview: DEFAULT_PROMPT_OVERVIEW,
+  ai_prompt_suggestion: DEFAULT_PROMPT_SUGGESTION,
+  ai_use_overview: 'true',
+  ai_use_suggestions: 'false',
+})
+
+const aiStatus = reactive({
+  ok: null as boolean | null,
+  error: '',
+  elapsed: 0,
+  mode: '',
+  at: '',
+})
+
+const aiStatusDescription = computed(() => {
+  const parts: string[] = []
+  if (aiStatus.mode) {
+    const label = aiStatus.mode === 'overview' ? '总览分析' : aiStatus.mode === 'suggestion' ? '问题建议' : aiStatus.mode
+    parts.push('类型：' + label)
+  }
+  if (aiStatus.elapsed) parts.push('耗时：' + aiStatus.elapsed + ' 秒')
+  if (aiStatus.at) parts.push('时间：' + aiStatus.at)
+  if (!aiStatus.ok && aiStatus.error) parts.push('错误：' + aiStatus.error)
+  return parts.join('；')
+})
+
+function formatTime(t?: string) {
+  if (!t) return '—'
+  return new Date(t).toLocaleString('zh-CN')
+}
+
+async function loadSettings() {
+  try {
+    const res: any = await http.get('/settings')
+    if (res.zabbix_api_url) form.zabbix_api_url = res.zabbix_api_url
+    if (res.zabbix_api_timeout) form.zabbix_api_timeout = Number(res.zabbix_api_timeout)
+    if (res.zabbix_verify_ssl) form.zabbix_verify_ssl = res.zabbix_verify_ssl
+    if (res.zabbix_username) form.zabbix_username = res.zabbix_username
+    if (res.zabbix_password) form.zabbix_password = res.zabbix_password
+    if (res.zabbix_api_token) form.zabbix_api_token = res.zabbix_api_token
+    if (res.system_title) form.system_title = res.system_title
+    if (res.logo_url) form.logo_url = res.logo_url
+  } catch { /* ignore */ }
+}
+
+async function loadAI() {
+  try {
+    const res: any = await http.get('/settings')
+    if (res.ai_enabled) ai.ai_enabled = res.ai_enabled
+    if (res.ai_api_url) ai.ai_api_url = res.ai_api_url
+    if (res.ai_api_key) ai.ai_api_key = res.ai_api_key
+    if (res.ai_model) ai.ai_model = res.ai_model
+    if (res.ai_provider_preset) ai.ai_provider_preset = res.ai_provider_preset
+    if (res.ai_temperature) ai.ai_temperature = Number(res.ai_temperature)
+    if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
+    if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
+    if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
+    if (res.ai_prompt_suggestion) ai.ai_prompt_suggestion = res.ai_prompt_suggestion
+    if (res.ai_use_overview) ai.ai_use_overview = res.ai_use_overview
+    if (res.ai_use_suggestions) ai.ai_use_suggestions = res.ai_use_suggestions
+  } catch { /* ignore */ }
+}
+
+async function loadLoginLogs() {
+  if (activeTab.value !== 'logs') return
+  loadingLogs.value = true
+  try {
+    loginLogs.value = await http.get('/settings/login-logs')
+  } finally { loadingLogs.value = false }
+}
+
+async function testConnection() {
+  testing.value = true; testResult.value = ''
+  try {
+    const res = await http.post('/settings/test-zabbix', {
+      zabbix_api_url: form.zabbix_api_url,
+      zabbix_api_token: form.zabbix_api_token,
+      zabbix_username: form.zabbix_username,
+      zabbix_password: form.zabbix_password,
+      zabbix_verify_ssl: form.zabbix_verify_ssl,
+    })
+    testResult.value = 'success'
+    testInfo.value = res.version || ''
+  } catch (e: any) {
+    testResult.value = 'fail'
+    testInfo.value = ''
+  } finally { testing.value = false }
+}
+
+async function testAI() {
+  testingAI.value = true; aiTestResult.value = ''; aiTestMsg.value = ''
+  try {
+    const res = await http.post('/settings/test-ai', {
+      api_url: ai.ai_api_url,
+      api_key: ai.ai_api_key,
+      model: ai.ai_model,
+      temperature: ai.ai_temperature,
+      max_tokens: ai.ai_max_tokens,
+      timeout: ai.ai_timeout,
+      prompt_overview: ai.ai_prompt_overview,
+      prompt_suggestion: ai.ai_prompt_suggestion,
+    })
+    aiTestResult.value = res.success ? 'ok' : 'fail'
+    aiTestMsg.value = res.message
+    if (res.success) ElMessage.success(res.message)
+    else ElMessage.error(res.message)
+  } catch (e: any) {
+    aiTestResult.value = 'fail'
+    aiTestMsg.value = e?.response?.data?.detail || e?.message || '请求异常'
+  } finally { testingAI.value = false }
+}
+
+async function refreshAIStatus() {
+  loadingAIStatus.value = true
+  try {
+    const res: any = await http.get('/settings/ai-status')
+    aiStatus.ok = res.ok
+    aiStatus.error = res.error || ''
+    aiStatus.elapsed = res.elapsed || 0
+    aiStatus.mode = res.mode || ''
+    aiStatus.at = res.at || ''
+  } catch { /* ignore */ }
+  finally { loadingAIStatus.value = false }
+}
+
+function onPresetChange(preset: string) {
+  const presetUrls: Record<string, string> = {
+    deepseek: 'https://api.deepseek.com',
+    openai: 'https://api.openai.com/v1',
+    qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    ollama: 'http://localhost:11434/v1',
+  }
+  // 仅在切换预设时带出对应 API 地址；选「自定义」不覆盖用户已填值
+  if (preset in presetUrls) {
+    ai.ai_api_url = presetUrls[preset]
+  }
+}
+
+async function saveConfig() {
+  saving.value = true
+  try {
+    await http.put('/settings', {
+      zabbix_api_url: form.zabbix_api_url,
+      zabbix_api_timeout: String(form.zabbix_api_timeout),
+      zabbix_verify_ssl: form.zabbix_verify_ssl,
+      zabbix_username: form.zabbix_username,
+      zabbix_password: form.zabbix_password,
+      zabbix_api_token: form.zabbix_api_token,
+      system_title: form.system_title,
+      logo_url: form.logo_url,
+    })
+    ElMessage.success('设置已保存')
+  } finally { saving.value = false }
+}
+
+async function saveAI() {
+  savingAI.value = true
+  try {
+    await http.put('/settings', {
+      ai_enabled: ai.ai_enabled,
+      ai_api_url: ai.ai_api_url,
+      ai_api_key: ai.ai_api_key,
+      ai_model: ai.ai_model,
+      ai_provider_preset: ai.ai_provider_preset,
+      ai_temperature: String(ai.ai_temperature),
+      ai_max_tokens: String(ai.ai_max_tokens),
+      ai_timeout: String(ai.ai_timeout),
+      ai_prompt_overview: ai.ai_prompt_overview,
+      ai_prompt_suggestion: ai.ai_prompt_suggestion,
+      ai_use_overview: ai.ai_use_overview,
+      ai_use_suggestions: ai.ai_use_suggestions,
+    })
+    ElMessage.success('AI 设置已保存')
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } finally { savingAI.value = false }
+}
+
+async function testSMTP() {
+  if (!notify.smtp_host) { ElMessage.warning('请先填写 SMTP 服务器'); return }
+  if (!notify.test_email) { ElMessage.warning('请先填写接收测试邮件地址'); return }
+  testingSMTP.value = true; smtpResult.value = ''; smtpInfo.value = ''
+  try {
+    const res = await http.post('/settings/test-smtp', {
+      host: notify.smtp_host, port: notify.smtp_port,
+      from_addr: notify.smtp_from, user: notify.smtp_user,
+      password: notify.smtp_password, to_addr: notify.test_email,
+    })
+    smtpResult.value = res.success ? 'ok' : 'fail'
+    smtpInfo.value = res.message || ''
+    if (res.success) ElMessage.success('测试邮件发送成功')
+    else ElMessage.error(res.message || '发送失败')
+  } catch (e: any) { smtpResult.value = 'fail'; smtpInfo.value = e.message || '请求异常' }
+  finally { testingSMTP.value = false }
+}
+
+async function saveNotify() {
+  saving.value = true
+  try {
+    await http.put('/settings', {
+      wechat_webhook: notify.wechat,
+      dingtalk_webhook: notify.dingtalk,
+      smtp_host: notify.smtp_host,
+      smtp_port: String(notify.smtp_port),
+      smtp_from: notify.smtp_from,
+      smtp_user: notify.smtp_user,
+      smtp_password: notify.smtp_password,
+      smtp_test_email: notify.test_email,
+    })
+    ElMessage.success('通知设置已保存')
+  } catch { ElMessage.error('保存失败') }
+  finally { saving.value = false }
+}
+
+async function loadNotify() {
+  try {
+    const res = await http.get('/settings')
+    notify.wechat = res.wechat_webhook || ''
+    notify.dingtalk = res.dingtalk_webhook || ''
+    notify.smtp_host = res.smtp_host || ''
+    notify.smtp_port = Number(res.smtp_port) || 587
+    notify.smtp_from = res.smtp_from || ''
+    notify.smtp_user = res.smtp_user || ''
+    notify.smtp_password = res.smtp_password || ''
+    notify.test_email = res.smtp_test_email || ''
+  } catch {}
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'logs') loadLoginLogs()
+})
+
+onMounted(() => {
+  loadSettings()
+  loadNotify()
+  loadAI()
+})
+</script>

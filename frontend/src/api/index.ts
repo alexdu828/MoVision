@@ -1,0 +1,112 @@
+/** 认证 API */
+import http from './http'
+import type { LoginRequest, LoginResponse } from './types'
+
+export const authAPI = {
+  login: (data: LoginRequest) =>
+    http.post<any, LoginResponse>('/auth/login', data),
+
+  logout: () =>
+    http.post('/auth/logout'),
+
+  verify: () =>
+    http.post('/auth/verify'),
+}
+
+/** 主机与主机组 API */
+export const hostAPI = {
+  getGroups: () =>
+    http.get<any, any[]>('/templates/host-groups'),
+
+  getHosts: (groupIds?: string) =>
+    http.get<any, any[]>('/templates/hosts', { params: { group_ids: groupIds } }),
+
+  suggestKeys: (hostGroupIds: string, checkType: string, search: string = '') =>
+    http.get<any, { items: any[] }>('/templates/suggest-keys', {
+      params: { host_group_ids: hostGroupIds, check_type: checkType, search },
+    }),
+}
+
+/** 巡检模板 API */
+export const templateAPI = {
+  list: () =>
+    http.get<any, any[]>('/templates'),
+
+  get: (id: number) =>
+    http.get<any, any>(`/templates/${id}`),
+
+  create: (data: any) =>
+    http.post<any, any>('/templates', data),
+
+  update: (id: number, data: any) =>
+    http.put<any, any>(`/templates/${id}`, data),
+
+  delete: (id: number) =>
+    http.delete<any, any>(`/templates/${id}`),
+}
+
+/** 巡检执行 API */
+export const inspectionAPI = {
+  run: (templateId: number) =>
+    http.post<any, any>(`/inspections/run/${templateId}`),
+
+  listTasks: (params?: { template_id?: number; status?: string; limit?: number }) =>
+    http.get<any, any[]>('/inspections/tasks', { params }),
+
+  listTasksByRange: (start: string, end: string) =>
+    http.get<any, any[]>('/inspections/tasks/by-range', { params: { start, end } }),
+
+  getTaskDetail: (taskId: number) =>
+    http.get<any, any>(`/inspections/tasks/${taskId}`),
+
+  getTaskSummary: (taskId: number) =>
+    http.get<any, any>(`/inspections/tasks/${taskId}/summary`),
+}
+
+/** 调度任务 API */
+export const scheduleAPI = {
+  list: (enabled?: boolean) =>
+    http.get<any, any[]>('/scheduler', { params: { enabled } }),
+
+  get: (id: number) =>
+    http.get<any, any>(`/scheduler/${id}`),
+
+  create: (data: any) =>
+    http.post<any, any>('/scheduler', data),
+
+  update: (id: number, data: any) =>
+    http.put<any, any>(`/scheduler/${id}`, data),
+
+  delete: (id: number) =>
+    http.delete<any, any>(`/scheduler/${id}`),
+}
+
+/** 报告 API */
+export const reportAPI = {
+  getHealthScore: (days?: number) =>
+    http.get<any, any>('/reports/health-score', { params: { days } }),
+
+  exportReport: (taskId: number, fmt: 'html' | 'json' = 'html') =>
+    http.get<any, any>(`/reports/export/${taskId}`, { params: { fmt } }),
+
+  getZabbixProblems: (hostGroupIds?: number[], limit: number = 100) =>
+    http.get<any, any>('/reports/zabbix-problems', {
+      params: {
+        host_group_ids: hostGroupIds && hostGroupIds.length ? hostGroupIds.join(',') : undefined,
+        limit,
+      },
+    }),
+  getZabbixProblemGroups: () =>
+    http.get<any, any>('/reports/zabbix-problem-groups'),
+
+  analyzeZabbixProblem: (payload: { eventid: string | number; name: string; severity_label: string; hosts: any[] }) =>
+    http.post<any, any>('/reports/zabbix-problems/ai-analyze', payload),
+}
+
+/** Zabbix 当前问题面板：噪音规则（用户可配置，持久化到 SystemSetting） */
+export const noiseRuleAPI = {
+  get: () =>
+    http.get<any, any>('/settings/noise-rules'),
+  put: (rules: string[]) =>
+    http.put<any, any>('/settings/noise-rules', { rules }),
+}

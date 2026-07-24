@@ -127,7 +127,7 @@ class ScheduleJob(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(200), nullable=False, comment="任务名称")
     template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
-    schedule_type = Column(SAEnum(ScheduleType), default=ScheduleType.CRON, comment="调度类型")
+    schedule_type = Column(SAEnum(ScheduleType, native_enum=False), default=ScheduleType.CRON, comment="调度类型")
     cron_expression = Column(String(100), default="0 8 * * *", comment="cron 表达式（默认每天早上8点）")
     interval_seconds = Column(Integer, default=3600, comment="间隔秒数（interval 类型时使用）")
     enabled = Column(Boolean, default=True, comment="是否启用")
@@ -157,7 +157,7 @@ class InspectionTask(Base):
     template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
     template_name = Column(String(200), nullable=False, comment="模板名称（冗余，便于查询）")
     schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发此任务的调度ID")
-    status = Column(SAEnum(TaskStatus), default=TaskStatus.PENDING, comment="执行状态")
+    status = Column(SAEnum(TaskStatus, native_enum=False), default=TaskStatus.PENDING, comment="执行状态")
     trigger_type = Column(String(20), default="manual", comment="触发方式: manual / scheduled")
     started_at = Column(DateTime, nullable=True, comment="开始时间")
     finished_at = Column(DateTime, nullable=True, comment="完成时间")
@@ -202,7 +202,7 @@ class InspectionResult(Base):
     unit = Column(String(50), default="", comment="单位")
 
     # 阈值判断
-    severity = Column(SAEnum(Severity), default=Severity.HEALTHY, comment="严重级别")
+    severity = Column(SAEnum(Severity, native_enum=False), default=Severity.HEALTHY, comment="严重级别")
     warning_threshold = Column(String(100), default="", comment="告警阈值描述")
     error_threshold = Column(String(100), default="", comment="错误阈值描述")
     operator = Column(String(10), default="", comment="比较运算符")

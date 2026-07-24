@@ -53,9 +53,11 @@
         </el-header>
         <!-- 状态栏 -->
         <div class="status-bar" v-if="zabbixInfo">
-          <span class="status-item"><span class="status-dot status-dot-ok" />Server 运行正常</span>
+          <span class="status-item">
+            <span class="status-dot" :class="zabbixInfo.server_status === 'connected' ? 'status-dot-ok' : 'status-dot-err'" />
+            {{ zabbixInfo.server_status === 'connected' ? 'Zabbix Server 运行正常' : 'Zabbix 未连接' }}
+          </span>
           <span class="status-item">数据库: {{ zabbixInfo.db_version || '—' }}</span>
-          <span class="status-item">Agent: {{ zabbixInfo.agent_version || '—' }}</span>
           <span class="status-item" style="margin-left:auto">v1.0.0</span>
         </div>
         <el-main class="main-content">
@@ -296,6 +298,7 @@ function handleCommand(command: string) {
   display: inline-block;
 }
 .status-dot-ok { background: #16a34a; animation: pulse-dot 2s infinite; }
+.status-dot-err { background: #dc2626; animation: pulse-dot 2s infinite; }
 
 .main-content {
   background: #f0f4f9;

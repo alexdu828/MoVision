@@ -12,8 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import SystemSetting, LoginLog
-from app.routers.auth import get_current_user, TokenPayload
-from app.zabbix.client import ZabbixClient
+from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.config import settings
 logger = logging.getLogger(__name__)
 
@@ -128,23 +127,55 @@ async def get_login_logs(
 @router.get("/zabbix-info")
 async def get_zabbix_info(
     user: TokenPayload = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """获取 Zabbix 系统信息"""
-    info = {"db_version": "PostgreSQL", "agent_version": "—", "host_count": "—"}
+    """获取 Zabbix 系统信息（仅返回真实数据：Zabbix 连通状态 + 数据库版本）"""
+    import re
+    from sqlalchemy import text
+
+    info = {"server_status": "disconnected", "db_version": "—", "api_version": "—", "host_count": "—"}
+    # 数据库版本：直接读取底层 PostgreSQL 真实版本
     try:
-        client = ZabbixClient()
-        client._auth_token = user.zabbix_token
-        client._client = __import__('httpx').AsyncClient(timeout=5, verify=settings.ZABBIX_VERIFY_SSL)
-        api_ver = await client.call("apiinfo.version")
-        info["api_version"] = "Zabbix " + api_ver
+        row = db.execute(text("SELECT version()")).fetchone()
+        if row:
+            m = re.search(r"PostgreSQL\s+[\d.]+", row[0])
+            info["db_version"] = m.group(0) if m else row[0].split(" ")[0]
+    except Exception as e:
+        logger.debug("获取数据库版本失败，保持占位: %s", e, exc_info=True)
+    # Zabbix 连通状态：get_zabbix_client 内部已用 host.get 做健康校验，
+    # 只要能拿到客户端即说明 Zabbix 已对接且凭据有效 → connected。
+    try:
+        client = get_zabbix_client(user)  # 无可用凭据会抛 401
+        info["server_status"] = "connected"
+        # 版本号：apiinfo.version 为公开方法，不带鉴权裸调最稳（与 test-zabbix 一致）
         try:
-            cnt = await client.call("host.get", {"countOutput": True})
-            info["host_count"] = str(cnt) + " 台"
+            import httpx
+            base = (client.url or "").rstrip("/")
+            url = base + "/api_jsonrpc.php" if base else ""
+            if url:
+                async with httpx.AsyncClient(timeout=client.timeout, verify=settings.ZABBIX_VERIFY_SSL) as hc:
+                    r = await hc.post(
+                        url,
+                        json={"jsonrpc": "2.0", "method": "apiinfo.version", "params": {}, "id": 1},
+                        headers={"Content-Type": "application/json-rpc"},
+                    )
+                    d = r.json()
+                    if "result" in d:
+                        info["api_version"] = "Zabbix " + d["result"]
+        except Exception as e:
+            logger.debug("获取 Zabbix 版本失败，保持占位: %s", e, exc_info=True)
+        # 主机数（需鉴权）
+        try:
+            async with client as c:
+                cnt = await c.call("host.get", {"countOutput": True})
+                info["host_count"] = str(cnt) + " 台"
         except Exception as e:
             logger.debug("获取主机数失败，保持占位: %s", e, exc_info=True)
-        await client._client.aclose()
+    except HTTPException:
+        # 无可用 Zabbix 凭据（会话态 / API Token / 用户名密码均不可用或已失效）
+        logger.info("Zabbix 未对接或凭据不可用，server_status=disconnected")
     except Exception as e:
-        logger.warning("获取 Zabbix 信息失败，返回默认值: %s", e, exc_info=True)
+        logger.warning("获取 Zabbix 信息失败，server_status=disconnected: %s", e, exc_info=True)
     return info
 
 

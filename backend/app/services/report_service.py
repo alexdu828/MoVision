@@ -600,7 +600,7 @@ body {{
     <!-- 信息栏 -->
     <div class="info-bar">
         <div class="info-item"><span class="info-label">巡检时间</span><span class="info-value">{task.started_at.strftime("%Y-%m-%d %H:%M:%S") if task.started_at else '—'}</span></div>
-        <div class="info-item"><span class="info-label">巡检方式</span><span class="info-value">{'定时任务' if (task.trigger_type or '').startsWith('scheduled') else '手动执行'}</span></div>
+        <div class="info-item"><span class="info-label">巡检方式</span><span class="info-value">{'定时任务' if (task.trigger_type or '').startswith('scheduled') else '手动执行'}</span></div>
         <div class="info-item"><span class="info-label">执行耗时</span><span class="info-value">{task.duration_seconds or 0:.1f}s</span></div>
         <div class="info-item"><span class="info-label">检查主机</span><span class="info-value">{hosts_n} 台</span></div>
         <div class="info-item"><span class="info-label">检查指标</span><span class="info-value">{total} 项</span></div>

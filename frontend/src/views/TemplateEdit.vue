@@ -98,7 +98,16 @@
           <el-card shadow="never" style="border: 1px solid #e4e7ed">
             <div style="display: flex; justify-content: space-between; margin-bottom: 12px; align-items: center">
               <div style="display: flex; align-items: center; gap: 8px">
-                <el-icon class="drag-handle" style="cursor:grab;color:#96aabf"><svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg></el-icon>
+                <el-icon
+                  class="drag-handle"
+                  title="拖动手柄：按住此处可上下移动指标"
+                  style="cursor:grab;color:#96aabf"
+                  @mousedown="dragHandlePressed = true"
+                  @mouseup="dragHandlePressed = false"
+                  @mouseleave="dragHandlePressed = false"
+                  @touchstart.prevent="dragHandlePressed = true"
+                  @touchend="dragHandlePressed = false"
+                ><svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg></el-icon>
                 <strong>巡检指标 #{{ idx + 1 }}</strong>
                 <el-button-group>
                   <el-button size="small" :icon="ArrowUp" :disabled="idx === 0" @click="moveCheck(idx, -1)" />
@@ -248,6 +257,8 @@ const checklist = ref<any[]>([])
 const hostSearch = ref('')
 const dragIdx = ref<number | null>(null)
 const dragOverIdx = ref<number | null>(null)
+// 仅当从拖动手柄按下时，才允许发起拖拽（避免卡片任意位置误触移动）
+const dragHandlePressed = ref(false)
 const step = ref(0)
 
 const isEdit = computed(() => !!route.params.id)
@@ -304,6 +315,12 @@ function moveCheck(idx: number, dir: number) {
 }
 
 function onDragStart(e: DragEvent, idx: number) {
+  // 非手柄区域发起的拖拽一律取消，确保只有按住拖动手柄才能移动
+  if (!dragHandlePressed.value) {
+    e.preventDefault()
+    return
+  }
+  dragHandlePressed.value = false
   dragIdx.value = idx
   e.dataTransfer!.effectAllowed = 'move'
 }
@@ -323,6 +340,7 @@ function onDrop(_e: DragEvent, idx: number) {
   dragOverIdx.value = null
 }
 function onDragEnd() {
+  dragHandlePressed.value = false
   dragIdx.value = null
   dragOverIdx.value = null
 }

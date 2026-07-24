@@ -11,6 +11,9 @@ RUN npm config set registry https://registry.npmmirror.com/ \
     && npm install
 
 COPY frontend/ .
+# 允许在构建时通过 --build-arg VITE_API_BASE=http://<backend>:8000 覆盖前端 API 基址（前后端分离部署场景）
+ARG VITE_API_BASE
+ENV VITE_API_BASE=$VITE_API_BASE
 RUN npm config set registry https://registry.npmmirror.com/ \
     && npm run build
 

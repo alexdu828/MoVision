@@ -718,17 +718,17 @@ function scoreBarColor(v: any) {
 function viewReport(row: any) {
   const token = localStorage.getItem('patrol_token')||''
   if (row._isPeriodic)
-    previewWithAuth('/api/v1/reports/periodic/'+row._id+'?fmt=html&period='+(row.period_type||'daily'), token)
+    previewWithAuth('/reports/periodic/'+row._id+'?fmt=html&period='+(row.period_type||'daily'), token)
   else
-    previewWithAuth('/api/v1/reports/export/'+row._id+'?fmt=html', token)
+    previewWithAuth('/reports/export/'+row._id+'?fmt=html', token)
 }
 
 function handleExport(row: any, fmt: string) {
   const token = localStorage.getItem('patrol_token')||''
   if (row._isPeriodic)
-    previewWithAuth('/api/v1/reports/periodic/'+row._id+'?fmt='+fmt+'&period='+(row.period_type||'daily'), token)
+    previewWithAuth('/reports/periodic/'+row._id+'?fmt='+fmt+'&period='+(row.period_type||'daily'), token)
   else
-    previewWithAuth('/api/v1/reports/export/'+row._id+'?fmt='+fmt, token)
+    previewWithAuth('/reports/export/'+row._id+'?fmt='+fmt, token)
 }
 
 async function deleteTask(row: any) {

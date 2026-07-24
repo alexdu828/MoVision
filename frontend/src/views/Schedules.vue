@@ -402,7 +402,7 @@ async function showHistory(row: any) {
 }
 
 function viewReport(id: number) {
-  previewWithAuth('/api/v1/reports/export/' + id + '?fmt=html', localStorage.getItem('patrol_token') || '')
+  previewWithAuth('/reports/export/' + id + '?fmt=html', localStorage.getItem('patrol_token') || '')
 }
 
 async function runNow(row: any) {
@@ -610,7 +610,7 @@ function backToThisExecWeek() {
   loadExecWeek()
 }
 function openExecReport(task: any) {
-  previewWithAuth(`/api/v1/reports/export/${task.id}?fmt=html`, localStorage.getItem('patrol_token') || '')
+  previewWithAuth(`/reports/export/${task.id}?fmt=html`, localStorage.getItem('patrol_token') || '')
 }
 const execRangeText = computed(() => {
   if (!execColumns.value.length) return ''
@@ -841,4 +841,3 @@ onMounted(() => {
   .ex-grid { grid-template-columns: repeat(2, 1fr); }
 }
 </style>
-<!-- build: 1784538112 -->

@@ -23,12 +23,14 @@ async function openByAuth(url: string, token: string, asDownload: boolean, filen
   setTimeout(() => URL.revokeObjectURL(objUrl), 60000)
 }
 
+const API_PREFIX = '/api/v1'
+
 export async function previewWithAuth(path: string, token?: string | null): Promise<void> {
   const base = (import.meta.env.VITE_API_BASE as string) || ""
-  await openByAuth(base + path, token || "", false, "")
+  await openByAuth(base + API_PREFIX + path, token || "", false, "")
 }
 
 export async function downloadWithAuth(path: string, token?: string | null, filename = "download"): Promise<void> {
   const base = (import.meta.env.VITE_API_BASE as string) || ""
-  await openByAuth(base + path, token || "", true, filename)
+  await openByAuth(base + API_PREFIX + path, token || "", true, filename)
 }

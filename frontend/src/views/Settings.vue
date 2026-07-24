@@ -252,7 +252,7 @@ const loadingAIStatus = ref(false)
 const loginLogs = ref<any[]>([])
 
 const form = reactive({
-  zabbix_api_url: 'https://zabbix74-web:8443/api_jsonrpc.php',
+  zabbix_api_url: '',
   zabbix_api_timeout: 30,
   zabbix_verify_ssl: 'false',
   zabbix_username: '',

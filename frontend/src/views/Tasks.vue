@@ -7,8 +7,8 @@
         <el-table-column prop="template_name" label="模板" min-width="140" />
         <el-table-column label="触发方式" width="90">
           <template #default="{ row }">
-            <el-tag :type="row.trigger_type === 'scheduled' ? 'success' : 'info'" size="small">
-              {{ row.trigger_type === 'scheduled' ? '定时' : '手动' }}
+            <el-tag :type="row.trigger_type?.startsWith('scheduled') ? 'success' : 'info'" size="small">
+              {{ row.trigger_type?.startsWith('scheduled') ? '定时' : '手动' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -93,18 +93,10 @@ function formatTime(t?: string) {
 
 async function exportReport(task: any) {
   const token = localStorage.getItem('patrol_token') || ''
-  const url = `/api/v1/reports/export/${task.id}?fmt=html`
+  const url = `/reports/export/${task.id}?fmt=html`
   previewWithAuth(url, token)
 }
 
-
-function openUrl(url: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.target = '_blank'
-  a.rel = 'noopener'
-  a.click()
-}
 
 onMounted(async () => {
   loading.value = true

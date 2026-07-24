@@ -42,6 +42,8 @@ ENV PATH=/root/.local/bin:$PATH
 COPY app/ app/
 COPY alembic.ini ./
 COPY migrations/ migrations/
+COPY entrypoint.sh ./
+RUN chmod +x entrypoint.sh
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
@@ -49,4 +51,4 @@ HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "./entrypoint.sh"]

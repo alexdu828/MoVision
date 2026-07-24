@@ -160,8 +160,8 @@ import http from '@/api/http'
 import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
 function openReport(row: any) {
   const token = localStorage.getItem('patrol_token') || ''
-  if (row._isPeriodic) previewWithAuth('/api/v1/reports/periodic/' + row._id + '?fmt=html&period=' + (row.period_type || 'daily'), token)
-  else previewWithAuth('/api/v1/reports/export/' + row._id + '?fmt=html', token)
+  if (row._isPeriodic) previewWithAuth('/reports/periodic/' + row._id + '?fmt=html&period=' + (row.period_type || 'daily'), token)
+  else previewWithAuth('/reports/export/' + row._id + '?fmt=html', token)
 }
 
 const router = useRouter()
@@ -326,14 +326,6 @@ function initTrendChart() {
   window.addEventListener('resize', () => chart.resize())
 }
 
-
-function openUrl(url: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.target = '_blank'
-  a.rel = 'noopener'
-  a.click()
-}
 
 onMounted(async () => {
   await loadData()

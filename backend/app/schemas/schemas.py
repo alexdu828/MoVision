@@ -18,7 +18,7 @@ class LoginResponse(BaseModel):
     access_token: str = Field(..., description="JWT Token")
     token_type: str = "bearer"
     username: str = Field(..., description="用户名")
-    role: str = Field(default="user", description="角色")
+    role: str = Field(default="viewer", description="角色")
 
 
 class TokenPayload(BaseModel):

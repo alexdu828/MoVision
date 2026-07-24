@@ -25,7 +25,7 @@
           <div style="font-size: 12px; color: #909399; margin-top: 4px">
             {{ formatTime(task.started_at) }} ·
             耗时 {{ task.duration_seconds?.toFixed(1) }}s ·
-            {{ task.trigger_type === 'scheduled' ? '巡检计划' : '手动执行' }} ·
+            {{ task.trigger_type?.startsWith('scheduled') ? '巡检计划' : '手动执行' }} ·
             {{ task.total_hosts }} 台设备 / {{ task.total_checks }} 项检查
           </div>
         </div>
@@ -70,7 +70,7 @@
         <!-- 设备头 -->
         <div class="device-header">
           <div style="display: flex; align-items: center; gap: 8px">
-            <el-icon style="margin-right:4px"><Monitor /></el-icon><el-icon style="margin-right:4px"><Monitor /></el-icon><span class="device-name">{{ host.name }}</span>
+            <el-icon style="margin-right:4px"><Monitor /></el-icon><span class="device-name">{{ host.name }}</span>
             <span v-if="host.ip" class="device-ip">{{ host.ip }}</span>
           </div>
           <div style="display: flex; align-items: center; gap: 12px; font-size: 13px">
@@ -115,7 +115,7 @@ import { ref, computed, onMounted } from 'vue'
 import { previewWithAuth } from '@/utils/download'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, ArrowDown, Monitor } from '@element-plus/icons-vue'
+import { Search, Monitor } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
 
 const route = useRoute()
@@ -194,7 +194,7 @@ function formatTime(t?: string) {
 
 function exportReport() {
   const token = localStorage.getItem('patrol_token') || ''
-  previewWithAuth(`/api/v1/reports/export/${taskId}?fmt=html`, token)
+  previewWithAuth(`/reports/export/${taskId}?fmt=html`, token)
 }
 
 onMounted(async () => {

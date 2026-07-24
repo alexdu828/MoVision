@@ -174,8 +174,8 @@ async def test_zabbix_connection(config: dict, user: TokenPayload = Depends(get_
                     ah = {**h, "Authorization": f"Bearer {r3.json()['result']}"}
                     r4 = await client.post(url, json={"jsonrpc":"2.0","method":"hostgroup.get","params":{"output":["groupid"],"limit":1},"id":2}, headers=ah)
                     if r4.status_code == 200 and "result" in r4.json(): authed = True
-            if authed: return {"success": True, "message": f"Zabbix {ver} 连接成功"}
-            return {"success": False, "message": f"认证失败。{ver} 可达但凭据无效"}
+            if authed: return {"success": True, "message": f"Zabbix {ver} 连接成功", "version": ver}
+            return {"success": False, "message": f"认证失败。{ver} 可达但凭据无效", "version": ver}
     except Exception as e:
         logger.error(f"test zabbix err: {e}")
         return {"success": False, "message": str(e)[:120]}

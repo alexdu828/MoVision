@@ -6,6 +6,7 @@ services:
     build:
       context: ./backend
       dockerfile: ../docker/backend.Dockerfile
+    image: ${PATROL_REGISTRY:-}patrol-backend:${PATROL_TAG:-latest}
     container_name: zabbix-patrol-backend
     environment:
       - TZ=Asia/Shanghai
@@ -39,6 +40,7 @@ services:
     build:
       context: .
       dockerfile: docker/frontend.Dockerfile
+    image: ${PATROL_REGISTRY:-}patrol-frontend:${PATROL_TAG:-latest}
     container_name: zabbix-patrol-frontend
     ports:
       - "${PATROL_PORT:-8081}:80"

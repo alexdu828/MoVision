@@ -3,8 +3,13 @@
 # 前置：Docker + docker compose 插件，且同主机已部署 Zabbix 7.4 栈
 #       （提供 zabbix74-net 网络、zabbix74-postgres 数据库、zabbix74-web API）。
 # 用法：
-#   bash deploy.sh            # 构建并启动（含自动建表，无需手动 alembic）
+#   bash deploy.sh            # 默认：本地构建并启动（含自动建表）
 #   bash deploy.sh --no-cache # 前端强制 --no-cache 重建（纯前端代码热更时用）
+#   bash deploy.sh --no-build # 强制从镜像仓库拉取（需 .env 配置了 PATROL_REGISTRY）
+#   bash deploy.sh --build    # 强制本地构建（忽略 PATROL_REGISTRY）
+# 镜像仓库：在 .env 设置 PATROL_REGISTRY=<前缀，需以 "/" 结尾> 后，deploy.sh 默认改为
+#           「拉取」模式，不再本地构建（详见 .env.example）。首次推送镜像到仓库的方法
+#           见 README。适合「一次性构建 → 推仓库 → 多机/重装直接拉取复用」的场景。
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -12,9 +17,15 @@ cd "$(dirname "$0")"
 COMPOSE_PROJECT="zabbix74-patrol"
 NETWORK="zabbix74-net"
 NO_CACHE=""
-if [ "${1:-}" = "--no-cache" ]; then
-  NO_CACHE="--no-cache"
-fi
+BUILD_MODE="auto"   # auto | build | pull
+for arg in "$@"; do
+  case "$arg" in
+    --no-cache) NO_CACHE="--no-cache" ;;
+    --no-build) BUILD_MODE="pull" ;;
+    --build)    BUILD_MODE="build" ;;
+    *) echo "未知参数: $arg" >&2; exit 1 ;;
+  esac
+done
 
 echo "==> [1/6] 检查 Docker / Docker Compose"
 if ! command -v docker >/dev/null 2>&1; then
@@ -85,9 +96,24 @@ for c in zabbix-patrol-backend zabbix-patrol-frontend; do
   fi
 done
 
-echo "==> [5/6] 构建并启动服务"
+echo "==> [5/6] 构建 / 拉取并启动服务"
 # 后端 entrypoint.sh 会自动执行 alembic upgrade head，无需手动建表
-docker compose up -d --build ${NO_CACHE}
+# 构建模式决策：auto 时若 .env 配置了 PATROL_REGISTRY 则走「拉取」，否则本地构建
+if [ "$BUILD_MODE" = "auto" ] && grep -qE '^PATROL_REGISTRY=' .env 2>/dev/null; then
+  REG=$(grep -E '^PATROL_REGISTRY=' .env | cut -d= -f2-)
+  if [ -n "$REG" ]; then BUILD_MODE="pull"; fi
+fi
+if [ "$BUILD_MODE" = "pull" ]; then
+  echo "     检测到 PATROL_REGISTRY，优先从镜像仓库拉取（不再本地构建）..."
+  if docker compose pull patrol-backend patrol-frontend; then
+    docker compose up -d
+  else
+    echo "     拉取失败，回退到本地构建。" >&2
+    docker compose up -d --build ${NO_CACHE}
+  fi
+else
+  docker compose up -d --build ${NO_CACHE}
+fi
 
 echo "==> [6/6] 等待后端健康"
 for i in $(seq 1 40); do

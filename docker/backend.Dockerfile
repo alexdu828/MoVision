@@ -1,10 +1,29 @@
 # Zabbix 智能巡检系统 - 后端 Dockerfile
 # 多阶段构建：依赖安装阶段 + 运行阶段
 
+# 全局默认镜像源参数（Docker 中 FROM 之前的 ARG 不会自动进入阶段，
+# 必须在每个 FROM 之后用无值的 ARG 重新声明才能使用，见下方）
+ARG APT_MIRROR=http://mirrors.aliyun.com/debian
+ARG APT_SECURITY_MIRROR=http://mirrors.aliyun.com/debian-security
+ARG PYPI_MIRROR=https://mirrors.aliyun.com/pypi/simple/
+
 # ── 构建阶段 ──
 FROM python:3.11-slim AS builder
 
+# 引入全局 ARG 默认值（必须，否则下方 ${APT_MIRROR} 为空）
+ARG APT_MIRROR
+ARG APT_SECURITY_MIRROR
+ARG PYPI_MIRROR
+
 WORKDIR /app
+
+# 换国内镜像源 + 强制 IPv4（避免容器内 apt 走 IPv6 卡死）
+# 兼容传统 /etc/apt/sources.list 与 Debian 12+ 的 deb822 /etc/apt/sources.list.d/*.sources
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
+      [ -e "$f" ] || continue; \
+      sed -i "s|http://deb.debian.org/debian|${APT_MIRROR}|g; s|http://deb.debian.org/debian-security|${APT_SECURITY_MIRROR}|g; s|http://security.debian.org/debian-security|${APT_SECURITY_MIRROR}|g" "$f"; \
+    done; \
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
 
 # 安装系统依赖
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -16,14 +35,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
 
-# 安装 Python 依赖
+# 安装 Python 依赖（使用阿里云 PyPI 镜像）
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+RUN pip install --no-cache-dir --user -i ${PYPI_MIRROR} -r requirements.txt
 
 # ── 运行阶段 ──
 FROM python:3.11-slim
 
+ARG APT_MIRROR
+ARG APT_SECURITY_MIRROR
+ARG PYPI_MIRROR
+
 WORKDIR /app
+
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
+      [ -e "$f" ] || continue; \
+      sed -i "s|http://deb.debian.org/debian|${APT_MIRROR}|g; s|http://deb.debian.org/debian-security|${APT_SECURITY_MIRROR}|g; s|http://security.debian.org/debian-security|${APT_SECURITY_MIRROR}|g" "$f"; \
+    done; \
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
 
 # 运行时依赖（WeasyPrint 所需的图形库）
 RUN apt-get update && apt-get install -y --no-install-recommends \

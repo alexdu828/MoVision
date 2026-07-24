@@ -42,6 +42,12 @@ def upgrade():
         sa.Column("enabled", sa.Boolean(), server_default="true", comment="是否启用"),
         sa.Column("last_run_at", sa.DateTime(), nullable=True, comment="上次执行时间"),
         sa.Column("next_run_at", sa.DateTime(), nullable=True, comment="下次执行时间"),
+        # 以下字段由 0001 一并创建（与 model 对齐；notify_method 由 0004 加宽到 60）
+        sa.Column("notify_method", sa.String(20), server_default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk"),
+        sa.Column("notify_target", sa.String(500), server_default="", comment="通知目标: 邮箱地址或用户ID"),
+        sa.Column("report_period", sa.String(20), server_default="daily", comment="生成周期性报告: daily/weekly/monthly"),
+        sa.Column("report_day_of_week", sa.Integer(), server_default="0", comment="周报：周一0~周日6"),
+        sa.Column("report_day_of_month", sa.Integer(), server_default="1", comment="月报：1~28号"),
         sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), comment="创建时间"),
         sa.Column("updated_at", sa.DateTime(), server_default=sa.func.now(), comment="更新时间"),
         sa.ForeignKeyConstraint(["template_id"], ["public.patrol_inspection_templates.id"], ondelete="CASCADE"),
@@ -131,9 +137,103 @@ def upgrade():
         comment="通知渠道配置",
     )
 
+    # 系统设置
+    op.create_table(
+        "patrol_settings",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("key", sa.String(100), nullable=False, comment="配置键"),
+        sa.Column("value", sa.String(500), server_default="", comment="配置值"),
+        sa.Column("description", sa.String(200), server_default="", comment="配置说明"),
+        sa.Column("updated_at", sa.DateTime(), server_default=sa.func.now(), comment="更新时间"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("key"),
+        schema="public",
+        comment="系统设置",
+    )
+
+    # 登录日志
+    op.create_table(
+        "patrol_login_logs",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("username", sa.String(100), nullable=False, comment="登录用户"),
+        sa.Column("login_time", sa.DateTime(), server_default=sa.func.now(), comment="登录时间"),
+        sa.Column("ip_address", sa.String(50), server_default="", comment="IP 地址"),
+        sa.Column("status", sa.String(20), server_default="success", comment="状态: success/failed"),
+        sa.Column("user_agent", sa.String(500), server_default="", comment="浏览器/客户端"),
+        sa.Column("fail_reason", sa.String(200), server_default="", comment="失败原因"),
+        sa.PrimaryKeyConstraint("id"),
+        schema="public",
+        comment="登录日志",
+    )
+
+    # 周期性报告配置
+    op.create_table(
+        "patrol_periodic_reports",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("name", sa.String(200), nullable=False, comment="报告名称"),
+        sa.Column("period", sa.String(20), server_default="daily", comment="daily/weekly/monthly"),
+        sa.Column("plan_ids", postgresql.JSON(), nullable=False, comment="关联巡检计划ID列表"),
+        sa.Column("cron_expression", sa.String(100), server_default="0 8 * * *", comment="生成时间Cron"),
+        sa.Column("compare_enabled", sa.Boolean(), server_default="true", comment="启用环比对比"),
+        # notify_method 由 0001 创建(String 20)，0004 加宽到 60
+        sa.Column("notify_method", sa.String(20), server_default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk"),
+        sa.Column("notify_target", sa.String(500), server_default="", comment="通知目标"),
+        sa.Column("enabled", sa.Boolean(), server_default="true", comment="是否启用"),
+        sa.Column("last_run_at", sa.DateTime(), nullable=True, comment="上次生成时间"),
+        sa.Column("next_run_at", sa.DateTime(), nullable=True, comment="下次生成时间"),
+        sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), comment="创建时间"),
+        sa.Column("updated_at", sa.DateTime(), server_default=sa.func.now(), comment="更新时间"),
+        sa.PrimaryKeyConstraint("id"),
+        schema="public",
+        comment="周期性报告配置",
+    )
+
+    # 周期性报告实例
+    op.create_table(
+        "patrol_periodic_report_tasks",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("config_id", sa.Integer(), nullable=True, comment="关联报告配置ID"),
+        sa.Column("period_type", sa.String(20), server_default="daily", comment="daily/weekly/monthly"),
+        sa.Column("date_start", sa.DateTime(), nullable=False, comment="统计起始"),
+        sa.Column("date_end", sa.DateTime(), nullable=False, comment="统计截止"),
+        sa.Column("avg_score", sa.Float(), nullable=True, comment="平均评分"),
+        sa.Column("total_tasks", sa.Integer(), server_default="0", comment="巡检次数"),
+        sa.Column("total_hosts", sa.Integer(), server_default="0", comment="去重主机数"),
+        sa.Column("total_issues", sa.Integer(), server_default="0", comment="累计问题"),
+        sa.Column("recovered_count", sa.Integer(), server_default="0", comment="已恢复数"),
+        sa.Column("prev_avg_score", sa.Float(), nullable=True, comment="上周期均分"),
+        sa.Column("score_delta", sa.Float(), nullable=True, comment="评分变化"),
+        sa.Column("summary_json", postgresql.JSON(), nullable=True, comment="聚合数据快照"),
+        sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), comment="创建时间"),
+        sa.ForeignKeyConstraint(["config_id"], ["public.patrol_periodic_reports.id"], ondelete="SET NULL"),
+        sa.PrimaryKeyConstraint("id"),
+        schema="public",
+        comment="周期性报告实例",
+    )
+
+    # 巡检问题 AI 建议缓存（detail_json 由 0005 添加）
+    op.create_table(
+        "patrol_inspection_suggestions",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("result_id", sa.Integer(), nullable=False, comment="关联结果ID"),
+        sa.Column("suggestion", sa.Text(), server_default="", comment="AI 生成的建议"),
+        sa.Column("source", sa.String(20), server_default="ai", comment="ai / template"),
+        sa.Column("generated_at", sa.DateTime(), server_default=sa.func.now(), comment="生成时间"),
+        sa.ForeignKeyConstraint(["result_id"], ["public.patrol_inspection_results.id"], ondelete="CASCADE"),
+        sa.UniqueConstraint("result_id"),
+        sa.PrimaryKeyConstraint("id"),
+        schema="public",
+        comment="AI 建议缓存",
+    )
+
 
 def downgrade():
     """删除巡检系统数据表"""
+    op.drop_table("patrol_inspection_suggestions", schema="public")
+    op.drop_table("patrol_periodic_report_tasks", schema="public")
+    op.drop_table("patrol_periodic_reports", schema="public")
+    op.drop_table("patrol_login_logs", schema="public")
+    op.drop_table("patrol_settings", schema="public")
     op.drop_table("patrol_notify_channels", schema="public")
     op.drop_table("patrol_inspection_results", schema="public")
     op.drop_table("patrol_inspection_tasks", schema="public")

@@ -10,6 +10,7 @@ import logging
 import time
 from datetime import datetime
 
+import html
 import re
 
 from app.services.ai.provider import OpenAICompatibleProvider
@@ -144,56 +145,131 @@ class AIAnalyzer:
 
         return prompt
 
+    # 允许 LLM 直接输出的安全 HTML 标签（其余标签一律转义，防 XSS）
+    _ALLOWED_TAGS = {
+        "p", "br", "strong", "em", "b", "i", "code", "pre",
+        "ul", "ol", "li", "blockquote", "h3", "h4", "span",
+    }
+    _TAG_RE = re.compile(r'(</?[\w-]+(?:\s+[^>]*)?>)')
+
+    def _sanitize_tag(self, tag: str) -> str:
+        """白名单标签保留（仅 class 属性），其余转义。"""
+        m = re.match(r'</?([\w-]+)', tag)
+        name = m.group(1).lower() if m else ""
+        if name not in self._ALLOWED_TAGS:
+            return html.escape(tag, quote=False)
+        cls = ""
+        cm = re.search(r'class="([^"]*)"', tag)
+        if cm:
+            cls = cm.group(1)
+        if tag.startswith("</"):
+            return "</" + name + ">"
+        if cls:
+            return '<' + name + ' class="' + cls + '">'
+        return '<' + name + '>'
+
+    def _render_inline(self, text: str) -> str:
+        """文本节点：转义后做行内 Markdown，并把 LLM 写的白名单 HTML 标签还原。"""
+        parts = self._TAG_RE.split(text)
+        out = []
+        for idx, part in enumerate(parts):
+            if idx % 2 == 1:  # 标签
+                out.append(self._sanitize_tag(part))
+            else:  # 纯文本：先转义，再 **加粗** / *斜体* / `代码`
+                esc = html.escape(part, quote=False)
+                esc = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', esc)
+                esc = re.sub(r'(?<!\*)\*(?!\*)(.+?)\*(?!\*)', r'<em>\1</em>', esc)
+                esc = re.sub(r'`(.+?)`', r'<code>\1</code>', esc)
+                out.append(esc)
+        return "".join(out)
+
     def _markdown_to_html(self, md: str) -> str:
-        """简单 Markdown → HTML 转换"""
-        lines = md.split('\n')
-        html_lines = []
-        in_list = False
+        """Markdown（含 LLM 直接输出的安全 HTML 标签）→ 报告用 HTML。
 
-        for line in lines:
-            line = line.strip()
-            if not line:
-                if in_list:
-                    html_lines.append('</ul>')
-                    in_list = False
+        设计：标题统一映射为 <h3>（外层 section 已是 h2，内部小节用 h3 以匹配
+        报告 .ai-content h3 蓝色样式）；列表映射为 <ul class="ai-list">；
+        行内 **加粗** 与 LLM 直接写的 <strong> 均渲染为加粗，文本做 HTML 转义。
+        """
+        if not md:
+            return ""
+        lines = [ln.rstrip() for ln in md.strip().split("\n")]
+        out = []
+        list_type = None
+        i, n = 0, len(lines)
+        while i < n:
+            raw = lines[i]
+            stripped = raw.strip()
+            # 代码块
+            if stripped.startswith("```"):
+                buf = []
+                i += 1
+                while i < n and not lines[i].strip().startswith("```"):
+                    buf.append(lines[i])
+                    i += 1
+                i += 1  # 跳过结束 ```
+                code_html = html.escape("\n".join(buf), quote=False)
+                out.append(f'<pre><code>{code_html}</code></pre>')
+                list_type = None
                 continue
-
-            # Headers
-            if line.startswith('### '):
-                if in_list:
-                    html_lines.append('</ul>')
-                    in_list = False
-                html_lines.append(f'<h4>{self._e(line[4:])}</h4>')
-            elif line.startswith('## '):
-                if in_list:
-                    html_lines.append('</ul>')
-                    in_list = False
-                html_lines.append(f'<h3>{self._e(line[3:])}</h3>')
-            # List items
-            elif line.startswith('- ') or line.startswith('* '):
-                if not in_list:
-                    html_lines.append('<ul class="ai-list">')
-                    in_list = True
-                html_lines.append(f'<li>{self._e(line[2:])}</li>')
-            # Bold
-            elif '**' in line:
-                line = line.replace('**', '<strong>', 1)
-                line = line.replace('**', '</strong>', 1)
-                html_lines.append(f'<p>{self._e(line)}</p>')
-            else:
-                if in_list:
-                    html_lines.append('</ul>')
-                    in_list = False
-                html_lines.append(f'<p>{self._e(line)}</p>')
-
-        if in_list:
-            html_lines.append('</ul>')
-
-        return '\n'.join(html_lines)
+            # 标题 # ~ #### -> h3
+            hm = re.match(r'^(#{1,4})\s+(.*)$', raw)
+            if hm:
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
+                out.append(f"<h3>{self._render_inline(hm.group(2))}</h3>")
+                i += 1
+                continue
+            # 引用
+            if stripped.startswith(">"):
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
+                out.append(f"<blockquote>{self._render_inline(stripped[1:].strip())}</blockquote>")
+                i += 1
+                continue
+            # 无序列表 - / *
+            um = re.match(r'^[-*]\s+(.*)$', raw)
+            if um:
+                if list_type != "ul":
+                    if list_type:
+                        out.append(f"</{list_type}>")
+                    out.append('<ul class="ai-list">')
+                    list_type = "ul"
+                out.append(f"<li>{self._render_inline(um.group(1))}</li>")
+                i += 1
+                continue
+            # 有序列表 1.
+            om = re.match(r'^\d+\.\s+(.*)$', raw)
+            if om:
+                if list_type != "ol":
+                    if list_type:
+                        out.append(f"</{list_type}>")
+                    out.append('<ol class="ai-list">')
+                    list_type = "ol"
+                out.append(f"<li>{self._render_inline(om.group(1))}</li>")
+                i += 1
+                continue
+            # 空行
+            if stripped == "":
+                list_type = None
+                i += 1
+                continue
+            # 普通段落（合并连续非空、非块级行）
+            para = [raw]
+            i += 1
+            while (i < n and lines[i].strip() != ""
+                   and not lines[i].lstrip().startswith(("#", "-", "*", ">", "```"))
+                   and not re.match(r'^\d+\.\s', lines[i])):
+                para.append(lines[i].rstrip())
+                i += 1
+            out.append(f"<p>{self._render_inline(' '.join(para))}</p>")
+            list_type = None
+        if list_type:
+            out.append(f"</{list_type}>")
+        return "\n".join(out)
 
     def _e(self, text: str) -> str:
-        """Escape HTML"""
-        return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        """HTML 转义（保留以兼容潜在调用）。"""
+        return html.escape(text, quote=False)
 
     async def analyze_suggestions(self, problems):
         """为一组巡检问题生成结构化处理建议。

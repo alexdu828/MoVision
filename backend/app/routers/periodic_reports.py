@@ -203,6 +203,12 @@ async def test_generate(
 
     from app.services.report_service import report_service
     ptask, data = report_service.build_periodic_report(db, sj.id, period, config_id=None)
+    # 报告真 AI：生成整段概览并落库（须在生成/发送报告前完成，失败降级）
+    from app.services.ai.overview import generate_overview_for_periodic
+    overview = await generate_overview_for_periodic(db, period, data)
+    if overview:
+        ptask.ai_overview = overview
+        db.commit()
     await report_service.notify_periodic_report(db, sj, ptask, data)
 
     return {"task_id": ptask.id, "period": period, "avg_score": data["avg_score"], "total_tasks": data["total_tasks"], "total_issues": data["total_issues"]}

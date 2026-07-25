@@ -2,15 +2,19 @@
 
 import io
 import logging
+import re
+import zipfile
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Set
+from urllib.parse import quote
+
 from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTask, InspectionResult, PeriodicReportTask, TaskStatus, SystemSetting
+from app.models.models import InspectionTask, InspectionResult, PeriodicReportTask, PeriodicReport, TaskStatus, SystemSetting
 from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.config import settings
 from app.services.thresholds import get_health_score_level
@@ -25,6 +29,83 @@ from app.zabbix.client import ZabbixClient, EventService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# ─── 导出文件名工具 ───────────────────────────────────────
+def _safe_name(value: str) -> str:
+    """清洗文件名非法字符并限长（保留中文）。"""
+    s = re.sub(r'[\\/:*?"<>|]', "_", value or "report")
+    s = s.strip().strip("_")
+    return s[:80] or "report"
+
+
+def _inspection_filename(task: InspectionTask) -> str:
+    """巡检报告文件名：模板名称_报告类型_日期（YYYYMMDD）。"""
+    name = _safe_name(task.template_name or "巡检任务")
+    tt = task.trigger_type or "manual"
+    if tt == "manual":
+        type_label = "手动巡检"
+    elif tt.startswith("scheduled_"):
+        suffix = tt[len("scheduled_"):]
+        type_label = {"daily": "日报", "weekly": "周报", "monthly": "月报"}.get(suffix, suffix)
+    else:
+        type_label = "巡检"
+    dt = task.finished_at or task.started_at or task.created_at
+    date_str = dt.strftime("%Y%m%d") if dt else "unknown"
+    return f"{name}_{type_label}_{date_str}"
+
+
+def _periodic_filename(task: PeriodicReportTask, db: Session) -> str:
+    """周期报告文件名：报告名称_日报/周报/月报_周期（起-止）。"""
+    cfg = db.query(PeriodicReport).filter(PeriodicReport.id == task.config_id).first() if task.config_id else None
+    name = _safe_name(cfg.name if cfg else "周期报告")
+    type_label = {"daily": "日报", "weekly": "周报", "monthly": "月报"}.get(task.period_type, task.period_type or "周期")
+    start = task.date_start.strftime("%Y%m%d") if task.date_start else ""
+    end = task.date_end.strftime("%Y%m%d") if task.date_end else ""
+    if start and end and start != end:
+        return f"{name}_{type_label}_{start}-{end}"
+    return f"{name}_{type_label}_{start or end or 'unknown'}"
+
+
+def _content_disposition(disposition: str, base: str, ext: str) -> str:
+    """RFC 6266 合规的中文文件名（filename*=UTF-8''）。"""
+    return f"{disposition}; filename*=UTF-8''{quote(f'{base}.{ext}')}"
+
+
+def _html_to_pdf(html: str) -> bytes:
+    try:
+        from weasyprint import HTML
+        return HTML(string=html).write_pdf()
+    except ImportError:
+        raise HTTPException(status_code=500, detail="PDF 生成库未安装")
+    except Exception as e:
+        logger.exception("PDF 生成失败")
+        raise HTTPException(status_code=500, detail=f"PDF 生成失败: {e}")
+
+
+def _render_inspection_html(db: Session, task_id: int):
+    task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
+    html = report_service.generate_html(task, results, [], task.ai_overview or "")
+    return task, html
+
+
+def _render_periodic_html(db: Session, periodic_task_id: int, period: str):
+    task = db.query(PeriodicReportTask).filter(PeriodicReportTask.id == periodic_task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="聚合报告不存在")
+    html = report_service.generate_periodic_html(task, period)
+    return task, html
+
+
+def _zip_write(zf: zipfile.ZipFile, name: str, data: str | bytes) -> None:
+    info = zipfile.ZipInfo(name)
+    info.flag_bits |= 0x800  # 声明 UTF-8 文件名，避免中文乱码
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    zf.writestr(info, data)
 
 
 @router.get("/health-score")
@@ -57,57 +138,49 @@ async def export_report(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """导出巡检报告（html / json / pdf）"""
+    """导出巡检报告（html / json / pdf），文件名：巡检任务名称_报告类型_日期"""
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-
-    results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
-    svc = ReportService()
-
-    # 获取 Zabbix 当前告警（动态凭据：会话态丢失时回退系统设置，重启/重部署后也能拉到，不再依赖会失效的 user.zabbix_token）
-    zabbix_alerts = []
-    if fmt != "json":
-        try:
-            host_ids = list(set(int(r.host_id) for r in results if r.host_id))
-            if host_ids:
-                client = get_zabbix_client(user)
-                evt = EventService(client)
-                problems = await evt.get_problems(host_ids=host_ids, limit=50)
-                if client._client:
-                    await client._client.aclose()
-                for p in problems:
-                    zabbix_alerts.append({
-                        "source": "zabbix",
-                        "name": p.get("name", ""),
-                        "severity": int(p.get("severity", 0)),
-                    })
-        except Exception as e:
-            logger.warning(f"获取 Zabbix 告警失败: {e}")
+    base = _inspection_filename(task)
 
     if fmt == "json":
-        data = svc.generate_json(task, results)
+        results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
+        data = report_service.generate_json(task, results)
         return Response(content=data, media_type="application/json",
-                        headers={"Content-Disposition": f"attachment; filename=patrol_report_{task_id}.json"})
+                        headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
 
+    results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
+    # 获取 Zabbix 当前告警（动态凭据：会话态丢失时回退系统设置，重启/重部署后也能拉到，不再依赖会失效的 user.zabbix_token）
+    zabbix_alerts = []
+    try:
+        host_ids = list(set(int(r.host_id) for r in results if r.host_id))
+        if host_ids:
+            client = get_zabbix_client(user)
+            evt = EventService(client)
+            problems = await evt.get_problems(host_ids=host_ids, limit=50)
+            if client._client:
+                await client._client.aclose()
+            for p in problems:
+                zabbix_alerts.append({
+                    "source": "zabbix",
+                    "name": p.get("name", ""),
+                    "severity": int(p.get("severity", 0)),
+                })
+    except Exception as e:
+        logger.warning(f"获取 Zabbix 告警失败: {e}")
 
-    html = svc.generate_html(task, results, zabbix_alerts, "")
+    html = report_service.generate_html(task, results, zabbix_alerts, task.ai_overview or "")
 
     if fmt == "pdf":
-        try:
-            from weasyprint import HTML
-            pdf_bytes = HTML(string=html).write_pdf()
-            return Response(content=pdf_bytes, media_type="application/pdf",
-                            headers={"Content-Disposition": f"inline; filename=patrol_report_{task_id}.pdf"})
-        except ImportError:
-            raise HTTPException(status_code=500, detail="PDF 生成库未安装")
-        except Exception as e:
-            logger.exception("PDF 生成失败")
-            raise HTTPException(status_code=500, detail=f"PDF 生成失败: {e}")
+        pdf_bytes = _html_to_pdf(html)
+        return Response(content=pdf_bytes, media_type="application/pdf",
+                        headers={"Content-Disposition": _content_disposition("inline", base, "pdf")})
 
     return Response(content=html, media_type="text/html",
-                    headers={"Content-Disposition": f"inline; filename=patrol_report_{task_id}.html"})
-    
+                    headers={"Content-Disposition": _content_disposition("inline", base, "html")})
+
+
 @router.get("/periodic/{periodic_task_id}")
 async def export_periodic_report(
     periodic_task_id: int,
@@ -116,22 +189,65 @@ async def export_periodic_report(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """导出日/周/月报聚合报告"""
-    from app.models.models import PeriodicReportTask
-    import json as json_mod
+    """导出日/周/月报聚合报告，文件名：报告名称_日报/周报/月报_周期"""
     task = db.query(PeriodicReportTask).filter(PeriodicReportTask.id == periodic_task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="聚合报告不存在")
+    base = _periodic_filename(task, db)
     if fmt == "json":
-        return Response(content=json_mod.dumps(task.summary_json or {}, ensure_ascii=False, default=str), media_type="application/json")
+        import json as json_mod
+        return Response(content=json_mod.dumps(task.summary_json or {}, ensure_ascii=False, default=str),
+                        media_type="application/json",
+                        headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
     html = report_service.generate_periodic_html(task, period)
     if fmt == "pdf":
         try:
-            pdf_data = __import__("weasyprint").HTML(string=html).write_pdf()
-            return Response(content=pdf_data, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename=periodic_report_{period}_{periodic_task_id}.pdf"})
+            pdf_data = _html_to_pdf(html)
+            return Response(content=pdf_data, media_type="application/pdf",
+                             headers={"Content-Disposition": _content_disposition("inline", base, "pdf")})
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"PDF生成失败: {e}")
-    return Response(content=html, media_type="text/html")
+    return Response(content=html, media_type="text/html",
+                    headers={"Content-Disposition": _content_disposition("inline", base, "html")})
+
+
+class BatchExportItem(BaseModel):
+    kind: str = "task"            # 'task' = 巡检报告；'periodic' = 日/周/月报
+    id: int
+    period: Optional[str] = "daily"
+
+
+class BatchExportRequest(BaseModel):
+    items: List[BatchExportItem]
+
+
+@router.post("/export-batch")
+async def export_batch_reports(
+    req: BatchExportRequest,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """批量导出选中报告为 zip（每份含 HTML + PDF）"""
+    if not req.items:
+        raise HTTPException(status_code=400, detail="未选择任何报告")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for it in req.items:
+            if it.kind == "periodic":
+                task, html = _render_periodic_html(db, it.id, it.period or "daily")
+                base = _periodic_filename(task, db)
+            else:
+                task, html = _render_inspection_html(db, it.id)
+                base = _inspection_filename(task)
+            _zip_write(zf, f"{base}.html", html)
+            _zip_write(zf, f"{base}.pdf", _html_to_pdf(html))
+    buf.seek(0)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": _content_disposition("attachment", f"patrol_reports_{ts}", "zip")},
+    )
 
 @router.get("/recent-issues")
 async def get_recent_issues(
@@ -353,11 +469,28 @@ def _load_ai_config(db: Session):
     model = (rows.get("ai_model") or "").strip()
     if not (api_url and api_key and model):
         return None
+    timeout = (rows.get("ai_timeout") or 60) or 60
+    max_tokens = (rows.get("ai_max_tokens") or 600) or 600
+    temperature = (rows.get("ai_temperature") or 0.3) or 0.3
+    try:
+        timeout = int(timeout)
+    except (TypeError, ValueError):
+        timeout = 60
+    try:
+        max_tokens = int(max_tokens)
+    except (TypeError, ValueError):
+        max_tokens = 600
+    try:
+        temperature = float(temperature)
+    except (TypeError, ValueError):
+        temperature = 0.3
     return {
         "api_url": api_url,
         "api_key": api_key,
         "model": model,
-        "timeout": int((rows.get("ai_timeout") or 60) or 60),
+        "timeout": timeout,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
     }
 
 
@@ -393,7 +526,8 @@ async def analyze_zabbix_problem(
         "hosts": body.hosts,
     })
     generator = BriefSuggestionGenerator(
-        cfg["api_url"], cfg["api_key"], cfg["model"], timeout=cfg["timeout"],
+        cfg["api_url"], cfg["api_key"], cfg["model"],
+        temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
     )
     try:
         detail = await generator.generate_one(norm)

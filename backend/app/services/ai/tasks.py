@@ -33,6 +33,14 @@ from app.services.ai.contract import (
 logger = logging.getLogger(__name__)
 
 
+def _num(value, default, cast):
+    """把 SystemSetting 的字符值安全转成数值；空/非法回退 default。"""
+    try:
+        return cast(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
 # ─── 进程内状态注册表（仅 pending/done/failed，不落库） ───────────────
 
 class AISuggestionTaskRegistry:
@@ -71,8 +79,11 @@ class BriefSuggestionGenerator:
     prompt 构造与降级兜底，不直接持有 httpx。
     """
 
-    def __init__(self, api_url: str, api_key: str, model: str, timeout: int = 60) -> None:
+    def __init__(self, api_url: str, api_key: str, model: str,
+                 temperature: float = 0.2, max_tokens: int = 600, timeout: int = 60) -> None:
         self._provider = OpenAICompatibleProvider(api_url, api_key, model, timeout=timeout)
+        self.temperature = temperature
+        self.max_tokens = max_tokens
 
     async def generate_one(self, problem: dict) -> Optional[dict]:
         """为单条告警生成结构化处置建议（dict）。
@@ -91,7 +102,7 @@ class BriefSuggestionGenerator:
         ]
         try:
             text = await self._provider.chat_completion(
-                messages, max_tokens=600, temperature=0.2,
+                messages, max_tokens=self.max_tokens, temperature=self.temperature,
             )
             if not text:
                 return None
@@ -121,10 +132,16 @@ def load_ai_config(db) -> Optional[dict]:
         return None
     api_url_row = db.query(SystemSetting).filter(SystemSetting.key == "ai_api_url").first()
     model_row = db.query(SystemSetting).filter(SystemSetting.key == "ai_model").first()
+    timeout_row = db.query(SystemSetting).filter(SystemSetting.key == "ai_timeout").first()
+    max_tokens_row = db.query(SystemSetting).filter(SystemSetting.key == "ai_max_tokens").first()
+    temperature_row = db.query(SystemSetting).filter(SystemSetting.key == "ai_temperature").first()
     return {
         "ai_api_url": api_url_row.value if api_url_row else "",
         "ai_api_key": api_key_row.value,
         "ai_model": model_row.value if model_row else "",
+        "ai_temperature": _num(temperature_row.value if temperature_row else None, 0.3, float),
+        "ai_max_tokens": _num(max_tokens_row.value if max_tokens_row else None, 1500, int),
+        "ai_timeout": _num(timeout_row.value if timeout_row else None, 60, int),
     }
 
 
@@ -146,7 +163,10 @@ async def _generate_for_result(db, result, cfg: dict) -> None:
         "warning_threshold": result.warning_threshold,
         "error_threshold": result.error_threshold,
     }
-    generator = BriefSuggestionGenerator(cfg["ai_api_url"], cfg["ai_api_key"], cfg["ai_model"])
+    generator = BriefSuggestionGenerator(
+        cfg["ai_api_url"], cfg["ai_api_key"], cfg["ai_model"],
+        temperature=cfg["ai_temperature"], max_tokens=cfg["ai_max_tokens"], timeout=cfg["ai_timeout"],
+    )
     detail = await generator.generate_one(result_data)
     if detail is None:
         AISuggestionTaskRegistry.mark_failed(result.id)

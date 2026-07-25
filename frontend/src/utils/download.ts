@@ -1,8 +1,11 @@
 // 带鉴权的文件预览/下载工具：token 通过 Authorization 头传递，不再暴露在 URL 中
-async function openByAuth(url: string, token: string, asDownload: boolean, filename: string): Promise<void> {
+async function openByAuth(url: string, token: string, asDownload: boolean, filename: string, method = "GET", body: any = null): Promise<void> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  if (body !== null) headers["Content-Type"] = "application/json"
   const resp = await fetch(url, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${token}` },
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
   })
   if (!resp.ok) {
     console.error("请求失败", resp.status)
@@ -11,9 +14,14 @@ async function openByAuth(url: string, token: string, asDownload: boolean, filen
   const blob = await resp.blob()
   const objUrl = URL.createObjectURL(blob)
   if (asDownload) {
+    // 优先采用服务端 Content-Disposition 中的文件名（支持中文 filename*=UTF-8''）
+    let fname = filename || "download"
+    const cd = resp.headers.get("Content-Disposition") || ""
+    const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
+    if (m) fname = decodeURIComponent(m[1].replace(/^"|"$/g, ""))
     const a = document.createElement("a")
     a.href = objUrl
-    a.download = filename
+    a.download = fname
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -30,7 +38,7 @@ export async function previewWithAuth(path: string, token?: string | null): Prom
   await openByAuth(base + API_PREFIX + path, token || "", false, "")
 }
 
-export async function downloadWithAuth(path: string, token?: string | null, filename = "download"): Promise<void> {
+export async function downloadWithAuth(path: string, token?: string | null, filename = "download", method = "GET", body: any = null): Promise<void> {
   const base = (import.meta.env.VITE_API_BASE as string) || ""
-  await openByAuth(base + API_PREFIX + path, token || "", true, filename)
+  await openByAuth(base + API_PREFIX + path, token || "", true, filename, method, body)
 }

@@ -170,6 +170,12 @@ class SchedulerService:
                     ptask, data = report_service.build_periodic_report(
                         db, sj.id, period, config_id=None
                     )
+                    # 报告真 AI：生成整段概览并落库（须在生成/发送报告前完成，失败降级）
+                    from app.services.ai.overview import generate_overview_for_periodic
+                    overview = await generate_overview_for_periodic(db, period, data)
+                    if overview:
+                        ptask.ai_overview = overview
+                        db.commit()
                     await report_service.notify_periodic_report(db, sj, ptask, data)
                 except Exception as e:
                     db.rollback()
@@ -213,8 +219,10 @@ class SchedulerService:
             engine = InspectionEngine(token)
             task = await engine.run(template, db)
             # 双触发编排：engine.run() 后 fire-and-forget 触发 AI 建议生成（主流程不 await）
-            from app.services.inspection_service import trigger_ai_suggestions
+            from app.services.inspection_service import trigger_ai_suggestions, trigger_ai_overview
             trigger_ai_suggestions(task.id)
+            # 报告真 AI：同步触发整段概览生成
+            trigger_ai_overview(task.id)
             # 将任务名称改为巡检计划名称
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:

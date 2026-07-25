@@ -395,6 +395,19 @@ class ReportService:
             </ul>
         </div>"""
 
+        # AI 状态徽标：已生成(绿) / 生成中(琥珀)。单报告 AI 为后台异步，
+        # 报告渲染时若 ai_html 尚未落库则显示「生成中」，刷新即可见「已生成」。
+        if ai_html:
+            ai_badge = ('<span style="font-size:12px;font-weight:600;color:#16a34a;background:#dcfce7;'
+                        'border:1px solid #86efac;border-radius:999px;padding:2px 10px;vertical-align:middle;'
+                        'margin-left:8px">✓ AI 已生成</span>')
+            ai_section = f'<div class="section"><h2>💡 AI 智能分析{ai_badge}</h2><div class="ai-content">{ai_html}</div></div>'
+        else:
+            ai_badge = ('<span style="font-size:12px;font-weight:600;color:#b45309;background:#fef3c7;'
+                        'border:1px solid #fcd34d;border-radius:999px;padding:2px 10px;vertical-align:middle;'
+                        'margin-left:8px">⏳ AI 生成中…</span>')
+            ai_section = f'<div class="section"><h2>💡 AI 智能分析{ai_badge}</h2>{ai_analysis}</div>'
+
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -636,7 +649,7 @@ body {{
         {alert_html}
     </div>
 
-    {ai_html if ai_html else f'<div class="section"><h2>💡 AI 智能分析</h2>{ai_analysis}</div>'}
+    {ai_section}
 
     <!-- 页脚 -->
     <div class="footer">
@@ -763,7 +776,7 @@ function downloadReport(fmt) {{
 
             synth = db_tasks[-1]
             synth.template_name = period_icon + period_label + " -- " + (synth.template_name or "\u5de1\u68c0\u62a5\u544a")
-            html = self.generate_html(synth, synth_results, zabbix_alerts=None, ai_html="", duration_results=all_results)
+            html = self.generate_html(synth, synth_results, zabbix_alerts=None, ai_html=task.ai_overview or "", duration_results=all_results)
             if period == "daily":
                 return html
 

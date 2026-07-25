@@ -13,3 +13,6 @@ venv/
 !README.md
 /qa_*.py
 .DS_Store
+
+# Playwright 运行产物
+frontend/test-results/

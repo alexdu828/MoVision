@@ -173,6 +173,9 @@ class InspectionTask(Base):
     critical_count = Column(Integer, default=0, comment="严重项数")
     overall_score = Column(Float, nullable=True, comment="综合健康度评分(0-100)")
 
+    # 报告真 AI：AI 生成的整段巡检分析概览(HTML)，由 ai/overview 落库；空则报告回退静态概览
+    ai_overview = Column(Text, nullable=True)
+
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
 
     template = relationship("InspectionTemplate")
@@ -302,6 +305,8 @@ class PeriodicReportTask(Base):
     prev_avg_score = Column(Float, nullable=True, comment="上周期均分")
     score_delta = Column(Float, nullable=True, comment="评分变化")
     summary_json = Column(JSON, nullable=True, comment="聚合数据快照")
+    # 报告真 AI：AI 生成的整段周期分析概览(HTML)，由 ai/overview 落库；空则报告回退静态概览
+    ai_overview = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.now)
 
     config = relationship("PeriodicReport")

@@ -62,3 +62,18 @@ def trigger_ai_suggestions(task_id: int) -> None:
         task.add_done_callback(_pending_ai_tasks.discard)
     except Exception as e:
         logger.warning("触发 AI 建议生成失败 task_id=%s: %s", task_id, e)
+
+
+def trigger_ai_overview(task_id: int) -> None:
+    """报告真 AI：engine.run() 后 fire-and-forget 生成整段巡检概览。
+
+    与 trigger_ai_suggestions 共用双触发编排；主流程不 await，
+    AI 失败/未开启则概览为空，报告回退静态概览（刀二防护）。
+    """
+    try:
+        from app.services.ai.overview import generate_overview_for_task
+        task = asyncio.create_task(generate_overview_for_task(task_id))
+        _pending_ai_tasks.add(task)
+        task.add_done_callback(_pending_ai_tasks.discard)
+    except Exception as e:
+        logger.warning("触发 AI 概览生成失败 task_id=%s: %s", task_id, e)

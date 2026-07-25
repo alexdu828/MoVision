@@ -33,9 +33,12 @@
             <el-button v-if="selectedIds.length" size="small" type="danger" @click="batchDelete" :loading="deleting" style="font-size:11px">
               <el-icon><Delete /></el-icon> 批量删除 ({{ selectedIds.length }})
             </el-button>
+            <el-button v-if="selectedIds.length" size="small" type="primary" @click="batchExport" :loading="exporting" style="font-size:11px">
+              <el-icon><Download /></el-icon> 批量导出 ({{ selectedIds.length }})
+            </el-button>
           </div>
-          <el-button size="small" @click="exportAll" style="background:var(--c-blue-soft,#eff4ff);color:var(--c-blue,#2563eb);border:1px solid var(--c-blue-mid,#dbeafe);font-weight:600">
-            <el-icon><Download /></el-icon> 导出最新
+          <el-button size="small" @click="loadData">
+            <el-icon><Refresh /></el-icon> 刷新
           </el-button>
         </div>
       </template>
@@ -147,8 +150,8 @@
             <el-button size="small" @click="openNoiseConfig">
               <el-icon><Setting /></el-icon> 规则
             </el-button>
-            <el-button size="small" type="primary" plain :loading="aiAllLoading" @click="runAiAll" style="margin-left:2px">
-              <el-icon><MagicStick /></el-icon> 全部分析
+            <el-button size="small" type="primary" plain :loading="aiAllLoading" :disabled="aiAllLoading || !nonNoiseProblems.length" title="仅对未被识别为噪音的真实告警做 AI 分析；个别噪音如需分析，可在对应行点「AI 分析」按需处理" @click="runAiAll" style="margin-left:2px">
+              <el-icon><MagicStick /></el-icon> 全部分析（真实告警）
             </el-button>
             <el-button size="small" plain @click="aiDrawerVisible = true">
               <el-icon><Document /></el-icon> 查看汇总
@@ -291,7 +294,7 @@
       <template #header>
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-weight:700;font-size:14px">AI 分析汇总</span>
-          <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ problems.length }}</span>
+          <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ nonNoiseProblems.length }} 条真实告警{{ noisyProblems.length ? `（已忽略噪音 ${noisyProblems.length} 条）` : '' }}</span>
           <el-button
             size="small" plain type="primary"
             :loading="aiAllLoading"
@@ -316,6 +319,13 @@
               title="忽略缓存过期，重新分析"
               @click="runAi(p, { force: true })"
             ><el-icon><Refresh /></el-icon> 刷新</el-button>
+            <el-button
+              v-else
+              size="small" link type="primary"
+              :loading="aiLoading[String(p.eventid)]"
+              title="对该告警做 AI 分析（按需）"
+              @click="runAi(p)"
+            ><el-icon><MagicStick /></el-icon> AI 分析</el-button>
           </div>
           <div v-if="p.hosts && p.hosts.length" style="font-size:11px;color:var(--c-text-muted);margin-bottom:8px">
             影响主机：{{ p.hosts.map((h:any)=>h.name).join('、') }}
@@ -330,14 +340,14 @@
               />
               <div v-if="!aiCacheConfig.autoTrigger && isStale(String(p.eventid))" class="ai-stale-hint">⏰ 已过期 · 点击刷新</div>
             </template>
-            <span v-else style="color:var(--c-text-muted)">未分析 · 点列表上方「全部分析」批量处理，或逐条点「AI 分析」</span>
+            <span v-else style="color:var(--c-text-muted)">未分析 · 点右上角「AI 分析」按钮按需分析</span>
           </div>
         </div>
       </div>
       <div v-else style="color:var(--c-text-muted);font-size:13px;text-align:center;margin-top:40px">暂无问题数据，请先刷新</div>
       <template #footer>
         <div style="display:flex;justify-content:flex-end;gap:8px">
-          <el-button size="small" :loading="aiAllLoading" @click="runAiAll">全部分析</el-button>
+          <el-button size="small" :loading="aiAllLoading" :disabled="aiAllLoading || !nonNoiseProblems.length" @click="runAiAll">全部分析（真实告警）</el-button>
         </div>
       </template>
     </el-drawer>
@@ -422,7 +432,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import { previewWithAuth } from '@/utils/download'
+import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Delete, Download, Refresh, Setting, MagicStick, Document } from '@element-plus/icons-vue'
 import http from '@/api/http'
@@ -436,6 +446,7 @@ const loading = ref(false)
 const issueFilter = ref('')
 const selectedIds = ref<number[]>([])
 const deleting = ref(false)
+const exporting = ref(false)
 
 // Zabbix 当前问题只读面板
 const problems = ref<any[]>([])
@@ -499,6 +510,9 @@ const visibleProblems = computed(() =>
   noiseFold.value ? problems.value.filter((p) => !isNoise(p.name)) : problems.value
 )
 const noisyProblems = computed(() => problems.value.filter((p) => isNoise(p.name)))
+// 非噪音（真实）告警：批量「全部分析」仅作用于此集合，避免把噪音（如「虚拟机未运行」）
+// 也送进 AI 浪费额度；个别噪音如需分析，仍可逐条点「AI 分析」按钮按需处理。
+const nonNoiseProblems = computed(() => problems.value.filter((p) => !isNoise(p.name)))
 const sevCounts = computed(() => {
   const src = noiseFold.value ? visibleProblems.value : problems.value
   const c: Record<number, number> = {}
@@ -552,7 +566,7 @@ const aiAllLoading = ref(false)
 const aiAllDone = ref(0)
 const aiAllTotal = ref(0)
 const aiDrawerVisible = ref(false)
-const aiAnalyzedCount = computed(() => problems.value.filter((p: any) => zabbixAiCache[String(p.eventid)]).length)
+const aiAnalyzedCount = computed(() => nonNoiseProblems.value.filter((p: any) => zabbixAiCache[String(p.eventid)]).length)
 
 function toggleAi(row: any) {
   const id = String(row.eventid)
@@ -585,16 +599,22 @@ async function runAi(row: any, opts?: { force?: boolean }) {
   }
 }
 
-// 「全部分析」：对尚未分析的问题逐条调 AI（仍走惰性单条端点，不新增后端接口），带进度。
-// opts.staleOnly=true 时仅重新分析已过期条目（供抽屉「刷新过期」使用），保持原调用方行为不变。
+// 「全部分析」：仅对「非噪音」的告警逐条调 AI（噪音按规则识别，不送 AI，避免浪费额度）。
+// 仍走惰性单条端点，不新增后端接口，带进度。如需分析个别噪音，可在列表逐条点「AI 分析」按需处理。
+// opts.staleOnly=true 时仅重新分析已过期条目（供抽屉「刷新过期」使用）。
 async function runAiAll(opts?: { staleOnly?: boolean }) {
-  const todo = problems.value.filter((p: any) => {
+  const skippedNoise = problems.value.length - nonNoiseProblems.value.length
+  const todo = nonNoiseProblems.value.filter((p: any) => {
     const id = String(p.eventid)
     if (opts?.staleOnly) return isStale(id)
     return !zabbixAiCache[id]
   })
   if (!todo.length) {
-    ElMessage.info(opts?.staleOnly ? '没有过期的分析结果' : '所有问题均已分析')
+    if (opts?.staleOnly) {
+      ElMessage.info('真实告警中无过期的分析结果')
+    } else {
+      ElMessage.info(skippedNoise ? `所有真实告警均已分析（已跳过 ${skippedNoise} 条噪音）` : '所有问题均已分析')
+    }
     if (!opts?.staleOnly) aiDrawerVisible.value = true
     return
   }
@@ -620,7 +640,8 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
     }
   }
   aiAllLoading.value = false
-  ElMessage.success(`已完成 ${aiAllTotal.value} 条问题的 AI 分析`)
+  const msg = `已完成 ${aiAllTotal.value} 条真实告警的 AI 分析`
+  ElMessage.success(skippedNoise ? `${msg}（已跳过 ${skippedNoise} 条噪音）` : msg)
   aiDrawerVisible.value = true
 }
 
@@ -641,11 +662,12 @@ function cacheAiError(id: string, e: any) {
   }
 }
 
-// 自动触发门控：autoTrigger 开启时，对每个「已过期」问题 fire-and-forget 触发 AI。
+// 自动触发门控：autoTrigger 开启时，对每个「已过期」的【真实（非噪音）】告警 fire-and-forget 触发 AI。
+// 噪音（如「虚拟机未运行」）不自动送 AI，避免浪费额度；如需分析个别噪音，可逐条点「AI 分析」按需处理。
 // 默认 autoTrigger=false → 完全不自动调接口（与 P4 手动行为兼容）；并发守卫避免重复触发。
 function maybeAutoTrigger() {
   if (!aiCacheConfig.autoTrigger) return
-  for (const p of problems.value) {
+  for (const p of nonNoiseProblems.value) {
     const id = String(p.eventid)
     if (aiLoading.value[id]) continue
     if (isStale(id)) runAi(p)
@@ -725,10 +747,32 @@ function viewReport(row: any) {
 
 function handleExport(row: any, fmt: string) {
   const token = localStorage.getItem('patrol_token')||''
-  if (row._isPeriodic)
-    previewWithAuth('/reports/periodic/'+row._id+'?fmt='+fmt+'&period='+(row.period_type||'daily'), token)
-  else
-    previewWithAuth('/reports/export/'+row._id+'?fmt='+fmt, token)
+  const path = row._isPeriodic
+    ? '/reports/periodic/'+row._id+'?fmt='+fmt+'&period='+(row.period_type||'daily')
+    : '/reports/export/'+row._id+'?fmt='+fmt
+  // 直接下载，文件名由服务端按「任务名称_报告类型_日期」规则下发
+  downloadWithAuth(path, token, '')
+}
+
+async function batchExport() {
+  try {
+    exporting.value = true
+    const token = localStorage.getItem('patrol_token')||''
+    const items = allTasks.value
+      .filter((t: any) => selectedIds.value.includes(t._id))
+      .map((t: any) => ({
+        kind: t._isPeriodic ? 'periodic' : 'task',
+        id: t._id,
+        period: t._isPeriodic ? (t.period_type || 'daily') : undefined,
+      }))
+    if (!items.length) { ElMessage.warning('请先勾选要导出的报告'); return }
+    await downloadWithAuth('/reports/export-batch', token, '', 'POST', { items })
+    ElMessage.success('已导出 '+items.length+' 份报告（HTML + PDF 压缩包）')
+  } catch (e) {
+    ElMessage.error('批量导出失败')
+  } finally {
+    exporting.value = false
+  }
 }
 
 async function deleteTask(row: any) {

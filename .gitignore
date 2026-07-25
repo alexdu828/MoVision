@@ -16,3 +16,8 @@ venv/
 
 # Playwright 运行产物
 frontend/test-results/
+
+# 镜像仓库解密密钥（含敏感凭据，禁止提交）；明文临时文件也不纳入
+# 注：registry.auth.enc 为加密产物，可随包分发（已加密，不含明文），不在此忽略。
+registry.key
+registry.auth

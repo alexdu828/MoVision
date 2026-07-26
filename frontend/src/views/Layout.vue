@@ -27,7 +27,11 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>
             <template #title>巡检计划</template>
           </el-menu-item>
-          <el-menu-item index="/settings">
+          <el-menu-item v-if="authStore.isAdmin" index="/users">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+            <template #title>用户管理</template>
+          </el-menu-item>
+          <el-menu-item v-if="authStore.isAdmin" index="/settings">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41"/></svg>
             <template #title>系统设置</template>
           </el-menu-item>
@@ -51,6 +55,12 @@
                 <span class="user-avatar">{{ (authStore.username || 'A')[0] }}</span>
                 {{ authStore.username || '用户' }}
               </span>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="changePassword">修改密码</el-dropdown-item>
+                  <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
             </el-dropdown>
           </div>
         </el-header>
@@ -68,14 +78,36 @@
         </el-main>
       </el-container>
     </el-container>
+
+    <!-- 自助修改密码 -->
+    <el-dialog v-model="pwdDialog" title="修改密码" width="420px">
+      <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="90px">
+        <el-form-item label="旧密码" prop="old_password">
+          <el-input v-model="pwdForm.old_password" type="password" show-password autocomplete="off" />
+        </el-form-item>
+        <el-form-item label="新密码" prop="new_password">
+          <el-input v-model="pwdForm.new_password" type="password" show-password autocomplete="off" />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirm_password">
+          <el-input v-model="pwdForm.confirm_password" type="password" show-password autocomplete="off" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pwdDialog = false">取消</el-button>
+        <el-button type="primary" :loading="pwdLoading" @click="submitChangePassword">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Moon, Sunny } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { userAPI } from '@/api'
 import { useTheme } from '@/composables/useTheme'
 import http from '@/api/http'
 
@@ -122,10 +154,56 @@ onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
 })
 
+// ─── 自助改密 ───────────────────────────────────────────
+const pwdDialog = ref(false)
+const pwdLoading = ref(false)
+const pwdFormRef = ref<FormInstance>()
+const pwdForm = reactive({ old_password: '', new_password: '', confirm_password: '' })
+const pwdRules: FormRules = {
+  old_password: [{ required: true, message: '请输入旧密码', trigger: 'blur' }],
+  new_password: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 8, message: '密码长度至少 8 位', trigger: 'blur' },
+  ],
+  confirm_password: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_r: any, v: string, cb: any) =>
+        v === pwdForm.new_password ? cb() : cb(new Error('两次输入的密码不一致')),
+      trigger: 'blur',
+    },
+  ],
+}
+
+function openChangePassword() {
+  pwdForm.old_password = ''
+  pwdForm.new_password = ''
+  pwdForm.confirm_password = ''
+  pwdDialog.value = true
+}
+
+async function submitChangePassword() {
+  const valid = await pwdFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  pwdLoading.value = true
+  try {
+    const res = await userAPI.changeMyPassword(pwdForm.old_password, pwdForm.new_password)
+    authStore.updateToken(res.access_token)
+    ElMessage.success('密码修改成功')
+    pwdDialog.value = false
+  } catch (err: any) {
+    ElMessage.error(err.response?.data?.detail || '修改失败')
+  } finally {
+    pwdLoading.value = false
+  }
+}
+
 function handleCommand(command: string) {
   if (command === 'logout') {
     authStore.logout()
     router.push('/login')
+  } else if (command === 'changePassword') {
+    openChangePassword()
   }
 }
 </script>

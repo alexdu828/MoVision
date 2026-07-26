@@ -35,6 +35,8 @@ http.interceptors.response.use(
     if (status === 401) {
       localStorage.removeItem('patrol_token')
       localStorage.removeItem('patrol_username')
+      localStorage.removeItem('patrol_role')
+      localStorage.removeItem('patrol_must_change')
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
     } else if (status === 403) {

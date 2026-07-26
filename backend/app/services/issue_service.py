@@ -12,11 +12,11 @@ from app.config import settings
 from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, SystemSetting
 
 
-async def _resolve_zabbix_token(db, user) -> tuple:
-    """解析 Zabbix 凭据（与 get_zabbix_client 同级回退）：会话态 > 系统设置 api_token > 用户名密码登录。
+async def _resolve_zabbix_token(db, user=None) -> tuple:
+    """解析 Zabbix 凭据（统一走系统设置）：api_token > 用户名密码登录。
 
-    后端重启/重部署后会话态（user.zabbix_token）会丢失，若直接用它拼 Bearer 会导致
-    "Bearer None" 的静默失败。这里改为每次动态解析，保证重启后仍能拉到 Zabbix 告警。
+    方向B：不再使用登录用户的会话态 token，凭据完全来自系统设置。`user` 参数仅为兼容
+    既有调用点保留，内部不使用。
     """
     from app.zabbix.client import ZabbixClient
     api_url = settings.ZABBIX_API_URL
@@ -54,9 +54,7 @@ async def _resolve_zabbix_token(db, user) -> tuple:
         except Exception:
             return None
 
-    # 会话态优先（重启后会自动失效，进入下方回退）
-    if user and getattr(user, "zabbix_token", None) and await _token_valid(user.zabbix_token):
-        return user.zabbix_token, api_url
+    # 统一走系统设置凭据：api_token > 用户名密码登录
     if apitok and apitok.value and await _token_valid(apitok.value.strip()):
         return apitok.value.strip(), api_url
     tok = await _login_userpass()

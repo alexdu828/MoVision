@@ -1,6 +1,7 @@
 """issue_service.build_recent_issues schema 单元测试（mock DB session）。"""
 
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 
 from app.services.issue_service import build_recent_issues
@@ -47,21 +48,29 @@ REQUIRED_FIELDS = {
 
 
 def test_build_recent_issues_schema():
-    task = SimpleNamespace(template_name="模板A")
-    # 两条同 (host, check) 记录 → 去重后 count=2，可通过 "仅出现1次" 过滤
+    # 两个 completed 任务各含一条 (h1, CPU) 记录 → 跨任务去重后 count=2，
+    # 不会被 "单次 warning 不展示" 过滤规则剔除。
+    task1 = SimpleNamespace(id=10, template_name="模板A",
+                            finished_at=datetime.now(), status="completed")
+    task2 = SimpleNamespace(id=20, template_name="模板B",
+                            finished_at=datetime.now(), status="completed")
     r1 = SimpleNamespace(id=1, host_name="h1", check_name="CPU", severity="warning",
                          current_value="85", unit="%", check_type="cpu_usage",
-                         task_id=10, task=task)
+                         task_id=10, task=task1,
+                         checked_at=datetime.now(), triggered_at=datetime.now(),
+                         is_resolved=False, duration_hours=0)
     r2 = SimpleNamespace(id=2, host_name="h1", check_name="CPU", severity="warning",
                          current_value="85", unit="%", check_type="cpu_usage",
-                         task_id=10, task=task)
+                         task_id=20, task=task2,
+                         checked_at=datetime.now(), triggered_at=datetime.now(),
+                         is_resolved=False, duration_hours=0)
     mapping = {
         InspectionResult: [r1, r2],
-        InspectionTask: [],          # recent_tasks 为空 → 跳过 Zabbix 拉取
-        InspectionSuggestion: [],    # 无 AI 缓存
+        InspectionTask: [task1, task2],   # 近 7 天 completed 任务 → 聚合其巡检结果
+        InspectionSuggestion: [],         # 无 AI 缓存
     }
     db = FakeDB(mapping)
-    user = SimpleNamespace(zabbix_token="tok")
+    user = SimpleNamespace()  # 方向B：不再使用会话态 zabbix_token
 
     async def run():
         issues = await build_recent_issues(db, user, 20)

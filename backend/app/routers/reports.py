@@ -86,17 +86,14 @@ def _html_to_pdf(html: str) -> bytes:
 async def _build_zabbix_alerts(results, user=None) -> list:
     """拉取与本次巡检主机相关的当前 Zabbix 告警（查看/导出/邮件报告三入口统一口径，D2）。
 
-    user 为路由里的 TokenPayload（会话态 zabbix_token 优先）；在邮件报告等无会话态场景传 None，
-    走系统设置凭据。凭据回退逻辑由 get_zabbix_client 负责。
+    方向B：凭据统一走系统设置，由 get_zabbix_client 解析（不再区分会话态）。
     """
-    from types import SimpleNamespace
     zabbix_alerts = []
     try:
         host_ids = list(set(int(r.host_id) for r in results if r.host_id))
         if not host_ids:
             return zabbix_alerts
-        _user = user if user is not None else SimpleNamespace(zabbix_token=None)
-        client = get_zabbix_client(_user)
+        client = get_zabbix_client()
         evt = EventService(client)
         problems = await evt.get_problems(host_ids=host_ids, limit=50)
         if getattr(client, "_client", None):

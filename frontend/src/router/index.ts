@@ -10,6 +10,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: false },
   },
   {
+    path: '/change-password',
+    name: 'ChangePassword',
+    component: () => import('@/views/ChangePassword.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/',
     component: () => import('@/views/Layout.vue'),
     meta: { requiresAuth: true },
@@ -62,6 +68,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '定时任务', icon: 'Timer', roles: ['admin','operator'] },
       },
       {
+        path: 'users',
+        name: 'Users',
+        component: () => import('@/views/Users.vue'),
+        meta: { title: '用户管理', icon: 'User', roles: ['admin'] },
+      },
+      {
         path: 'settings',
         name: 'Settings',
         component: () => import('@/views/Settings.vue'),
@@ -81,16 +93,23 @@ router.beforeEach((to, _from, next) => {
   const authStore = useAuthStore()
   if (to.meta.requiresAuth !== false && !authStore.isLoggedIn) {
     next('/login')
-  } else if (to.path === '/login' && authStore.isLoggedIn) {
-    next('/dashboard')
-  } else {
-    const roles = to.meta.roles as string[] | undefined
-    if (roles && roles.length && !roles.includes(authStore.userRole)) {
-      next('/dashboard')
-    } else {
-      next()
-    }
+    return
   }
+  if (to.path === '/login' && authStore.isLoggedIn) {
+    next(authStore.mustChangePassword ? '/change-password' : '/dashboard')
+    return
+  }
+  // 强制改密：未改密前只允许停留在改密页
+  if (authStore.isLoggedIn && authStore.mustChangePassword && to.path !== '/change-password') {
+    next('/change-password')
+    return
+  }
+  const roles = to.meta.roles as string[] | undefined
+  if (roles && roles.length && !roles.includes(authStore.userRole)) {
+    next('/dashboard')
+    return
+  }
+  next()
 })
 
 export default router

@@ -326,10 +326,33 @@ class InspectionSuggestion(Base):
 
 
 class PatrolUser(Base):
-    """巡检系统用户角色映射（身份来自 Zabbix 登录）"""
+    """巡检系统本地账号（本地密码认证，不再依赖 Zabbix 登录）"""
     __tablename__ = "patrol_users"
-    __table_args__ = {"schema": "public", "comment": "用户角色"}
+    __table_args__ = {"schema": "public", "comment": "本地账号"}
 
-    username = Column(String(100), primary_key=True, comment="Zabbix 登录名")
+    username = Column(String(100), primary_key=True, comment="本地登录名")
+    password_hash = Column(String(255), nullable=False, default="scrypt$disabled",
+                           comment="scrypt 密码哈希，占位串表示需管理员重置")
+    password_version = Column(Integer, nullable=False, default=0,
+                              comment="改密即踢：JWT 携带 pv，不一致则会话失效")
+    must_change_password = Column(Boolean, nullable=False, default=False,
+                                  comment="强制下次登录改密")
+    is_active = Column(Boolean, nullable=False, default=True,
+                       comment="禁用开关，False 则拒绝登录并使已登录会话失效")
     role = Column(String(20), default="viewer", comment="admin/operator/viewer")
     created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class AuditLog(Base):
+    """敏感操作审计日志（用户管理 / 改密 / 角色变更等）"""
+    __tablename__ = "patrol_audit_logs"
+    __table_args__ = {"schema": "public", "comment": "审计日志"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    action = Column(String(50), nullable=False, comment="操作类型: user_create/user_delete/"
+                    "role_change/password_reset/password_change/user_disable/user_enable")
+    operator = Column(String(100), nullable=False, default="", comment="操作人")
+    target = Column(String(100), default="", comment="目标用户")
+    detail = Column(String(500), default="", comment="补充说明")
+    created_at = Column(DateTime, default=datetime.now, comment="操作时间")

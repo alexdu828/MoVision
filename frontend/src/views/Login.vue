@@ -3,7 +3,7 @@
     <div class="login-card">
       <div class="login-header">
         <h1>Zabbix 智能巡检系统</h1>
-        <p class="subtitle">使用 Zabbix 账号登录</p>
+        <p class="subtitle">使用巡检系统账号登录</p>
       </div>
       <el-form
         ref="formRef"
@@ -15,7 +15,7 @@
         <el-form-item prop="username">
           <el-input
             v-model="form.username"
-            placeholder="Zabbix 用户名"
+            placeholder="账号"
             :prefix-icon="User"
           />
         </el-form-item>
@@ -79,7 +79,11 @@ async function handleLogin() {
 
   try {
     await authStore.login(form)
-    router.push('/dashboard')
+    if (authStore.mustChangePassword) {
+      router.push('/change-password')
+    } else {
+      router.push('/dashboard')
+    }
   } catch (err: any) {
     error.value = err.response?.data?.detail || '登录失败，请检查账号密码'
   } finally {

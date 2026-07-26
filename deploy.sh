@@ -148,6 +148,19 @@ if ! grep -qE '^PATROL_JWT_SECRET=' .env || \
   fi
   echo "     已生成随机 PATROL_JWT_SECRET。"
 fi
+# 首次部署若未设置初始管理员密码，则生成随机强密码并打印，
+# 避免仓库种子逻辑（仅在 patrol_users 为空时创建管理员）建出一个空密码、无法登录的账号。
+if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
+   [ -z "$(grep -E '^PATROL_ADMIN_PASSWORD=' .env | cut -d= -f2-)" ]; then
+  ADMIN_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
+  [ -z "$ADMIN_PASS" ] && ADMIN_PASS=$(head -c 12 /dev/urandom | xxd -p | tr -d '\n')
+  if grep -qE '^PATROL_ADMIN_PASSWORD=' .env; then
+    sed -i.bak -E "s|^PATROL_ADMIN_PASSWORD=.*|PATROL_ADMIN_PASSWORD=${ADMIN_PASS}|" .env && rm -f .env.bak
+  else
+    printf 'PATROL_ADMIN_PASSWORD=%s\n' "$ADMIN_PASS" >> .env
+  fi
+  echo "     已生成随机初始管理员密码（请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
+fi
 # POSTGRES_PASSWORD 缺失时，尝试从同机 Zabbix 栈 .env 继承，否则提示默认
 if ! grep -qE '^POSTGRES_PASSWORD=' .env || \
    [ -z "$(grep -E '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" ]; then
@@ -195,6 +208,10 @@ if [ "$FINAL_MODE" = "auto" ]; then
   [ "$FINAL_MODE" = "auto" ] && FINAL_MODE="build"
 fi
 echo "     部署模式: ${FINAL_MODE}"
+if [ "$FINAL_MODE" = "pull" ] && [ -n "$NO_CACHE" ]; then
+  echo "     注意: 检测到 PATROL_REGISTRY，本次为「拉取」模式，--no-cache 不生效（仅作用于本地构建）。" >&2
+  echo "           如需强制本地重建镜像请用: bash deploy.sh --build --no-cache" >&2
+fi
 if [ "$FINAL_MODE" = "pull" ]; then
   ensure_registry_login
   echo "     从镜像仓库拉取 patrol-backend / patrol-frontend ..."

@@ -1,4 +1,8 @@
-"""认证路由 - Zabbix 登录对接"""
+"""认证路由 - 巡检系统本地账号登录（方向B）。
+
+登录改为校验本地密码哈希，不再依赖 Zabbix 可达；所有 Zabbix 调用统一走系统设置凭据。
+JWT 纯无状态（{sub, jti, role, pv, exp}），改密即踢通过 password_version 校验实现。
+"""
 
 import logging
 import uuid
@@ -15,34 +19,49 @@ from app.config import settings
 from app.database import get_db
 from app.models.models import LoginLog, PatrolUser
 from app.schemas.schemas import LoginRequest, LoginResponse, TokenPayload
-from app.zabbix.client import ZabbixClient, ZabbixAPIError
+from app.security import verify_password, DISABLED_HASH
+from app.zabbix.client import ZabbixClient
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 security = HTTPBearer(auto_error=False)
 
-# 服务端会话态：JWT 仅携带 jti，Zabbix 令牌不再下发客户端（修复明文泄露）。
-# 进程内普通字典即可（单进程部署）；重启后丢失的会话会由 get_zabbix_client 自动回退恢复。
-_SESSION_STORE: dict[str, str] = {}
-_SESSION_STORE_MAX = 4096
+# ─── 轻量防暴破：内存失败计数（重启丢失，内部工具可接受）─────────────
+LOGIN_FAIL: dict[str, tuple[int, datetime]] = {}
+LOGIN_FAIL_MAX = 5
+LOGIN_LOCK_MINUTES = 5
 
 
-def _store_session(jti: str, zabbix_token: str) -> None:
-    """保存会话态；超过上限时清空最旧一半，避免长期运行内存无限增长。"""
-    if len(_SESSION_STORE) >= _SESSION_STORE_MAX:
-        for old_jti in list(_SESSION_STORE.keys())[: _SESSION_STORE_MAX // 2]:
-            _SESSION_STORE.pop(old_jti, None)
-    _SESSION_STORE[jti] = zabbix_token
+def _is_locked(username: str) -> bool:
+    rec = LOGIN_FAIL.get(username)
+    if not rec:
+        return False
+    count, last = rec
+    if count >= LOGIN_FAIL_MAX:
+        if datetime.now() - last < timedelta(minutes=LOGIN_LOCK_MINUTES):
+            return True
+        LOGIN_FAIL.pop(username, None)  # 锁定期已过，清零
+    return False
 
 
-def create_jwt(username: str, zabbix_token: str, role: str = "viewer") -> str:
+def _record_fail(username: str) -> None:
+    count = LOGIN_FAIL.get(username, (0, None))[0]
+    LOGIN_FAIL[username] = (count + 1, datetime.now())
+
+
+def _clear_fail(username: str) -> None:
+    LOGIN_FAIL.pop(username, None)
+
+
+# ─── JWT ────────────────────────────────────────────────
+def create_jwt(username: str, role: str = "viewer", pv: int = 0) -> str:
     expire = datetime.now() + timedelta(hours=settings.JWT_EXPIRE_HOURS)
-    jti = uuid.uuid4().hex
-    _store_session(jti, zabbix_token)
     payload = {
         "sub": username,
-        "jti": jti,
+        "jti": uuid.uuid4().hex,
         "role": role,
+        "pv": pv,
         "exp": int(expire.timestamp()),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
@@ -55,24 +74,33 @@ def decode_token(token: str) -> TokenPayload:
         raise HTTPException(status_code=401, detail="Token 已过期")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="无效的 Token")
-    jti = payload.get("jti")
-    zabbix_token = _SESSION_STORE.get(jti) if jti else None
     return TokenPayload(
         sub=payload["sub"],
-        jti=jti,
+        jti=payload.get("jti"),
         role=payload.get("role", "viewer"),
+        pv=payload.get("pv", 0),
         exp=payload["exp"],
-        zabbix_token=zabbix_token,
     )
 
 
 async def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
 ) -> TokenPayload:
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return decode_token(credentials.credentials)
+    payload = decode_token(credentials.credentials)
+    user_row = db.query(PatrolUser).filter(PatrolUser.username == payload.sub).first()
+    if not user_row:
+        raise HTTPException(status_code=401, detail="账号不存在")
+    if not user_row.is_active:
+        raise HTTPException(status_code=401, detail="账号已禁用")
+    if (user_row.password_version or 0) != payload.pv:
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+    # 授权用数据库 role（权威源），使改角色后立即生效
+    payload.role = user_row.role
+    return payload
 
 
 ROLE_LEVEL = {"viewer": 1, "operator": 2, "admin": 3}
@@ -86,17 +114,15 @@ def require_role(min_role: str = "operator"):
     return checker
 
 
-def get_zabbix_client(user: TokenPayload = Depends(get_current_user)) -> ZabbixClient:
-    """解析 Zabbix 凭据并做健康校验；凭据候选顺序为：会话态 > 系统设置 API Token > 用户名/密码。
+def get_zabbix_client(user=None) -> ZabbixClient:
+    """解析 Zabbix 凭据并做健康校验；统一走系统设置凭据（API Token > 用户名/密码）。
 
-    每个候选凭据都会用一次轻量 Zabbix 调用做健康校验，失效则自动回退下一个，
-    避免"一串坏 api_token 把全部动态路径一锅端"（例如 api_token 填错时已登记的
-    username/password 仍应能救场）。保持本函数为 sync def，调用方继续用
-    `async with get_zabbix_client(user) as client` / `client = get_zabbix_client(user)`。
+    方向B：不再使用登录用户的会话态 Zabbix token，凭据完全来自系统设置。
+    `user` 参数仅为兼容既有调用点保留，内部不使用。保持 sync def，调用方继续用
+    `async with get_zabbix_client() as client` / `client = get_zabbix_client()`。
     """
     api_url = settings.ZABBIX_API_URL
     timeout = settings.ZABBIX_API_TIMEOUT
-    session_token = user.zabbix_token
     db = None
     uname = pwd = apitok = None
     try:
@@ -122,11 +148,7 @@ def get_zabbix_client(user: TokenPayload = Depends(get_current_user)) -> ZabbixC
     url = base + "/api_jsonrpc.php" if base else ""
 
     def _token_valid(tok: str) -> bool:
-        """用一次轻量 host.get 校验 Bearer Token 是否有效。
-
-        Zabbix 7.4 对无效/失效 token 的任意方法都返回 error（伪装成 Invalid params），
-        因此以 'error' 是否在响应中作为失效判据。
-        """
+        """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
         if not tok or not url:
             return False
         try:
@@ -160,18 +182,16 @@ def get_zabbix_client(user: TokenPayload = Depends(get_current_user)) -> ZabbixC
             logger.warning("动态登录 Zabbix 失败: %s", e)
             return None
 
-    # 候选顺序：会话态 > 系统设置 API Token > 用户名密码（每个均做健康校验）
+    # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
     chosen = None
-    if session_token and _token_valid(session_token):
-        chosen = session_token
-    if not chosen and apitok and apitok.value and _token_valid(apitok.value.strip()):
+    if apitok and apitok.value and _token_valid(apitok.value.strip()):
         chosen = apitok.value.strip()
     if not chosen:
         chosen = _login_userpass()
     if not chosen:
         raise HTTPException(
             status_code=401,
-            detail="无法获取可用的 Zabbix 凭据（会话态 / API Token / 用户名密码均不可用或已失效），请检查系统设置中的 Zabbix 凭据。",
+            detail="无法获取可用的 Zabbix 凭据（系统设置中的 API Token / 用户名密码均不可用或已失效），请检查系统设置中的 Zabbix 凭据。",
         )
     client = ZabbixClient(url=api_url, timeout=timeout)
     client._auth_token = chosen
@@ -182,38 +202,38 @@ def get_zabbix_client(user: TokenPayload = Depends(get_current_user)) -> ZabbixC
 
 @router.post("/login", response_model=LoginResponse)
 async def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    """使用 Zabbix 账号登录（记录登录日志）"""
+    """使用巡检系统本地账号登录（记录登录日志，含轻量防暴破）"""
     client_ip = request.client.host if request.client else ""
     user_agent = request.headers.get("user-agent", "")
     login_time = datetime.now()
 
-    try:
-        client = ZabbixClient()
-        await client.login(req.username, req.password)
-    except ZabbixAPIError as e:
+    def _fail(reason: str, detail: str, record: bool = True):
+        if record:
+            _record_fail(req.username)
         db.add(LoginLog(
             username=req.username, login_time=login_time,
             ip_address=client_ip, user_agent=user_agent,
-            status="failed", fail_reason=e.message,
+            status="failed", fail_reason=reason,
         ))
         db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Zabbix 认证失败: {e.message}",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
-    # 角色自举：首个成功登录用户为 admin，其余默认 viewer（最小权限）
+    # 防暴破锁定
+    if _is_locked(req.username):
+        _fail("brute_lock", "账号已临时锁定，请稍后再试", record=False)
+
     user_row = db.query(PatrolUser).filter(PatrolUser.username == req.username).first()
-    if user_row:
-        role = user_row.role
-    else:
-        is_first = db.query(PatrolUser).count() == 0
-        role = "admin" if is_first else "viewer"
-        db.add(PatrolUser(username=req.username, role=role))
-        db.commit()
+    if not user_row:
+        _fail("no_user", "账号不存在或密码错误")
+    if not user_row.is_active:
+        _fail("disabled", "账号已禁用，请联系管理员")
+    if user_row.password_hash == DISABLED_HASH or not user_row.password_hash:
+        _fail("need_reset", "请联系管理员在用户管理中重置密码")
+    if not verify_password(req.password, user_row.password_hash):
+        _fail("bad_password", "账号不存在或密码错误")
 
-    jwt_token = create_jwt(req.username, client._auth_token, role)
-
+    # 登录成功
+    _clear_fail(req.username)
     db.add(LoginLog(
         username=req.username, login_time=login_time,
         ip_address=client_ip, user_agent=user_agent,
@@ -221,16 +241,21 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     ))
     db.commit()
 
-    return LoginResponse(access_token=jwt_token, username=req.username, role=role)
+    jwt_token = create_jwt(user_row.username, user_row.role, user_row.password_version or 0)
+    return LoginResponse(
+        access_token=jwt_token,
+        username=user_row.username,
+        role=user_row.role,
+        must_change_password=bool(user_row.must_change_password),
+    )
 
 
 @router.post("/verify")
 async def verify_token(user: TokenPayload = Depends(get_current_user)):
-    return {"valid": True, "username": user.sub}
+    return {"valid": True, "username": user.sub, "role": user.role}
 
 
 @router.post("/logout")
 async def logout(user: TokenPayload = Depends(get_current_user)):
-    if user.jti:
-        _SESSION_STORE.pop(user.jti, None)
+    """无状态 JWT：客户端丢弃 token 即登出（服务端无需清理会话）。"""
     return {"message": "已登出"}

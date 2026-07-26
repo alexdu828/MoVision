@@ -38,10 +38,10 @@ bash deploy.sh
 
 # 2. 访问前端
 # http://<服务器IP>:8081
-# 使用 Zabbix 账号登录；首次使用请在「系统设置」配置 Zabbix API 凭据
+# 使用初始管理员账号登录（默认 admin；若 .env 未设 PATROL_ADMIN_PASSWORD，deploy.sh 会自动生成随机密码并打印，首次登录需强制改密）；首次使用请在「系统设置」配置 Zabbix API 凭据
 ```
 
-> `deploy.sh` 会：检测/创建依赖网络 → 生成随机 `PATROL_JWT_SECRET` → 尝试继承同机 Zabbix 栈的 `POSTGRES_PASSWORD` → 清理跨项目孤儿容器 → `docker compose up -d --build` → 等待后端 `healthy`。后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。
+> `deploy.sh` 会：检测/创建依赖网络 → 生成随机 `PATROL_JWT_SECRET` → 若未设初始管理员密码则生成随机强密码并打印 → 尝试继承同机 Zabbix 栈的 `POSTGRES_PASSWORD` → 清理跨项目孤儿容器 → 本地构建（或按 `PATROL_REGISTRY` 拉取）镜像后 `docker compose up -d` → 等待后端 `healthy`。后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。
 
 ### 使用镜像仓库（多机分发 / 离线复用，避免重复构建）
 
@@ -71,6 +71,8 @@ bash deploy.sh            # 从仓库拉取镜像，不再本地构建
 后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。
 
 > 已知迁移基线缺陷已修复：原 `0001` 迁移漏建 `patrol_periodic_reports` / `patrol_periodic_report_tasks` / `patrol_settings` / `patrol_login_logs` / `patrol_inspection_suggestions` 五张表，且 `patrol_schedule_jobs` 缺 `notify_method` 等列，导致 `alembic upgrade head` 在 `0004`/`0005` 报错。现已在 `0001` 补齐（详见 `backend/migrations/versions/0001_create_patrol_tables.py`）。**全新数据库**直接 `bash deploy.sh` 即可；若旧库已部分建表，请先 `DROP` 所有 `patrol_*` 表与 `alembic_version` 再重建。
+>
+> 方向B 本地账号体系：新增迁移 `0007_local_auth`，为 `patrol_users` 增补 `password_hash` / `password_version` / `must_change_password` / `is_active` 字段并新建 `patrol_audit_logs` 审计日志表。后端 `entrypoint.sh` 启动时的 `alembic upgrade head` 会自动应用。**注意**：若 `patrol_users` 已存在旧账号（如旧模型的 `Admin`），种子不会触发，需在库内为该账号设置 `password_hash` 并置 `is_active=1`、`must_change_password=1` 后才能登录（首登强制改密）。
 
 ### 本地开发
 

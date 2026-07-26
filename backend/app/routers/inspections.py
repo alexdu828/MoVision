@@ -34,10 +34,8 @@ async def run_inspection(
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在或已禁用")
 
-    # 动态解析 Zabbix 凭据：优先会话态，会话丢失（后端重启/重新部署）时
-    # 自动回退系统设置中的 zabbix_api_token / zabbix_username+password，
-    # 避免重启后会话态清空导致 user.zabbix_token 为空，host.get 报
-    # [-32602] Invalid params（Zabbix 7.4 对空 Bearer token 的伪装错误）。
+    # 方向B：Zabbix 凭据统一走系统设置（zabbix_api_token / zabbix_username+password），
+    # 由 get_zabbix_client 动态解析并做健康校验，不再依赖登录用户的会话态 token。
     zx_client = get_zabbix_client(user)
     engine = InspectionEngine(zx_client._auth_token)
     task = await engine.run(template, db)

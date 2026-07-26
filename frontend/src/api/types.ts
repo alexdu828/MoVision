@@ -10,6 +10,16 @@ export interface LoginResponse {
   token_type: string
   username: string
   role: string
+  must_change_password?: boolean
+}
+
+export interface PatrolUser {
+  username: string
+  role: string
+  is_active: boolean
+  must_change_password: boolean
+  created_at?: string
+  updated_at?: string
 }
 
 export interface HostGroup {

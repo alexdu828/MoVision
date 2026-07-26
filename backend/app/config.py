@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 24
 
+    # 初始管理员种子（仅在 patrol_users 为空时生效，首登强制改密）
+    ADMIN_USER: str = "admin"
+    ADMIN_PASSWORD: str = ""
+
     # CORS 配置（支持逗号分隔或 JSON 数组字符串）
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:8080"
 

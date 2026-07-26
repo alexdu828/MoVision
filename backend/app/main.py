@@ -11,14 +11,44 @@ from app.database import engine, Base
 from app.routers import auth, templates, inspections, scheduler, reports, periodic_reports
 from app.routers import settings as settings_router
 from app.routers import ai as ai_router
+from app.routers import users as users_router
 
 logger = logging.getLogger(__name__)
+
+
+def _seed_admin() -> None:
+    """若 patrol_users 为空且配置了种子密码，则创建初始管理员（强制首登改密）。"""
+    if not settings.ADMIN_PASSWORD:
+        return
+    try:
+        from app.database import SessionLocal
+        from app.models.models import PatrolUser
+        from app.security import hash_password
+        db = SessionLocal()
+        try:
+            if db.query(PatrolUser).count() == 0:
+                db.add(PatrolUser(
+                    username=settings.ADMIN_USER,
+                    password_hash=hash_password(settings.ADMIN_PASSWORD),
+                    role="admin",
+                    password_version=0,
+                    must_change_password=True,
+                    is_active=True,
+                ))
+                db.commit()
+                logger.info("已创建初始管理员账号: %s（首次登录需改密）", settings.ADMIN_USER)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error("创建初始管理员失败: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     # 表结构由 Alembic 迁移接管（部署时执行: alembic upgrade head）
+    # 启动时种子管理员（空表 + 配置了 PATROL_ADMIN_PASSWORD 时）
+    _seed_admin()
     # 启动定时任务调度器并加载已启用的计划
     try:
         from app.services.scheduler_service import get_scheduler, SchedulerService
@@ -66,6 +96,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["认证"])
+app.include_router(users_router.router, prefix="/api/v1/auth", tags=["用户管理"])
 app.include_router(templates.router, prefix="/api/v1/templates", tags=["巡检模板"])
 app.include_router(inspections.router, prefix="/api/v1/inspections", tags=["巡检执行"])
 app.include_router(scheduler.router, prefix="/api/v1/scheduler", tags=["定时任务"])

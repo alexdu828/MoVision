@@ -15,11 +15,14 @@ services:
       - PATROL_DB_USER=zabbix
       - PATROL_DB_PASSWORD=${POSTGRES_PASSWORD:-zabbix}
       - PATROL_DB_NAME=zabbix
-      - PATROL_ZABBIX_API_URL=https://zabbix74-web:8443/api_jsonrpc.php
+      - PATROL_ZABBIX_API_URL=${PATROL_ZABBIX_API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
       - PATROL_ZABBIX_API_TIMEOUT=30
       - PATROL_ZABBIX_VERIFY_SSL=false
       - PATROL_JWT_SECRET=${PATROL_JWT_SECRET:-zabbix-patrol-secret-key}
       - PATROL_CORS_ORIGINS=${PATROL_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      # 初始管理员种子（仅在 patrol_users 为空时创建，首登强制改密）
+      - PATROL_ADMIN_USER=${PATROL_ADMIN_USER:-admin}
+      - PATROL_ADMIN_PASSWORD=${PATROL_ADMIN_PASSWORD:-}
     restart: unless-stopped
     networks:
       - zabbix74-net

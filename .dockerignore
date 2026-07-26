@@ -5,3 +5,18 @@ frontend/node_modules
 frontend/dist
 **/.DS_Store
 .git
+
+# macOS AppleDouble 资源派生文件（._*）。
+# 重要：macOS 上 tar/rsync 打包会把 ._* 文件带入构建上下文，
+# Alembic 会误把它们当作迁移脚本加载，导致后端启动报
+# "SyntaxError: source code string cannot contain null bytes" 而 crash loop。
+# 这是上次 10.10.60.108 部署实测踩过的坑，必须排除。
+._*
+**/._*
+
+# Python 缓存与虚拟环境（避免宿主机本地 __pycache__/*.pyc 污染镜像）
+**/__pycache__
+**/*.pyc
+**/*.pyo
+.venv
+**/.venv

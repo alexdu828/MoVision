@@ -5,11 +5,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta, date, time
-import logging
+from datetime import datetime, date, time
 
 from app.database import get_db
-from app.models.models import SystemSetting, InspectionTemplate, InspectionTask, InspectionResult, TaskStatus, ScheduleJob
+from app.models.models import InspectionTemplate, InspectionTask, InspectionResult
 from app.schemas.schemas import (
     InspectionTaskOut, InspectionResultOut, InspectionDetailOut,
 )

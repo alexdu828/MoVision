@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.database import engine, Base
 from app.routers import auth, templates, inspections, scheduler, reports, periodic_reports
 from app.routers import settings as settings_router
 from app.routers import ai as ai_router

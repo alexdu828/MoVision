@@ -4,10 +4,8 @@ import json
 import logging
 import base64
 
-from datetime import datetime
-from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from app.routers.auth import require_role
 from sqlalchemy.orm import Session
 

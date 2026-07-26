@@ -184,7 +184,7 @@ async def test_generate(
     user: TokenPayload = Depends(get_current_user),
 ):
     """测试：手动触发某个巡检计划的报告生成（聚合最近7/30天数据）"""
-    from app.models.models import ScheduleJob, SystemSetting
+    from app.models.models import ScheduleJob
     sj = db.query(ScheduleJob).filter(ScheduleJob.id == schedule_id).first()
     if not sj or not sj.report_period:
         return {"error": "计划未配置报告类型"}

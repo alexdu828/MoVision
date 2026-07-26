@@ -1,6 +1,6 @@
 """周期性报告聚合引擎（日/周/月）"""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from sqlalchemy.orm import Session
 

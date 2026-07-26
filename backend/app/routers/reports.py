@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import InspectionTask, InspectionResult, PeriodicReportTask, PeriodicReport, TaskStatus, SystemSetting
 from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
-from app.config import settings
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
 from app.services.ai.tasks import BriefSuggestionGenerator
@@ -25,7 +24,7 @@ from app.services.ai.contract import (
     MAX_SUGGESTION_LEN,
 )
 report_service = ReportService()
-from app.zabbix.client import ZabbixClient, EventService
+from app.zabbix.client import EventService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

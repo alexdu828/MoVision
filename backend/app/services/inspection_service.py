@@ -8,7 +8,6 @@ import asyncio
 import logging
 
 from app.models.models import ScheduleJob
-from app.services.report_service import report_service
 from app.services.ai.tasks import enqueue_task_suggestions
 
 logger = logging.getLogger(__name__)

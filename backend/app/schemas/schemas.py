@@ -1,7 +1,6 @@
 """Pydantic 请求/响应 Schema 定义"""
 
 from datetime import datetime
-from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 

@@ -11,7 +11,7 @@ from app.schemas.schemas import (
     HostGroupOut, HostOut,
 )
 from app.routers.auth import get_current_user, get_zabbix_client, TokenPayload
-from app.zabbix.client import ZabbixClient, HostService, ItemService
+from app.zabbix.client import HostService, ItemService
 
 router = APIRouter()
 

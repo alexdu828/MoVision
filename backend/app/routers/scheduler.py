@@ -1,6 +1,5 @@
 """定时任务调度路由"""
 
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +7,7 @@ from app.routers.auth import require_role
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import ScheduleJob, InspectionTemplate, ScheduleType
+from app.models.models import ScheduleJob, InspectionTemplate
 from app.schemas.schemas import ScheduleCreate, ScheduleUpdate, ScheduleOut
 from app.routers.auth import get_current_user, TokenPayload
 from app.services.scheduler_service import SchedulerService

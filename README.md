@@ -41,7 +41,9 @@ bash deploy.sh
 # 使用初始管理员账号登录（默认 admin；若 .env 未设 PATROL_ADMIN_PASSWORD，deploy.sh 会自动生成随机密码并打印，首次登录需强制改密）；首次使用请在「系统设置」配置 Zabbix API 凭据
 ```
 
-> `deploy.sh` 会：检测/创建依赖网络 → 生成随机 `PATROL_JWT_SECRET` → 若未设初始管理员密码则生成随机强密码并打印 → 尝试继承同机 Zabbix 栈的 `POSTGRES_PASSWORD` → 清理跨项目孤儿容器 → 本地构建（或按 `PATROL_REGISTRY` 拉取）镜像后 `docker compose up -d` → 等待后端 `healthy`。后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。
+> `deploy.sh` 会：检测/创建依赖网络 → 生成随机 `PATROL_JWT_SECRET` → 若未设初始管理员密码则生成随机强密码并打印 → 尝试继承同机 Zabbix 栈的 `POSTGRES_PASSWORD` → 部署前预检（preflight）→ 清理跨项目孤儿容器 → 本地构建（或按 `PATROL_REGISTRY` 拉取/离线加载）镜像后 `docker compose up -d` → 等待后端 `healthy`。后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。
+
+> 生产环境（无外网 / 人工部署）请参见 **[docs/生产部署手册.md](docs/生产部署手册.md)**：离线镜像包（`bash deploy.sh bundle` → `docker load` → `bash deploy.sh --offline`）、部署前预检、升级回滚与故障排查。
 
 ### 使用镜像仓库（多机分发 / 离线复用，避免重复构建）
 

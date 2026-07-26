@@ -7,9 +7,13 @@
 #   bash deploy.sh --build    # 强制本地构建（忽略 PATROL_REGISTRY）
 #   bash deploy.sh --no-build # 强制从镜像仓库拉取（需 .env 配置了 PATROL_REGISTRY）
 #   bash deploy.sh --no-cache # 本地构建时附加 --no-cache（仅作用于 build，不作用于 up）
+#   bash deploy.sh --offline  # 离线模式：不 pull 不 build，直接用已 docker load 的本地镜像启动
+#   bash deploy.sh bundle     # 离线部署包：本机构建镜像并导出 patrol-images-<tag>.tar 供生产机加载
 #   bash deploy.sh -h|--help  # 查看帮助
 # 镜像仓库：在 .env 设置 PATROL_REGISTRY=<前缀，需以 "/" 结尾> 后，自动模式默认改为
 #           「拉取」模式（详见 .env.example）。适合「一次性构建 → 推仓库 → 多机/重装直接拉取复用」的场景。
+# 离线部署：生产机无外网时，本机执行 `bash deploy.sh bundle` 生成镜像 tar，scp 到目标机
+#           `docker load -i patrol-images-<tag>.tar` 后执行 `bash deploy.sh --offline`。
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -17,7 +21,8 @@ cd "$(dirname "$0")"
 COMPOSE_PROJECT="zabbix74-patrol"
 NETWORK="zabbix74-net"
 NO_CACHE=""
-BUILD_MODE="auto"   # auto | build | pull
+BUILD_MODE="auto"   # auto | build | pull | offline
+BUNDLE=0            # 1 = 生成离线镜像包
 
 print_help() {
   cat <<'EOF'
@@ -28,12 +33,17 @@ Zabbix 智能巡检 (patrol) 一键部署脚本
   bash deploy.sh --build    # 强制本地构建 (忽略 PATROL_REGISTRY)
   bash deploy.sh --no-build # 强制从镜像仓库拉取 (需 .env 配置 PATROL_REGISTRY)
   bash deploy.sh --no-cache # 本地构建时附加 --no-cache (仅作用于 build，不作用于 up)
+  bash deploy.sh --offline  # 离线模式: 不 pull 不 build，用已 docker load 的本地镜像启动
+  bash deploy.sh bundle     # 生成离线镜像包 patrol-images-<tag>.tar
   bash deploy.sh -h|--help  # 查看本帮助
 
 说明:
   - 自动模式下若 .env 已设非空 PATROL_REGISTRY，默认走「拉取」，不本地构建。
-  - 私有仓库需登录: 在 .env 配置 PATROL_REGISTRY_USER/PASSWORD，或在 deploy.sh 固化凭据；脚本会自动 docker login（不回显）。
+  - 私有仓库需登录: 在 .env 配置 PATROL_REGISTRY_USER/PASSWORD，或使用 registry.auth.enc 加密凭据；
+    脚本会自动 docker login（不回显）。
   - 后端 entrypoint 会自动执行 alembic upgrade head 建表，无需手动操作。
+  - 离线部署: 生产机无外网时，本机 `bash deploy.sh bundle` 导出镜像 tar，
+    传输到目标机 `docker load -i` 后 `bash deploy.sh --offline` 即可，无需访问任何仓库。
 EOF
 }
 
@@ -51,7 +61,10 @@ REG_USER_FIXED=""
 REG_PASS_FIXED=""
 
 # 从 .env 读取某个 key 的值（保留首个 = 之后的全部内容，避免值含 = 被截断）
+# 注意：.env 不存在时直接 return 0（空输出），否则 set -o pipefail 下 sed 打开文件失败
+# 会让 env_get 返回非 0，进而在 set -e 下误杀调用方（如 bundle 的 resolve_image_names）。
 env_get() {
+  [ -f .env ] || return 0
   sed -n "s/^$1=//p" .env 2>/dev/null | head -1
 }
 
@@ -104,17 +117,88 @@ ensure_registry_login() {
   exit 1
 }
 
+# ── 部署前预检：依赖服务 / 端口 / 关键配置 ──
+preflight() {
+  local PREFLIGHT_WARN=""
+  # 1) 依赖的 Zabbix 服务是否运行（生产部署最常见的失败点）
+  for svc in zabbix74-postgres zabbix74-web; do
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$svc"; then
+      echo "     ✓ 依赖服务运行中: $svc"
+    else
+      echo "     ⚠ 警告: 未检测到运行中的 $svc 容器；后端将无法连接数据库/Zabbix API。"
+      echo "       请确认同机 Zabbix 7.4 栈已启动，且网络 ${NETWORK} 可达。"
+      PREFLIGHT_WARN=1
+    fi
+  done
+  # 2) 前端端口占用
+  local PORT
+  PORT=$(env_get PATROL_PORT); PORT=${PORT:-8081}
+  if command -v ss >/dev/null 2>&1; then
+    if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${PORT}\$"; then
+      echo "     ⚠ 警告: 主机端口 ${PORT} 已被占用，docker compose up 可能因端口冲突失败。"
+      PREFLIGHT_WARN=1
+    else
+      echo "     ✓ 端口 ${PORT} 空闲"
+    fi
+  fi
+  # 3) 关键配置核对
+  local PG CORS API
+  PG=$(env_get POSTGRES_PASSWORD); PG=${PG:-zabbix}
+  if [ "$PG" = "zabbix" ]; then
+    echo "     ⚠ 警告: POSTGRES_PASSWORD 仍是默认 'zabbix'；若 Zabbix 栈使用随机库密码，后端将连不上库。"
+    echo "       请编辑 .env 同步真实密码后重跑 deploy.sh。"
+    PREFLIGHT_WARN=1
+  fi
+  CORS=$(env_get PATROL_CORS_ORIGINS); CORS=${CORS:-http://localhost:5173,http://localhost:8080}
+  if [[ "$CORS" == *localhost* ]]; then
+    echo "     ⚠ 警告: PATROL_CORS_ORIGINS 含 localhost (${CORS})；非本机访问前端会被浏览器 CORS 拦截。"
+    echo "       请设为前端实际访问地址，如 http://<服务器IP>:${PORT}。"
+    PREFLIGHT_WARN=1
+  fi
+  API=$(env_get PATROL_ZABBIX_API_URL); API=${API:-https://zabbix74-web:8443/api_jsonrpc.php}
+  echo "     配置核对: Zabbix API=${API}  DB_HOST=zabbix74-postgres  PORT=${PORT}"
+  if [ -n "$PREFLIGHT_WARN" ]; then
+    echo "     预检存在警告（非致命），部署将继续；如确认无误可忽略。"
+  fi
+}
+
+# 解析镜像全名（用于离线包 / 离线模式校验）
+resolve_image_names() {
+  local reg tag
+  reg=$(env_get PATROL_REGISTRY); reg=${reg:-}
+  tag=$(env_get PATROL_TAG); tag=${tag:-latest}
+  BACKEND_IMG="${reg}patrol-backend:${tag}"
+  FRONTEND_IMG="${reg}patrol-frontend:${tag}"
+}
+
 for arg in "$@"; do
   case "$arg" in
     --no-cache) NO_CACHE="--no-cache" ;;
     --no-build) BUILD_MODE="pull" ;;
     --build)    BUILD_MODE="build" ;;
+    --offline)  BUILD_MODE="offline" ;;
+    bundle)     BUNDLE=1 ;;
     -h|--help)  print_help; exit 0 ;;
     *) echo "未知参数: $arg" >&2; print_help >&2; exit 1 ;;
   esac
 done
 
-echo "==> [1/6] 检查 Docker / Docker Compose"
+# ── 离线部署包：构建镜像并导出 tar，供无外网生产机 docker load 后 --offline 部署 ──
+if [ "${BUNDLE:-0}" = "1" ]; then
+  echo "==> 构建离线部署镜像包"
+  docker compose build ${NO_CACHE} patrol-backend patrol-frontend
+  resolve_image_names
+  tag=$(env_get PATROL_TAG); tag=${tag:-latest}
+  OUT="patrol-images-${tag}.tar"
+  docker save -o "$OUT" "$BACKEND_IMG" "$FRONTEND_IMG"
+  echo "离线包已生成: ${OUT} ($(du -h "$OUT" 2>/dev/null | cut -f1))"
+  echo "  传输到目标机: scp ${OUT} user@<目标机>:/path/"
+  echo "  目标机加载:   docker load -i ${OUT}"
+  echo "  目标机部署:   bash deploy.sh --offline"
+  exit 0
+fi
+
+echo "==> [1/7] 检查 Docker / Docker Compose"
 if ! command -v docker >/dev/null 2>&1; then
   echo "错误: 未找到 docker，请先安装 Docker 与 docker compose 插件。" >&2
   exit 1
@@ -124,7 +208,7 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> [2/6] 确保依赖网络 ${NETWORK} 存在"
+echo "==> [2/7] 确保依赖网络 ${NETWORK} 存在"
 if docker network inspect "$NETWORK" >/dev/null 2>&1; then
   echo "     网络已存在，跳过创建。"
 else
@@ -132,7 +216,7 @@ else
   docker network create "$NETWORK"
 fi
 
-echo "==> [3/6] 准备 .env"
+echo "==> [3/7] 准备 .env"
 if [ ! -f .env ]; then
   echo "     .env 不存在，从 .env.example 复制..."
   cp .env.example .env
@@ -154,6 +238,7 @@ if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
    [ -z "$(grep -E '^PATROL_ADMIN_PASSWORD=' .env | cut -d= -f2-)" ]; then
   ADMIN_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
   [ -z "$ADMIN_PASS" ] && ADMIN_PASS=$(head -c 12 /dev/urandom | xxd -p | tr -d '\n')
+  ADMIN_PASS_GENERATED="$ADMIN_PASS"
   if grep -qE '^PATROL_ADMIN_PASSWORD=' .env; then
     sed -i.bak -E "s|^PATROL_ADMIN_PASSWORD=.*|PATROL_ADMIN_PASSWORD=${ADMIN_PASS}|" .env && rm -f .env.bak
   else
@@ -185,7 +270,10 @@ if ! grep -qE '^POSTGRES_PASSWORD=' .env || \
   fi
 fi
 
-echo "==> [4/6] 清理跨项目同名孤儿容器（避免 up 时 Conflict，见 SKILL.md ⑧）"
+echo "==> [4/7] 部署前预检（preflight）"
+preflight
+
+echo "==> [5/7] 清理跨项目同名孤儿容器（避免 up 时 Conflict，见 SKILL.md ⑧）"
 for c in zabbix-patrol-backend zabbix-patrol-frontend; do
   if docker ps -a --format '{{.Names}}' | grep -qx "$c"; then
     proj=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c" 2>/dev/null || true)
@@ -196,7 +284,7 @@ for c in zabbix-patrol-backend zabbix-patrol-frontend; do
   fi
 done
 
-echo "==> [5/6] 构建 / 拉取并启动服务"
+echo "==> [6/7] 构建 / 拉取 / 离线启动服务"
 # 后端 entrypoint.sh 会自动执行 alembic upgrade head，无需手动建表
 # 解析最终模式（auto: .env 有非空 PATROL_REGISTRY 则拉取，否则本地构建）
 FINAL_MODE="$BUILD_MODE"
@@ -212,7 +300,20 @@ if [ "$FINAL_MODE" = "pull" ] && [ -n "$NO_CACHE" ]; then
   echo "     注意: 检测到 PATROL_REGISTRY，本次为「拉取」模式，--no-cache 不生效（仅作用于本地构建）。" >&2
   echo "           如需强制本地重建镜像请用: bash deploy.sh --build --no-cache" >&2
 fi
-if [ "$FINAL_MODE" = "pull" ]; then
+if [ "$FINAL_MODE" = "offline" ]; then
+  # 离线模式：不 pull 不 build，直接使用已 docker load 到本地的镜像启动（适合无外网生产机）
+  resolve_image_names
+  echo "     离线模式：校验本地已加载镜像 ..."
+  for img in "$BACKEND_IMG" "$FRONTEND_IMG"; do
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      echo "错误: 本地未找到镜像 ${img}。" >&2
+      echo "       请先执行: docker load -i patrol-images-<tag>.tar，再 bash deploy.sh --offline" >&2
+      exit 1
+    fi
+  done
+  echo "     直接使用已加载镜像启动（不 pull 不 build）..."
+  docker compose up -d
+elif [ "$FINAL_MODE" = "pull" ]; then
   ensure_registry_login
   echo "     从镜像仓库拉取 patrol-backend / patrol-frontend ..."
   if docker compose pull patrol-backend patrol-frontend; then
@@ -233,7 +334,7 @@ else
   docker compose up -d
 fi
 
-echo "==> [6/6] 等待后端健康"
+echo "==> [7/7] 等待后端健康"
 HEALTHY=0
 for i in $(seq 1 40); do
   status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' zabbix-patrol-backend 2>/dev/null || echo "starting")
@@ -253,8 +354,14 @@ fi
 
 PORT=$(grep -E '^PATROL_PORT=' .env | cut -d= -f2- || true)
 PORT=${PORT:-8081}
+ADMIN_USER=$(env_get PATROL_ADMIN_USER); ADMIN_USER=${ADMIN_USER:-admin}
 echo ""
 echo "部署完成 ✅"
 echo "  前端访问: http://<服务器IP>:${PORT}"
-echo "  使用 Zabbix 账号登录；首次使用请在「系统设置」配置 Zabbix API 凭据以启用定时/周期报告。"
+if [ -n "${ADMIN_PASS_GENERATED:-}" ]; then
+  echo "  初始管理员账号: ${ADMIN_USER} / 密码: ${ADMIN_PASS_GENERATED}（请妥善保存，首次登录需强制改密）"
+else
+  echo "  初始管理员账号: ${ADMIN_USER}（密码见 .env 中 PATROL_ADMIN_PASSWORD，首次登录需强制改密）"
+fi
+echo "  首次使用请在「系统设置」配置 Zabbix API 凭据以启用定时/周期报告。"
 echo "  查看日志: docker compose logs -f"

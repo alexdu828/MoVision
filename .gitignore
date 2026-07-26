@@ -21,3 +21,6 @@ frontend/test-results/
 # 注：registry.auth.enc 为加密产物，可随包分发（已加密，不含明文），不在此忽略。
 registry.key
 registry.auth
+
+# 离线部署镜像包（docker save 产物，体积大，不纳入仓库）
+*.tar

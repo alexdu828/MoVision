@@ -83,12 +83,43 @@ def _html_to_pdf(html: str) -> bytes:
         raise HTTPException(status_code=500, detail=f"PDF 生成失败: {e}")
 
 
-def _render_inspection_html(db: Session, task_id: int):
+async def _build_zabbix_alerts(results, user=None) -> list:
+    """拉取与本次巡检主机相关的当前 Zabbix 告警（查看/导出/邮件报告三入口统一口径，D2）。
+
+    user 为路由里的 TokenPayload（会话态 zabbix_token 优先）；在邮件报告等无会话态场景传 None，
+    走系统设置凭据。凭据回退逻辑由 get_zabbix_client 负责。
+    """
+    from types import SimpleNamespace
+    zabbix_alerts = []
+    try:
+        host_ids = list(set(int(r.host_id) for r in results if r.host_id))
+        if not host_ids:
+            return zabbix_alerts
+        _user = user if user is not None else SimpleNamespace(zabbix_token=None)
+        client = get_zabbix_client(_user)
+        evt = EventService(client)
+        problems = await evt.get_problems(host_ids=host_ids, limit=50)
+        if getattr(client, "_client", None):
+            await client._client.aclose()
+        for p in problems:
+            zabbix_alerts.append({
+                "source": "zabbix",
+                "name": p.get("name", ""),
+                "severity": int(p.get("severity", 0)),
+            })
+    except Exception as e:
+        logger.warning(f"获取 Zabbix 告警失败: {e}")
+    return zabbix_alerts
+
+
+async def _render_inspection_html(db: Session, user, task_id: int):
+    """渲染单次巡检报告 HTML；拉取当前 Zabbix 告警，与导出/邮件报告口径统一（D2）。"""
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
-    html = report_service.generate_html(task, results, [], task.ai_overview or "")
+    zabbix_alerts = await _build_zabbix_alerts(results, user)
+    html = report_service.generate_html(task, results, zabbix_alerts, task.ai_overview or "")
     return task, html
 
 
@@ -151,24 +182,7 @@ async def export_report(
                         headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
 
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
-    # 获取 Zabbix 当前告警（动态凭据：会话态丢失时回退系统设置，重启/重部署后也能拉到，不再依赖会失效的 user.zabbix_token）
-    zabbix_alerts = []
-    try:
-        host_ids = list(set(int(r.host_id) for r in results if r.host_id))
-        if host_ids:
-            client = get_zabbix_client(user)
-            evt = EventService(client)
-            problems = await evt.get_problems(host_ids=host_ids, limit=50)
-            if client._client:
-                await client._client.aclose()
-            for p in problems:
-                zabbix_alerts.append({
-                    "source": "zabbix",
-                    "name": p.get("name", ""),
-                    "severity": int(p.get("severity", 0)),
-                })
-    except Exception as e:
-        logger.warning(f"获取 Zabbix 告警失败: {e}")
+    zabbix_alerts = await _build_zabbix_alerts(results, user)
 
     html = report_service.generate_html(task, results, zabbix_alerts, task.ai_overview or "")
 
@@ -237,7 +251,7 @@ async def export_batch_reports(
                 task, html = _render_periodic_html(db, it.id, it.period or "daily")
                 base = _periodic_filename(task, db)
             else:
-                task, html = _render_inspection_html(db, it.id)
+                task, html = await _render_inspection_html(db, user, it.id)
                 base = _inspection_filename(task)
             _zip_write(zf, f"{base}.html", html)
             _zip_write(zf, f"{base}.pdf", _html_to_pdf(html))
@@ -255,7 +269,7 @@ async def get_recent_issues(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """获取近期巡检发现的问题详情（包含巡检阈值告警 + Zabbix 告警）"""
+    """获取近期巡检发现的问题详情（仅含巡检阈值告警，与"巡检报告-告警列表"口径一致；Zabbix 实时告警见 Reports 的「Zabbix 当前问题」面板）"""
     from app.services.issue_service import build_recent_issues
     return await build_recent_issues(db, user, limit)
 

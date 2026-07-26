@@ -156,6 +156,114 @@ class NotifyService:
             logger.error(f"邮件发送失败: {e}")
             return False
 
+    async def send_inspection_report_email(self, task, to_addr: str) -> bool:
+        """发送单次巡检报告邮件：HTML 正文 + PDF 附件（与企业微信/钉钉的摘要不同，邮件发完整报告）。
+
+        邮件正文为 ReportService.generate_html 生成的完整报告；weasyprint 可用时附 PDF，
+        失败则仅发 HTML（降级）。SMTP 配置读取同 send_mail。
+        """
+        if not to_addr:
+            logger.warning("邮件收件人为空，跳过报告发送")
+            return False
+
+        # 读取 SMTP 配置（DB 优先，env 兜底）
+        host = port = frm = user = pw = ""
+        try:
+            from app.database import SessionLocal
+            from app.models.models import SystemSetting
+            db = SessionLocal()
+            try:
+                rows = {
+                    r.key: r.value
+                    for r in db.query(SystemSetting).filter(
+                        SystemSetting.key.in_(
+                            ["smtp_host", "smtp_port", "smtp_from", "smtp_user", "smtp_password"]
+                        )
+                    ).all()
+                }
+            finally:
+                db.close()
+            host = rows.get("smtp_host", "") or ""
+            port = int(rows.get("smtp_port", "") or 0) or 0
+            frm = rows.get("smtp_from", "") or ""
+            user = rows.get("smtp_user", "") or frm
+            pw = rows.get("smtp_password", "") or ""
+        except Exception as e:
+            logger.debug("读取 DB SMTP 配置失败，回退 env: %s", e)
+        host = host or settings.SMTP_HOST
+        port = port or settings.SMTP_PORT or 465
+        frm = frm or settings.SMTP_FROM
+        user = user or settings.SMTP_USER
+        pw = pw or settings.SMTP_PASSWORD
+        port = int(port)
+        if not host or not frm:
+            logger.warning("SMTP 未配置（DB / env 均无），跳过报告邮件")
+            return False
+
+        # 取巡检结果并生成完整 HTML 报告（重新取 task，避免跨 session detached 实例）
+        try:
+            from app.database import SessionLocal
+            from app.models.models import InspectionResult, InspectionTask
+            from app.services.report_service import ReportService
+            task_id = getattr(task, "id", None)
+            db = SessionLocal()
+            try:
+                task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+                if not task:
+                    logger.error("巡检任务不存在，无法生成报告: task_id=%s", task_id)
+                    return False
+                results = db.query(InspectionResult).filter(
+                    InspectionResult.task_id == task_id
+                ).all()
+                # 拉取当前 Zabbix 告警，与查看/导出报告口径统一（D2）；无会话态走系统设置凭据
+                from app.routers.reports import _build_zabbix_alerts
+                zabbix_alerts = await _build_zabbix_alerts(results)
+                html = ReportService().generate_html(task, results, zabbix_alerts)
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error("生成巡检报告 HTML 失败: %s", e)
+            return False
+
+        import smtplib
+        from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+        from email.mime.application import MIMEApplication
+
+        subject = f"🔍 巡检报告: {getattr(task, 'template_name', '')}"
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = frm
+        msg["To"] = to_addr
+        msg.attach(MIMEText(html, "html", "utf-8"))
+        # 附 PDF（失败降级仅 HTML）
+        try:
+            from weasyprint import HTML as WHTML
+            pdf = WHTML(string=html).write_pdf()
+            a = MIMEApplication(pdf, _subtype="pdf")
+            a.add_header(
+                "Content-Disposition", "attachment",
+                filename=f"inspection_report_{getattr(task, 'id', 'task')}.pdf",
+            )
+            msg.attach(a)
+        except Exception as e:
+            logger.warning("报告 PDF 生成失败，仅发送 HTML: %s", e)
+
+        try:
+            if port == 465:
+                server = smtplib.SMTP_SSL(host, port, timeout=15)
+            else:
+                server = smtplib.SMTP(host, port, timeout=15)
+                server.starttls()
+            if user and pw:
+                server.login(user, pw)
+            server.sendmail(frm, to_addr.split(","), msg.as_string())
+            server.quit()
+            return True
+        except Exception as e:
+            logger.error(f"报告邮件发送失败: {e}")
+            return False
+
     async def dispatch_notify(self, schedule_job, task, email_target: str | None = None) -> dict:
         """按 schedule_job.notify_method（逗号分隔多渠道）分发巡检结果通知。
 
@@ -189,7 +297,8 @@ class NotifyService:
                         logger.warning("邮件通知缺少收件人，跳过: %s", getattr(schedule_job, "name", ""))
                         results[ch] = False
                         continue
-                    results[ch] = await self.send_mail(title, content, target)
+                    # 邮件发完整 HTML 报告 + PDF 附件（企业微信/钉钉走下方摘要）
+                    results[ch] = await self.send_inspection_report_email(task, target)
                 elif ch == "wechat":
                     results[ch] = await self.send_wechat(title, content)
                 elif ch == "dingtalk":

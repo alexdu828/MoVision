@@ -80,135 +80,71 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
 
     # 1. 巡检阈值告警：7 天内按 (主机, 指标) 去重并统计真实出现频次
     time_from = datetime.now() - timedelta(days=7)
-    results = db.query(InspectionResult).join(
-        InspectionTask, InspectionResult.task_id == InspectionTask.id
-    ).filter(
+    # 复用报告的 compute_report_alerts 口径（对齐"巡检报告-告警列表"区），
+    # 跨近 7 天所有 completed 任务聚合，保证面板与报告口径一致。
+    from app.services.report_service import compute_report_alerts
+    SEV = {"info": 0, "warning": 2, "error": 3, "critical": 4}
+    tasks = db.query(InspectionTask).filter(
         InspectionTask.finished_at >= time_from,
-        InspectionResult.severity.in_(["warning", "error", "critical"]),
-    ).order_by(
-        InspectionResult.id.desc(),
-    ).limit(2000).all()  # 安全上限；频次统计在内存去重完成，避免 limit 截断导致计数失真
-
-    seen: dict = {}
-    for r in results:
-        key = ("patrol", r.host_name, r.check_name)
-        if key not in seen:
-            seen[key] = {"row": r, "count": 1}
-        else:
-            seen[key]["count"] += 1
-            # 代表行取严重度最高、其次 id 最大
-            cur = seen[key]["row"]
-            if (SEV_RANK.get(r.severity, 9) < SEV_RANK.get(cur.severity, 9)
-                    or (SEV_RANK.get(r.severity, 9) == SEV_RANK.get(cur.severity, 9) and r.id > cur.id)):
-                seen[key]["row"] = r
+        InspectionTask.status == "completed",
+    ).all()
 
     severity_label = {"warning": "警告", "error": "错误", "critical": "严重"}
-    issues = []
-    for item in seen.values():
-        r = item["row"]
-        suggestion = ""
-        if r.check_type in ("cpu_usage", "cpu_load"): suggestion = "检查进程负载，考虑扩容或优化代码"
-        elif r.check_type in ("memory_usage", "memory_available"): suggestion = "排查内存泄漏，清理缓存或增加内存"
-        elif r.check_type == "disk_usage": suggestion = "清理日志和临时文件，考虑扩容存储"
-        elif "ping" in r.check_type: suggestion = "检查网络连通性和防火墙规则"
-        else: suggestion = "请在 Zabbix 中查看详情并分析原因"
-
-        issues.append({
-            "id": r.id, "severity": r.severity,
-            "severity_label": severity_label.get(r.severity, r.severity),
-            "description": f"{r.host_name} — {r.check_name}：{r.current_value}{r.unit}",
-            "host_name": r.host_name, "check_name": r.check_name,
-            "current_value": f"{r.current_value}{r.unit}",
-            "task_name": r.task.template_name if r.task else "",
-            "task_id": r.task_id, "alert_count": item["count"],
-            "_max_id": r.id,
-            "suggestion": suggestion, "source": "patrol",
-        })
-
-    zabbix_issues = []
-    seen_zabbix: dict = {}  # 按 (主机, 告警名) 去重并统计频次
-    try:
-        # 获取最近完成的任务
-        recent_tasks = db.query(InspectionTask).filter(
-            InspectionTask.finished_at >= time_from,
-            InspectionTask.status == "completed",
-        ).order_by(InspectionTask.id.desc()).limit(3).all()
-
-        if recent_tasks:
-            # 动态解析 Zabbix 凭据：会话态丢失（后端重启/重部署）时回退到系统设置，
-            # 不再依赖会失效的 user.zabbix_token，避免 "Bearer None" 静默失败。
-            token, api_url = await _resolve_zabbix_token(db, user)
-            if not token:
-                logger.warning("Zabbix 凭据不可用，跳过 Zabbix 告警拉取")
+    agg: dict = {}
+    for t in tasks:
+        res = db.query(InspectionResult).filter(
+            InspectionResult.task_id == t.id,
+            InspectionResult.severity.in_(["warning", "error", "critical"]),
+        ).all()
+        entries, _ = compute_report_alerts(res, t.finished_at or datetime.now())
+        for e in entries:
+            key = (e.host_name, e.check_name)
+            cur = agg.get(key)
+            if cur is None:
+                agg[key] = {
+                    "host": e.host_name, "check": e.check_name,
+                    "severity": e.severity, "count": 1,
+                    "result_id": e.result_id, "val": f"{e.current_value}{e.unit}",
+                    "task_name": t.template_name or "", "task_id": t.id,
+                    "triggered_at": e.triggered_at, "is_resolved": e.is_resolved,
+                    "duration_hours": e.duration_hours,
+                }
             else:
-                import httpx
-                zclient = httpx.AsyncClient(timeout=5, verify=settings.ZABBIX_VERIFY_SSL)
-                headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json-rpc"}
+                cur["count"] += 1
+                if SEV.get(e.severity, 0) > SEV.get(cur["severity"], 0):
+                    cur["severity"] = e.severity
+                    cur["result_id"] = e.result_id
+                    cur["val"] = f"{e.current_value}{e.unit}"
 
-                for rt in recent_tasks:
-                    # 获取该任务巡检的主机
-                    task_hosts = db.query(InspectionResult.host_id, InspectionResult.host_name).filter(
-                        InspectionResult.task_id == rt.id
-                    ).distinct().all()
-                    host_ids = [int(h[0]) for h in task_hosts if h[0]]
+    def _suggestion_for(check_name: str) -> str:
+        cn = check_name or ""
+        if "cpu" in cn.lower(): return "检查进程负载，考虑扩容或优化代码"
+        if "内存" in cn or "memory" in cn.lower(): return "排查内存泄漏，清理缓存或增加内存"
+        if "磁盘" in cn or "disk" in cn.lower(): return "清理日志和临时文件，考虑扩容存储"
+        if "ping" in cn.lower(): return "检查网络连通性和防火墙规则"
+        return "请在 Zabbix 中查看详情并分析原因"
 
-                    if not host_ids:
-                        continue
-
-                    try:
-                        resp = await zclient.post(api_url, json={
-                            "jsonrpc":"2.0","method":"event.get",
-                            "params":{"hostids":host_ids,"output":["eventid","name","severity","clock"],"selectHosts":["hostid","name","host"],"sortfield":"clock","sortorder":"DESC","limit":50,"source":0,"value":1},
-                            "id":rt.id+100}, headers=headers)
-                        if resp.status_code != 200:
-                            continue
-                        data = resp.json()
-                        if "result" not in data:
-                            continue
-
-                        zsv = {0: "info", 1: "info", 2: "warning", 3: "warning", 4: "critical", 5: "critical"}
-                        zsl = {0: "信息", 1: "信息", 2: "警告", 3: "警告", 4: "严重", 5: "严重"}
-                        for p in data["result"]:
-                            eid = int(p["eventid"])
-                            sev = int(p.get("severity", 0))
-                            ev_host = ""
-                            if p.get("hosts"):
-                                ev_host = p["hosts"][0].get("name", p["hosts"][0].get("host", ""))
-                            name = p.get("name", "")
-                            key = ("zabbix", ev_host, name)
-                            if key not in seen_zabbix:
-                                seen_zabbix[key] = {"eid": eid, "sev": sev, "ev_host": ev_host,
-                                                    "name": name, "task_name": rt.template_name,
-                                                    "task_id": rt.id, "count": 1}
-                            else:
-                                seen_zabbix[key]["count"] += 1
-                                if sev > seen_zabbix[key]["sev"]:
-                                    seen_zabbix[key]["sev"] = sev
-                                    seen_zabbix[key]["eid"] = eid
-                    except Exception as e:
-                        logger.debug("跳过异常告警条目: %s", e)
-                        continue
-                await zclient.aclose()
-    except Exception as e:
-        logger.warning(f"Zabbix 告警查询: {e}")
-
-    for item in seen_zabbix.values():
-        sev = item["sev"]
-        zabbix_issues.append({
-            "id": item["eid"], "severity": zsv.get(sev, "warning"),
-            "severity_label": zsl.get(sev, "警告"),
-            "description": item["name"],
-            "host_name": item["ev_host"] or "—",
-            "check_name": "Zabbix告警",
-            "current_value": "", "task_name": item["task_name"],
-            "task_id": item["task_id"], "alert_count": item["count"],
-            "_max_id": item["eid"],
-            "suggestion": "在 Zabbix 前端查看详情并处理",
-            "source": "zabbix",
+    issues = []
+    for cur in agg.values():
+        issues.append({
+            "id": cur["result_id"], "severity": cur["severity"],
+            "severity_label": severity_label.get(cur["severity"], cur["severity"]),
+            "description": f"{cur['host']} — {cur['check']}：{cur['val']}",
+            "host_name": cur["host"], "check_name": cur["check"],
+            "current_value": cur["val"],
+            "task_name": cur["task_name"], "task_id": cur["task_id"],
+            "alert_count": cur["count"], "_max_id": cur["result_id"],
+            "suggestion": _suggestion_for(cur["check"]), "source": "patrol",
+            "triggered_at": cur["triggered_at"].strftime("%Y-%m-%d %H:%M") if cur["triggered_at"] else "",
+            "is_resolved": cur["is_resolved"], "duration_hours": cur["duration_hours"],
         })
 
-    # 3. 合并 patrol + zabbix，过滤仅出现 1 次的问题，按出现频次(alert_count)降序排序，高频问题置顶
-    all_issues = [i for i in (issues + zabbix_issues) if i["alert_count"] != 1]
+    # 3. 合并巡逻问题（已移除 zabbix 实时源，避免与前端"Zabbix 当前问题"面板重复），
+    #    按 D3 决策：单次 warning 不展示，error/critical 无条件展示。
+    all_issues = [
+        i for i in issues
+        if not (i["severity"] == "warning" and i["alert_count"] == 1)
+    ]
     all_issues.sort(key=lambda i: (-i["alert_count"], SEV_RANK.get(i["severity"], 9), -i.get("_max_id", 0)))
     all_issues = all_issues[:limit]
     for i in all_issues:

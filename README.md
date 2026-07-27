@@ -1,5 +1,7 @@
 # Zabbix 智能巡检系统 (Patrol)
 
+> 当前版本：**v1.1.0** — 变更记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+
 基于 Zabbix API 的自动化智能巡检工具，提供 WEB 管理界面和定时任务支持。
 
 ## 架构

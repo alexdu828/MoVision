@@ -11,6 +11,7 @@ export interface LoginResponse {
   username: string
   role: string
   must_change_password?: boolean
+  needs_setup?: boolean
 }
 
 export interface PatrolUser {

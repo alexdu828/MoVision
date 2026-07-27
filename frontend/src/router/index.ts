@@ -16,6 +16,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/setup-wizard',
+    name: 'SetupWizard',
+    component: () => import('@/views/SetupWizard.vue'),
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/',
     component: () => import('@/views/Layout.vue'),
     meta: { requiresAuth: true },
@@ -96,11 +102,27 @@ router.beforeEach((to, _from, next) => {
     return
   }
   if (to.path === '/login' && authStore.isLoggedIn) {
-    next(authStore.mustChangePassword ? '/change-password' : '/dashboard')
+    next(
+      authStore.needsSetup
+        ? '/setup-wizard'
+        : authStore.mustChangePassword
+          ? '/change-password'
+          : '/dashboard',
+    )
     return
   }
-  // 强制改密：未改密前只允许停留在改密页
-  if (authStore.isLoggedIn && authStore.mustChangePassword && to.path !== '/change-password') {
+  // 首次配置向导优先于改密：未完成向导前强制留在向导页
+  if (authStore.isLoggedIn && authStore.needsSetup && to.path !== '/setup-wizard') {
+    next('/setup-wizard')
+    return
+  }
+  // 强制改密：未改密前只允许停留在改密页（向导已完成的前提下）
+  if (
+    authStore.isLoggedIn &&
+    authStore.mustChangePassword &&
+    !authStore.needsSetup &&
+    to.path !== '/change-password'
+  ) {
     next('/change-password')
     return
   }

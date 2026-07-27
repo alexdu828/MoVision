@@ -246,28 +246,48 @@ if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
   fi
   echo "     已生成随机初始管理员密码（请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
 fi
-# POSTGRES_PASSWORD 缺失时，尝试从同机 Zabbix 栈 .env 继承，否则提示默认
-if ! grep -qE '^POSTGRES_PASSWORD=' .env || \
-   [ -z "$(grep -E '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" ]; then
-  ZABBIX_ENV=""
-  for f in /opt/zabbix/.env /opt/zabbix/compose/.env ../.env; do
-    if [ -f "$f" ] && grep -qE '^POSTGRES_PASSWORD=' "$f"; then
-      ZABBIX_ENV="$f"
-      break
-    fi
-  done
-  if [ -n "$ZABBIX_ENV" ]; then
-    ZPW=$(grep -E '^POSTGRES_PASSWORD=' "$ZABBIX_ENV" | cut -d= -f2-)
-    if grep -qE '^POSTGRES_PASSWORD=' .env; then
-      sed -i.bak -E "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${ZPW}|" .env && rm -f .env.bak
-    else
-      printf 'POSTGRES_PASSWORD=%s\n' "$ZPW" >> .env
-    fi
-    echo "     已从 ${ZABBIX_ENV} 继承 POSTGRES_PASSWORD。"
+# POSTGRES_PASSWORD：决定后端连接 Zabbix 库的密码。
+# 候选值优先级：① .env 已设 → ② 运行中 zabbix74-postgres 容器环境变量（最准）
+#             → ③ Zabbix 栈 .env 文件 → ④ 默认 'zabbix'。
+# 在交互终端下会提示用户确认/输入真实密码（回车复用候选值），避免默认密码不符。
+_pw_existing=$(grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-) || true
+if [ -n "$_pw_existing" ]; then
+  ZPW="$_pw_existing"
+  echo "     使用 .env 中已配置的 POSTGRES_PASSWORD。"
+else
+  # ② 从运行中 zabbix74-postgres 容器读取真实库密码（最可靠，即运行时实际密码）
+  ZPW=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' zabbix74-postgres 2>/dev/null \
+        | sed -n 's/^POSTGRES_PASSWORD=//p' | head -1) || true
+  if [ -n "$ZPW" ]; then
+    echo "     已从运行中 zabbix74-postgres 容器读取数据库密码。"
   else
-    echo "     注意: .env 未设置 POSTGRES_PASSWORD，将使用默认 'zabbix'。"
-    echo "           若 Zabbix 栈使用了随机数据库密码，请手动同步，否则后端无法连接数据库。"
+    # ③ 从 Zabbix 栈 .env 文件继承
+    ZABBIX_ENV=""
+    for f in /opt/zabbix/.env /opt/zabbix/compose/.env ../.env; do
+      if [ -f "$f" ] && grep -qE '^POSTGRES_PASSWORD=' "$f"; then
+        ZABBIX_ENV="$f"; break
+      fi
+    done
+    if [ -n "$ZABBIX_ENV" ]; then
+      ZPW=$(grep -E '^POSTGRES_PASSWORD=' "$ZABBIX_ENV" | cut -d= -f2-) || true
+      echo "     已从 ${ZABBIX_ENV} 继承 POSTGRES_PASSWORD。"
+    else
+      ZPW="zabbix"
+      echo "     未检测到 Zabbix 库密码，暂用默认 'zabbix'（如不符请下方手动输入）。"
+    fi
   fi
+  # 交互终端：提示确认/输入（回车复用候选值；非 TTY 场景自动复用候选值）
+  if [ -t 0 ]; then
+    printf '     请输入 Zabbix 数据库(zabbix 用户)密码 [回车复用: %s]: ' "$ZPW" >/dev/tty
+    read -r _pw_input </dev/tty || _pw_input=""
+    [ -n "$_pw_input" ] && ZPW="$_pw_input"
+  fi
+  if grep -qE '^POSTGRES_PASSWORD=' .env; then
+    sed -i.bak -E "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${ZPW}|" .env && rm -f .env.bak
+  else
+    printf 'POSTGRES_PASSWORD=%s\n' "$ZPW" >> .env
+  fi
+  echo "     POSTGRES_PASSWORD 已写入 .env。"
 fi
 
 echo "==> [4/7] 部署前预检（preflight）"
@@ -334,9 +354,19 @@ else
   docker compose up -d
 fi
 
-echo "==> [7/7] 等待后端健康"
+echo "==> [7/7] 等待后端健康（最多 40 次轮询，每次 3 秒）"
 HEALTHY=0
 for i in $(seq 1 40); do
+  # 检测容器是否在崩溃循环（反复重启），提前失败并给出明确原因，避免海量重复报错刷屏
+  rc=$(docker inspect -f '{{.RestartCount}}' zabbix-patrol-backend 2>/dev/null || echo 0)
+  state=$(docker inspect -f '{{.State.Status}}' zabbix-patrol-backend 2>/dev/null || echo unknown)
+  if [ "${rc:-0}" -ge 3 ] || [ "$state" = "restarting" ]; then
+    echo "错误: 后端容器反复重启（RestartCount=${rc}），部署失败。" >&2
+    echo "       最常见原因：POSTGRES_PASSWORD 与 Zabbix 库密码不符，或 Zabbix API 不可达。" >&2
+    echo "       请修正 .env 中的 POSTGRES_PASSWORD 后执行: docker compose up -d" >&2
+    echo "       查看日志: docker compose logs --tail=50 patrol-backend" >&2
+    exit 1
+  fi
   status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' zabbix-patrol-backend 2>/dev/null || echo "starting")
   if [ "$status" = "healthy" ]; then
     echo "     后端已 healthy。"
@@ -355,13 +385,29 @@ fi
 PORT=$(grep -E '^PATROL_PORT=' .env | cut -d= -f2- || true)
 PORT=${PORT:-8081}
 ADMIN_USER=$(env_get PATROL_ADMIN_USER); ADMIN_USER=${ADMIN_USER:-admin}
+# 探测服务器对外 IP，用于直接给出可访问的前端地址；探测失败回退占位符让用户自行替换
+detect_host_ip() {
+  local ip=""
+  if command -v ip >/dev/null 2>&1; then
+    ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+  fi
+  if [ -z "$ip" ] && command -v hostname >/dev/null 2>&1; then
+    ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  fi
+  echo "$ip"
+}
+SERVER_IP=$(detect_host_ip)
+[ -z "$SERVER_IP" ] && SERVER_IP="<服务器IP>"
 echo ""
 echo "部署完成 ✅"
-echo "  前端访问: http://<服务器IP>:${PORT}"
+echo "  前端访问: http://${SERVER_IP}:${PORT}"
 if [ -n "${ADMIN_PASS_GENERATED:-}" ]; then
   echo "  初始管理员账号: ${ADMIN_USER} / 密码: ${ADMIN_PASS_GENERATED}（请妥善保存，首次登录需强制改密）"
 else
   echo "  初始管理员账号: ${ADMIN_USER}（密码见 .env 中 PATROL_ADMIN_PASSWORD，首次登录需强制改密）"
 fi
-echo "  首次使用请在「系统设置」配置 Zabbix API 凭据以启用定时/周期报告。"
+echo "  首次使用请在「系统设置」完成配置："
+echo "    ① Zabbix 连接：支持 账号密码 或 Zabbix API 凭据 两种方式"
+echo "    ② 邮箱（SMTP）：用于发送巡检报告"
+echo "    ③ 如需启用 AI 报告：额外配置 AI 提供商"
 echo "  查看日志: docker compose logs -f"

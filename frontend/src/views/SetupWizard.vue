@@ -1,0 +1,408 @@
+<script setup lang="ts">
+import { reactive, ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/store/auth'
+import http from '@/api/http'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const active = ref(0)
+const loading = ref(false)
+const saving = ref(false)
+
+const smtpPorts: Record<string, number> = {
+  'QQ 邮箱': 465,
+  '网易 163': 25,
+  Gmail: 587,
+  Outlook: 587,
+  阿里云: 25,
+  腾讯企业邮: 25,
+  其他: 25,
+}
+
+const aiPresets: Record<string, { url: string; model: string }> = {
+  deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  openai: { url: 'https://api.openai.com/v1', model: 'gpt-4o' },
+  qwen: { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  ollama: { url: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
+}
+
+const form = reactive({
+  // Zabbix 连接（账号密码 或 API Token）
+  zabbix_api_url: '',
+  zabbix_api_timeout: 30,
+  zabbix_verify_ssl: 'false',
+  zabbix_username: 'Admin',
+  zabbix_password: '',
+  zabbix_api_token: '',
+  // 邮箱（SMTP）
+  smtp_host: '',
+  smtp_port: 587,
+  smtp_from: '',
+  smtp_user: '',
+  smtp_password: '',
+  smtp_test_email: '',
+  // AI（可选）
+  ai_enabled: 'false',
+  ai_provider_preset: 'deepseek',
+  ai_api_url: 'https://api.deepseek.com',
+  ai_api_key: '',
+  ai_model: 'deepseek-chat',
+})
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    const res = await http.get('/settings')
+    const d = res.data || {}
+    const secretMask = '******'
+    form.zabbix_api_url = d.zabbix_api_url ?? ''
+    form.zabbix_api_timeout = Number(d.zabbix_api_timeout ?? 30)
+    form.zabbix_verify_ssl = d.zabbix_verify_ssl ?? 'false'
+    form.zabbix_username = d.zabbix_username ?? 'Admin'
+    form.zabbix_password = d.zabbix_password && d.zabbix_password !== secretMask ? d.zabbix_password : ''
+    form.zabbix_api_token = d.zabbix_api_token && d.zabbix_api_token !== secretMask ? d.zabbix_api_token : ''
+    form.smtp_host = d.smtp_host ?? ''
+    form.smtp_port = Number(d.smtp_port ?? 587)
+    form.smtp_from = d.smtp_from ?? ''
+    form.smtp_user = d.smtp_user ?? ''
+    form.smtp_password = d.smtp_password && d.smtp_password !== secretMask ? d.smtp_password : ''
+    form.smtp_test_email = d.smtp_test_email ?? form.smtp_user ?? ''
+    form.ai_enabled = d.ai_enabled ?? 'false'
+    form.ai_provider_preset = d.ai_provider_preset ?? 'deepseek'
+    form.ai_api_url = d.ai_api_url ?? aiPresets.deepseek.url
+    form.ai_api_key = d.ai_api_key && d.ai_api_key !== secretMask ? d.ai_api_key : ''
+    form.ai_model = d.ai_model ?? aiPresets.deepseek.model
+  } catch {
+    // 预填失败不影响向导，使用默认值
+  } finally {
+    loading.value = false
+  }
+})
+
+function onSmtpPreset() {
+  form.smtp_port = smtpPorts[form.smtp_from] ?? 25
+}
+
+function onAiPreset() {
+  const p = aiPresets[form.ai_provider_preset]
+  if (p) {
+    form.ai_api_url = p.url
+    form.ai_model = p.model
+  }
+}
+
+async function saveAll() {
+  await http.put('/settings', {
+    zabbix_api_url: form.zabbix_api_url,
+    zabbix_api_timeout: String(form.zabbix_api_timeout),
+    zabbix_verify_ssl: form.zabbix_verify_ssl,
+    zabbix_username: form.zabbix_username,
+    zabbix_password: form.zabbix_password,
+    zabbix_api_token: form.zabbix_api_token,
+    smtp_host: form.smtp_host,
+    smtp_port: String(form.smtp_port),
+    smtp_from: form.smtp_from,
+    smtp_user: form.smtp_user,
+    smtp_password: form.smtp_password,
+    smtp_test_email: form.smtp_test_email,
+    ai_enabled: form.ai_enabled,
+    ai_provider_preset: form.ai_provider_preset,
+    ai_api_url: form.ai_api_url,
+    ai_api_key: form.ai_api_key,
+    ai_model: form.ai_model,
+  })
+}
+
+async function testZabbix() {
+  loading.value = true
+  try {
+    await http.post('/settings/test-zabbix', {
+      api_url: form.zabbix_api_url,
+      api_token: form.zabbix_api_token,
+      username: form.zabbix_username,
+      password: form.zabbix_password,
+    })
+    ElMessage.success('Zabbix 连接成功')
+  } catch (e: any) {
+    ElMessage.error('Zabbix 连接失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function testSmtp() {
+  if (!form.smtp_test_email) {
+    ElMessage.warning('请先填写测试接收邮箱')
+    return
+  }
+  loading.value = true
+  try {
+    await http.post('/settings/test-smtp', {
+      host: form.smtp_host,
+      port: Number(form.smtp_port),
+      from_addr: form.smtp_from,
+      user: form.smtp_user,
+      password: form.smtp_password,
+      to_addr: form.smtp_test_email,
+    })
+    ElMessage.success('测试邮件已发送')
+  } catch (e: any) {
+    ElMessage.error('邮箱测试失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function testAi() {
+  if (form.ai_enabled !== 'true') {
+    ElMessage.warning('请先开启 AI 配置')
+    return
+  }
+  loading.value = true
+  try {
+    await http.post('/settings/test-ai', {
+      api_url: form.ai_api_url,
+      api_key: form.ai_api_key,
+      model: form.ai_model,
+      temperature: 0.3,
+      max_tokens: 1200,
+      timeout: 30,
+    })
+    ElMessage.success('AI 配置校验通过')
+  } catch (e: any) {
+    ElMessage.error('AI 校验失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function nextStep() {
+  saving.value = true
+  try {
+    await saveAll()
+    active.value += 1
+  } catch (e: any) {
+    ElMessage.error('保存失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    saving.value = false
+  }
+}
+
+function prevStep() {
+  if (active.value > 0) active.value -= 1
+}
+
+async function finish() {
+  saving.value = true
+  try {
+    await saveAll()
+    await http.post('/settings/setup-complete')
+    authStore.setNeedsSetup(false)
+    if (authStore.mustChangePassword) router.push('/change-password')
+    else router.push('/dashboard')
+  } catch (e: any) {
+    ElMessage.error('保存失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function skip() {
+  saving.value = true
+  try {
+    await http.post('/settings/setup-complete')
+    authStore.setNeedsSetup(false)
+    if (authStore.mustChangePassword) router.push('/change-password')
+    else router.push('/dashboard')
+  } catch (e: any) {
+    ElMessage.error('操作失败：' + (e?.response?.data?.detail || e.message))
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="wizard-wrap">
+    <el-card class="wizard-card" shadow="never" v-loading="loading">
+      <div class="wizard-header">
+        <h2>欢迎使用 Zabbix 智能巡检</h2>
+        <p class="sub">首次使用，请完成基础配置后开始使用系统。Zabbix 连接与邮箱为推荐配置，AI 为可选项。</p>
+      </div>
+
+      <el-steps :active="active" align-center finish-status="success" class="wizard-steps">
+        <el-step title="Zabbix 连接" />
+        <el-step title="邮箱通知" />
+        <el-step title="AI 配置（可选）" />
+      </el-steps>
+
+      <!-- 步骤 1：Zabbix 连接 -->
+      <div v-show="active === 0" class="step-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="支持两种方式：账号密码 或 仅填写 API Token（二选一即可）。"
+          class="mb"
+        />
+        <el-form label-width="130px" label-position="right">
+          <el-form-item label="Zabbix API 地址">
+            <el-input v-model="form.zabbix_api_url" placeholder="http://127.0.0.1:8080/api_jsonrpc.php" />
+          </el-form-item>
+          <el-form-item label="超时(秒)">
+            <el-input-number v-model="form.zabbix_api_timeout" :min="5" :max="120" />
+          </el-form-item>
+          <el-form-item label="SSL 校验">
+            <el-switch v-model="form.zabbix_verify_ssl" active-value="true" inactive-value="false" />
+          </el-form-item>
+          <el-divider>方式一：账号密码</el-divider>
+          <el-form-item label="用户名">
+            <el-input v-model="form.zabbix_username" placeholder="默认 Admin" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="form.zabbix_password" type="password" show-password placeholder="Zabbix 登录密码" />
+          </el-form-item>
+          <el-divider>方式二：API Token</el-divider>
+          <el-form-item label="API Token">
+            <el-input v-model="form.zabbix_api_token" placeholder="留空则使用上方账号密码" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="testZabbix" :loading="loading">测试连接</el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <!-- 步骤 2：邮箱 -->
+      <div v-show="active === 1" class="step-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="配置 SMTP 后，系统可将巡检报告通过邮件发送。"
+          class="mb"
+        />
+        <el-form label-width="130px" label-position="right">
+          <el-form-item label="SMTP 服务器">
+            <el-input v-model="form.smtp_host" placeholder="smtp.example.com" />
+          </el-form-item>
+          <el-form-item label="端口">
+            <el-input-number v-model="form.smtp_port" :min="1" :max="65535" />
+          </el-form-item>
+          <el-form-item label="发件人">
+            <el-select v-model="form.smtp_from" filterable allow-create default-first-option placeholder="选择或输入发件人" @change="onSmtpPreset" style="width: 100%">
+              <el-option v-for="(_, k) in smtpPorts" :key="k" :label="k" :value="k" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="SMTP 账号">
+            <el-input v-model="form.smtp_user" placeholder="通常同发件人邮箱" />
+          </el-form-item>
+          <el-form-item label="SMTP 密码">
+            <el-input v-model="form.smtp_password" type="password" show-password placeholder="邮箱授权码或密码" />
+          </el-form-item>
+          <el-form-item label="测试收件人">
+            <el-input v-model="form.smtp_test_email" placeholder="用于接收测试邮件的地址" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="testSmtp" :loading="loading">发送测试邮件</el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <!-- 步骤 3：AI -->
+      <div v-show="active === 2" class="step-body">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          title="AI 为可选项。若暂不启用，可跳过本步；后续可在「系统设置」中开启。"
+          class="mb"
+        />
+        <el-form label-width="130px" label-position="right">
+          <el-form-item label="启用 AI">
+            <el-switch v-model="form.ai_enabled" active-value="true" inactive-value="false" />
+          </el-form-item>
+          <template v-if="form.ai_enabled === 'true'">
+            <el-form-item label="服务商">
+              <el-select v-model="form.ai_provider_preset" @change="onAiPreset" style="width: 100%">
+                <el-option label="DeepSeek" value="deepseek" />
+                <el-option label="OpenAI" value="openai" />
+                <el-option label="通义千问" value="qwen" />
+                <el-option label="Ollama(本地)" value="ollama" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="API 地址">
+              <el-input v-model="form.ai_api_url" />
+            </el-form-item>
+            <el-form-item label="API Key">
+              <el-input v-model="form.ai_api_key" type="password" show-password />
+            </el-form-item>
+            <el-form-item label="模型">
+              <el-input v-model="form.ai_model" />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" @click="testAi" :loading="loading">校验 AI</el-button>
+            </el-form-item>
+          </template>
+        </el-form>
+      </div>
+
+      <div class="wizard-footer">
+        <el-button v-if="active > 0" @click="prevStep">上一步</el-button>
+        <el-button link type="info" @click="skip">跳过向导</el-button>
+        <div class="footer-right">
+          <el-button v-if="active < 2" type="primary" @click="nextStep" :loading="saving">下一步</el-button>
+          <el-button v-else type="success" @click="finish" :loading="saving">完成并进入系统</el-button>
+        </div>
+      </div>
+    </el-card>
+  </div>
+</template>
+
+<style scoped>
+.wizard-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--el-bg-color-page, #f5f7fa);
+  padding: 24px;
+}
+.wizard-card {
+  width: 720px;
+  max-width: 100%;
+  border-radius: 12px;
+}
+.wizard-header h2 {
+  margin: 0 0 6px;
+}
+.wizard-header .sub {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.wizard-steps {
+  margin: 16px 0 8px;
+}
+.step-body {
+  min-height: 280px;
+  padding-top: 8px;
+}
+.mb {
+  margin-bottom: 16px;
+}
+.wizard-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  padding-top: 16px;
+}
+.footer-right {
+  display: flex;
+  gap: 8px;
+}
+</style>

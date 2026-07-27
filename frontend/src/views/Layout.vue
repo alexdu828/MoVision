@@ -71,7 +71,7 @@
             {{ zabbixInfo.server_status === 'connected' ? 'Zabbix Server 运行正常' : 'Zabbix 未连接' }}
           </span>
           <span class="status-item">数据库: {{ zabbixInfo.db_version || '—' }}</span>
-          <span class="status-item" style="margin-left:auto">v1.0.0</span>
+          <span class="status-item" style="margin-left:auto">v1.1.0</span>
         </div>
         <el-main class="main-content">
           <router-view />
@@ -198,9 +198,9 @@ async function submitChangePassword() {
   }
 }
 
-function handleCommand(command: string) {
+async function handleCommand(command: string) {
   if (command === 'logout') {
-    authStore.logout()
+    await authStore.logout()
     router.push('/login')
   } else if (command === 'changePassword') {
     openChangePassword()

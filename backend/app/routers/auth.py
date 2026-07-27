@@ -242,11 +242,16 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     db.commit()
 
     jwt_token = create_jwt(user_row.username, user_row.role, user_row.password_version or 0)
+    # 首次配置向导：setup_wizard_done 不为 'true' 即视为需先完成向导
+    from app.models.models import SystemSetting as _SS
+    _wiz = db.query(_SS).filter(_SS.key == "setup_wizard_done").first()
+    needs_setup = (_wiz.value if _wiz else "false") != "true"
     return LoginResponse(
         access_token=jwt_token,
         username=user_row.username,
         role=user_row.role,
         must_change_password=bool(user_row.must_change_password),
+        needs_setup=needs_setup,
     )
 
 

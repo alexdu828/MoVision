@@ -8,6 +8,7 @@ export const useAuthStore = defineStore('auth', () => {
   const username = ref<string>('')
   const role = ref<string>('viewer')
   const mustChangePassword = ref<boolean>(false)
+  const needsSetup = ref<boolean>(false)
 
   const isLoggedIn = computed(() => !!token.value)
   const userRole = computed(() => role.value)
@@ -23,6 +24,8 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('patrol_username', res.username)
     localStorage.setItem('patrol_role', role.value)
     localStorage.setItem('patrol_must_change', mustChangePassword.value ? '1' : '0')
+    needsSetup.value = !!res.needs_setup
+    localStorage.setItem('patrol_needs_setup', needsSetup.value ? '1' : '0')
   }
 
   /** 自助改密成功后更新 token（含新 pv），并清除强制改密标记 */
@@ -33,6 +36,11 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('patrol_must_change', '0')
   }
 
+  function setNeedsSetup(v: boolean) {
+    needsSetup.value = v
+    localStorage.setItem('patrol_needs_setup', v ? '1' : '0')
+  }
+
   function restoreSession() {
     const savedToken = localStorage.getItem('patrol_token')
     const savedUsername = localStorage.getItem('patrol_username')
@@ -41,6 +49,7 @@ export const useAuthStore = defineStore('auth', () => {
       username.value = savedUsername || ''
       role.value = localStorage.getItem('patrol_role') || 'viewer'
       mustChangePassword.value = localStorage.getItem('patrol_must_change') === '1'
+      needsSetup.value = localStorage.getItem('patrol_needs_setup') === '1'
     }
   }
 
@@ -54,15 +63,17 @@ export const useAuthStore = defineStore('auth', () => {
     username.value = ''
     role.value = 'viewer'
     mustChangePassword.value = false
+    needsSetup.value = false
     localStorage.removeItem('patrol_token')
     localStorage.removeItem('patrol_username')
     localStorage.removeItem('patrol_role')
     localStorage.removeItem('patrol_must_change')
+    localStorage.removeItem('patrol_needs_setup')
   }
 
   return {
-    token, username, role, mustChangePassword,
+    token, username, role, mustChangePassword, needsSetup,
     isLoggedIn, userRole, isAdmin,
-    login, updateToken, restoreSession, logout,
+    login, updateToken, setNeedsSetup, restoreSession, logout,
   }
 })

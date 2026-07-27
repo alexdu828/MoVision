@@ -53,6 +53,8 @@ DEFAULT_SETTINGS = {
     "dingtalk_webhook": "",
     # -- Zabbix 当前问题面板的噪音规则（子串匹配白名单，JSON 数组，前端可配置）--
     "zabbix_noise_rules": '["虚拟机未运行","VMware Tools 未运行"]',
+    # -- 首次配置向导标记：true 表示已完成向导（仅记录，配置本身由各 settings 接口保存）--
+    "setup_wizard_done": "false",
 }
 
 
@@ -129,6 +131,21 @@ async def update_settings(
             db.add(SystemSetting(key=key, value=str(value)))
     db.commit()
     return {"message": "设置已保存"}
+
+
+@router.post("/setup-complete")
+async def setup_complete(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """标记首次配置向导已完成（仅记录标记；Zabbix/邮箱/AI 配置由各 settings 接口保存）"""
+    row = db.query(SystemSetting).filter(SystemSetting.key == "setup_wizard_done").first()
+    if row:
+        row.value = "true"
+    else:
+        db.add(SystemSetting(key="setup_wizard_done", value="true"))
+    db.commit()
+    return {"ok": True, "setup_wizard_done": True}
 
 
 # ─── 登录日志 ───────────────────────────────────────────

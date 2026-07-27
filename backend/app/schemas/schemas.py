@@ -19,6 +19,7 @@ class LoginResponse(BaseModel):
     username: str = Field(..., description="用户名")
     role: str = Field(default="viewer", description="角色")
     must_change_password: bool = Field(default=False, description="是否强制修改密码")
+    needs_setup: bool = Field(default=False, description="是否需先完成首次配置向导")
 
 
 class TokenPayload(BaseModel):

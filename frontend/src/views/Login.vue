@@ -79,11 +79,13 @@ async function handleLogin() {
 
   try {
     await authStore.login(form)
-    if (authStore.mustChangePassword) {
-      router.push('/change-password')
-    } else {
-      router.push('/dashboard')
-    }
+      if (authStore.needsSetup) {
+        router.push('/setup-wizard')
+      } else if (authStore.mustChangePassword) {
+        router.push('/change-password')
+      } else {
+        router.push('/dashboard')
+      }
   } catch (err: any) {
     error.value = err.response?.data?.detail || '登录失败，请检查账号密码'
   } finally {

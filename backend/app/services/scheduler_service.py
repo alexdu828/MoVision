@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models.models import ScheduleJob as ScheduleJobModel, InspectionTemplate, SystemSetting
+from app.models.models import ScheduleJob as ScheduleJobModel, InspectionTemplate, SystemSetting, ScheduleType
 from app.services.inspector import InspectionEngine
 
 logger = logging.getLogger(__name__)
@@ -86,9 +86,11 @@ class SchedulerService:
             return
 
         job_id = str(job.id)
-        if job.schedule_type == "cron" and job.cron_expression:
+        # schedule_type 在 DB 中存为枚举成员（如 ScheduleType.CRON），需取 .value 转为字符串再比较
+        st = job.schedule_type.value if isinstance(job.schedule_type, ScheduleType) else job.schedule_type
+        if st == "cron" and job.cron_expression:
             trigger = CronTrigger.from_crontab(job.cron_expression)
-        elif job.schedule_type == "interval":
+        elif st == "interval":
             trigger = IntervalTrigger(seconds=job.interval_seconds or 3600)
         else:
             logger.warning(f"不支持的调度类型: {job.schedule_type}")
@@ -223,15 +225,17 @@ class SchedulerService:
             trigger_ai_suggestions(task.id)
             # 报告真 AI：同步触发整段概览生成
             trigger_ai_overview(task.id)
-            # 将任务名称改为巡检计划名称
+            # 将任务名称改为巡检计划名称，并记录触发它的调度计划 ID（用于执行历史关联）
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:
                 task.template_name = schedule_job.name
+                task.schedule_job_id = schedule_job.id
+                if schedule_job.report_period:
+                    task.trigger_type = "scheduled_" + schedule_job.report_period
+                else:
+                    task.trigger_type = "scheduled"
                 db.commit()
 
-            if schedule_job and schedule_job.report_period:
-                task.trigger_type = "scheduled_" + schedule_job.report_period
-                db.commit()
             if schedule_job:
                 schedule_job.last_run_at = datetime.now()
                 schedule_job.last_run_status = "success"

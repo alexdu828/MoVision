@@ -70,6 +70,10 @@
             <span class="status-dot" :class="zabbixInfo.server_status === 'connected' ? 'status-dot-ok' : 'status-dot-err'" />
             {{ zabbixInfo.server_status === 'connected' ? 'Zabbix Server 运行正常' : 'Zabbix 未连接' }}
           </span>
+          <span class="status-item">
+            <span class="status-dot" :class="aiEnabled ? 'status-dot-ok' : 'status-dot-off'" />
+            {{ aiStatusText }}
+          </span>
           <span class="status-item">数据库: {{ zabbixInfo.db_version || '—' }}</span>
           <span class="status-item" style="margin-left:auto">v1.1.0</span>
         </div>
@@ -101,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -121,6 +125,23 @@ const clock = ref('')
 const zabbixInfo = ref<any>(null)
 const systemTitle = ref('ITOps-Watch')
 const logoSrc = ref('')
+
+// AI 分析状态（状态栏展示：启用状态 + 服务商:模型）
+const aiEnabled = ref(false)
+const aiProviderPreset = ref('deepseek')
+const aiModel = ref('')
+const AI_PROVIDER_NAMES: Record<string, string> = {
+  deepseek: 'DeepSeek',
+  openai: 'OpenAI',
+  qwen: '通义千问',
+  ollama: 'Ollama',
+  custom: '自定义',
+}
+const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
+const aiStatusText = computed(() => {
+  if (!aiEnabled.value) return 'AI 未启用'
+  return `服务商：${aiProviderName.value} · 模型：${aiModel.value}`
+})
 let clockTimer: any = null
 
 function updateClock() {
@@ -132,9 +153,12 @@ function updateClock() {
 
 async function fetchSettings() {
   try {
-    const res = await http.get('/settings')
+    const res: any = await http.get('/settings')
     if (res.system_title) systemTitle.value = res.system_title
     if (res.logo_url) logoSrc.value = res.logo_url
+    aiEnabled.value = res.ai_enabled === 'true' || res.ai_enabled === true
+    aiProviderPreset.value = res.ai_provider_preset || 'deepseek'
+    aiModel.value = res.ai_model || ''
   } catch {}
 }
 
@@ -399,6 +423,7 @@ async function handleCommand(command: string) {
 }
 .status-dot-ok { background: var(--c-ok); animation: pulse-dot 2s infinite; }
 .status-dot-err { background: var(--c-danger); animation: pulse-dot 2s infinite; }
+.status-dot-off { background: var(--c-text-sub); }
 
 .main-content {
   background: var(--c-bg);

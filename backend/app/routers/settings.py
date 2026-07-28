@@ -299,12 +299,23 @@ async def test_smtp(
         return {"success": False, "message": str(e)}
 
 @router.post("/test-ai")
-async def test_ai_config(config: dict, user: TokenPayload = Depends(get_current_user)):
+async def test_ai_config(
+    config: dict,
+    user: TokenPayload = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """测试 AI 模型连接 + 试分析一次，确认模型真能返回内容（而非仅连通）"""
     try:
         api_url = config.get("api_url", "")
         api_key = config.get("api_key", "")
         model = config.get("model", "")
+        # 前端加载设置时 API Key 会被后端脱敏为占位符（如 ****** / ●●●●●●）；
+        # 若用户未重新输入就直接点「测试连接」，需回查库中真实密钥，
+        # 否则会用占位符去鉴权而必然失败（这正是设置页测试失败、向导里却能通过的原因）。
+        if api_key and set(api_key) <= set("*•") and len(api_key) >= 3:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "ai_api_key").first()
+            if row and row.value:
+                api_key = row.value
         if not api_key:
             return {"success": False, "message": "API Key 为空"}
         if not api_url:

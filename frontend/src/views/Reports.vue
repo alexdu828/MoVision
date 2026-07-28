@@ -11,7 +11,19 @@
         @click="viewReport(card.id)"
         style="cursor:pointer"
       >
-        <div :class="['score-ring', card.overall_score>=90?'score-green':card.overall_score>=70?'score-amber':'score-red']"><span>{{ card.overall_score || 0 }}</span></div>
+        <div class="score-ring">
+          <svg class="score-ring-svg" viewBox="0 0 52 52">
+            <circle class="score-ring-track" cx="26" cy="26" :r="RING_R" />
+            <circle
+              class="score-ring-prog"
+              cx="26" cy="26" :r="RING_R"
+              :stroke-dasharray="RING_C"
+              :stroke-dashoffset="ringOffset(card.overall_score)"
+              :style="{ stroke: ringColor(card.overall_score) }"
+            />
+          </svg>
+          <span class="score-ring-num" :style="{ color: ringColor(card.overall_score) }">{{ card.overall_score == null ? '—' : card.overall_score }}</span>
+        </div>
         <div style="flex:1;min-width:0">
           <div style="font-size:12px;font-weight:600;color:var(--c-heading);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ card.template_name }}</div>
           <div style="font-size:10px;color:var(--c-text-muted);font-family:'JetBrains Mono',monospace;margin-bottom:6px">{{ formatDate(card.finished_at) }}</div>
@@ -737,6 +749,20 @@ function scoreBarColor(v: any) {
   return 'var(--c-danger)'
 }
 
+// 卡片分数圆环（3 档：≥90 绿 / ≥70 黄 / <70 红，与 scoreBarColor 一致）
+const RING_R = 22
+const RING_C = 2 * Math.PI * RING_R
+function ringOffset(v: any) {
+  const n = Math.min(100, Math.max(0, Number(v) || 0))
+  return RING_C * (1 - n / 100)
+}
+function ringColor(v: any) {
+  const n = Number(v) || 0
+  if (n >= 90) return 'var(--c-ok)'
+  if (n >= 70) return 'var(--c-warning)'
+  return 'var(--c-danger)'
+}
+
 function viewReport(row: any) {
   const token = localStorage.getItem('patrol_token')||''
   if (row._isPeriodic)
@@ -818,6 +844,39 @@ onMounted(() => { loadData(); loadProblems(); loadNoiseRules(); loadProblemGroup
 }
 .report-kpi-card:hover {
   box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.score-ring {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+}
+.score-ring-svg {
+  width: 64px;
+  height: 64px;
+  transform: rotate(-90deg);
+}
+.score-ring-track {
+  fill: none;
+  stroke: var(--c-tag-bg);
+  stroke-width: 4;
+}
+.score-ring-prog {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .5s ease, stroke .3s ease;
+}
+.score-ring-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
 }
 .tab-toggle { display:inline-block;padding:2px 8px;border-radius:8px;font-size:10px;cursor:pointer;border:1px solid var(--c-border);color:var(--c-text-sub) } .tab-toggle:hover { background:var(--c-blue-soft);color:var(--c-blue) } .tab-toggle.active { background:var(--c-blue);color:var(--c-sidebar) }
 .report-table-card {

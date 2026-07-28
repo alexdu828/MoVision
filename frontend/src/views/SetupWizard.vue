@@ -12,16 +12,6 @@ const active = ref(0)
 const loading = ref(false)
 const saving = ref(false)
 
-const smtpPorts: Record<string, number> = {
-  'QQ 邮箱': 465,
-  '网易 163': 25,
-  Gmail: 587,
-  Outlook: 587,
-  阿里云: 25,
-  腾讯企业邮: 25,
-  其他: 25,
-}
-
 const aiPresets: Record<string, { url: string; model: string }> = {
   deepseek: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
   openai: { url: 'https://api.openai.com/v1', model: 'gpt-4o' },
@@ -82,10 +72,6 @@ onMounted(async () => {
   }
 })
 
-function onSmtpPreset() {
-  form.smtp_port = smtpPorts[form.smtp_from] ?? 25
-}
-
 function onAiPreset() {
   const p = aiPresets[form.ai_provider_preset]
   if (p) {
@@ -119,13 +105,17 @@ async function saveAll() {
 async function testZabbix() {
   loading.value = true
   try {
-    await http.post('/settings/test-zabbix', {
+    const res = await http.post('/settings/test-zabbix', {
       api_url: form.zabbix_api_url,
       api_token: form.zabbix_api_token,
       username: form.zabbix_username,
       password: form.zabbix_password,
     })
-    ElMessage.success('Zabbix 连接成功')
+    if (res.success) {
+      ElMessage.success('Zabbix 连接成功' + (res.version ? ` (${res.version})` : ''))
+    } else {
+      ElMessage.error('Zabbix 连接失败：' + (res.message || '未知错误'))
+    }
   } catch (e: any) {
     ElMessage.error('Zabbix 连接失败：' + (e?.response?.data?.detail || e.message))
   } finally {
@@ -288,21 +278,19 @@ async function skip() {
           <el-form-item label="SMTP 服务器">
             <el-input v-model="form.smtp_host" placeholder="smtp.example.com" />
           </el-form-item>
-          <el-form-item label="端口">
+          <el-form-item label="SMTP 端口">
             <el-input-number v-model="form.smtp_port" :min="1" :max="65535" />
           </el-form-item>
-          <el-form-item label="发件人">
-            <el-select v-model="form.smtp_from" filterable allow-create default-first-option placeholder="选择或输入发件人" @change="onSmtpPreset" style="width: 100%">
-              <el-option v-for="(_, k) in smtpPorts" :key="k" :label="k" :value="k" />
-            </el-select>
+          <el-form-item label="发件人邮箱">
+            <el-input v-model="form.smtp_from" placeholder="patrol@example.com" />
           </el-form-item>
-          <el-form-item label="SMTP 账号">
-            <el-input v-model="form.smtp_user" placeholder="通常同发件人邮箱" />
+          <el-form-item label="SMTP 登录用户名">
+            <el-input v-model="form.smtp_user" placeholder="通常为发件人邮箱" />
           </el-form-item>
-          <el-form-item label="SMTP 密码">
+          <el-form-item label="SMTP 密码/授权码">
             <el-input v-model="form.smtp_password" type="password" show-password placeholder="邮箱授权码或密码" />
           </el-form-item>
-          <el-form-item label="测试收件人">
+          <el-form-item label="接收测试邮件">
             <el-input v-model="form.smtp_test_email" placeholder="用于接收测试邮件的地址" />
           </el-form-item>
           <el-form-item>

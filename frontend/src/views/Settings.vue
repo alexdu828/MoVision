@@ -212,27 +212,6 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">运行状态</h3>
-          <el-form-item label=" ">
-            <el-button size="small" @click="refreshAIStatus" :loading="loadingAIStatus">刷新运行状态</el-button>
-          </el-form-item>
-          <el-alert
-            v-if="aiStatus.ok === null"
-            title="暂无运行记录"
-            type="info"
-            :closable="false"
-            show-icon
-          />
-          <el-alert
-            v-else
-            :title="aiStatus.ok ? '最近一次运行成功' : '最近一次运行失败'"
-            :type="aiStatus.ok ? 'success' : 'error'"
-            :description="aiStatusDescription"
-            :closable="false"
-            show-icon
-          />
-
-          <el-divider />
           <el-form-item label=" ">
             <el-button size="small" @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
               {{ aiTestResult === 'ok' ? '✓ ' + aiTestMsg : aiTestResult === 'fail' ? '✗ ' + aiTestMsg : '测试 AI 连接' }}
@@ -272,7 +251,6 @@ const editingSMTP = ref(false)
 const saving = ref(false)
 const savingAI = ref(false)
 const loadingLogs = ref(false)
-const loadingAIStatus = ref(false)
 const loginLogs = ref<any[]>([])
 
 const uploadingLogo = ref(false)
@@ -343,26 +321,6 @@ const ai = reactive({
   ai_use_suggestions: 'false',
 })
 
-const aiStatus = reactive({
-  ok: null as boolean | null,
-  error: '',
-  elapsed: 0,
-  mode: '',
-  at: '',
-})
-
-const aiStatusDescription = computed(() => {
-  const parts: string[] = []
-  if (aiStatus.mode) {
-    const label = aiStatus.mode === 'overview' ? '总览分析' : aiStatus.mode === 'suggestion' ? '问题建议' : aiStatus.mode
-    parts.push('类型：' + label)
-  }
-  if (aiStatus.elapsed) parts.push('耗时：' + aiStatus.elapsed + ' 秒')
-  if (aiStatus.at) parts.push('时间：' + aiStatus.at)
-  if (!aiStatus.ok && aiStatus.error) parts.push('错误：' + aiStatus.error)
-  return parts.join('；')
-})
-
 function formatTime(t?: string) {
   if (!t) return '—'
   return new Date(t).toLocaleString('zh-CN')
@@ -412,14 +370,20 @@ async function testConnection() {
   testing.value = true; testResult.value = ''
   try {
     const res = await http.post('/settings/test-zabbix', {
-      zabbix_api_url: form.zabbix_api_url,
-      zabbix_api_token: form.zabbix_api_token,
-      zabbix_username: form.zabbix_username,
-      zabbix_password: form.zabbix_password,
-      zabbix_verify_ssl: form.zabbix_verify_ssl,
+      api_url: form.zabbix_api_url,
+      api_token: form.zabbix_api_token,
+      username: form.zabbix_username,
+      password: form.zabbix_password,
+      verify_ssl: form.zabbix_verify_ssl,
     })
-    testResult.value = 'success'
-    testInfo.value = res.version || ''
+    if (res.success) {
+      testResult.value = 'success'
+      testInfo.value = res.version || ''
+    } else {
+      testResult.value = 'fail'
+      testInfo.value = res.message || '连接失败'
+      ElMessage.error('Zabbix 连接失败：' + (res.message || '未知错误'))
+    }
   } catch (e: any) {
     testResult.value = 'fail'
     testInfo.value = ''
@@ -447,19 +411,6 @@ async function testAI() {
     aiTestResult.value = 'fail'
     aiTestMsg.value = e?.response?.data?.detail || e?.message || '请求异常'
   } finally { testingAI.value = false }
-}
-
-async function refreshAIStatus() {
-  loadingAIStatus.value = true
-  try {
-    const res: any = await http.get('/settings/ai-status')
-    aiStatus.ok = res.ok
-    aiStatus.error = res.error || ''
-    aiStatus.elapsed = res.elapsed || 0
-    aiStatus.mode = res.mode || ''
-    aiStatus.at = res.at || ''
-  } catch { /* ignore */ }
-  finally { loadingAIStatus.value = false }
 }
 
 function onPresetChange(preset: string) {

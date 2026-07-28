@@ -31,10 +31,13 @@ async def run_inspection_with_notify(db, user, template, task, schedule_job_id=N
     if not schedule:
         return
 
-    # 关联计划名称与触发类型，便于前端展示来源
+    # 关联计划名称、触发类型与调度 ID，便于前端执行历史按 schedule_job_id 关联
     task.template_name = schedule.name
+    task.schedule_job_id = schedule.id
     if schedule.report_period:
         task.trigger_type = "scheduled_" + schedule.report_period
+    else:
+        task.trigger_type = "scheduled"
     db.commit()
 
     # 巡检执行只产出单次报告（InspectionTask）。周期聚合报告（日报/周报/月报）

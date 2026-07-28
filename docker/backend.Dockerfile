@@ -74,6 +74,10 @@ COPY migrations/ migrations/
 COPY entrypoint.sh ./
 RUN chmod +x entrypoint.sh
 
+# 清理 macOS 打包（tar/scp）可能带入的 AppleDouble 元数据文件（._*），
+# 避免 alembic 加载 ._*0001_*.py 时报 “null bytes” 导致后端容器重启循环
+RUN find /app -name '._*' -delete 2>/dev/null || true
+
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')" || exit 1

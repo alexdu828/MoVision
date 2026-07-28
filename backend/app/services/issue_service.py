@@ -19,6 +19,14 @@ async def _resolve_zabbix_token(db, user=None) -> tuple:
     既有调用点保留，内部不使用。
     """
     from app.zabbix.client import ZabbixClient
+    from app.routers.settings import DEFAULT_SETTINGS
+
+    def _val(key: str, row):
+        """DB 值优先；未配置时回退 DEFAULT_SETTINGS（与 get_settings 读取口径一致）。"""
+        if row is not None and row.value not in (None, ""):
+            return row.value
+        return DEFAULT_SETTINGS.get(key, "")
+
     api_url = settings.ZABBIX_API_URL
     timeout = settings.ZABBIX_API_TIMEOUT
     url_row = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_url").first()
@@ -30,9 +38,9 @@ async def _resolve_zabbix_token(db, user=None) -> tuple:
             timeout = int(t.value)
         except ValueError:
             pass
-    apitok = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first()
-    uname = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first()
-    pwd = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first()
+    apitok = _val("zabbix_api_token", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first())
+    uname = _val("zabbix_username", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first())
+    pwd = _val("zabbix_password", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first())
 
     async def _token_valid(tok: str) -> bool:
         if not tok or not api_url:
@@ -46,17 +54,17 @@ async def _resolve_zabbix_token(db, user=None) -> tuple:
             return False
 
     async def _login_userpass() -> str | None:
-        if not (uname and uname.value and pwd is not None and pwd.value):
+        if not (uname and pwd):
             return None
         try:
             async with ZabbixClient(url=api_url, timeout=timeout) as client:
-                return await client.login(uname.value, pwd.value)
+                return await client.login(uname, pwd)
         except Exception:
             return None
 
     # 统一走系统设置凭据：api_token > 用户名密码登录
-    if apitok and apitok.value and await _token_valid(apitok.value.strip()):
-        return apitok.value.strip(), api_url
+    if apitok and await _token_valid(apitok.strip()):
+        return apitok.strip(), api_url
     tok = await _login_userpass()
     if tok:
         return tok, api_url

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Zabbix 智能巡检系统 (patrol) 一键部署脚本
-# 前置：Docker + docker compose 插件，且同主机已部署 Zabbix 7.4 栈
+# 前置：Docker + docker compose 插件；默认要求同主机已部署 Zabbix 7.4 栈
 #       （提供 zabbix74-net 网络、zabbix74-postgres 数据库、zabbix74-web API）。
+#       也支持跨机部署：在 .env 设 PATROL_DB_HOST 指向远程 Zabbix PostgreSQL、
+#       PATROL_ZABBIX_API_URL 指向远程 Zabbix Web 即可（详见 .env.example / 部署操作指南）。
 # 用法：
 #   bash deploy.sh            # 自动模式：.env 设了非空 PATROL_REGISTRY 则拉取，否则本地构建
 #   bash deploy.sh --build    # 强制本地构建（忽略 PATROL_REGISTRY）
@@ -120,16 +122,58 @@ ensure_registry_login() {
 # ── 部署前预检：依赖服务 / 端口 / 关键配置 ──
 preflight() {
   local PREFLIGHT_WARN=""
-  # 1) 依赖的 Zabbix 服务是否运行（生产部署最常见的失败点）
-  for svc in zabbix74-postgres zabbix74-web; do
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$svc"; then
-      echo "     ✓ 依赖服务运行中: $svc"
+  # 1) 数据库 / Zabbix API 连通性检查（支持同机默认与跨机远程两种部署形态）
+  local DB_HOST DB_PORT DB_USER DB_NAME DB_PW API_URL
+  DB_HOST=$(env_get PATROL_DB_HOST); DB_HOST=${DB_HOST:-zabbix74-postgres}
+  DB_PORT=$(env_get PATROL_DB_PORT); DB_PORT=${DB_PORT:-5432}
+  DB_USER=$(env_get PATROL_DB_USER); DB_USER=${DB_USER:-zabbix}
+  DB_NAME=$(env_get PATROL_DB_NAME); DB_NAME=${DB_NAME:-zabbix}
+  DB_PW=$(env_get PATROL_DB_PASSWORD)
+  [ -z "$DB_PW" ] && DB_PW=$(env_get POSTGRES_PASSWORD)
+  DB_PW=${DB_PW:-zabbix}
+  API_URL=$(env_get PATROL_ZABBIX_API_URL); API_URL=${API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
+
+  if [ "$DB_HOST" = "zabbix74-postgres" ]; then
+    # 同机默认：要求 zabbix74-postgres 容器在运行（库与 patrol 同机）
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx zabbix74-postgres; then
+      echo "     ✓ 同机数据库容器运行中: zabbix74-postgres"
     else
-      echo "     ⚠ 警告: 未检测到运行中的 $svc 容器；后端将无法连接数据库/Zabbix API。"
-      echo "       请确认同机 Zabbix 7.4 栈已启动，且网络 ${NETWORK} 可达。"
+      echo "     ⚠ 警告: 未检测到运行中的 zabbix74-postgres 容器；后端将连不上数据库。"
+      echo "       请确认同机 Zabbix 7.4 栈已启动；或显式设置 PATROL_DB_HOST 指向远程库。"
       PREFLIGHT_WARN=1
     fi
-  done
+  else
+    # 远程库：优先用 pg_isready 探测，退化到 TCP 端口探测
+    echo "     数据库(DB_HOST=${DB_HOST})非默认，执行远程连通性探测..."
+    if command -v pg_isready >/dev/null 2>&1; then
+      if pg_isready -h "$DB_HOST" -p "$DB_PORT" >/dev/null 2>&1; then
+        echo "     ✓ 远程数据库端口可达: ${DB_HOST}:${DB_PORT}"
+      else
+        echo "     ⚠ 警告: pg_isready 连接 ${DB_HOST}:${DB_PORT} 失败；后端将无法连库。"
+        echo "       请确认远程 Postgres 的 listen_addresses/pg_hba.conf 已放行本机，且网络可达。"
+        PREFLIGHT_WARN=1
+      fi
+    elif (exec 3<>/dev/tcp/"$DB_HOST"/"$DB_PORT") 2>/dev/null; then
+      echo "     ✓ 远程数据库端口可达: ${DB_HOST}:${DB_PORT}（未安装 pg_isready，仅测 TCP 端口）"
+      exec 3>&- 3<&-
+    else
+      echo "     ⚠ 警告: 无法连接 ${DB_HOST}:${DB_PORT}（TCP 探测失败）；后端将无法连库。"
+      echo "       请确认远程 Postgres 已放行本机、网络可达。"
+      PREFLIGHT_WARN=1
+    fi
+  fi
+
+  # Zabbix API：仅当使用默认同机地址时才要求 zabbix74-web 容器在运行
+  if [ "$API_URL" = "https://zabbix74-web:8443/api_jsonrpc.php" ]; then
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx zabbix74-web; then
+      echo "     ✓ 同机 Zabbix Web 运行中: zabbix74-web"
+    else
+      echo "     ⚠ 警告: 未检测到运行中的 zabbix74-web 容器；Zabbix API 将不可用（可在系统设置中改用远程地址）。"
+      PREFLIGHT_WARN=1
+    fi
+  else
+    echo "     Zabbix API(${API_URL})为远程地址，跳过同机容器检查（请自行确保该地址可达）。"
+  fi
   # 2) 前端端口占用
   local PORT
   PORT=$(env_get PATROL_PORT); PORT=${PORT:-8081}
@@ -155,8 +199,7 @@ preflight() {
     echo "       请设为前端实际访问地址，如 http://<服务器IP>:${PORT}。"
     PREFLIGHT_WARN=1
   fi
-  API=$(env_get PATROL_ZABBIX_API_URL); API=${API:-https://zabbix74-web:8443/api_jsonrpc.php}
-  echo "     配置核对: Zabbix API=${API}  DB_HOST=zabbix74-postgres  PORT=${PORT}"
+  echo "     配置核对: Zabbix API=${API_URL}  DB_HOST=${DB_HOST}:${DB_PORT}  PORT=${PORT}"
   if [ -n "$PREFLIGHT_WARN" ]; then
     echo "     预检存在警告（非致命），部署将继续；如确认无误可忽略。"
   fi
@@ -289,6 +332,12 @@ else
   fi
   echo "     POSTGRES_PASSWORD 已写入 .env。"
 fi
+# 清理 macOS 拷贝（tar/scp/rsync）可能带入的 AppleDouble 资源叉文件（._*）与 .DS_Store，
+# 避免其进入 docker build 上下文后，前端 COPY 或后端 alembic 加载 ._* 文件时报错/null bytes。
+# （前端 Dockerfile 内另有同样兜底；此处提前清理整个项目目录，双保险。）
+echo "     清理 macOS 资源叉文件（._* / .DS_Store）..."
+find . -name '._*' -delete 2>/dev/null || true
+find . -name '.DS_Store' -delete 2>/dev/null || true
 
 echo "==> [4/7] 部署前预检（preflight）"
 preflight

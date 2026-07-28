@@ -18,10 +18,15 @@ class Settings(BaseSettings):
     DB_USER: str = "zabbix"
     DB_PASSWORD: str = "zabbix"
     DB_NAME: str = "zabbix"
+    # 可选：远程 PostgreSQL 启用 TLS 时设置，如 "require" / "verify-full" / "prefer"
+    DB_SSLMODE: str = ""
 
     @property
     def DATABASE_URL(self) -> str:
-        return f"postgresql://{self.DB_USER}:{quote_plus(self.DB_PASSWORD)}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
+        url = f"postgresql://{self.DB_USER}:{quote_plus(self.DB_PASSWORD)}@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
+        if self.DB_SSLMODE:
+            url += f"?sslmode={self.DB_SSLMODE}"
+        return url
 
     # Zabbix API 连接配置
     ZABBIX_API_URL: str = "https://zabbix74-web:8443/api_jsonrpc.php"

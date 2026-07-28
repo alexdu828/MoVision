@@ -121,6 +121,14 @@ def get_zabbix_client(user=None) -> ZabbixClient:
     `user` 参数仅为兼容既有调用点保留，内部不使用。保持 sync def，调用方继续用
     `async with get_zabbix_client() as client` / `client = get_zabbix_client()`。
     """
+    from app.routers.settings import DEFAULT_SETTINGS
+
+    def _val(key: str, row):
+        """DB 值优先；未配置时回退 DEFAULT_SETTINGS（与 get_settings 读取口径一致）。"""
+        if row is not None and row.value not in (None, ""):
+            return row.value
+        return DEFAULT_SETTINGS.get(key, "")
+
     api_url = settings.ZABBIX_API_URL
     timeout = settings.ZABBIX_API_TIMEOUT
     db = None
@@ -135,9 +143,9 @@ def get_zabbix_client(user=None) -> ZabbixClient:
         t = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_timeout").first()
         if t and t.value:
             timeout = int(t.value)
-        uname = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first()
-        pwd = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first()
-        apitok = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first()
+        uname = _val("zabbix_username", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first())
+        pwd = _val("zabbix_password", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first())
+        apitok = _val("zabbix_api_token", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first())
     except Exception as e:
         logger.warning("读取 Zabbix 自定义连接配置失败，回退默认值: %s", e, exc_info=True)
     finally:
@@ -167,13 +175,13 @@ def get_zabbix_client(user=None) -> ZabbixClient:
             return False
 
     def _login_userpass() -> str | None:
-        if not (uname and uname.value and pwd is not None and pwd.value):
+        if not (uname and pwd):
             return None
         try:
             resp = httpx.post(
                 url,
                 json={"jsonrpc": "2.0", "method": "user.login",
-                      "params": {"username": uname.value, "password": pwd.value}, "id": 1},
+                      "params": {"username": uname, "password": pwd}, "id": 1},
                 timeout=timeout,
                 verify=settings.ZABBIX_VERIFY_SSL,
             )
@@ -184,8 +192,8 @@ def get_zabbix_client(user=None) -> ZabbixClient:
 
     # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
     chosen = None
-    if apitok and apitok.value and _token_valid(apitok.value.strip()):
-        chosen = apitok.value.strip()
+    if apitok and _token_valid(apitok.strip()):
+        chosen = apitok.strip()
     if not chosen:
         chosen = _login_userpass()
     if not chosen:

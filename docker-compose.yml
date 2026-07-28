@@ -10,11 +10,15 @@ services:
     container_name: zabbix-patrol-backend
     environment:
       - TZ=Asia/Shanghai
-      - PATROL_DB_HOST=zabbix74-postgres
-      - PATROL_DB_PORT=5432
-      - PATROL_DB_USER=zabbix
-      - PATROL_DB_PASSWORD=${POSTGRES_PASSWORD:-zabbix}
-      - PATROL_DB_NAME=zabbix
+      # 数据库连接（复用 Zabbix PostgreSQL）：未显式设置时回落同机默认，
+      # 跨机部署时设 PATROL_DB_HOST=<远程PG IP/DNS> 即可，详见 .env.example。
+      - PATROL_DB_HOST=${PATROL_DB_HOST:-zabbix74-postgres}
+      - PATROL_DB_PORT=${PATROL_DB_PORT:-5432}
+      - PATROL_DB_USER=${PATROL_DB_USER:-zabbix}
+      - PATROL_DB_PASSWORD=${PATROL_DB_PASSWORD:-${POSTGRES_PASSWORD:-zabbix}}
+      - PATROL_DB_NAME=${PATROL_DB_NAME:-zabbix}
+      # 远程 PostgreSQL 启用 TLS 时设置，如 require / verify-full（留空=不加密）
+      - PATROL_DB_SSLMODE=${PATROL_DB_SSLMODE:-}
       - PATROL_ZABBIX_API_URL=${PATROL_ZABBIX_API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
       - PATROL_ZABBIX_API_TIMEOUT=30
       - PATROL_ZABBIX_VERIFY_SSL=false

@@ -290,21 +290,20 @@ if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
   echo "     已生成随机初始管理员密码（请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
 fi
 # POSTGRES_PASSWORD：决定后端连接 Zabbix 库的密码。
-# 候选值优先级：① .env 已设 → ② 运行中 zabbix74-postgres 容器环境变量（最准）
-#             → ③ Zabbix 栈 .env 文件 → ④ 默认 'zabbix'。
+# 候选值优先级：① 运行中 zabbix74-postgres 容器环境变量（最准）→ ② Zabbix 栈 .env 文件
+#             → ③ .env 已显式配置且非占位默认值 'zabbix' → ④ 默认 'zabbix'。
+# 注意：.env.example 模板默认写入的 'zabbix' 是占位符，视为“未真正配置”，
+#       仍会优先从运行中容器探测真实库密码，避免模板默认值盖掉真实密码导致连库失败。
 # 在交互终端下会提示用户确认/输入真实密码（回车复用候选值），避免默认密码不符。
 _pw_existing=$(grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-) || true
-if [ -n "$_pw_existing" ]; then
-  ZPW="$_pw_existing"
-  echo "     使用 .env 中已配置的 POSTGRES_PASSWORD。"
-else
-  # ② 从运行中 zabbix74-postgres 容器读取真实库密码（最可靠，即运行时实际密码）
+if [ -z "$_pw_existing" ] || [ "$_pw_existing" = "zabbix" ]; then
+  # ① 从运行中 zabbix74-postgres 容器读取真实库密码（最可靠，即运行时实际密码）
   ZPW=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' zabbix74-postgres 2>/dev/null \
         | sed -n 's/^POSTGRES_PASSWORD=//p' | head -1) || true
   if [ -n "$ZPW" ]; then
     echo "     已从运行中 zabbix74-postgres 容器读取数据库密码。"
   else
-    # ③ 从 Zabbix 栈 .env 文件继承
+    # ② 从 Zabbix 栈 .env 文件继承
     ZABBIX_ENV=""
     for f in /opt/zabbix/.env /opt/zabbix/compose/.env ../.env; do
       if [ -f "$f" ] && grep -qE '^POSTGRES_PASSWORD=' "$f"; then
@@ -331,6 +330,9 @@ else
     printf 'POSTGRES_PASSWORD=%s\n' "$ZPW" >> .env
   fi
   echo "     POSTGRES_PASSWORD 已写入 .env。"
+else
+  ZPW="$_pw_existing"
+  echo "     使用 .env 中已显式配置的 POSTGRES_PASSWORD。"
 fi
 # 清理 macOS 拷贝（tar/scp/rsync）可能带入的 AppleDouble 资源叉文件（._*）与 .DS_Store，
 # 避免其进入 docker build 上下文后，前端 COPY 或后端 alembic 加载 ._* 文件时报错/null bytes。

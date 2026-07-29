@@ -47,7 +47,7 @@
           <el-divider />
           <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">显示设置</h3>
           <el-form-item label="系统名称">
-            <el-input v-model="form.system_title" placeholder="ITOps-Watch" />
+            <el-input v-model="form.system_title" placeholder="Sentinel" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
           </el-form-item>
           <el-form-item label="系统 Logo">
@@ -196,12 +196,6 @@
               <el-button size="small" link type="primary" @click="ai.ai_prompt_overview = DEFAULT_PROMPT_OVERVIEW">恢复默认</el-button>
             </div>
           </el-form-item>
-          <el-form-item label="建议提示词">
-            <el-input v-model="ai.ai_prompt_suggestion" type="textarea" :rows="4" />
-            <div style="margin-top: 4px">
-              <el-button size="small" link type="primary" @click="ai.ai_prompt_suggestion = DEFAULT_PROMPT_SUGGESTION">恢复默认</el-button>
-            </div>
-          </el-form-item>
           <el-form-item label="生成总览分析">
             <el-switch v-model="ai.ai_use_overview" active-value="true" inactive-value="false" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告生成 Markdown 总览分析</div>
@@ -232,7 +226,6 @@ import http from '@/api/http'
 
 // 提示词默认值，与后端 DEFAULT_SETTINGS 保持一致（用于「恢复默认」）
 const DEFAULT_PROMPT_OVERVIEW = '你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。'
-const DEFAULT_PROMPT_SUGGESTION = '你是一名资深IT运维专家。为给出的若干巡检问题各生成一条精炼、可操作的处理建议（中文，≤30字）。仅返回 JSON 数组，格式 [{"id":序号,"suggestion":"建议内容"}]，不要额外说明。'
 
 const activeTab = ref('config')
 const testing = ref(false)
@@ -291,7 +284,7 @@ const form = reactive({
   zabbix_username: '',
   zabbix_password: '',
   zabbix_api_token: '',
-  system_title: 'ITOps-Watch',
+  system_title: 'Sentinel',
   logo_url: '',
 })
 
@@ -316,7 +309,6 @@ const ai = reactive({
   ai_max_tokens: 1500,
   ai_timeout: 60,
   ai_prompt_overview: DEFAULT_PROMPT_OVERVIEW,
-  ai_prompt_suggestion: DEFAULT_PROMPT_SUGGESTION,
   ai_use_overview: 'true',
   ai_use_suggestions: 'false',
 })
@@ -352,7 +344,6 @@ async function loadAI() {
     if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
     if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
     if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
-    if (res.ai_prompt_suggestion) ai.ai_prompt_suggestion = res.ai_prompt_suggestion
     if (res.ai_use_overview) ai.ai_use_overview = res.ai_use_overview
     if (res.ai_use_suggestions) ai.ai_use_suggestions = res.ai_use_suggestions
   } catch { /* ignore */ }
@@ -401,7 +392,6 @@ async function testAI() {
       max_tokens: ai.ai_max_tokens,
       timeout: ai.ai_timeout,
       prompt_overview: ai.ai_prompt_overview,
-      prompt_suggestion: ai.ai_prompt_suggestion,
     })
     aiTestResult.value = res.success ? 'ok' : 'fail'
     aiTestMsg.value = res.message
@@ -456,7 +446,6 @@ async function saveAI() {
       ai_max_tokens: String(ai.ai_max_tokens),
       ai_timeout: String(ai.ai_timeout),
       ai_prompt_overview: ai.ai_prompt_overview,
-      ai_prompt_suggestion: ai.ai_prompt_suggestion,
       ai_use_overview: ai.ai_use_overview,
       ai_use_suggestions: ai.ai_use_suggestions,
     })

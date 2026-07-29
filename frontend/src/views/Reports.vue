@@ -425,7 +425,7 @@
           <template #default="{ row }">
             <div>
               <span style="font-size:12px;color:var(--c-text-sub)">{{ row.suggestion }}</span>
-              <span v-if="row.suggestion_source === 'ai'" class="ai-tag">AI</span>
+              <span v-if="row.suggestion_source === 'ai'" class="ai-tag">AI建议</span>
               <span v-else-if="row.suggestion_source === 'template'" class="ai-tag ai-tag-tpl">模板</span>
             </div>
             <div v-if="row.source !== 'zabbix'" class="ai-suggest-line">

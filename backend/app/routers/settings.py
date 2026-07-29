@@ -27,7 +27,7 @@ DEFAULT_SETTINGS = {
     "zabbix_username": "Admin",
     "zabbix_password": "",
     "zabbix_api_token": "",
-    "system_title": "ITOps-Watch",
+    "system_title": "Sentinel",
     "logo_url": "",
     "dashboard_title": "系统巡检报告",
     "ai_enabled": "false",
@@ -40,7 +40,6 @@ DEFAULT_SETTINGS = {
     "ai_max_tokens": "1500",
     "ai_timeout": "60",
     "ai_prompt_overview": "你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。",
-    "ai_prompt_suggestion": "你是一名资深IT运维专家。为给出的若干巡检问题各生成一条精炼、可操作的处理建议（中文，≤30字）。仅返回 JSON 数组，格式 [{\"id\":序号,\"suggestion\":\"建议内容\"}]，不要额外说明。",
     "ai_use_overview": "true",
     "ai_use_suggestions": "false",
     # -- 通知配置（前端 Settings 通知页写入，DB 持久化）--
@@ -334,7 +333,6 @@ async def test_ai_config(
         max_tokens = _num(config.get("max_tokens", "1500"), 1500, int)
         timeout = _num(config.get("timeout", "60"), 60, int)
         prompt_overview = config.get("prompt_overview", "") or DEFAULT_SETTINGS["ai_prompt_overview"]
-        prompt_suggestion = config.get("prompt_suggestion", "") or DEFAULT_SETTINGS["ai_prompt_suggestion"]
 
         from app.services.ai_analyzer import AIAnalyzer
         analyzer = AIAnalyzer(
@@ -345,7 +343,6 @@ async def test_ai_config(
             max_tokens=max_tokens,
             timeout=timeout,
             prompt_overview=prompt_overview,
-            prompt_suggestion=prompt_suggestion,
         )
 
         # 1) 连通性校验：经 OpenAICompatibleProvider.chat_completion 探针（对齐 provider，非裸 httpx）

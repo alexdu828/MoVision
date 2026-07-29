@@ -123,7 +123,7 @@ const authStore = useAuthStore()
 const isCollapsed = ref(false)
 const clock = ref('')
 const zabbixInfo = ref<any>(null)
-const systemTitle = ref('ITOps-Watch')
+const systemTitle = ref('Sentinel')
 const logoSrc = ref('')
 
 // AI 分析状态（状态栏展示：启用状态 + 服务商:模型）

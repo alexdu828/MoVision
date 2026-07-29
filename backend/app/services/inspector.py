@@ -330,6 +330,11 @@ class InspectionEngine:
             if hours: parts.append(f"{hours}小时")
             if mins: parts.append(f"{mins}分")
             return "".join(parts) if parts else f"{secs}秒"
+        # 数值型指标（CPU/内存利用率等）：整数保持整数，浮点数只保留 2 位小数，避免长尾小数
+        if raw_val is not None:
+            if raw_val == int(raw_val):
+                return str(int(raw_val))
+            return f"{raw_val:.2f}"
         return raw_str or ""
 
     def _evaluate_threshold(self, value: float | None, check: dict) -> str:

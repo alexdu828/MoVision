@@ -106,34 +106,83 @@ def compute_report_alerts(results: list, generation_time: datetime) -> tuple[lis
 class ReportService:
     """巡检报告生成"""
 
-    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, ai_html: str = "", duration_results: list | None = None) -> str:
+    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, ai_html: str = "", duration_results: list | None = None, period: str | None = None) -> str:
         """生成 HTML 巡检报告（含矩阵总览、TOP排名、告警列表、AI分析）"""
-        sev_color = {"healthy": "#22c55e", "warning": "#f59e0b", "error": "#ef4444", "critical": "#b91c1c", "unknown": "#94a3b8"}
+        sev_color = {"healthy": "#1a1a1a", "warning": "#cc9900", "error": "#cc0000", "critical": "#000000", "unknown": "#999999"}
         sev_label = {"healthy": "健康", "warning": "告警", "error": "错误", "critical": "严重", "unknown": "未知"}
-        sev_icon = {"healthy": "✅", "warning": "⚠️", "error": "❌", "critical": "🔴", "unknown": "❓"}
+        sev_icon = {"healthy": "●", "warning": "▲", "error": "■", "critical": "■", "unknown": "○"}
+
+        PERIOD_LABELS = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+        period_tag = PERIOD_LABELS.get(period or "", "")
+        # 清理 template_name 中的周期前缀（如 "📊 日报 -- xxx" → "xxx"）
+        task_name = task.template_name or "巡检报告"
+        for _pl in PERIOD_LABELS.values():
+            if task_name.startswith(_pl + " -- "):
+                task_name = task_name[len(_pl + " -- "):]
+                break
+            # also try with icon prefix
+            if task_name.find(" " + _pl + " -- ") > -1:
+                task_name = task_name.split(" " + _pl + " -- ", 1)[1]
+                break
+        overall_score = getattr(task, "overall_score", None)
+        period_tag_html = f' <span class="report-tag">{period_tag}</span>' if period_tag else ""
+        score_display = f"{int(overall_score)}" if overall_score is not None else "--"
 
         # ─── 数据整理 ───────────────────────────────────
+        # 列键使用 check_name（多实例扇出后同一 check_type 会有多列，
+        # check_name 已含实例标签如「磁盘使用率 · /data」，天然唯一）
         host_map: dict[str, list[InspectionResult]] = {}
-        check_types: dict[str, str] = {}  # check_type -> check_name
+        check_cols: dict[str, str] = {}  # check_name -> check_type
         for r in results:
             host_map.setdefault(r.host_name, []).append(r)
-            check_types[r.check_type] = r.check_name
+            check_cols[r.check_name] = r.check_type
 
         sorted_hosts = sorted(host_map.keys())
         # 按检查结果在模板中的定义顺序排列（dict 保留插入顺序）
-        check_types_order = list(check_types.keys())
+        check_cols_order = list(check_cols.keys())
 
-        # 每个检查类型按 raw_value 排名的 TOP 列表
-        top_rankings: dict[str, list] = {}
-        for ctype in check_types_order:
-            items = []
-            for hname, hres in host_map.items():
-                for r in hres:
-                    if r.check_type == ctype and r.raw_value is not None:
-                        items.append((r.raw_value, hname, r.current_value, r.unit, r.severity))
-            if len(items) >= 2:
-                items.sort(key=lambda x: x[0], reverse=True)
-                top_rankings[ctype] = items[:10]
+        # 按检查类型分组列（多实例折叠：同 ctype 只占一列，实例名 inline 显示）
+        from collections import OrderedDict
+        TYPE_LABELS = {"cpu_usage": "CPU", "cpu_load": "CPU",
+                       "memory_usage": "内存", "memory_available": "内存",
+                       "disk_usage": "磁盘", "disk_io": "磁盘IO",
+                       "network_in": "网络", "network_out": "网络"}
+        CTYPE_SHORT = {"cpu_usage": "使用率", "cpu_load": "负载",
+                       "memory_usage": "使用率", "memory_available": "可用率",
+                       "disk_usage": "使用率", "disk_io": "IO",
+                       "network_in": "入", "network_out": "出"}
+
+        # 保留原始 TYPE_GROUPS（TOP 排名 / AI 分析仍按 check_name 聚合）
+        TYPE_GROUPS: OrderedDict = OrderedDict()
+        for cname in check_cols_order:
+            ctype = check_cols[cname]
+            group = TYPE_LABELS.get(ctype, "其他")
+            TYPE_GROUPS.setdefault(group, []).append((cname, ctype))
+
+        # 矩阵列迭代序：按 (group, ctype) 折叠，同 ctype 归为一列
+        col_iter_order: list[tuple] = []  # [(group, group_cls, td_cls, ctype, cnames), ...]
+        header_l1_parts: list[tuple[str, str, int]] = []  # [(group, group_cls, colspan), ...]
+        for group, cols in TYPE_GROUPS.items():
+            group_cls = ("group-cpu" if group == "CPU" else "group-mem" if group == "内存"
+                         else "group-disk" if group == "磁盘" else "group-diskio" if group == "磁盘IO"
+                         else "group-net" if group == "网络" else "group-other")
+            td_cls = ("td-cpu" if group == "CPU" else "td-mem" if group == "内存"
+                      else "td-disk" if group == "磁盘" else "td-diskio" if group == "磁盘IO"
+                      else "td-net" if group == "网络" else "td-other")
+            ctype_map: OrderedDict = OrderedDict()
+            for cname, ctype in cols:
+                ctype_map.setdefault(ctype, []).append(cname)
+            for ctype, cnames in ctype_map.items():
+                col_iter_order.append((group, group_cls, td_cls, ctype, list(cnames)))
+            header_l1_parts.append((group, group_cls, len(ctype_map)))
+
+        # col_max: max raw_value per check_type（用于 MiniBar 归一化）
+        col_max: dict[str, float] = {}
+        for _, _, _, ctype, cnames in col_iter_order:
+            vals = [r.raw_value for hres in host_map.values() for r in hres
+                    if r.check_type == ctype and r.raw_value is not None]
+            if vals:
+                col_max[ctype] = max(vals)
 
         # 告警列表
         alerts = [r for r in results if r.severity in ("warning", "error", "critical")]
@@ -197,98 +246,180 @@ class ReportService:
         # MTTR 展示值（数值+h，无已解决项显示 —）
         mttr_display = f"{mttr}h" if isinstance(mttr, (int, float)) else "—"
 
-        # 矩阵表
+        # ─── 矩阵表（多实例折叠为单列，实例名 inline 显示） ───
         matrix_rows = ""
         for hname in sorted_hosts:
             hres = host_map[hname]
-            ip = hres[0].host_ip if hres else ""
 
-            vals = {r.check_type: r for r in hres}
+            vals = {r.check_name: r for r in hres}
             cells = ""
-            for ctype in check_types_order:
-                r = vals.get(ctype)
-                if r and r.raw_value is not None:
+            for _grp, _gcls, td_cls, ctype, cnames in col_iter_order:
+                # 收集该 host 在该 ctype 下的所有实例结果
+                inst_results = []
+                for cname in cnames:
+                    r = vals.get(cname)
+                    if r and r.raw_value is not None:
+                        inst = cname.split(" · ", 1)[1] if " · " in cname else ""
+                        inst_results.append((inst, r))
+
+                if not inst_results:
+                    cells += f'<td class="{td_cls} value-na">—</td>'
+                elif len(inst_results) == 1:
+                    # 单实例：纯数值（矩阵不用进度条，用颜色区分严重级）
+                    inst, r = inst_results[0]
                     val = r.current_value
-                    # 只有百分比类指标显示 MiniBar
-                    is_pct = r.unit and "%" in r.unit
-                    if not is_pct and r.check_type in ("cpu_usage", "cpu_load", "memory_usage", "memory_available", "disk_usage", "ping_loss"):
-                        is_pct = True
-                    if is_pct and 0 <= r.raw_value <= 100:
-                        pct = r.raw_value
-                        bar_class = 'mb-g' if r.severity == 'healthy' else 'mb-a' if r.severity == 'warning' else 'mb-r'
-                        cells += f'<td><div class="minibar"><div class="minibar-track"><div class="minibar-fill {bar_class}" style="width:{min(pct,100):.0f}%"></div></div><span class="minibar-val">{val}</span></div></td>'
-                    else:
-                        cells += f'<td style="font-weight:600;font-size:12px">{val}</td>'
-                elif r:
-                    cells += f'<td class="value-na">{r.current_value}</td>'
+                    unit = (r.unit or "").strip()
+                    sev_clr = sev_color.get(r.severity, "#333")
+                    label = f'<span class="inst-tag">{inst}</span> ' if inst else ""
+                    unit_html = f'<span class="val-unit">{escape(unit)}</span>' if unit else ""
+                    cells += f'<td class="{td_cls} matrix-val">{label}<span class="val-num" style="color:{sev_clr}">{val}</span>{unit_html}</td>'
                 else:
-                    cells += '<td class="value-na">—</td>'
+                    # 多实例：inline 列表（实例名 + 值 + 单位），按实例名排序
+                    inst_results.sort(key=lambda x: x[0])
+                    parts = []
+                    for inst, r in inst_results:
+                        sev_clr = sev_color.get(r.severity, "#333")
+                        name = f'<span class="mii-name">{inst}</span>' if inst else ""
+                        val_text = r.current_value
+                        unit = (r.unit or "").strip()
+                        unit_html = f'<span class="mii-unit">{escape(unit)}</span>' if unit else ""
+                        parts.append(f'<span class="mii">{name}<span class="mii-val" style="color:{sev_clr}">{val_text}</span>{unit_html}</span>')
+                    cells += f'<td class="{td_cls} multi-cell">{"  ".join(parts)}</td>'
+
             matrix_rows += f"""<tr>
-                <td style="text-align:left"><span class="matrix-host">{hname}</span></td>
-                <td style="text-align:left"><span class="matrix-ip">{ip or "—"}</span></td>
-                <td style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=90 and "#16a34a" or host_scores.get(hname,0)>=70 and "#d97706" or "#dc2626"}">{int(host_scores.get(hname,0))}</span></td>
+                <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{hname}</span></td>
+                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=90 and "#000" or host_scores.get(hname,0)>=70 and "#cc9900" or "#cc0000"}">{int(host_scores.get(hname,0))}</span></td>
                 {cells}
             </tr>"""
 
-        check_headers = "".join(f'<th>{check_types.get(ct, ct)}</th>' for ct in check_types_order)
+        # 两级表头：第一级按类型分组，第二级为缩略指标名
+        header_l1 = ""
+        header_l2 = ""
+        for group, group_cls, colspan in header_l1_parts:
+            header_l1 += f'<th colspan="{colspan}" class="group-header {group_cls}">{group}</th>'
+        for _grp, _gcls, _tdc, ctype, cnames in col_iter_order:
+            display = CTYPE_SHORT.get(ctype, ctype)
+            header_l2 += f'<th class="col-header">{display}</th>'
 
-        # TOP 排名区块
+        # TOP 排名：按检查类型聚合（多实例合并到同一排行榜 + 水平进度条）
         top_sections = ""
-        for ctype in check_types_order:
-            ranking = top_rankings.get(ctype)
-            if not ranking or len(ranking) < 2:
+        for group, cols in TYPE_GROUPS.items():
+            # 收集该类型下所有列的指标
+            all_items = []
+            for cname, ctype in cols:
+                for hname, hres in host_map.items():
+                    for r in hres:
+                        if r.check_name == cname and r.raw_value is not None:
+                            all_items.append((r.raw_value, hname, r.check_name,
+                                              r.current_value, r.unit, r.severity))
+            if len(all_items) < 2:
                 continue
-            cname = check_types.get(ctype, ctype)
+            # 去重 (host, check_name) 保留首条
+            seen = set()
+            unique = []
+            for item in all_items:
+                key = (item[1], item[2])
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(item)
+            unique.sort(key=lambda x: x[0], reverse=True)
+            top_n = unique[:5]
+            mx = max(item[0] for item in top_n) if top_n else 1
+            # 判断是否为百分比类（阈值着色使用率逻辑）
+            is_pct_group = any(
+                r.unit and "%" in r.unit
+                for _cname, _ctype in cols
+                for hres in host_map.values()
+                for r in hres if r.check_name == _cname
+            )
             rows = ""
-            for idx, (val, hn, cv, unit, sev) in enumerate(ranking[:5], 1):
+            for idx, (raw_val, hn, cn, cv, unit, sev) in enumerate(top_n, 1):
                 c = sev_color.get(sev, "#333")
-                rows += f"""<tr><td class="rank">#{idx}</td><td class="top-host">{hn}</td><td class="top-metric" style="color:{c}">{cv}<span class="top-raw"> {unit}</span></td></tr>"""
-            top_sections += f"""<div class="top10-card"><div class="top10-title">🏆 {cname} TOP5</div>
-                <table class="top10-table"><thead><tr><th style="width:40px">排名</th><th>主机</th><th>值</th></tr></thead><tbody>{rows}</tbody></table></div>"""
+                bar_pct = min(raw_val / mx * 100, 100) if mx > 0 else 0
+                if is_pct_group:
+                    if raw_val < 60:
+                        bar_clr = "#000"
+                    elif raw_val < 85:
+                        bar_clr = "#cc9900"
+                    else:
+                        bar_clr = "#cc0000"
+                else:
+                    bar_clr = "#000"
+                # 实例标签缩略
+                label = cn.split(" · ", 1)[1] if " · " in cn else ""
+                rows += f"""<tr>
+                    <td class="rank">#{idx}</td>
+                    <td class="top-host">{hn}<span class="top-inst">{label}</span></td>
+                    <td class="top-bar-cell">
+                        <span class="top-bar-val" style="color:{c}">{cv}<span class="top-raw"> {unit}</span></span>
+                        <div class="top-bar-wrap">
+                            <div class="top-bar-fill" style="width:{bar_pct:.0f}%;background:{bar_clr}"></div>
+                        </div>
+                    </td>
+                </tr>"""
+            top_sections += f"""<div class="top10-card"><div class="top10-title">{group}</div>
+                <table class="top10-table"><thead><tr><th style="width:30px">#</th><th>主机</th><th>值</th></tr></thead><tbody>{rows}</tbody></table></div>"""
 
-        # 告警区块（巡检告警：表格化，新增 持续时间 / 解决时间 两列）
+        # 告警区块（巡检告警 + Zabbix 原生告警，分开展示，聚合同类型）
         alert_html = ""
         zsv = {"0": "info", "1": "info", "2": "warning", "3": "warning", "4": "critical", "5": "critical"}
         zsl = {"0": "未分类", "1": "信息", "2": "警告", "3": "一般", "4": "严重", "5": "灾难"}
+        za = zabbix_alerts or []
+        sev_rank = {"critical": 0, "error": 1, "warning": 2}
+
+        # ---- 巡检发现 (按 check_name 聚合) ----
         if alert_entries:
-            rows = ""
+            patrol_groups: dict[str, dict] = defaultdict(lambda: {
+                "hosts": set(), "severities": set(), "result_ids": set()
+            })
             for e in alert_entries:
-                sev_c = sev_color.get(e.severity, "#333")
-                triggered_str = e.triggered_at.strftime("%Y-%m-%d %H:%M:%S") if e.triggered_at else "—"
-                resolved_str = e.resolved_at.strftime("%Y-%m-%d %H:%M:%S") if e.resolved_at else "—"
-                status_label = "已解决" if e.is_resolved else "未解决"
-                status_cls = "resolved" if e.is_resolved else "unresolved"
+                g = patrol_groups[e.check_name]
+                g["hosts"].add(e.host_name)
+                g["severities"].add(e.severity)
+                if e.result_id:
+                    g["result_ids"].add(e.result_id)
+
+            # 计算每组的最严重级别
+            for _name, g in patrol_groups.items():
+                worst = "warning"
+                for s in g["severities"]:
+                    if sev_rank.get(s, 99) < sev_rank.get(worst, 99):
+                        worst = s
+                g["worst_sev"] = worst
+
+            sorted_groups = sorted(patrol_groups.items(),
+                                   key=lambda x: (sev_rank.get(x[1]["worst_sev"], 99), x[0]))
+
+            rows = ""
+            for check_name, g in sorted_groups:
+                worst_sev = g["worst_sev"]
+                host_list = sorted(g["hosts"])
+                host_str = ", ".join(host_list[:5])
+                if len(host_list) > 5:
+                    host_str += f" …等{len(host_list)}台"
+                sev_badge_name = sev_label.get(worst_sev, worst_sev)
                 rows += (
                     f'<tr>'
-                    f'<td data-label="主机">{e.host_name}</td>'
-                    f'<td data-label="告警项">{e.check_name}</td>'
-                    f'<td data-label="严重级别"><span class="sev-badge" style="color:{sev_c};background:{sev_c}1a">{sev_label.get(e.severity, e.severity)}</span></td>'
-                    f'<td data-label="触发时间" class="mono">{triggered_str}</td>'
-                    f'<td data-label="状态"><span class="status-{status_cls}">{status_label}</span></td>'
-                    f'<td data-label="持续时间" class="mono">{e.duration_hours}h</td>'
-                    f'<td data-label="解决时间" class="mono">{resolved_str}</td>'
+                    f'<td data-label="检查项">{check_name}</td>'
+                    f'<td data-label="级别"><span class="sev-badge sev-{worst_sev}">{sev_badge_name}</span></td>'
+                    f'<td data-label="影响主机">{host_str}</td>'
+                    f'<td data-label="数量">{len(host_list)}</td>'
                     f'</tr>'
                 )
-                # AI 一句式建议（同源关联 result_id）
-                # 有 result_id 就始终渲染：有建议出全文，无建议显式占位，
-                # 避免读不到时静默留白、被误读成「无问题」。
-                if e.result_id:
-                    ai = ai_suggestions.get(e.result_id)
-                    ai_badge_cls = ""
-                    ai_text_cls = ""
+                # AI 建议聚合（取前 2 条有 structured JSON 的）
+                ai_displayed = 0
+                for rid in g["result_ids"]:
+                    if ai_displayed >= 2:
+                        break
+                    ai = ai_suggestions.get(rid)
+                    ai_disp = None
                     if ai and ai.get("detail"):
-                        # P2: 结构化 JSON 卡片渲染
                         detail = ai["detail"]
                         summary = escape(str(detail.get("summary") or ""))
-                        risk_level = detail.get("risk_level") or "medium"
-                        risk_cn = RISK_LEVEL_LABELS.get(risk_level, "中")
                         card = ['<span class="ai-badge">AI</span>']
                         card.append('<div class="ai-structured">')
                         card.append(
                             f'<div class="ai-summary-line"><span class="ai-summary-label">结论</span>{summary}</div>'
-                        )
-                        card.append(
-                            f'<span class="risk-badge risk-{escape(risk_level)}">{escape(risk_cn)}</span>'
                         )
                         key_findings = detail.get("key_findings") or []
                         if key_findings:
@@ -297,25 +428,23 @@ class ReportService:
                                 f'<div class="ai-sub"><span class="ai-sub-label">关键发现</span>'
                                 f'<ul class="ai-sub-list">{lis}</ul></div>'
                             )
-                        recommendations = detail.get("recommendations") or []
-                        if recommendations:
-                            lis = "".join(f"<li>{escape(str(r))}</li>" for r in recommendations)
+                        recs = detail.get("recommendations") or []
+                        if recs:
+                            lis = "".join(f"<li>{escape(str(r))}</li>" for r in recs)
                             card.append(
                                 f'<div class="ai-sub"><span class="ai-sub-label">处置建议</span>'
                                 f'<ul class="ai-sub-list">{lis}</ul></div>'
                             )
                         card.append("</div>")
-                        # 新鲜度标签（复用 generated_at，10 分钟内标「刚刚分析」）
                         gen_at = ai.get("generated_at")
                         if gen_at is not None:
                             if (report_gen_time - gen_at).total_seconds() <= FRESHNESS_THRESHOLD_MINUTES * 60:
-                                fresh = f"🟢 刚刚分析 · {gen_at.strftime('%H:%M')}"
+                                fresh = f"Fresh · {gen_at.strftime('%H:%M')}"
                             else:
                                 fresh = f"分析于 {gen_at.strftime('%H:%M')} 生成"
                             card.append(f'<span class="ai-freshness">{escape(fresh)}</span>')
                         ai_disp = "".join(card)
                     elif ai and ai.get("text"):
-                        # 老数据兜底：纯文本一句话 + 新鲜度
                         ai_disp = (
                             f'<span class="ai-badge">AI</span>'
                             f'<span class="ai-suggestion-text">{escape(ai["text"])}</span>'
@@ -323,71 +452,153 @@ class ReportService:
                         gen_at = ai.get("generated_at")
                         if gen_at is not None:
                             if (report_gen_time - gen_at).total_seconds() <= FRESHNESS_THRESHOLD_MINUTES * 60:
-                                fresh = f"🟢 刚刚分析 · {gen_at.strftime('%H:%M')}"
+                                fresh = f"Fresh · {gen_at.strftime('%H:%M')}"
                             else:
                                 fresh = f"分析于 {gen_at.strftime('%H:%M')} 生成"
                             ai_disp += f'<span class="ai-freshness">{escape(fresh)}</span>'
-                    else:
-                        ai_disp = "AI 暂不可用，未生成分析建议" if ai_suggestions_failed else "本次巡检未生成 AI 建议"
-                        ai_badge_cls = " ai-badge-muted"
-                        ai_text_cls = " ai-suggestion-muted"
-                    rows += (
-                        f'<tr class="ai-suggestion-row">'
-                        f'<td colspan="7" class="ai-suggestion-cell">'
-                        f'{ai_disp}'
-                        f'</td></tr>'
-                    )
+                    if ai_disp:
+                        rows += (
+                            f'<tr class="ai-suggestion-row">'
+                            f'<td colspan="4" class="ai-suggestion-cell">{ai_disp}</td>'
+                            f'</tr>'
+                        )
+                        ai_displayed += 1
+
             alert_html = (
+                f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类)</h3>'
                 f'<div class="alert-table-wrap"><table class="alert-table">'
-                f'<thead><tr><th>主机</th><th>告警项</th><th>严重级别</th><th>触发时间</th>'
-                f'<th>状态</th><th>持续时间</th><th>解决时间</th></tr></thead>'
+                f'<thead><tr><th>检查项</th><th>级别</th><th>影响主机</th><th>数量</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></div>'
             )
-        za = zabbix_alerts or []
+
+        # ---- Zabbix 原生告警 (按名称+级别聚合，带时间/状态) ----
+        za_html = ""
         if za:
-            zitems = "".join(
-                f'<div class="alert-item alert-{zsv.get(str(a.get("severity","0")),"warning")}"><span class="dot-{zsv.get(str(a.get("severity","0")),"warning")}"></span><strong>{a.get("name","")}</strong> <span style="color:#64748b;font-size:12px">({zsl.get(str(a.get("severity","0")),"?")})</span></div>'
-                for a in za[:20]
+            za_groups: dict[str, dict] = defaultdict(lambda: {
+                "hosts": set(), "count": 0, "severity": 0
+            })
+            for a in za:
+                name = a.get("name", "—")
+                sev = int(a.get("severity", 0))
+                za_host = a.get("host_name", "") or "—"
+                if za_host != "—":
+                    za_groups[name]["hosts"].add(za_host)
+                za_groups[name]["count"] += 1
+                za_groups[name]["severity"] = max(za_groups[name]["severity"], sev)
+                # 保留第一条的 clock/ack 做展示参考
+                if "sample_clock" not in za_groups[name]:
+                    za_groups[name]["sample_clock"] = a.get("clock", "")
+                    za_groups[name]["sample_ack"] = a.get("acknowledged", 0)
+
+            sorted_za = sorted(za_groups.items(),
+                               key=lambda x: (-x[1]["severity"], -x[1]["count"]))
+
+            zrows = ""
+            for name, g in sorted_za[:30]:
+                sev_s = str(g["severity"])
+                sev_name = zsl.get(sev_s, "?")
+                sev_cls = zsv.get(sev_s, "warning")
+                host_list = sorted(g["hosts"]) if g["hosts"] else ["—"]
+                host_str = ", ".join(host_list[:4])
+                if len(host_list) > 4:
+                    host_str += f" …等{len(host_list)}台"
+
+                trigger_str = "—"
+                if g.get("sample_clock"):
+                    try:
+                        ts = int(float(g["sample_clock"]))
+                        dt = datetime.fromtimestamp(ts)
+                        trigger_str = dt.strftime("%m-%d %H:%M")
+                    except (ValueError, OSError, TypeError):
+                        pass
+
+                ack = int(g.get("sample_ack", 0))
+                status_str = "已确认" if ack else "未确认"
+                status_cls = "resolved" if ack else "unresolved"
+
+                zrows += (
+                    f'<tr>'
+                    f'<td data-label="告警名称">{name}</td>'
+                    f'<td data-label="级别"><span class="sev-badge sev-{sev_cls}">{sev_name}</span></td>'
+                    f'<td data-label="影响主机">{host_str}</td>'
+                    f'<td data-label="触发时间" class="mono">{trigger_str}</td>'
+                    f'<td data-label="状态"><span class="status-{status_cls}">{status_str}</span></td>'
+                    f'<td data-label="条数">{g["count"]}</td>'
+                    f'</tr>'
+                )
+            za_html = (
+                f'<h3 class="sub-title">Zabbix 原生告警 ({len(za)}条 → {len(za_groups)}类)</h3>'
+                f'<div class="alert-table-wrap"><table class="alert-table">'
+                f'<thead><tr><th>告警名称</th><th>级别</th><th>影响主机</th><th>首次触发</th><th>状态</th><th>条数</th></tr></thead>'
+                f'<tbody>{zrows}</tbody></table></div>'
             )
-            alert_html += f'<div style="margin-top:12px"><strong>Zabbix 告警</strong> <span style="color:#64748b;font-size:12px">({len(za)}条)</span></div><div class="alert-list">{zitems}</div>'
-        if not alert_html:
-            alert_html = '<div class="no-alert"><div class="no-alert-icon">\u2705</div><p>本次巡检未发现任何告警</p></div>'
+
+        if alert_html or za_html:
+            alert_html = alert_html + za_html
+        else:
+            alert_html = '<div class="no-alert"><div class="no-alert-icon">\u2014</div><p>本次巡检未发现任何告警</p></div>'
 
 
         ai_items = []
-        if n_critical or n_error:
-            ai_items.append("<li><strong>异常主机</strong>：以下主机存在需要立即处理的问题")
+        # ---- Zabbix 原生告警 ----
+        if za:
+            za_by_sev: dict = {}
+            for a in za:
+                sev_label_key = zsl.get(str(a.get("severity", "0")), "其他")
+                za_by_sev[sev_label_key] = za_by_sev.get(sev_label_key, 0) + 1
+            za_parts = [f"{s} {c}条" for s, c in sorted(za_by_sev.items())]
+            ai_items.append(f"<li><strong>Zabbix 原生告警</strong>：{', '.join(za_parts) if za_parts else f'共{len(za)}条'}（详见告警表）</li>")
+        # ---- 巡检发现 ----
+        if n_critical or n_error or n_warning:
+            # 按主机分组
+            host_alerts: dict = defaultdict(list)
             for r in alerts:
-                if r.severity in ("critical", "error"):
-                    ai_items.append(f"  — {r.host_name}：{r.check_name} 值={r.current_value}{r.unit}（{sev_label[r.severity]}）")
-            ai_items.append("</li>")
-        if n_warning:
-            ai_items.append("<li><strong>关注项</strong>：以下指标接近阈值，建议关注")
-            for r in alerts:
-                if r.severity == "warning":
-                    ai_items.append(f"  — {r.host_name}：{r.check_name} 值={r.current_value}{r.unit}")
+                if r.severity in ("critical", "error", "warning"):
+                    host_alerts[r.host_name].append(r)
+            sev_order = {"critical": 0, "error": 1, "warning": 2}
+            for host in host_alerts:
+                host_alerts[host].sort(key=lambda r: sev_order.get(r.severity, 99))
+            ai_items.append("<li><strong>巡检发现</strong>")
+            for host in sorted(host_alerts):
+                h_alerts = host_alerts[host]
+                parts = []
+                for r in h_alerts[:4]:
+                    if r.severity in ("critical", "error"):
+                        sev_tag = f"<span style=\"color:#cc0000;font-weight:700\">{sev_label[r.severity]}</span>"
+                    else:
+                        sev_tag = f"<span style=\"color:#cc9900\">{sev_label[r.severity]}</span>"
+                    parts.append(f"{r.check_name}({sev_tag})")
+                more = f" …等{len(h_alerts)}项" if len(h_alerts) > 4 else ""
+                ai_items.append(f"<br>  — {host}：{', '.join(parts)}{more}")
             ai_items.append("</li>")
         if not ai_items:
             check_summary = f"共检查 {hosts_n} 台主机、{total} 项指标，全部正常"
             ai_items.append(f"<li>{check_summary}，系统运行状态良好。</li>")
 
-        # TOP 趋势分析
-        for ctype, ranking in top_rankings.items():
-            if len(ranking) >= 3:
-                cname = check_types.get(ctype, ctype)
-                max_val, max_host = ranking[0][0], ranking[0][1]
-                min_val, min_host = ranking[-1][0], ranking[-1][1]
-                ai_items.append(f"<li><strong>{cname} 分析</strong>：最高 {max_host}（{max_val}），最低 {min_host}（{min_val}），差异 {max_val - min_val:.1f}。</li>")
-                break  # 只分析第一个有排名的指标
+        # TOP 趋势分析（取第一个有足够数据的分组）
+        for group, cols in TYPE_GROUPS.items():
+            items = []
+            for cname, _ctype in cols:
+                for hname, hres in host_map.items():
+                    for r in hres:
+                        if r.check_name == cname and r.raw_value is not None:
+                            items.append((r.raw_value, hname))
+            items.sort(key=lambda x: x[0], reverse=True)
+            if len(items) >= 3:
+                max_val, max_host = items[0][0], items[0][1]
+                min_val, min_host = items[-1][0], items[-1][1]
+                diff = float(max_val - min_val) if isinstance(max_val, (int, float)) and isinstance(min_val, (int, float)) else 0
+                ai_items.append(f"<li><strong>{group} 分析</strong>：最高 {max_host}（{max_val}），最低 {min_host}（{min_val}），差异 {diff:.1f}。</li>")
+                break  # 只分析第一个有排名的分组
 
         ai_analysis = f"""<div class="ai-content">
-            <h3>📊 巡检概况</h3>
+            <h3>OVERVIEW</h3>
             <p>本次巡检覆盖 <strong>{hosts_n}</strong> 台主机，<strong>{total}</strong> 项检查指标。
             健康 <strong>{healthy}</strong> 项、告警 <strong>{warning}</strong> 项、错误 <strong>{error}</strong> 项、严重 <strong>{critical}</strong> 项。
             综合健康度评分 <strong>{score}</strong> 分。</p>
-            <h3>🔍 异常分析</h3>
+            <h3>ANOMALIES</h3>
             <ul class="ai-list">{"".join(ai_items)}</ul>
-            <h3>💡 优化建议</h3>
+            <h3>RECOMMENDATIONS</h3>
             <ul class="ai-list">
                 <li><strong>告警处理</strong>：请优先处理严重和错误级别的告警项，在 Zabbix 中查看详情。</li>
                 <li><strong>趋势关注</strong>：对启用趋势分析的指标，关注偏离基线的异常点。</li>
@@ -398,210 +609,406 @@ class ReportService:
         # AI 状态徽标：已生成(绿) / 生成中(琥珀)。单报告 AI 为后台异步，
         # 报告渲染时若 ai_html 尚未落库则显示「生成中」，刷新即可见「已生成」。
         if ai_html:
-            ai_badge = ('<span style="font-size:12px;font-weight:600;color:#16a34a;background:#dcfce7;'
-                        'border:1px solid #86efac;border-radius:999px;padding:2px 10px;vertical-align:middle;'
-                        'margin-left:8px">✓ AI 已生成</span>')
-            ai_section = f'<div class="section"><h2>💡 AI 智能分析{ai_badge}</h2><div class="ai-content">{ai_html}</div></div>'
+            ai_badge = ('<span style="font-size:10px;font-weight:700;color:#000;background:#fff;'
+                        'border:2px solid #000;padding:2px 8px;vertical-align:middle;'
+                        'margin-left:8px;text-transform:uppercase;letter-spacing:0.5px">AI Ready</span>')
+            ai_section = f'<div class="section"><h2>AI 分析{ai_badge}</h2><div class="ai-content">{ai_html}</div></div>'
         else:
-            ai_badge = ('<span style="font-size:12px;font-weight:600;color:#b45309;background:#fef3c7;'
-                        'border:1px solid #fcd34d;border-radius:999px;padding:2px 10px;vertical-align:middle;'
-                        'margin-left:8px">⏳ AI 生成中…</span>')
-            ai_section = f'<div class="section"><h2>💡 AI 智能分析{ai_badge}</h2>{ai_analysis}</div>'
+            ai_badge = ('<span style="font-size:10px;font-weight:700;color:#666;background:#fff;'
+                        'border:2px solid #666;padding:2px 8px;vertical-align:middle;'
+                        'margin-left:8px;text-transform:uppercase;letter-spacing:0.5px">Pending</span>')
+            ai_section = f'<div class="section"><h2>AI 分析{ai_badge}</h2>{ai_analysis}</div>'
 
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>巡检报告 - {task.template_name}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{task_name} — 巡检报告</title>
 <style>
 
 * {{ margin:0; padding:0; box-sizing:border-box; }}
 body {{
-    font-family: -apple-system, 'Microsoft YaHei', 'PingFang SC', sans-serif;
-    background: #f4f6f9; color: #1e293b; font-size: 13px; line-height: 1.5;
+    font-family: -apple-system, 'Helvetica Neue', 'PingFang SC', sans-serif;
+    background: #fff; color: #000; font-size: 13px; line-height: 1.5;
 }}
-.report-container {{ max-width: 1480px; margin: 0 auto; background: #fff; min-height: 100vh; box-shadow: 0 0 20px rgba(0,0,0,0.05); }}
+.report-container {{ max-width: 1480px; margin: 0 auto; background: #fff; min-height: 100vh; }}
 
-/* Header */
-.report-header {{ background: linear-gradient(135deg, #1a2236, #1e2a40, #1a2236); color: #fff; padding: 16px 24px 12px; }}
+/* ---- Header ---- */
+.report-header {{
+    background: #000; color: #fff; padding: 24px 36px 20px;
+    border-bottom: 4px solid #000;
+}}
 .header-top {{ display: flex; justify-content: space-between; align-items: center; }}
-.logo-area {{ display: flex; align-items: center; gap: 12px; }}
-.logo-icon {{ font-size: 22px; width: 40px; height: 40px; background: rgba(255,255,255,0.1); border-radius: 10px; display: flex; align-items: center; justify-content: center; }}
-.report-title {{ font-size: 20px; font-weight: 700; letter-spacing: .5px; }}
-.report-subtitle {{ font-size: 12px; opacity: .75; margin-top: 2px; }}
-.meta-tag {{ background: rgba(255,255,255,0.1); padding: 4px 12px; border-radius: 12px; font-size: 11px; font-weight: 500; }}
-.header-actions {{ display: flex; gap: 8px; }}
-.export-btn {{ background: rgba(255,255,255,0.15); color: #fff; padding: 5px 14px; border-radius: 6px; font-size: 11px; font-weight: 600; text-decoration: none; transition: background .15s; }}
-.export-btn:hover {{ background: rgba(255,255,255,0.25); }}
-.export-btn-pdf {{ background: rgba(220,38,38,0.3); }}
+.logo-area {{ display: flex; align-items: center; gap: 16px; }}
+.logo-icon {{
+    font-size: 20px; font-weight: 900; width: 44px; height: 44px;
+    background: #fff; color: #000; display: flex; align-items: center; justify-content: center;
+}}
+.report-title {{ font-size: 22px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }}
+.report-subtitle {{ font-size: 11px; opacity: .6; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }}
+.report-tag {{
+    font-size: 10px; font-weight: 700; color: #000; background: #fff;
+    padding: 1px 8px; border-radius: 3px; margin-left: 10px;
+    vertical-align: middle; letter-spacing: 0; text-transform: none;
+}}
+.score-highlight {{ font-size: 20px; font-weight: 900; color: #000; opacity: 1; }}
+.header-actions {{ display: flex; gap: 12px; }}
+.export-btn {{
+    background: #fff; color: #000; padding: 6px 18px;
+    font-size: 10px; font-weight: 700; text-decoration: none;
+    border: 2px solid #fff; text-transform: uppercase; letter-spacing: 1px;
+    transition: opacity 0.15s;
+}}
+.export-btn:hover {{ opacity: 0.7; }}
+.export-btn-pdf {{ background: #000; color: #fff; border-color: #fff; }}
 
-/* Info bar */
-.info-bar {{ display: flex; background: #fff; border-bottom: 1px solid #e2e8f0; }}
-.info-item {{ flex: 1; padding: 10px 16px; text-align: center; border-right: 1px solid #f1f5f9; font-size: 11px; }}
+/* ---- Info Bar ---- */
+.info-bar {{
+    display: flex; background: #fff;
+    border-bottom: 1px solid #ccc;
+}}
+.info-item {{
+    flex: 1; padding: 14px 20px; border-right: 1px solid #e5e5e5;
+    text-align: left;
+}}
 .info-item:last-child {{ border-right: none; }}
-.info-label {{ font-size: 9px; color: #94a3b8; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }}
-.info-value {{ font-size: 11px; font-weight: 600; color: #1e293b; }}
+.info-label {{
+    display: block; font-size: 8px; color: #999;
+    text-transform: uppercase; letter-spacing: 1.5px; font-weight: 700;
+    margin-bottom: 3px;
+}}
+.info-value {{ font-size: 12px; font-weight: 700; color: #000; }}
 
-/* Summary cards */
-.summary-cards {{ display: flex; gap: 12px; padding: 20px 36px; }}
-.card {{ flex: 1; min-width: 100px; padding: 18px 14px; border-radius: 10px; text-align: center; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.15); font-weight: 500; }}
-.card-num {{ font-size: 32px; font-weight: 800; line-height: 1; font-family: JetBrains Mono, monospace; }}
-.card-lbl {{ font-size: 11px; opacity: .85; margin-top: 4px; }}
-.card-total {{ background: linear-gradient(135deg, #2c3e6b, #1a2648); }}
-.card-healthy {{ background: linear-gradient(135deg, #1a7a4a, #155e38); }}
-.card-warning {{ background: linear-gradient(135deg, #8a6020, #6a4a18); }}
-.card-error {{ background: linear-gradient(135deg, #9a2c2c, #7a2020); }}
-.card-critical {{ background: linear-gradient(135deg, #9a2c2c, #7a2020); }}
-.card-mttr {{ background: linear-gradient(135deg, #3b5b8c, #2a4a78); }}
+/* ---- Summary Cards ---- */
+.summary-cards {{ display: flex; gap: 12px; padding: 32px 36px 20px; }}
+.card {{
+    flex: 1; min-width: 100px; padding: 16px 16px 14px;
+    text-align: left; background: #fff;
+    border: 1px solid #e5e5e5; border-left: 5px solid #ccc;
+    font-weight: 500;
+}}
+.card-num {{ font-size: 32px; font-weight: 900; line-height: 1.1; font-family: 'JetBrains Mono', monospace; }}
+.card-lbl {{ font-size: 11px; color: #666; margin-top: 5px; font-weight: 600; }}
+.card-total {{ border-left-color: #6366f1; }}
+.card-total .card-num {{ color: #6366f1; }}
+.card-healthy {{ border-left-color: #16a34a; }}
+.card-healthy .card-num {{ color: #16a34a; }}
+.card-warning {{ border-left-color: #d97706; }}
+.card-warning .card-num {{ color: #d97706; }}
+.card-error {{ border-left-color: #dc2626; }}
+.card-error .card-num {{ color: #dc2626; }}
+.card-critical {{ border-left-color: #991b1b; }}
+.card-critical .card-num {{ color: #991b1b; }}
+.card-mttr {{ border-left-color: #2563eb; }}
+.card-mttr .card-num {{ color: #2563eb; }}
 
-/* Sections */
-.section {{ padding: 20px 36px; border-top: 1px solid #f1f5f9; }}
-.section h2 {{ font-size: 14px; font-weight: 700; color: #1e293b; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }}
+/* ---- Sections ---- */
+.section {{ padding: 28px 36px; border-top: 2px solid #000; }}
+.section h2 {{
+    font-size: 14px; font-weight: 900; color: #000;
+    margin-bottom: 16px; text-transform: uppercase; letter-spacing: 1.5px;
+    padding-bottom: 8px; border-bottom: 2px solid #000;
+    display: flex; align-items: center; gap: 10px;
+}}
 
-/* Matrix table */
-.table-wrap {{ overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 8px; }}
-.matrix-table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
-.matrix-table th {{ background: #f8fafc; padding: 8px 10px; text-align: center; border-bottom: 2px solid #e2e8f0; color: #94a3b8; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; position: sticky; top: 0; }}
-.matrix-table th:first-child {{ text-align: left; min-width: 180px; }}
-.matrix-table td {{ padding: 7px 10px; text-align: center; border-bottom: 1px solid #f1f5f9; }}
-.matrix-table tr:nth-child(even) td {{ background: #fafafa; }}
-.matrix-table tr:hover td {{ background: #f0f5ff; }}
-.matrix-host {{ font-weight: 600; color: #1e293b; }}
-.matrix-ip {{ color: #94a3b8; font-size: 10px; margin-left: 6px; }}
-.badge {{ display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 700; color: #fff; margin-left: 6px; }}
-.value-na {{ color: #cbd5e1; }}
+/* ---- Matrix Table ---- */
+.table-wrap {{
+    overflow-x: auto; border: 2px solid #000; max-height: 70vh;
+}}
+.matrix-table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+.matrix-table thead th {{
+    background: #000; padding: 8px; text-align: center;
+    border-bottom: 2px solid #000; color: #fff; font-size: 9px;
+    font-weight: 700; white-space: nowrap; position: sticky; top: 0; z-index: 5;
+}}
+.group-header {{ text-transform: uppercase; letter-spacing: 1.5px; font-size: 9px !important; }}
+.group-cpu {{ background: #2563eb !important; color: #fff !important; }}
+.group-mem {{ background: #16a34a !important; color: #fff !important; }}
+.group-disk {{ background: #d97706 !important; color: #fff !important; }}
+.group-diskio {{ background: #7c3aed !important; color: #fff !important; }}
+.group-net {{ background: #0891b2 !important; color: #fff !important; }}
+.group-other {{ background: #6b7280 !important; color: #fff !important; }}
+.col-header {{
+    background: #f5f5f5 !important; color: #000 !important;
+    font-weight: 700 !important; font-size: 8px !important;
+    text-transform: uppercase; letter-spacing: 0.5px;
+}}
+/* Frozen columns */
+.sticky-col {{ position: sticky !important; z-index: 3 !important; background: #fff !important; }}
+.sticky-col.col-host {{ left: 0; min-width: 160px; max-width: 160px; border-right: 2px solid #000; }}
+.sticky-col.col-score {{ left: 160px; min-width: 50px; max-width: 50px; border-right: 1px solid #ccc; }}
+.matrix-table thead .sticky-col {{ z-index: 6 !important; background: #000 !important; color: #fff !important; }}
+.matrix-table tr:nth-child(even) .sticky-col {{ background: #fafafa !important; }}
+.matrix-table tr:hover .sticky-col {{ background: #f0f0f0 !important; }}
+.matrix-table td {{
+    padding: 6px 8px; text-align: center; border-bottom: 1px solid #e5e5e5; font-size: 11px;
+}}
+.matrix-host {{
+    font-weight: 700; color: #000; font-size: 11px;
+    display: block; overflow: hidden; text-overflow: ellipsis; max-width: 140px;
+}}
+.matrix-score {{ font-weight: 900; font-family: 'JetBrains Mono', monospace; }}
+.badge {{
+    display: inline-block; padding: 2px 8px;
+    font-size: 9px; font-weight: 700; color: #fff; margin-left: 6px;
+    background: #000; text-transform: uppercase; letter-spacing: 0.5px;
+}}
+.value-na {{ color: #ccc; }}
 
-/* TOP cards */
-.top-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }}
-.top10-card {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }}
-.top10-title {{ font-size: 13px; font-weight: 700; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 2px solid #334155; display: inline-block; }}
-.top10-table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
-.top10-table th {{ padding: 5px 8px; text-align: left; color: #64748b; font-size: 10px; border-bottom: 1px solid #e2e8f0; }}
-.top10-table td {{ padding: 5px 8px; border-bottom: 1px solid #f1f5f9; }}
-.rank {{ font-weight: 800; color: #475569; width: 30px; }}
-.top-metric {{ font-weight: 600; }}
-.top-raw {{ color: #94a3b8; font-weight: 400; font-size: 11px; margin-left: 6px; }}
+/* ---- Multi-instance inline cells ---- */
+.multi-cell {{ text-align: left; padding: 6px 8px; line-height: 1.8; font-size: 10px; vertical-align: middle; }}
+.mii {{ display: inline-block; margin: 0 10px 0 0; white-space: nowrap; }}
+.mii-name {{ font-size: 9px; color: #888; font-weight: 400; margin-right: 2px; }}
+.mii-val {{ font-weight: 700; font-family: 'JetBrains Mono', monospace; font-size: 10px; }}
+.mii-unit {{ font-size: 7px; color: #aaa; font-weight: 400; margin-left: 1px; }}
+.inst-tag {{ font-size: 8px; color: #888; font-weight: 400; margin-right: 1px; }}
 
-/* Alerts */
-.alert-list {{ display: flex; flex-direction: column; gap: 4px; }}
-.alert-item {{ padding: 8px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; }}
-.alert-critical {{ background: #fef2f2; color: #7f1d1d; border-left: 3px solid #ef4444; font-size: 12px; }}
-.alert-error {{ background: #fef2f2; color: #991b1b; border-left: 3px solid #ef4444; }}
-.alert-warning {{ background: #fffbeb; color: #92400e; border-left: 3px solid #f59e0b; font-size: 12px; }}
-.dot-critical, .dot-error {{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }}
-.dot-critical {{ background: #b91c1c; }} .dot-error {{ background: #ef4444; }} .dot-warning {{ background: #f59e0b; }}
-.no-alert {{ text-align: center; padding: 24px; background: #f8fafc; border-radius: 8px; color: #94a3b8; }}
-.no-alert-icon {{ font-size: 32px; margin-bottom: 6px; }}
+/* ---- Matrix plain value cells (no bar) ---- */
+.matrix-val {{ font-weight: 600; font-size: 12px; white-space: nowrap; }}
+.val-num {{ font-weight: 700; font-family: 'JetBrains Mono', monospace; font-size: 11px; }}
+.val-unit {{ font-size: 8px; color: #888; font-weight: 400; margin-left: 1px; }}
 
-/* Alert table (持续时间 / 解决时间) */
-.alert-table-wrap {{ overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 8px; }}
-.alert-table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
-.alert-table th {{ background: #f8fafc; padding: 8px 10px; text-align: left; border-bottom: 2px solid #e2e8f0; color: #94a3b8; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; }}
-.alert-table td {{ padding: 7px 10px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }}
+/* ---- MiniBar ---- */
+.minibar {{ display: flex; align-items: center; gap: 5px; }}
+.minibar-track {{ flex: 1; height: 4px; background: #e5e5e5; overflow: hidden; }}
+.minibar-fill {{ height: 100%; }}
+.minibar-val {{ font-size: 10px; font-family: 'JetBrains Mono', monospace; width: 38px; text-align: right; color: #000; font-weight: 600; }}
+.mb-g {{ background: #000; }}
+.mb-a {{ background: #cc9900; }}
+.mb-r {{ background: #cc0000; }}
+.minibar-fill.mb-io {{ background: #000; }}
+
+/* ---- Two-Column Layout ---- */
+.matrix-top-layout {{ display: flex; gap: 24px; align-items: flex-start; }}
+.matrix-panel {{ flex: 1 1 65%; min-width: 0; }}
+.top-panel {{
+    flex: 0 0 300px; max-width: 320px;
+    position: sticky; top: 12px;
+    max-height: calc(100vh - 24px); overflow-y: auto;
+}}
+.panel-title {{
+    font-size: 11px; font-weight: 900; color: #000;
+    text-transform: uppercase; letter-spacing: 1.5px;
+    margin-bottom: 12px; padding-bottom: 8px;
+    border-bottom: 2px solid #000;
+}}
+
+/* ---- TOP List ---- */
+.top-list {{ display: flex; flex-direction: column; gap: 12px; }}
+.top10-card {{
+    background: #fff; border: 2px solid #000;
+    padding: 12px; transition: opacity 0.15s;
+}}
+.top10-card:hover {{ opacity: 0.8; }}
+.top10-title {{
+    font-size: 10px; font-weight: 900;
+    text-transform: uppercase; letter-spacing: 1.5px;
+    margin-bottom: 8px; padding-bottom: 6px;
+    border-bottom: 2px solid #000; color: #000;
+    display: inline-block;
+}}
+.top10-table {{ width: 100%; border-collapse: collapse; font-size: 10px; }}
+.top10-table th {{
+    font-size: 8px; color: #999; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1px;
+    text-align: left; padding: 4px 4px;
+    border-bottom: 1px solid #ccc;
+}}
+.top10-table td {{ padding: 4px 4px; border-bottom: 1px solid #e5e5e5; vertical-align: middle; }}
+.top10-table .rank {{ font-weight: 900; color: #000; font-size: 11px; width: 24px; }}
+.top10-table .top-host {{
+    font-weight: 700; color: #000; font-size: 10px;
+    max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4;
+}}
+.top-inst {{ display: block; font-size: 8px; color: #999; font-weight: 400; text-transform: uppercase; }}
+.top-bar-cell {{ display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 2px; }}
+.top-bar-wrap {{
+    height: 5px; width: 100%; background: #e5e5e5; overflow: hidden;
+}}
+.top-bar-fill {{ height: 100%; transition: width 0.15s ease; }}
+.top-bar-val {{
+    font-size: 10px; font-weight: 700; text-align: right;
+    white-space: nowrap;
+}}
+.top-metric {{ font-weight: 700; }}
+.top-raw {{ color: #999; font-weight: 400; font-size: 9px; margin-left: 4px; }}
+
+/* ---- Alerts ---- */
+.alert-list {{ display: flex; flex-direction: column; gap: 8px; }}
+.alert-item {{
+    padding: 12px 16px; font-size: 12px; font-weight: 500;
+    background: #fff; border: 2px solid #000;
+}}
+.alert-critical, .alert-error {{ border-left: 6px solid #cc0000; }}
+.alert-warning {{ border-left: 6px solid #cc9900; }}
+.dot-critical, .dot-error, .dot-warning {{
+    display: inline-block; width: 8px; height: 8px; margin-right: 8px;
+}}
+.dot-critical {{ background: #000; }}
+.dot-error {{ background: #cc0000; }}
+.dot-warning {{ background: #cc9900; }}
+.no-alert {{
+    text-align: center; padding: 28px;
+    background: #fafafa; border: 2px solid #000;
+    color: #999; font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px;
+}}
+.no-alert-icon {{ font-size: 32px; margin-bottom: 8px; }}
+
+/* Alert Table */
+.alert-table-wrap {{ overflow-x: auto; border: 2px solid #000; }}
+.alert-table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+.alert-table th {{
+    background: #000; padding: 8px 12px; text-align: left;
+    border-bottom: 2px solid #000; color: #fff; font-size: 9px;
+    font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; white-space: nowrap;
+}}
+.alert-table td {{ padding: 8px 12px; border-bottom: 1px solid #e5e5e5; white-space: nowrap; }}
 .alert-table tr:nth-child(even) td {{ background: #fafafa; }}
-.alert-table tr:hover td {{ background: #f0f5ff; }}
-.sev-badge {{ display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 700; }}
-.status-resolved {{ color: #16a34a; font-weight: 600; }}
-.status-unresolved {{ color: #dc2626; font-weight: 600; }}
+.alert-table tr:hover td {{ background: #f0f0f0; }}
+.sev-badge {{
+    display: inline-block; padding: 2px 8px;
+    font-size: 10px; font-weight: 700; color: #fff;
+    letter-spacing: 0.5px;
+}}
+.sev-healthy {{ background: #16a34a; }}
+.sev-warning {{ background: #d97706; }}
+.sev-error {{ background: #dc2626; }}
+.sev-critical {{ background: #991b1b; }}
+.sev-unknown {{ background: #94a3b8; }}
+.status-resolved {{ color: #000; font-weight: 700; }}
+.status-unresolved {{ color: #cc0000; font-weight: 700; }}
 .mono {{ font-family: 'JetBrains Mono', monospace; }}
 
-/* AI 一句式建议（报告告警表内注入） */
-.ai-suggestion-row {{ background: #f8faff; }}
-.ai-suggestion-row:hover td {{ background: #f0f5ff; }}
+/* ---- AI Suggestions ---- */
+.ai-suggestion-row {{ background: #fafafa; }}
+.ai-suggestion-row:hover td {{ background: #f0f0f0; }}
 .ai-suggestion-cell {{ padding: 6px 10px !important; white-space: normal !important; }}
-.ai-badge {{ display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; font-size: 9px; font-weight: 600; background: #f5f3ff; color: #7c3aed; border: 1px solid #ede9fe; vertical-align: middle; }}
-.ai-suggestion-text {{ font-size: 12px; color: #475569; }}
-.ai-badge-muted {{ background: #f1f5f9; color: #94a3b8; border-color: #e2e8f0; }}
-.ai-suggestion-muted {{ color: #94a3b8; font-style: italic; }}
+.ai-badge {{
+    display: inline-block; margin-right: 6px; padding: 0 5px;
+    font-size: 8px; font-weight: 700; background: #000; color: #fff;
+    border: 1px solid #000; vertical-align: middle; text-transform: uppercase;
+}}
+.ai-suggestion-text {{ font-size: 11px; color: #333; }}
+.ai-badge-muted {{ background: #ccc; color: #666; border-color: #ccc; }}
+.ai-suggestion-muted {{ color: #999; }}
 
-/* P2: AI 结构化建议卡片 */
 .ai-structured {{ display:inline-block; vertical-align:top; max-width:92%; }}
-.ai-summary-label, .ai-sub-label {{ font-weight:600; color:#7c3aed; margin-right:4px; }}
-.risk-badge {{ display:inline-block; padding:1px 8px; border-radius:10px; font-size:10px; font-weight:700; margin-left:6px; vertical-align:middle; }}
-.risk-low {{ background:#dcfce7; color:#15803d; }}
-.risk-medium {{ background:#fef9c3; color:#a16207; }}
-.risk-high {{ background:#ffedd5; color:#c2410b; }}
-.risk-critical {{ background:#fee2e2; color:#b91c1c; }}
-.ai-sub {{ margin-top:2px; font-size:12px; color:#475569; }}
+.ai-summary-label, .ai-sub-label {{
+    font-weight:700; color:#000; margin-right:4px; text-transform:uppercase; font-size:10px;
+}}
+.risk-badge {{
+    display:inline-block; padding:1px 8px; font-size:9px; font-weight:700; margin-left:6px;
+    vertical-align:middle; border:1px solid #000; text-transform:uppercase;
+}}
+.risk-low {{ background:#fff; color:#000; }}
+.risk-medium {{ background:#fff; color:#000; border-color:#cc9900; }}
+.risk-high {{ background:#fff; color:#cc0000; border-color:#cc0000; }}
+.risk-critical {{ background:#000; color:#fff; }}
+.ai-sub {{ margin-top:2px; font-size:11px; color:#333; }}
 .ai-sub-list {{ display:inline; margin:0; padding-left:14px; }}
 .ai-sub-list li {{ margin:0; }}
-.ai-freshness {{ display:inline-block; margin-left:10px; font-size:10px; color:#94a3b8; font-style:italic; vertical-align:bottom; }}
+.ai-freshness {{
+    display:inline-block; margin-left:10px; font-size:9px; color:#999;
+    vertical-align:bottom; text-transform:uppercase;
+}}
 
-/* AI */
-.ai-content {{ background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 16px 20px; font-size: 12px; line-height: 1.7; color: #1e3a5f; }}
-.ai-content h3 {{ color: #0284c7; font-size: 13px; margin: 12px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #bae6fd; }}
+/* ---- AI Analysis ---- */
+.ai-analysis {{
+    border: 2px solid #000; padding: 20px 24px; margin: 0;
+}}
+.ai-header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
+.ai-title {{
+    font-size: 14px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px;
+}}
+.ai-marker {{ flex: 1; height: 2px; background: #000; }}
+.ai-content {{
+    font-size: 12px; line-height: 1.7; color: #000;
+}}
+.ai-content h3 {{
+    color: #000; font-size: 11px; font-weight: 900; text-transform: uppercase;
+    letter-spacing: 1.5px; margin: 16px 0 8px; padding-bottom: 4px;
+    border-bottom: 2px solid #000;
+}}
 .ai-content h3:first-child {{ margin-top: 0; }}
-.ai-content p, .ai-content li {{ margin: 3px 0; }}
-.ai-content strong {{ font-weight: 600; }}
+.ai-content p, .ai-content li {{ margin: 4px 0; }}
+.ai-content strong {{ font-weight: 900; }}
 .ai-content ul.ai-list {{ margin: 4px 0; padding-left: 0; list-style: none; }}
 .ai-content ul.ai-list li {{ margin: 2px 0 2px 10px; padding-left: 12px; position: relative; }}
-.ai-content ul.ai-list li::before {{ content: "•"; position: absolute; left: 0; color: #0284c7; }}
+.ai-content ul.ai-list li::before {{ content: "\\2014"; position: absolute; left: 0; color: #000; }}
 
-/* Footer */
-.footer {{ text-align: center; padding: 16px 32px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 11px; }}
+/* ---- Footer ---- */
+.footer {{
+    background: #000; color: #fff; padding: 20px 36px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
+    text-align: left; display: flex; justify-content: space-between;
+}}
+.footer strong {{ font-weight: 900; }}
 
-/* Print */
+/* ---- Print ---- */
 @media print {{
     body {{ background: #fff; font-size: 10px; }}
-    .report-container {{ box-shadow: none; max-width: 100%; }}
-    .report-header {{ padding: 12px 16px !important; }}
-    .section {{ padding: 10px 16px !important; break-inside: avoid; }}
-    .section h2 {{ font-size: 12px !important; margin-bottom: 6px !important; }}
-    .summary-cards {{ padding: 10px 16px !important; gap: 6px !important; }}
-    .card {{ padding: 8px 4px !important; }}
-    .card-num {{ font-size: 18px !important; }}
-    .card-lbl {{ font-size: 9px !important; }}
+    .report-container {{ max-width: 100%; }}
+    .report-header {{ padding: 16px 24px !important; }}
+    .section {{ padding: 14px 24px !important; break-inside: avoid; }}
+    .section h2 {{ font-size: 12px !important; margin-bottom: 10px !important; }}
+    .summary-cards {{ padding: 16px 24px !important; }}
+    .card {{ padding: 12px 8px !important; }}
+    .card-num {{ font-size: 22px !important; }}
+    .card-lbl {{ font-size: 8px !important; }}
     .matrix-table {{ font-size: 9px !important; }}
     .matrix-table th, .matrix-table td {{ padding: 4px 6px !important; }}
     .info-bar {{ font-size: 9px; }}
-    .info-item {{ padding: 6px 8px; }}
-    .top-grid {{ gap: 6px; }}
-    .top10-card {{ padding: 8px; }}
+    .info-item {{ padding: 8px 12px; }}
+    .matrix-top-layout {{ flex-direction: column; }}
+    .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
+    .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
+    .top10-card {{ padding: 8px; flex: 1 1 45%; min-width: 150px; }}
 }}
 @page {{ size: A4 landscape; margin: 0.6cm 0.8cm; }}
 
-/* 移动端自适应 (最小适配 375px) */
+/* ---- Mobile ---- */
 @media (max-width: 768px) {{
     body {{ font-size: 14px; }}
     .summary-cards {{ flex-direction: column; }}
-    .card-num {{ font-size: 20px; }}
+    .card {{ border-right: 2px solid #000; border-bottom: none; }}
+    .card:last-child {{ border-bottom: 2px solid #000; }}
+    .card-num {{ font-size: 24px; }}
     .info-value {{ font-size: 13px; }}
-    .report-header {{ padding: 14px 16px 10px; }}
+    .report-header {{ padding: 18px 20px 14px; }}
     .report-title {{ font-size: 17px; }}
-    .section {{ padding: 16px; }}
+    .section {{ padding: 20px; }}
     .info-bar {{ flex-wrap: wrap; }}
     .info-item {{ flex: 1 1 33%; }}
-    /* 告警表格转为卡片式，避免窄屏挤压/溢出 */
+    .matrix-top-layout {{ flex-direction: column; }}
+    .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
+    .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 6px; }}
+    .top10-card {{ padding: 8px; flex: 1 1 45%; min-width: 150px; }}
+    .sticky-col.col-host {{ min-width: 100px; max-width: 100px; }}
+    .sticky-col.col-score {{ min-width: 40px; max-width: 40px; left: 100px; }}
+    .matrix-host {{ font-size: 10px; max-width: 90px; }}
     .alert-table-wrap {{ border: none; }}
     .alert-table thead {{ display: none; }}
     .alert-table, .alert-table tbody, .alert-table tr, .alert-table td {{ display: block; width: 100%; }}
-    .alert-table tr {{ margin-bottom: 10px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 2px 10px; }}
+    .alert-table tr {{ margin-bottom: 10px; border: 2px solid #000; padding: 2px 10px; }}
     .alert-table tr:hover td {{ background: transparent; }}
     .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; }}
-    .alert-table td::before {{ content: attr(data-label); font-weight: 600; color: #64748b; margin-right: 12px; }}
+    .alert-table td::before {{ content: attr(data-label); font-weight: 700; color: #000; margin-right: 12px; text-transform: uppercase; font-size: 10px; }}
     .alert-table td.mono {{ font-size: 13px; }}
 }}
 
-/* Mini Bar */
-.minibar {{ display: flex; align-items: center; gap: 4px; }}
-.minibar-track {{ flex: 1; height: 4px; background: #e2e8f0; border-radius: 2px; overflow: hidden; }}
-.minibar-fill {{ height: 100%; border-radius: 2px; }}
-.minibar-val {{ font-size: 10px; font-family: JetBrains Mono, monospace; width: 36px; text-align: right; color: #64748b; }}
-.mb-g {{ background: #4ade80; }}
-.mb-a {{ background: #f59e0b; }}
-.mb-r {{ background: #ef4444; }}
 </style>
 </head>
 <body>
 <div class="report-container">
-    <!-- 头部 -->
+    <!-- Header -->
     <div class="report-header">
         <div class="header-top">
             <div class="logo-area">
-                <div class="logo-icon">🔍</div>
+                <div class="logo-icon">巡</div>
                 <div>
-                    <div class="report-title">系统巡检报告</div>
-                    <div class="report-subtitle">{task.template_name}</div>
+                    <div class="report-title">{task_name}{period_tag_html}</div>
+                    <div class="report-subtitle">系统健康评分 <span class="score-highlight">{score_display}</span> / 100</div>
                 </div>
             </div>
             <div class="header-actions">
@@ -610,7 +1017,8 @@ body {{
             </div>
         </div>
     </div>
-    <!-- 信息栏 -->
+
+    <!-- Info Bar -->
     <div class="info-bar">
         <div class="info-item"><span class="info-label">巡检时间</span><span class="info-value">{task.started_at.strftime("%Y-%m-%d %H:%M:%S") if task.started_at else '—'}</span></div>
         <div class="info-item"><span class="info-label">巡检方式</span><span class="info-value">{'定时任务' if (task.trigger_type or '').startswith('scheduled') else '手动执行'}</span></div>
@@ -619,42 +1027,54 @@ body {{
         <div class="info-item"><span class="info-label">检查指标</span><span class="info-value">{total} 项</span></div>
     </div>
 
-    <!-- 总览卡片 -->
+    <!-- Summary Cards -->
     <div class="summary-cards">
         <div class="card card-total"><div class="card-num">{total}</div><div class="card-lbl">检查指标</div></div>
         <div class="card card-healthy"><div class="card-num">{healthy}</div><div class="card-lbl">健康</div></div>
         <div class="card card-warning"><div class="card-num">{n_warning + sum(1 for a in (zabbix_alerts or []) if int(a.get("severity",0))==2)}</div><div class="card-lbl">告警</div></div>
         <div class="card card-error"><div class="card-num">{n_error + sum(1 for a in (zabbix_alerts or []) if int(a.get("severity",0))==3)}</div><div class="card-lbl">错误</div></div>
         <div class="card card-critical"><div class="card-num">{n_critical + sum(1 for a in (zabbix_alerts or []) if int(a.get("severity",0))>=4)}</div><div class="card-lbl">严重</div></div>
-        <div class="card card-mttr" title="MTTR = 已解决告警 (解决时间 − 触发时间) 的平均值"><div class="card-num">{mttr_display}</div><div class="card-lbl">MTTR (h)</div></div>
+        <div class="card card-mttr" title="Mean Time To Resolution"><div class="card-num">{mttr_display}</div><div class="card-lbl">MTTR (h)</div></div>
     </div>
 
-    <!-- 矩阵总览 -->
+    <!-- Metric Matrix + TOP Rankings -->
     <div class="section">
-        <h2>📊 指标矩阵总览</h2>
-        <div class="table-wrap">
-            <table class="matrix-table">
-                <thead><tr><th style="text-align:left;min-width:140px">主机</th><th style="text-align:left;min-width:100px">IP</th><th>评分</th>{check_headers}</tr></thead>
-                <tbody>{matrix_rows}</tbody>
-            </table>
+        <h2>指标矩阵 <span style="font-size:11px;color:#999;font-weight:400;text-transform:none;letter-spacing:0">&amp; TOP 排名</span></h2>
+        <div class="matrix-top-layout">
+            <div class="matrix-panel">
+                <div class="table-wrap">
+                    <table class="matrix-table">
+                        <thead>
+                            <tr>
+                                <th rowspan="2" class="sticky-col col-host" style="text-align:left">主机</th>
+                                <th rowspan="2" class="sticky-col col-score">评分</th>
+                                {header_l1}
+                            </tr>
+                            <tr>{header_l2}</tr>
+                        </thead>
+                        <tbody>{matrix_rows}</tbody>
+                    </table>
+                </div>
+            </div>
+            {f'''<div class="top-panel">
+                <div class="panel-title">TOP 排名</div>
+                <div class="top-list">{top_sections}</div>
+            </div>''' if top_sections else ''}
         </div>
     </div>
 
-    <!-- TOP 排名 -->
-    {f'<div class="section"><h2>🏆 TOP 指标排名</h2><div class="top-grid">{top_sections}</div></div>' if top_sections else ''}
-
-    <!-- 告警列表 -->
+    <!-- Alerts -->
     <div class="section">
-        <h2>🚨 异常告警 <span style="font-size:13px;color:#64748b;font-weight:400">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
+        <h2>异常告警 <span style="font-size:11px;color:#999;font-weight:400;text-transform:none;letter-spacing:0">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
         {alert_html}
     </div>
 
     {ai_section}
 
-    <!-- 页脚 -->
+    <!-- Footer -->
     <div class="footer">
-        <p>本报告由 <strong>Zabbix 智能巡检系统</strong> 自动生成</p>
-        <p style="margin-top:2px">生成时间: {now_str}</p>
+        <span>Zabbix 智能巡检系统</span>
+        <span>{now_str}</span>
     </div>
 </div>
 <script>
@@ -684,6 +1104,7 @@ function downloadReport(fmt) {{
             host_map.setdefault(r.host_name, []).append({
                 "host_id": r.host_id, "host_ip": r.host_ip,
                 "check_type": r.check_type, "check_name": r.check_name,
+                "instance": getattr(r, "instance", None),
                 "item_key": r.item_key, "current_value": r.current_value,
                 "raw_value": r.raw_value, "unit": r.unit,
                 "severity": r.severity, "has_anomaly": r.has_anomaly,
@@ -751,10 +1172,11 @@ function downloadReport(fmt) {{
 
             groups = defaultdict(list)
             for r in all_results:
-                groups[(r.host_name, r.check_type)].append(r)
+                # 按 check_name 分组（含实例标签），多实例扇出的分区/网卡各自聚合
+                groups[(r.host_name, r.check_name)].append(r)
 
             synth_results = []
-            for (hname, ctype), items in groups.items():
+            for (hname, _cname), items in groups.items():
                 base = items[0]
                 vals = [r.raw_value for r in items if r.raw_value is not None]
                 avg_val = sum(vals) / len(vals) if vals else None
@@ -766,6 +1188,7 @@ function downloadReport(fmt) {{
                     host_name=base.host_name, host_ip=getattr(base, "host_ip", ""),
                     check_type=base.check_type, check_name=base.check_name,
                     item_key=base.item_key, unit=base.unit,
+                    instance=getattr(base, "instance", None),
                     current_value=latest.current_value or base.current_value,
                     raw_value=avg_val, severity=base.severity,
                     warning_threshold=getattr(base, "warning_threshold", ""),
@@ -776,7 +1199,7 @@ function downloadReport(fmt) {{
 
             synth = db_tasks[-1]
             synth.template_name = period_icon + period_label + " -- " + (synth.template_name or "\u5de1\u68c0\u62a5\u544a")
-            html = self.generate_html(synth, synth_results, zabbix_alerts=None, ai_html=task.ai_overview or "", duration_results=all_results)
+            html = self.generate_html(synth, synth_results, zabbix_alerts=None, ai_html=task.ai_overview or "", duration_results=all_results, period=period)
             if period == "daily":
                 return html
 
@@ -791,10 +1214,10 @@ function downloadReport(fmt) {{
                 )
                 sd = delta.get("score_delta") or 0
                 arrow = "\u2191" if sd > 0 else "\u2193" if sd < 0 else "\u2192"
-                color = "#16a34a" if sd >= 0 else "#dc2626"
-                trend_css = '.trend-bar-col{display:flex;flex-direction:column;align-items:center;flex:1;min-width:20px}.trend-bar{width:100%;background:linear-gradient(180deg,#3b82f6,#60a5fa);border-radius:3px 3px 0 0;min-height:4px}.trend-val{font-size:10px;color:#64748b;margin-bottom:2px}.trend-label{font-size:9px;color:#94a3b8;margin-top:2px}'
+                color = "#000" if sd >= 0 else "#cc0000"
+                trend_css = '.trend-bar-col{display:flex;flex-direction:column;align-items:center;flex:1;min-width:20px}.trend-bar{width:100%;background:#000;min-height:4px}.trend-val{font-size:10px;color:#000;margin-bottom:2px;font-weight:700}.trend-label{font-size:9px;color:#999;margin-top:2px}'
                 html = html.replace("</style>", trend_css + "</style>")
-                trend_html = '<div class="section"><h2>\U0001f4c8 \u8bc4\u5206\u8d8b\u52bf</h2><p style="font-size:14px;margin-bottom:12px;color:#64748b">\u76f8\u6bd4\u4e0a\u5468\u671f\u5747\u5206 <span style="color:' + color + ';font-weight:700">' + arrow + " " + str(round(abs(sd), 1)) + '</span></p><div class="trend-chart" style="display:flex;align-items:flex-end;gap:6px;height:120px;padding:8px 0">' + bars + '</div></div>'
+                trend_html = '<div class="section"><h2>SCORE TREND</h2><p style="font-size:14px;margin-bottom:12px;color:#666">相比上周期均分 <span style="color:' + color + ';font-weight:900">' + arrow + " " + str(round(abs(sd), 1)) + '</span></p><div class="trend-chart" style="display:flex;align-items:flex-end;gap:6px;height:120px;padding:8px 0">' + bars + '</div></div>'
                 idx = html.rfind('<div class="section">')
                 if idx > 0:
                     html = html[:idx] + trend_html + html[idx:]

@@ -23,6 +23,9 @@ from app.zabbix.client import (
     ZabbixClient, HostService, ItemService, HistoryService, TrendService,
 )
 from app.services.health_scorer import HealthScorer
+from app.services.item_matcher import (
+    MULTI_INSTANCE_SPECS, classify_item_key, resolve_matches, normalize_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,109 +185,140 @@ class InspectionEngine:
 
         results = []
         host_checks = [c for c in checks if c.get("enabled", True)]
-
-        # 收集候选 item_key（主 key + 回退候选），提升跨主机可移植性
-        check_candidates = []  # (check, [候选 key...])
-        for check in host_checks:
-            keys = self._resolve_item_keys(check)
-            if keys:
-                check_candidates.append((check, keys))
-
-        if not check_candidates:
+        if not host_checks:
             return results
 
-        # 汇总所有候选 key（去重）后批量查询
-        all_keys = []
-        for _, keys in check_candidates:
-            for k in keys:
-                if k not in all_keys:
-                    all_keys.append(k)
-        items = await item_svc.get_by_keys(host_id, all_keys)
-        item_map = {item["key_"]: item for item in items}
+        # 判断是否需要全量监控项（模糊 / 通配符 / 多实例自动发现）
+        def _needs_full(c: dict) -> bool:
+            cls = classify_item_key(self._effective_item_key(c))
+            if cls in ("keyword", "wildcard"):
+                return True
+            return cls == "empty" and c.get("type", "") in MULTI_INSTANCE_SPECS
 
-        for check, keys in check_candidates:
-            item = None
-            for k in keys:
-                if k in item_map:
-                    item = item_map[k]
-                    break
-            if not item:
-                # 主 key 与所有回退候选均未命中
+        if any(_needs_full(c) for c in host_checks):
+            # 一次取回该主机全部监控项，本地完成各检查项匹配（一台主机一次 API 调用）
+            items = await item_svc.get_by_host(host_id)
+        else:
+            # 快路径：仅精确 key / 默认候选，批量 filter 查询
+            all_keys = []
+            for c in host_checks:
+                eff = self._effective_item_key(c)
+                keys = [eff] if eff else self._default_item_keys(c)
+                for k in keys:
+                    if k and k not in all_keys:
+                        all_keys.append(k)
+            items = await item_svc.get_by_keys(host_id, all_keys) if all_keys else []
+
+        for check in host_checks:
+            ctype = check.get("type", "")
+            eff_key = self._effective_item_key(check)
+            default_keys = self._default_item_keys(check) if not eff_key else []
+            _, matches = resolve_matches(ctype, eff_key, items, default_keys)
+
+            # 如果模板配置了 matched_items，只保留选中的实例
+            selected_instances = check.get("matched_items") or None
+            if selected_instances:
+                selected_set = set(selected_instances)
+                matches = [m for m in matches if (m.get("instance") or "") in selected_set]
+
+            if not matches:
+                # 精确 key 未命中 / 模糊、通配、发现无匹配 / 默认候选均不存在
                 results.append(InspectionResult(
                     task_id=task.id,
                     host_id=host_id,
                     host_name=host_name,
                     host_ip=host_ip,
-                    check_type=check["type"],
+                    check_type=ctype,
                     check_name=check.get("name", ""),
                     item_key="",
                     severity=Severity.UNKNOWN,
                     current_value="N/A (监控项不存在)",
                 ))
                 continue
-            item_key = item["key_"]  # 使用实际命中的 key
 
-            # 获取最新值
-            last_value = item.get("lastvalue", "")
-            raw_value = self._parse_float(last_value)
-            unit = check.get("unit") or item.get("units", "")
-            display_value = self._format_value(check, last_value, raw_value, unit)
+            base_name = check.get("name", "")
+            for m in matches:
+                item = m["item"]
+                inst = m.get("instance") or ""
+                item_key = item["key_"]
 
-            # 阈值判断
-            severity = self._evaluate_threshold(raw_value, check)
-            warning_desc = self._describe_threshold(check.get("warning", {}))
-            error_desc = self._describe_threshold(check.get("error", {}))
+                # 获取最新值（pfree 等按需归一为使用率，保证阈值方向一致）
+                last_value = item.get("lastvalue", "")
+                raw_value = normalize_value(
+                    ctype, m.get("mode", ""), self._parse_float(last_value)
+                )
+                unit = check.get("unit") or item.get("units", "")
+                display_value = self._format_value(check, last_value, raw_value, unit)
 
-            result = InspectionResult(
-                task_id=task.id,
-                host_id=host_id,
-                host_name=host_name,
-                host_ip=host_ip,
-                check_type=check["type"],
-                check_name=check.get("name", item.get("name", item_key)),
-                item_key=item_key,
-                item_id=int(item["itemid"]),
-                current_value=display_value,
-                raw_value=raw_value,
-                unit=unit,
-                severity=Severity(severity),
-                warning_threshold=warning_desc,
-                error_threshold=error_desc,
-            )
+                # 阈值判断（全部实例统一阈值）
+                severity = self._evaluate_threshold(raw_value, check)
+                warning_desc = self._describe_threshold(check.get("warning", {}))
+                error_desc = self._describe_threshold(check.get("error", {}))
 
-            # 趋势分析（可选）
-            if check.get("trend_analysis", False) and raw_value is not None:
-                try:
-                    trend_result = await self._analyze_trend(
-                        client, int(item["itemid"]), raw_value
-                    )
-                    result.trend_value = trend_result.get("trend_value")
-                    result.trend_deviation = trend_result.get("deviation")
-                    result.has_anomaly = trend_result.get("is_anomaly", False)
-                    if result.has_anomaly:
-                        result.anomaly_detail = trend_result.get("detail")
-                except Exception as e:
-                    logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
+                # 多实例扇出时 check_name 附带实例标签，便于报告/告警区分
+                display_name = base_name or item.get("name", item_key)
+                if inst:
+                    display_name = f"{display_name} · {inst}"
 
-            results.append(result)
+                result = InspectionResult(
+                    task_id=task.id,
+                    host_id=host_id,
+                    host_name=host_name,
+                    host_ip=host_ip,
+                    check_type=ctype,
+                    check_name=display_name,
+                    item_key=item_key,
+                    item_id=int(item["itemid"]),
+                    instance=inst or None,
+                    current_value=display_value,
+                    raw_value=raw_value,
+                    unit=unit,
+                    severity=Severity(severity),
+                    warning_threshold=warning_desc,
+                    error_threshold=error_desc,
+                )
+
+                # 趋势分析（可选）
+                if check.get("trend_analysis", False) and raw_value is not None:
+                    try:
+                        trend_result = await self._analyze_trend(
+                            client, int(item["itemid"]), raw_value
+                        )
+                        result.trend_value = trend_result.get("trend_value")
+                        result.trend_deviation = trend_result.get("deviation")
+                        result.has_anomaly = trend_result.get("is_anomaly", False)
+                        if result.has_anomaly:
+                            result.anomaly_detail = trend_result.get("detail")
+                    except Exception as e:
+                        logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
+
+                results.append(result)
 
         return results
 
-    def _resolve_item_keys(self, check: dict) -> list[str]:
-        '''解析检查项的候选 item_key（主 key + 回退），提升跨主机可移植性。
+    def _effective_item_key(self, check: dict) -> str:
+        '''解析检查项的有效 item_key 输入。
 
-        用户显式配置的 item_key 优先级最高（不回退）；否则按检查类型从
-        CHECK_ITEM_MAP 取默认 key，并对网络/磁盘类追加常见网卡名/挂载点变体。
+        显式 item_key 原样返回（可能是精确 key / 关键字 / 通配符）；
+        兼容旧版 params.mount_point / params.device 写法（折算为精确 key）。
         '''
-        item_key = check.get("item_key", "")
+        item_key = (check.get("item_key") or "").strip()
         if item_key:
-            return [item_key]
+            return item_key
         ctype = check.get("type", "")
         params = check.get("params", {}) or {}
         if ctype == "disk_usage" and params.get("mount_point"):
-            return [f"vfs.fs.size[{params['mount_point']},pused]"]
+            return f"vfs.fs.size[{params['mount_point']},pused]"
         if ctype == "disk_io" and params.get("device"):
-            return [f"vfs.dev.read[{params['device']},ops]"]
+            return f"vfs.dev.read[{params['device']},ops]"
+        return ""
+
+    def _default_item_keys(self, check: dict) -> list[str]:
+        '''留空且非多实例类型时的默认候选 key（主 key + 常见变体回退）。
+
+        多实例类型（磁盘/网卡）留空走自动发现，不再使用本候选列表。
+        '''
+        ctype = check.get("type", "")
         base = CHECK_ITEM_MAP.get(ctype, "")
         if not base:
             return []

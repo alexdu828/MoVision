@@ -94,15 +94,45 @@ async def _build_zabbix_alerts(results, user=None) -> list:
             return zabbix_alerts
         client = get_zabbix_client()
         evt = EventService(client)
+
+        # 获取问题列表
         problems = await evt.get_problems(host_ids=host_ids, limit=50)
-        if getattr(client, "_client", None):
-            await client._client.aclose()
+
+        # 通过 trigger.get 获取关联主机名
+        trigger_hosts: dict[str, str] = {}  # trigger_id -> host_name
+        trigger_ids = list(set(p.get("objectid", "") for p in problems if p.get("objectid")))
+        if trigger_ids:
+            try:
+                tparams = {
+                    "output": ["triggerid"],
+                    "triggerids": trigger_ids,
+                    "selectHosts": ["hostid", "host", "name"],
+                }
+                triggers = await client.call("trigger.get", tparams)
+                for t in triggers:
+                    tid = str(t.get("triggerid", ""))
+                    hosts = t.get("hosts") or []
+                    if hosts:
+                        trigger_hosts[tid] = hosts[0].get("name") or hosts[0].get("host") or str(hosts[0].get("hostid", ""))
+            except Exception:
+                pass
+
         for p in problems:
+            tid = str(p.get("objectid", ""))
+            za_host = trigger_hosts.get(tid, "—")
+            za_clock = p.get("clock", "0")
+            za_ack = int(p.get("acknowledged", 0))
             zabbix_alerts.append({
                 "source": "zabbix",
                 "name": p.get("name", ""),
                 "severity": int(p.get("severity", 0)),
+                "host_name": za_host,
+                "clock": za_clock,
+                "acknowledged": za_ack,
             })
+
+        if getattr(client, "_client", None):
+            await client._client.aclose()
     except Exception as e:
         logger.warning(f"获取 Zabbix 告警失败: {e}")
     return zabbix_alerts
@@ -393,8 +423,8 @@ async def get_zabbix_problems(
 ):
     """只读：拉取 Zabbix 当前活跃问题（problem.get + selectHosts）。
 
-    与巡检采集逻辑完全解耦，仅做展示用途；凭据走 get_zabbix_client
-    动态解析（会话态优先、系统设置兜底），重启/重部署后同样可用。
+    与巡检采集逻辑完全解耦，仅做展示用途；凭据由 get_zabbix_client
+    统一从系统设置解析（API Token 优先，其次用户名/密码），与登录会话无关。
     """
     try:
         client = get_zabbix_client(user)

@@ -218,7 +218,7 @@ async def get_zabbix_info(
         except Exception as e:
             logger.debug("获取主机数失败，保持占位: %s", e, exc_info=True)
     except HTTPException:
-        # 无可用 Zabbix 凭据（会话态 / API Token / 用户名密码均不可用或已失效）
+        # 无可用 Zabbix 凭据（API Token / 用户名密码均不可用或已失效）
         logger.info("Zabbix 未对接或凭据不可用，server_status=disconnected")
     except Exception as e:
         logger.warning("获取 Zabbix 信息失败，server_status=disconnected: %s", e, exc_info=True)

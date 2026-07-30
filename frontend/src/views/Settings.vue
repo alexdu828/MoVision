@@ -8,9 +8,9 @@
         <el-form label-width="140px" style="max-width: 700px">
           <h3 style="margin: 16px 0 8px; font-size: 15px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
           <div class="form-hint">
-            此处配置<b>系统级 Zabbix 凭据</b>，供<b>定时巡检、周期日报 / 周报 / 月报等后台任务</b>使用——后台任务没有登录用户，无法复用你的会话令牌。
-            手动新建巡检、查看报告等交互操作，默认复用你<b>登录时的 Zabbix 会话令牌</b>，因此即便本处留空，界面连接状态仍可能显示绿色。
-            建议在下方填写凭据，以保证后端重启 / 登出后，以及所有后台定时任务都能正常连接 Zabbix。
+            此处配置<b>系统级 Zabbix 凭据</b>（API Token 或 用户名/密码），供<b>全部 Zabbix 操作</b>使用——包括手动新建巡检、查看报告等交互操作，以及定时巡检、周期日报/周报/月报等后台任务。
+            后端所有调用均从此处读取凭据（API Token 优先，其次用户名/密码），与用户登录状态无关。
+            请在下方填写凭据，以保证各项功能（尤其是后台定时任务）能正常连接 Zabbix；若此处为空或无效，连接状态将显示为「断开」。
           </div>
           <el-form-item label="API 地址">
             <el-input v-model="form.zabbix_api_url" placeholder="https://zabbix74-web:8443/api_jsonrpc.php" />

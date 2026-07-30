@@ -59,17 +59,21 @@
           <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
             <div style="padding: 8px 12px; background: var(--c-blue-soft); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><Search /></el-icon> 巡检清单</span>
-              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklist.length }} 台</span>
+              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklistSearch ? filteredChecklist.length + ' / ' : '' }}{{ checklist.length }} 台</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
+              <el-input v-model="checklistSearch" placeholder="搜索已选设备..." prefix-icon="Search" clearable size="small" style="flex:1" />
+              <el-button size="small" text @click="removeAllFromChecklist" :disabled="!checklist.length" style="font-size:11px;color:var(--c-red);flex-shrink:0">清空</el-button>
             </div>
             <div style="flex: 1; overflow-y: auto; padding: 4px 0">
-              <div v-for="host in checklist" :key="host.hostid" class="host-item host-item-checked" @click="removeFromChecklist(host)">
+              <div v-for="host in filteredChecklist" :key="host.hostid" class="host-item host-item-checked" @click="removeFromChecklist(host)">
                 <div style="display: flex; align-items: center; gap: 8px">
                   <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
                   <span style="font-size: 11px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
                 </div>
                 <el-tag type="success" size="small">&#10003;</el-tag>
               </div>
-              <div v-if="!checklist.length" style="text-align: center; padding: 40px; color: var(--c-text-muted); font-size: 13px">请从左侧添加要巡检的主机</div>
+              <div v-if="!filteredChecklist.length" style="text-align: center; padding: 40px; color: var(--c-text-muted); font-size: 13px">{{ checklistSearch ? '无匹配设备' : '请从左侧添加要巡检的主机' }}</div>
             </div>
           </div>
         </div>
@@ -142,12 +146,16 @@
                         <span>{{ s.key_ }}</span><span style="color: var(--c-text-muted); font-size: 12px; margin-left: 8px">{{ s.name }}</span>
                       </el-option>
                     </el-select>
-                    <el-input v-else v-model="check.item_key" placeholder="输入 Key 或点右侧自动检测" style="flex: 1" />
+                    <el-input v-else v-model="check.item_key" :placeholder="isMultiInstanceType(check.type) ? '留空=自动发现全部实例，支持关键字/通配符' : '输入 Key 或点右侧自动检测'" style="flex: 1" />
                     <el-tooltip content="从 Zabbix 自动检测" placement="top">
                       <el-button size="small" type="primary" :icon="Search" :loading="check._detecting" :disabled="!form.host_group_ids.length" @click="detectItemKey(check)" />
                     </el-tooltip>
+                    <el-tooltip content="预览匹配：在样例主机上演算此输入会命中哪些监控项，可勾选需要的实例" placement="top">
+                      <el-button size="small" :icon="View" :disabled="!form.host_group_ids.length" @click="openPreview(check)" />
+                    </el-tooltip>
                     <el-button v-if="check._suggestions?.length" size="small" @click="clearSuggestions(check)">&#10005;</el-button>
                   </div>
+                  <el-tag v-if="check.matched_items?.length" size="small" type="success" style="margin-top:4px">已选 {{ check.matched_items.length }} 个实例</el-tag>
                 </el-form-item>
               </el-col>
             </el-row>
@@ -214,7 +222,7 @@
         <el-alert title="权重说明" type="info" :closable="false" show-icon style="margin-bottom: 16px">
           <template #default>
             <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; &Sigma;(维度权重)，各维度权重总和应为 100%。<strong>权重越高，影响越大。</strong></p>
-            <p style="margin: 4px 0; color: #606266; font-size: 13px">示例：基础设施 40% + 服务可用性 30% + 安全合规 20% + 容量风险 10% = 100%</p>
+            <p style="margin: 4px 0; color: #606266; font-size: 13px">示例：基础设施 40% + 服务可用性 40% + 容量风险 20% = 100%</p>
           </template>
         </el-alert>
         <el-row :gutter="24">
@@ -226,6 +234,41 @@
         </el-row>
       </el-card>
     </div>
+
+    <!-- 预览匹配弹窗 -->
+    <el-dialog v-model="preview.visible" title="预览匹配" width="800px" @close="onPreviewClose">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <span style="font-size:13px;color:var(--c-text-sub);flex-shrink:0">样例主机</span>
+        <el-select v-model="preview.hostId" filterable size="small" style="width:260px" @change="runPreview">
+          <el-option v-for="h in (checklist.length ? checklist : hostsInGroups)" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+        </el-select>
+        <el-tag v-if="preview.mode" size="small" type="info">{{ modeLabel(preview.mode) }}</el-tag>
+        <span style="flex:1" />
+        <el-button v-if="preview.items.length" size="small" @click="selectAllPreview(true)">全选</el-button>
+        <el-button v-if="preview.items.length" size="small" @click="selectAllPreview(false)">取消全选</el-button>
+        <el-button size="small" type="primary" :loading="preview.loading" @click="runPreview">重新演算</el-button>
+      </div>
+      <el-alert v-if="!preview.loading && preview.done && !preview.items.length" type="warning" :closable="false" show-icon
+        title="该主机上没有命中任何监控项" style="margin-bottom:8px" />
+      <el-table v-else :data="preview.items" v-loading="preview.loading" size="small" max-height="380" border
+        @selection-change="onPreviewSelectionChange" ref="previewTableRef">
+        <el-table-column type="selection" width="40" />
+        <el-table-column prop="instance" label="实例" width="130" show-overflow-tooltip />
+        <el-table-column prop="key_" label="监控项 Key" min-width="240" show-overflow-tooltip />
+        <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+        <el-table-column label="最新值" width="130">
+          <template #default="{ row }">
+            <span>{{ row.normalized_value ?? row.lastvalue }}{{ row.units ? ' ' + row.units : '' }}</span>
+            <el-tooltip v-if="row.mode === 'pfree'" content="pfree（剩余%）已归一为使用率" placement="top">
+              <el-tag size="small" type="warning" style="margin-left:4px">归一</el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div style="font-size:12px;color:var(--c-text-muted);margin-top:8px">
+        勾选需要巡检的实例，未勾选的实例将在巡检时跳过。匹配规则与巡检执行完全一致。
+      </div>
+    </el-dialog>
 
     <div style="display: flex; justify-content: space-between; margin-top: 20px">
       <el-button v-if="step > 0" @click="step--"><el-icon><ArrowLeft /></el-icon> 上一步</el-button>
@@ -243,7 +286,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, Plus, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, FolderOpened } from '@element-plus/icons-vue'
+import { Search, Plus, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, FolderOpened, View } from '@element-plus/icons-vue'
 import { templateAPI, hostAPI } from '@/api'
 
 const route = useRoute()
@@ -255,6 +298,7 @@ const hostGroups = ref<any[]>([])
 const hostsInGroups = ref<any[]>([])
 const checklist = ref<any[]>([])
 const hostSearch = ref('')
+const checklistSearch = ref('')
 const dragIdx = ref<number | null>(null)
 const dragOverIdx = ref<number | null>(null)
 // 仅当从拖动手柄按下时，才允许发起拖拽（避免卡片任意位置误触移动）
@@ -274,10 +318,16 @@ const availableHosts = computed(() => {
   return list
 })
 
+const filteredChecklist = computed(() => {
+  if (!checklistSearch.value) return checklist.value
+  const q = checklistSearch.value.toLowerCase()
+  return checklist.value.filter((h: any) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
+})
+
 const form = reactive({
   name: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
   checks: [] as any[],
-  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 30, label: '服务可用性' }, security: { weight: 20, label: '安全合规' }, capacity: { weight: 10, label: '容量风险' } } },
+  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } },
 })
 
 const rules1 = { name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }], host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }] }
@@ -306,7 +356,7 @@ async function nextStep() {
 }
 
 function addCheck() {
-  form.checks.push({ type: 'cpu_usage', name: 'CPU 使用率', item_key: '', unit: '', value_map: [], params: {}, warning: { operator: 'gt', value: 80 }, error: { operator: 'gt', value: 90 }, enabled: true, trend_analysis: false, _suggestions: [], _detecting: false, _warningEnabled: true, _errorEnabled: true })
+  form.checks.push({ type: 'cpu_usage', name: 'CPU 使用率', item_key: '', unit: '', value_map: [], params: {}, matched_items: null, warning: { operator: 'gt', value: 80 }, error: { operator: 'gt', value: 90 }, enabled: true, trend_analysis: false, _suggestions: [], _detecting: false, _warningEnabled: true, _errorEnabled: true })
 }
 
 function moveCheck(idx: number, dir: number) {
@@ -351,9 +401,73 @@ function isThresholdType(type: string): boolean {
   return THRESHOLD_TYPES.has(type)
 }
 
+// 多实例类型（磁盘/网卡）：Key 留空 = 自动发现该主机全部分区/设备/网卡并逐实例展开
+const MULTI_INSTANCE_TYPES = new Set<string>(['disk_usage', 'disk_io', 'network_in', 'network_out'])
+function isMultiInstanceType(type: string): boolean {
+  return MULTI_INSTANCE_TYPES.has(type)
+}
+
 function onCheckTypeChange(check: any, type: string) {
-  const m: Record<string, any> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: 'vfs.fs.size[/,pused]' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: 'net.if.in[eth0,bytes]' }, custom_item: { name: '自定义', key: '' } }
-  const cfg = m[type] || { name: type, key: '' }; check.name = cfg.name; check.item_key = cfg.key
+  const m: Record<string, any> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: '' }, disk_io: { name: '磁盘 IO', key: '' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: '' }, network_out: { name: '网络出流量', key: '' }, custom_item: { name: '自定义', key: '' } }
+  const cfg = m[type] || { name: type, key: '' }; check.name = cfg.name; check.item_key = cfg.key; check.matched_items = null
+}
+
+// 预览匹配
+const preview = reactive({ visible: false, loading: false, done: false, hostId: 0 as number, mode: '', items: [] as any[], check: null as any })
+const previewTableRef = ref()
+const previewSelection = ref<any[]>([])
+function modeLabel(mode: string): string {
+  return ({ exact: '精确匹配', keyword: '关键字模糊', wildcard: '通配符', discover: '自动发现', default: '默认候选' } as Record<string, string>)[mode] || mode
+}
+function openPreview(check: any) {
+  preview.check = check
+  preview.items = []; preview.mode = ''; preview.done = false; previewSelection.value = []
+  const pool = checklist.value.length ? checklist.value : hostsInGroups.value
+  if (!preview.hostId && pool.length) preview.hostId = Number(pool[0].hostid)
+  preview.visible = true
+  runPreview()
+}
+function onPreviewSelectionChange(rows: any[]) {
+  previewSelection.value = rows
+}
+function selectAllPreview(select: boolean) {
+  const table = previewTableRef.value
+  if (!table) return
+  if (select) { preview.items.forEach((row: any) => table.toggleRowSelection(row, true)) }
+  else { table.clearSelection() }
+}
+function onPreviewClose() {
+  const check = preview.check
+  if (!check) return
+  // 保存勾选的实例到 matched_items
+  const selected = previewSelection.value
+  if (selected.length && selected.length < preview.items.length) {
+    check.matched_items = selected.map((r: any) => r.instance || r.key_)
+  } else {
+    // 全选或全不选 = 清空 matched_items（等同于不筛选）
+    check.matched_items = null
+  }
+}
+async function runPreview() {
+  if (!preview.check) return
+  preview.loading = true
+  try {
+    const res = await hostAPI.previewMatch(preview.check.type, preview.check.item_key || '', preview.hostId || 0, form.host_group_ids.join(','))
+    preview.mode = res.mode
+    preview.items = res.items || []
+    if (!preview.hostId && res.host_id) preview.hostId = res.host_id
+    preview.done = true
+    // 恢复之前的选择状态
+    const saved = preview.check.matched_items
+    const table = previewTableRef.value
+    if (saved && saved.length && table) {
+      preview.items.forEach((row: any) => {
+        if (saved.includes(row.instance || row.key_)) {
+          table.toggleRowSelection(row, true)
+        }
+      })
+    }
+  } catch { preview.items = []; preview.done = true } finally { preview.loading = false }
 }
 
 function addValueMap(check: any) {
@@ -380,7 +494,8 @@ function clearSuggestions(check: any) { check._suggestions = [] }
 
 async function save() {
   if (!form.checks.length) { ElMessage.warning('请添加至少一个巡检指标'); return }
-  const emptyKey = form.checks.find((c: any) => c.enabled !== false && !c.item_key?.trim())
+  // 多实例类型（磁盘/网卡）允许 Key 留空 = 自动发现全部实例
+  const emptyKey = form.checks.find((c: any) => c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type))
   if (emptyKey) { ElMessage.warning('巡检指标「' + emptyKey.name + '」的监控项 Key 为空，请填写或点击搜索自动检测'); return }
   saving.value = true
   // 清理无需阈值类型的残留阈值配置，避免后端误判
@@ -399,7 +514,7 @@ async function loadEditData() {
   try {
     const t = await templateAPI.get(Number(route.params.id))
     form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = t.host_ids || []
-    form.checks = (t.checks || []).map((c: any) => ({ ...c, _warningEnabled: c.warning !== null && c.warning !== undefined, _errorEnabled: c.error !== null && c.error !== undefined, _suggestions: [], _detecting: false }))
+    form.checks = (t.checks || []).map((c: any) => ({ ...c, matched_items: c.matched_items || null, _warningEnabled: c.warning !== null && c.warning !== undefined, _errorEnabled: c.error !== null && c.error !== undefined, _suggestions: [], _detecting: false }))
     if (t.weight_config) form.weight_config = t.weight_config
     if (form.host_group_ids.length) {
       hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(','))

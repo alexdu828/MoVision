@@ -126,6 +126,65 @@ async def suggest_item_keys(
     return {"items": unique}
 
 
+@router.get("/preview-match")
+async def preview_item_match(
+    check_type: str = Query(..., description="检查类型"),
+    item_key: str = Query("", description="监控项键值输入（精确/关键字/通配符/留空）"),
+    host_id: int = Query(0, description="样例主机ID（0 则取主机组第一台）"),
+    host_group_ids: str = Query("", description="主机组ID，逗号分隔（host_id 为 0 时用）"),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """预览匹配：在样例主机上实时演算 item_key 输入会命中哪些监控项
+
+    与巡检执行使用同一套匹配逻辑（app.services.item_matcher），
+    支持精确 key / 关键字模糊 / 通配符 / 留空自动发现四种模式。
+    """
+    from app.services.inspector import CHECK_ITEM_MAP, CHECK_ITEM_FALLBACK
+    from app.services.item_matcher import resolve_matches, normalize_value
+
+    async with get_zabbix_client(user) as client:
+        host_svc = HostService(client)
+        item_svc = ItemService(client)
+
+        sample_host_id = host_id
+        sample_host_name = ""
+        if not sample_host_id:
+            group_ids = [int(x) for x in host_group_ids.split(",") if x.strip()]
+            if not group_ids:
+                raise HTTPException(status_code=400, detail="请指定样例主机或主机组")
+            hosts = await host_svc.get_hosts_by_group(group_ids)
+            if not hosts:
+                return {"mode": "", "host_name": "", "items": []}
+            sample_host_id = int(hosts[0]["hostid"])
+            sample_host_name = hosts[0].get("name", hosts[0].get("host", ""))
+
+        items = await item_svc.get_by_host(sample_host_id)
+
+    default_keys = [CHECK_ITEM_MAP.get(check_type, "")] + CHECK_ITEM_FALLBACK.get(check_type, [])
+    default_keys = [k for k in default_keys if k]
+    mode, matches = resolve_matches(check_type, item_key, items, default_keys)
+
+    out = []
+    for m in matches:
+        item = m["item"]
+        raw = item.get("lastvalue", "")
+        try:
+            norm = normalize_value(check_type, m.get("mode", ""), float(raw))
+        except (TypeError, ValueError):
+            norm = None
+        out.append({
+            "itemid": item.get("itemid"),
+            "key_": item.get("key_", ""),
+            "name": item.get("name", ""),
+            "units": item.get("units", ""),
+            "lastvalue": raw,
+            "instance": m.get("instance", ""),
+            "mode": m.get("mode", ""),
+            "normalized_value": norm,
+        })
+    return {"mode": mode, "host_id": sample_host_id, "host_name": sample_host_name, "items": out}
+
+
 # ─── 模板 CRUD ─────────────────────────────────────────
 
 @router.get("", response_model=list[TemplateOut])

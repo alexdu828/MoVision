@@ -53,6 +53,12 @@ export const hostAPI = {
     http.get<any, { items: any[] }>('/templates/suggest-keys', {
       params: { host_group_ids: hostGroupIds, check_type: checkType, search },
     }),
+
+  previewMatch: (checkType: string, itemKey: string, hostId: number, hostGroupIds: string) =>
+    http.get<any, { mode: string; host_id: number; host_name: string; items: any[] }>(
+      '/templates/preview-match', {
+        params: { check_type: checkType, item_key: itemKey, host_id: hostId, host_group_ids: hostGroupIds },
+      }),
 }
 
 /** 巡检模板 API */

@@ -145,6 +145,7 @@ class CheckItemSchema(BaseModel):
     error: dict | None = Field(default=None, description="严重阈值配置")
     enabled: bool = True
     trend_analysis: bool = False
+    matched_items: list[str] | None = Field(default=None, description="选中的匹配实例列表（instance 标签），用于多实例指标筛选；为空则不筛选")
 
 
 class WeightConfig(BaseModel):
@@ -152,9 +153,8 @@ class WeightConfig(BaseModel):
     dimensions: dict = Field(
         default_factory=lambda: {
             "infra": {"weight": 40, "label": "基础设施"},
-            "service": {"weight": 30, "label": "服务可用性"},
-            "security": {"weight": 20, "label": "安全合规"},
-            "capacity": {"weight": 10, "label": "容量风险"},
+            "service": {"weight": 40, "label": "服务可用性"},
+            "capacity": {"weight": 20, "label": "容量风险"},
         }
     )
 
@@ -297,6 +297,7 @@ class InspectionResultOut(BaseModel):
     check_type: str
     check_name: str
     item_key: str
+    instance: str | None = None
     current_value: str
     raw_value: float | None = None
     unit: str

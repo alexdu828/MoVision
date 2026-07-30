@@ -107,9 +107,8 @@ class InspectionTemplate(Base):
     # {
     #   "dimensions": {
     #     "infra": {"weight": 40, "label": "基础设施"},
-    #     "service": {"weight": 30, "label": "服务可用性"},
-    #     "security": {"weight": 20, "label": "安全合规"},
-    #     "capacity": {"weight": 10, "label": "容量风险"}
+    #     "service": {"weight": 40, "label": "服务可用性"},
+    #     "capacity": {"weight": 20, "label": "容量风险"}
     #   }
     # }
 
@@ -198,6 +197,7 @@ class InspectionResult(Base):
     check_name = Column(String(200), nullable=False, comment="检查项名称")
     item_key = Column(String(512), default="", comment="Zabbix 监控项 key")
     item_id = Column(Integer, nullable=True, comment="Zabbix 监控项ID")
+    instance = Column(String(200), nullable=True, comment="实例标签（分区/设备/网卡）")
 
     # 采集值
     current_value = Column(String(200), default="", comment="当前值")

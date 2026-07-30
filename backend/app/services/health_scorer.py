@@ -14,17 +14,17 @@ CHECK_DIMENSION_MAP = {
     "cpu_load": "infra",
     "memory_usage": "infra",
     "memory_available": "infra",
-    "disk_usage": "infra",
-    "disk_io": "infra",
     "network_in": "infra",
     "network_out": "infra",
     "system_uptime": "infra",
+    "disk_usage": "capacity",
+    "disk_io": "capacity",
     "port_check": "service",
     "service_status": "service",
     "ping_loss": "service",
     "ping_response": "service",
-    "ssl_expiry": "security",
-    "log_error_count": "security",
+    "ssl_expiry": "service",
+    "log_error_count": "service",
     "custom_item": "service",
 }
 
@@ -48,9 +48,8 @@ class HealthScorer:
         """初始化评分维度"""
         defaults = {
             "infra": {"weight": 40, "label": "基础设施"},
-            "service": {"weight": 30, "label": "服务可用性"},
-            "security": {"weight": 20, "label": "安全合规"},
-            "capacity": {"weight": 10, "label": "容量风险"},
+            "service": {"weight": 40, "label": "服务可用性"},
+            "capacity": {"weight": 20, "label": "容量风险"},
         }
 
         if not weight_config or "dimensions" not in weight_config:

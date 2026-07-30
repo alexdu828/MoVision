@@ -36,11 +36,14 @@
           <span v-else style="color: #909399">全部</span>
         </template>
       </el-table-column>
-      <el-table-column prop="enabled" label="状态" width="80">
+      <el-table-column label="状态" width="100" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
-            {{ row.enabled ? '启用' : '禁用' }}
-          </el-tag>
+          <el-switch
+            :model-value="row.enabled"
+            size="small"
+            @change="toggleEnabled(row)"
+            :loading="row._togglingEnabled"
+          />
         </template>
       </el-table-column>
       <el-table-column prop="created_at" label="创建时间" width="160">
@@ -107,6 +110,20 @@ async function copyTemplate(template: any) {
     await loadTemplates()
   } catch {
     // 错误已在拦截器处理
+  }
+}
+
+async function toggleEnabled(row: any) {
+  row._togglingEnabled = true
+  const newVal = !row.enabled
+  try {
+    await templateAPI.update(row.id, { enabled: newVal })
+    row.enabled = newVal
+    ElMessage.success(newVal ? '已启用' : '已禁用')
+  } catch {
+    // 恢复开关状态，错误已在拦截器处理
+  } finally {
+    row._togglingEnabled = false
   }
 }
 

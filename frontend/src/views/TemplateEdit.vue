@@ -18,6 +18,10 @@
           <el-form-item label="描述">
             <el-input v-model="form.description" type="textarea" :rows="2" placeholder="巡检目标和范围说明" />
           </el-form-item>
+          <el-form-item v-if="isEdit" label="状态">
+            <el-switch v-model="form.enabled" active-text="启用" inactive-text="禁用" />
+            <span style="font-size:12px;color:var(--c-text-muted);margin-left:12px">禁用后该模板的所有巡检将暂停执行</span>
+          </el-form-item>
           <el-form-item label="目标主机组" prop="host_group_ids">
             <el-select v-model="form.host_group_ids" multiple filterable placeholder="选择主机组" style="width: 100%" :loading="loadingGroups" @change="onGroupChange">
               <el-option v-for="g in hostGroups" :key="g.groupid" :label="g.name" :value="Number(g.groupid)" />
@@ -327,6 +331,7 @@ const filteredChecklist = computed(() => {
 const form = reactive({
   name: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
   checks: [] as any[],
+  enabled: true as boolean,
   weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } },
 })
 
@@ -518,6 +523,7 @@ async function loadEditData() {
   try {
     const t = await templateAPI.get(Number(route.params.id))
     form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = t.host_ids || []
+    form.enabled = t.enabled !== undefined ? t.enabled : true
     form.checks = (t.checks || []).map((c: any) => ({ ...c, matched_items: c.matched_items || null, _warningEnabled: c.warning !== null && c.warning !== undefined, _errorEnabled: c.error !== null && c.error !== undefined, _suggestions: [], _detecting: false }))
     if (t.weight_config) form.weight_config = t.weight_config
     if (form.host_group_ids.length) {

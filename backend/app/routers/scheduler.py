@@ -55,10 +55,12 @@ async def create_schedule(
     _r: TokenPayload = Depends(require_role("operator")),
 ):
     """创建定时任务"""
-    # 验证模板存在
+    # 验证模板存在且已启用
     template = db.query(InspectionTemplate).filter(InspectionTemplate.id == data.template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
+    if not template.enabled:
+        raise HTTPException(status_code=400, detail="所选巡检模板已禁用，请先启用模板或更换其他模板")
 
     job = ScheduleJob(
         name=data.name,
@@ -97,13 +99,15 @@ async def update_schedule(
 
     update_data = data.model_dump(exclude_unset=True)
 
-    # 若提供了 template_id，需校验模板是否存在
+    # 若提供了 template_id，需校验模板是否存在且已启用
     if "template_id" in update_data and update_data["template_id"] is not None:
         tmpl = db.query(InspectionTemplate).filter(
             InspectionTemplate.id == update_data["template_id"]
         ).first()
         if not tmpl:
             raise HTTPException(status_code=404, detail="关联的巡检模板不存在")
+        if not tmpl.enabled:
+            raise HTTPException(status_code=400, detail="所选巡检模板已禁用，请先启用模板或更换其他模板")
 
     for key, value in update_data.items():
         setattr(job, key, value)

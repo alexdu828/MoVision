@@ -153,7 +153,10 @@
           <el-col :span="12">
             <el-form-item label="模板" prop="template_id">
               <el-select v-model="createForm.template_id" filterable placeholder="巡检模板" style="width:100%">
-                <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" />
+                <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
+                  <span>{{ t.name }}</span>
+                  <span v-if="!t.enabled" style="color:var(--c-text-muted);font-size:11px;margin-left:8px">（已禁用）</span>
+                </el-option>
               </el-select>
             </el-form-item>
           </el-col>

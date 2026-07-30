@@ -77,6 +77,9 @@ export const templateAPI = {
 
   delete: (id: number) =>
     http.delete<any, any>(`/templates/${id}`),
+
+  copy: (id: number) =>
+    http.post<any, any>(`/templates/${id}/copy`),
 }
 
 /** 巡检执行 API */
@@ -84,7 +87,7 @@ export const inspectionAPI = {
   run: (templateId: number) =>
     http.post<any, any>(`/inspections/run/${templateId}`),
 
-  listTasks: (params?: { template_id?: number; status?: string; limit?: number }) =>
+  listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; limit?: number }) =>
     http.get<any, any[]>('/inspections/tasks', { params }),
 
   listTasksByRange: (start: string, end: string) =>

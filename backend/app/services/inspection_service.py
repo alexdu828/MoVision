@@ -40,6 +40,15 @@ async def run_inspection_with_notify(db, user, template, task, schedule_job_id=N
         task.trigger_type = "scheduled"
     db.commit()
 
+    # 同步更新调度计划的执行状态（last_run_at / last_run_status），
+    # 确保手动触发路径与自动定时路径（_execute_inspection）的行为一致，
+    # 修复"有执行记录但状态列仍为未执行"的数据不一致。
+    from datetime import datetime as dt
+    schedule.last_run_at = dt.now()
+    schedule.last_run_status = "success"
+    schedule.last_run_error = None
+    db.commit()
+
     # 巡检执行只产出单次报告（InspectionTask）。周期聚合报告（日报/周报/月报）
     # 由独立的日终/周末/月末调度任务统一生成（见 scheduler_service.add_periodic_jobs），
     # 避免每次执行都双发。无论是否周期计划，执行完成均推送一行摘要通知。

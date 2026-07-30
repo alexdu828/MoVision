@@ -165,7 +165,7 @@
                 <el-form-item label="告警阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._warningEnabled" size="small" @change="(v) => toggleThreshold(check, 'warning', v)" />
-                    <el-input-number v-model="check.warning!.value" :min="0" :max="100" :disabled="!check._warningEnabled" style="flex: 1" />
+                    <el-input-number v-model="check.warning!.value" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -173,7 +173,7 @@
                 <el-form-item label="严重阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._errorEnabled" size="small" @change="(v) => toggleThreshold(check, 'error', v)" />
-                    <el-input-number v-model="check.error!.value" :min="0" :max="100" :disabled="!check._errorEnabled" style="flex: 1" />
+                    <el-input-number v-model="check.error!.value" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -396,9 +396,13 @@ function onDragEnd() {
 }
 
 // 需设置阈值的指标类型；其余（在线时间/在线状态等）无需阈值，仅配值映射
-const THRESHOLD_TYPES = new Set<string>(['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','network_in','network_out','ping_loss','ping_response'])
+const THRESHOLD_TYPES = new Set<string>(['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','network_in','network_out','ping_loss','ping_response','custom_item'])
 function isThresholdType(type: string): boolean {
   return THRESHOLD_TYPES.has(type)
+}
+// 百分比类指标上限 100，custom_item 等开放类型上限更大
+function thresholdMax(type: string): number {
+  return ['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','ping_loss'].includes(type) ? 100 : 999999
 }
 
 // 多实例类型（磁盘/网卡）：Key 留空 = 自动发现该主机全部分区/设备/网卡并逐实例展开

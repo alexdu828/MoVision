@@ -236,7 +236,7 @@ class InspectionEngine:
                 ))
                 continue
 
-            base_name = check.get("name", "")
+            base_name = (check.get("name") or "").strip()
             for m in matches:
                 item = m["item"]
                 inst = m.get("instance") or ""
@@ -333,11 +333,21 @@ class InspectionEngine:
         vmap = check.get("value_map")
         if vmap and raw_str:
             rs = raw_str.strip()
+            # 预计算多种候选值，覆盖数字型监控项的不同表示方式
+            candidates = [rs]
+            if raw_val is not None:
+                # 整数与浮点数两种字符串形式（如 "4" 和 "4.0"）
+                if raw_val == int(raw_val):
+                    candidates.append(str(int(raw_val)))
+                candidates.append(str(raw_val))
             for m in vmap:
                 mv = str(m.get("value", "")).strip()
-                # 精确匹配 或 包含匹配（如 Zabbix 返回值 "1 (poweredOn)" 匹配 "1"）
-                if mv == rs or (mv and mv in rs):
-                    return m.get("label", raw_str)
+                if not mv:
+                    continue
+                for c in candidates:
+                    # 精确匹配 或 包含匹配（如 "1" 匹配 "1 (poweredOn)"）
+                    if mv == c or mv in c:
+                        return m.get("label", raw_str)
         # 运行时间转换
         if check.get("type") == "system_uptime" and raw_val is not None:
             secs = int(raw_val)

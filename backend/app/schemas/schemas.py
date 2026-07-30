@@ -227,6 +227,7 @@ class ScheduleCreate(BaseModel):
 class ScheduleUpdate(BaseModel):
     """更新调度任务"""
     name: str | None = None
+    template_id: int | None = None
     cron_expression: str | None = None
     interval_seconds: int | None = None
     enabled: bool | None = None

@@ -54,10 +54,13 @@
           <span v-else style="color:#94a3b8;font-size:11px">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
             编辑
+          </el-button>
+          <el-button type="warning" link @click="copyTemplate(row)">
+            复制
           </el-button>
           <el-popconfirm
             title="确定删除此模板？"
@@ -96,6 +99,16 @@ async function loadTemplates() {
   }
 }
 
+
+async function copyTemplate(template: any) {
+  try {
+    await templateAPI.copy(template.id)
+    ElMessage.success('已复制')
+    await loadTemplates()
+  } catch {
+    // 错误已在拦截器处理
+  }
+}
 
 async function deleteTemplate(template: any) {
   try {

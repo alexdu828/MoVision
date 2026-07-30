@@ -63,20 +63,16 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="400" fixed="right">
           <template #default="{ row }">
-            <div style="display:flex;gap:6px">
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
               <el-button size="small" @click="editRow(row)" style="background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)">编辑</el-button>
               <el-button size="small" @click="runNow(row)" style="background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)">执行</el-button>
               <el-button size="small" @click="showHistory(row)" style="background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple)">历史</el-button>
               <el-button size="small" @click="toggleEnabled(row, !row.enabled)" :style="row.enabled ? 'background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)' : 'background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)'">
                 {{ row.enabled ? '暂停' : '启用' }}
               </el-button>
-              <el-popconfirm title="确定删除此计划？" @confirm="deleteRow(row)">
-                <template #reference>
-                  <el-button size="small" style="background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--sev-dis-bd)">删除</el-button>
-                </template>
-              </el-popconfirm>
+              <el-button size="small" @click="confirmDelete(row)" style="background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--sev-dis-bd)">删除</el-button>
             </div>
           </template>
         </el-table-column>
@@ -263,7 +259,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { previewWithAuth } from '@/utils/download'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import { scheduleAPI, templateAPI, inspectionAPI } from '@/api'
 import http from '@/api/http'
@@ -461,6 +457,19 @@ async function createSchedule() {
     createForm.value = { name: '', template_id: undefined, cron_expression: '0 8 * * *' }
     await loadData()
   } finally { creating.value = false }
+}
+
+async function confirmDelete(row: any) {
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除巡检计划「${row.name}」吗？此操作不可恢复，已执行的历史记录将保留。`,
+      '删除确认',
+      { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+    )
+    await deleteRow(row)
+  } catch {
+    // 用户取消操作
+  }
 }
 
 async function deleteRow(row: any) {

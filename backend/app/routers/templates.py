@@ -323,3 +323,47 @@ async def delete_template(
     db.delete(template)
     db.commit()
     return {"message": "已删除"}
+
+
+@router.post("/{template_id}/copy", response_model=TemplateOut, status_code=201)
+async def copy_template(
+    template_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """复制巡检模板（创建副本，名称追加 ' - 副本'）"""
+    src = db.query(InspectionTemplate).filter(InspectionTemplate.id == template_id).first()
+    if not src:
+        raise HTTPException(status_code=404, detail="模板不存在")
+
+    # 自动生成不重名的新名称：原名称 - 副本 / 原名称 - 副本2 / ...
+    base = src.name.strip()
+    suffix = " - 副本"
+    new_name = base + suffix
+    existing_names: set[str] = {
+        row[0] for row in db.query(InspectionTemplate.name).all()
+    }
+    if new_name in existing_names:
+        idx = 2
+        while f"{base}{suffix}{idx}" in existing_names:
+            idx += 1
+        new_name = f"{base}{suffix}{idx}"
+
+    new_tpl = InspectionTemplate(
+        name=new_name,
+        description=src.description,
+        host_group_ids=src.host_group_ids,
+        host_group_names=src.host_group_names,
+        host_ids=src.host_ids,
+        host_names=src.host_names,
+        host_count=src.host_count,
+        checks=src.checks,
+        weight_config=src.weight_config,
+        enabled=False,  # 副本默认禁用，避免误触发
+        created_by=user.sub,
+    )
+    db.add(new_tpl)
+    db.commit()
+    db.refresh(new_tpl)
+    return new_tpl

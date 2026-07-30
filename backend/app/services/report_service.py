@@ -129,8 +129,6 @@ class ReportService:
         score_display = f"{int(overall_score)}" if overall_score is not None else "--"
 
         # ─── 数据整理 ───────────────────────────────────
-        # 列键使用 check_name（多实例扇出后同一 check_type 会有多列，
-        # check_name 已含实例标签如「磁盘使用率 · /data」，天然唯一）
         host_map: dict[str, list[InspectionResult]] = {}
         check_cols: dict[str, str] = {}  # check_name -> check_type
         for r in results:
@@ -138,11 +136,32 @@ class ReportService:
             check_cols[r.check_name] = r.check_type
 
         sorted_hosts = sorted(host_map.keys())
-        # 按检查结果在模板中的定义顺序排列（dict 保留插入顺序）
-        check_cols_order = list(check_cols.keys())
-
-        # 按检查类型分组列（多实例折叠：同 ctype 只占一列，实例名 inline 显示）
         from collections import OrderedDict
+
+        def _base_name(name: str) -> str:
+            """取 check_name 的 base 部分（多实例标签前的显示名）"""
+            return (name.split(" · ", 1)[0] if " · " in name else name).strip()
+
+        # ─── 模板指标顺序与显示名 ────────────────────
+        # 列主键用模板显示名（check_name 的 base 部分），同一主键下多实例折叠为一列。
+        # 这样即使多个指标共享同一个 check_type（如自定义监控项），也不会被错误合并。
+        col_order: dict[str, int] = {}      # base_name -> 模板顺序
+        col_display: dict[str, str] = {}    # base_name -> 模板显示名
+        col_ctype: dict[str, str] = {}      # base_name -> check_type
+        try:
+            template = getattr(task, 'template', None)
+            if template and template.checks:
+                for idx, chk in enumerate(template.checks):
+                    name = (chk.get("name") or "").strip()
+                    ct = (chk.get("type") or "").strip()
+                    if name and name not in col_order:
+                        col_order[name] = idx
+                        col_display[name] = name
+                        col_ctype[name] = ct
+        except Exception:
+            pass
+
+        # TYPE_LABELS 仅用于 td_cls 着色与 TOP / AI 标签
         TYPE_LABELS = {"cpu_usage": "CPU", "cpu_load": "CPU",
                        "memory_usage": "内存", "memory_available": "内存",
                        "disk_usage": "磁盘", "disk_io": "磁盘IO",
@@ -152,37 +171,53 @@ class ReportService:
                        "disk_usage": "使用率", "disk_io": "IO",
                        "network_in": "入", "network_out": "出"}
 
-        # 保留原始 TYPE_GROUPS（TOP 排名 / AI 分析仍按 check_name 聚合）
+        # 保留 TYPE_GROUPS（TOP 排名 / AI 分析仍按 check_name 聚合）
         TYPE_GROUPS: OrderedDict = OrderedDict()
-        for cname in check_cols_order:
+        for cname in check_cols:
             ctype = check_cols[cname]
             group = TYPE_LABELS.get(ctype, "其他")
             TYPE_GROUPS.setdefault(group, []).append((cname, ctype))
 
-        # 矩阵列迭代序：按 (group, ctype) 折叠，同 ctype 归为一列
-        col_iter_order: list[tuple] = []  # [(group, group_cls, td_cls, ctype, cnames), ...]
-        header_l1_parts: list[tuple[str, str, int]] = []  # [(group, group_cls, colspan), ...]
-        for group, cols in TYPE_GROUPS.items():
+        # ─── 矩阵列迭代序：按模板 checks 顺序（同 base_name 折叠多实例）───
+        col_cnames: OrderedDict = OrderedDict()  # base_name -> [check_name_with_instance, ...]
+        if col_order:
+            for base in sorted(col_order.keys(), key=lambda x: col_order[x]):
+                cn_set: OrderedDict = OrderedDict()
+                for r in results:
+                    if _base_name(r.check_name) == base and r.check_name not in cn_set:
+                        cn_set[r.check_name] = None
+                if cn_set:
+                    col_cnames[base] = list(cn_set.keys())
+        # 模板中未出现但 results 中有的 base_name 追加到末尾
+        for cname in check_cols:
+            base = _base_name(cname)
+            if base not in col_cnames:
+                cn_set2: OrderedDict = OrderedDict()
+                for r in results:
+                    if _base_name(r.check_name) == base and r.check_name not in cn_set2:
+                        cn_set2[r.check_name] = None
+                if cn_set2:
+                    col_cnames[base] = list(cn_set2.keys())
+
+        col_iter_order: list[tuple] = []  # [(group, group_cls, td_cls, ctype, base, cnames), ...]
+        for base, cnames in col_cnames.items():
+            ctype = col_ctype.get(base, check_cols.get(cnames[0], ""))
+            group = TYPE_LABELS.get(ctype, "其他")
             group_cls = ("group-cpu" if group == "CPU" else "group-mem" if group == "内存"
                          else "group-disk" if group == "磁盘" else "group-diskio" if group == "磁盘IO"
                          else "group-net" if group == "网络" else "group-other")
             td_cls = ("td-cpu" if group == "CPU" else "td-mem" if group == "内存"
                       else "td-disk" if group == "磁盘" else "td-diskio" if group == "磁盘IO"
                       else "td-net" if group == "网络" else "td-other")
-            ctype_map: OrderedDict = OrderedDict()
-            for cname, ctype in cols:
-                ctype_map.setdefault(ctype, []).append(cname)
-            for ctype, cnames in ctype_map.items():
-                col_iter_order.append((group, group_cls, td_cls, ctype, list(cnames)))
-            header_l1_parts.append((group, group_cls, len(ctype_map)))
+            col_iter_order.append((group, group_cls, td_cls, ctype, base, cnames))
 
-        # col_max: max raw_value per check_type（用于 MiniBar 归一化）
+        # col_max: max raw_value per column（用于 MiniBar 归一化）
         col_max: dict[str, float] = {}
-        for _, _, _, ctype, cnames in col_iter_order:
+        for _grp, _gcls, _tdc, _ctype, base, _cnames in col_iter_order:
             vals = [r.raw_value for hres in host_map.values() for r in hres
-                    if r.check_type == ctype and r.raw_value is not None]
+                    if _base_name(r.check_name) == base and r.raw_value is not None]
             if vals:
-                col_max[ctype] = max(vals)
+                col_max[base] = max(vals)
 
         # 告警列表
         alerts = [r for r in results if r.severity in ("warning", "error", "critical")]
@@ -253,8 +288,8 @@ class ReportService:
 
             vals = {r.check_name: r for r in hres}
             cells = ""
-            for _grp, _gcls, td_cls, ctype, cnames in col_iter_order:
-                # 收集该 host 在该 ctype 下的所有实例结果
+            for _grp, _gcls, td_cls, ctype, base, cnames in col_iter_order:
+                # 收集该 host 在该列（base）下的所有实例结果
                 inst_results = []
                 for cname in cnames:
                     r = vals.get(cname)
@@ -292,13 +327,11 @@ class ReportService:
                 {cells}
             </tr>"""
 
-        # 两级表头：第一级按类型分组，第二级为缩略指标名
-        header_l1 = ""
+        # 表头：按模板顺序显示指标显示名
         header_l2 = ""
-        for group, group_cls, colspan in header_l1_parts:
-            header_l1 += f'<th colspan="{colspan}" class="group-header {group_cls}">{group}</th>'
-        for _grp, _gcls, _tdc, ctype, cnames in col_iter_order:
-            display = CTYPE_SHORT.get(ctype, ctype)
+        for _grp, _gcls, _tdc, ctype, base, cnames in col_iter_order:
+            # 优先模板显示名 > 标准指标缩略名 > base 本身
+            display = col_display.get(base, CTYPE_SHORT.get(ctype) or base.strip())
             header_l2 += f'<th class="col-header">{display}</th>'
 
         # TOP 排名：按检查类型聚合（多实例合并到同一排行榜 + 水平进度条）
@@ -646,13 +679,14 @@ body {{
     background: #fff; color: #000; display: flex; align-items: center; justify-content: center;
 }}
 .report-title {{ font-size: 22px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }}
-.report-subtitle {{ font-size: 11px; opacity: .6; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }}
+.report-subtitle {{ font-size: 11px; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }}
+.report-subtitle-label {{ opacity: .6; }}
 .report-tag {{
     font-size: 10px; font-weight: 700; color: #000; background: #fff;
     padding: 1px 8px; border-radius: 3px; margin-left: 10px;
     vertical-align: middle; letter-spacing: 0; text-transform: none;
 }}
-.score-highlight {{ font-size: 20px; font-weight: 900; color: #000; opacity: 1; }}
+.score-highlight {{ font-size: 20px; font-weight: 900; color: #fff; }}
 .header-actions {{ display: flex; gap: 12px; }}
 .export-btn {{
     background: #fff; color: #000; padding: 6px 18px;
@@ -1008,7 +1042,7 @@ body {{
                 <div class="logo-icon">巡</div>
                 <div>
                     <div class="report-title">{task_name}{period_tag_html}</div>
-                    <div class="report-subtitle">系统健康评分 <span class="score-highlight">{score_display}</span> / 100</div>
+                    <div class="report-subtitle"><span class="report-subtitle-label">系统健康评分</span> <span class="score-highlight">{score_display}</span> <span class="report-subtitle-label">/ 100</span></div>
                 </div>
             </div>
             <div class="header-actions">
@@ -1046,11 +1080,10 @@ body {{
                     <table class="matrix-table">
                         <thead>
                             <tr>
-                                <th rowspan="2" class="sticky-col col-host" style="text-align:left">主机</th>
-                                <th rowspan="2" class="sticky-col col-score">评分</th>
-                                {header_l1}
+                                <th class="sticky-col col-host" style="text-align:left">主机</th>
+                                <th class="sticky-col col-score">评分</th>
+                                {header_l2}
                             </tr>
-                            <tr>{header_l2}</tr>
                         </thead>
                         <tbody>{matrix_rows}</tbody>
                     </table>

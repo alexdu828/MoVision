@@ -96,6 +96,15 @@ async def update_schedule(
         raise HTTPException(status_code=404, detail="调度任务不存在")
 
     update_data = data.model_dump(exclude_unset=True)
+
+    # 若提供了 template_id，需校验模板是否存在
+    if "template_id" in update_data and update_data["template_id"] is not None:
+        tmpl = db.query(InspectionTemplate).filter(
+            InspectionTemplate.id == update_data["template_id"]
+        ).first()
+        if not tmpl:
+            raise HTTPException(status_code=404, detail="关联的巡检模板不存在")
+
     for key, value in update_data.items():
         setattr(job, key, value)
     db.commit()

@@ -17,6 +17,26 @@ from app.services.inspector import InspectionEngine
 logger = logging.getLogger(__name__)
 
 
+def _persist_next_run(job_id: int) -> None:
+    """将 APScheduler 内存中的 next_run_time 同步回 DB，供前端展示"""
+    try:
+        aps_job = get_scheduler().get_job(str(job_id))
+        if not aps_job or not aps_job.next_run_time:
+            return
+        db = SessionLocal()
+        try:
+            sj = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == job_id).first()
+            if sj:
+                sj.next_run_at = aps_job.next_run_time
+                db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
 async def _resolve_zabbix_token(db: Session) -> str:
     """每次执行时动态解析 Zabbix 鉴权凭据：优先 api_token（需校验有效性），
     失效则回退 username+password 登录。
@@ -105,6 +125,7 @@ class SchedulerService:
                 misfire_grace_time=300,
             )
             logger.info(f"调度任务已注册: {job.name} (id={job_id})")
+            _persist_next_run(job.id)
         except ConflictingIdError:
             logger.warning(f"调度任务 ID 冲突: {job_id}")
         except Exception as e:
@@ -221,10 +242,15 @@ class SchedulerService:
             engine = InspectionEngine(token)
             task = await engine.run(template, db)
             # 双触发编排：engine.run() 后 fire-and-forget 触发 AI 建议生成（主流程不 await）
-            from app.services.inspection_service import trigger_ai_suggestions, trigger_ai_overview
+            from app.services.inspection_service import trigger_ai_suggestions
             trigger_ai_suggestions(task.id)
-            # 报告真 AI：同步触发整段概览生成
-            trigger_ai_overview(task.id)
+            # 报告真 AI：先 await 概览落库，确保后续 email / report 能读到 ai_overview；
+            # 刀二防护：失败不阻断主流程，报告回退静态概览
+            from app.services.ai.overview import generate_overview_for_task
+            try:
+                await generate_overview_for_task(task.id)
+            except Exception as e:
+                logger.warning(f"AI 概览生成失败（已降级）task_id={task.id}: {e}")
             # 将任务名称改为巡检计划名称，并记录触发它的调度计划 ID（用于执行历史关联）
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:
@@ -241,6 +267,7 @@ class SchedulerService:
                 schedule_job.last_run_status = "success"
                 schedule_job.last_run_error = None
                 db.commit()
+                _persist_next_run(schedule_job.id)
 
             # 巡检执行只产出单次报告（InspectionTask）。周期聚合报告（日报/周报/月报）
             # 由独立的日终/周末/月末调度任务统一生成（见 add_periodic_jobs），

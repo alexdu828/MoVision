@@ -3,7 +3,7 @@ import { reactive, watch } from 'vue'
 // 会话级 AI 建议缓存
 // 挂在模块作用域（非组件实例），组件卸载/路由切换重挂后仍保留，
 // 实现「切走再回来不重算」（直到整页刷新才清空）。
-// key = Zabbix 问题 eventid(string)
+// key = Zabbix 问题名（聚合后按 problem name 分组，同一问题名共享一份 AI 分析）
 export interface AiSuggestion {
   suggestion: string
   detail: {
@@ -58,7 +58,7 @@ export const aiCacheConfig = reactive<AiCacheConfig>({
 
 /**
  * 判断某条缓存是否已过期（超 TTL 或缺失时间戳）。
- * @param key Zabbix 问题 eventid(string)
+ * @param key Zabbix 问题名（聚合后按 name 分组）
  * @returns 无缓存 / 无时间戳 / 已超期 → true（视为需要重新分析）；否则 false。
  */
 export function isStale(key: string): boolean {

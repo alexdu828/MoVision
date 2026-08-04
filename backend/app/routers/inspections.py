@@ -1,11 +1,10 @@
 """巡检执行路由 - 手动触发与结果查询"""
 
-from datetime import datetime
+from datetime import datetime, date, time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from datetime import datetime, date, time
 
 from app.database import get_db
 from app.models.models import InspectionTemplate, InspectionTask, InspectionResult
@@ -49,16 +48,21 @@ async def run_inspection(
     return task
 
 
-@router.get("/tasks", response_model=list[InspectionTaskOut])
+@router.get("/tasks")
 async def list_tasks(
     template_id: Optional[int] = Query(None),
     schedule_job_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
+    trigger_type: Optional[str] = Query(None, description="触发方式: manual / scheduled"),
+    template_name: Optional[str] = Query(None, description="模板名称(模糊搜索)"),
+    start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
     limit: int = Query(20, le=100),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """查询巡检任务列表"""
+    """查询巡检任务列表（支持分页、日期范围、触发方式、模板名称筛选）"""
     query = db.query(InspectionTask).order_by(InspectionTask.id.desc())
     if template_id:
         query = query.filter(InspectionTask.template_id == template_id)
@@ -66,8 +70,25 @@ async def list_tasks(
         query = query.filter(InspectionTask.schedule_job_id == schedule_job_id)
     if status:
         query = query.filter(InspectionTask.status == status)
-    tasks = query.limit(limit).all()
-    return tasks
+    if trigger_type:
+        query = query.filter(InspectionTask.trigger_type == trigger_type)
+    if template_name:
+        query = query.filter(InspectionTask.template_name.ilike(f"%{template_name}%"))
+    if start_date:
+        try:
+            start_dt = datetime.combine(date.fromisoformat(start_date), time.min)
+            query = query.filter(InspectionTask.started_at >= start_dt)
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            end_dt = datetime.combine(date.fromisoformat(end_date), time.max)
+            query = query.filter(InspectionTask.started_at <= end_dt)
+        except ValueError:
+            pass
+    total = query.count()
+    tasks = query.offset(offset).limit(limit).all()
+    return {"items": tasks, "total": total}
 
 
 

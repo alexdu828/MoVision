@@ -211,6 +211,9 @@ class ReportService:
                       else "td-net" if group == "网络" else "td-other")
             col_iter_order.append((group, group_cls, td_cls, ctype, base, cnames))
 
+        n_cols = len(col_iter_order)
+        matrix_wide = n_cols > 5  # 列数 > 5 时矩阵独占整行，TOP 下方横排显示
+
         # col_max: max raw_value per column（用于 MiniBar 归一化）
         col_max: dict[str, float] = {}
         for _grp, _gcls, _tdc, _ctype, base, _cnames in col_iter_order:
@@ -295,6 +298,10 @@ class ReportService:
                     r = vals.get(cname)
                     if r and r.raw_value is not None:
                         inst = cname.split(" · ", 1)[1] if " · " in cname else ""
+                        # 截断 ] 后重复的度量名（列头已有），缩短实例名以适配多列表格
+                        bracket = inst.rfind("]")
+                        if bracket > 0:
+                            inst = inst[: bracket + 1]
                         inst_results.append((inst, r))
 
                 if not inst_results:
@@ -821,6 +828,33 @@ body {{
     position: sticky; top: 12px;
     max-height: calc(100vh - 24px); overflow-y: auto;
 }}
+
+/* ---- Wide-mode (n_cols > 5) ---- */
+.matrix-wide-layout {{
+    display: block;
+}}
+.matrix-wide-layout .matrix-panel {{
+    width: 100%;
+    min-width: 0;
+}}
+.matrix-wide-layout .top-panel {{
+    width: 100%;
+    max-width: 100%;
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+}}
+.matrix-wide-layout .top-list {{
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+}}
+.matrix-wide-layout .top10-card {{
+    padding: 8px;
+    flex: 1 1 0;
+    min-width: 150px;
+}}
 .panel-title {{
     font-size: 11px; font-weight: 900; color: #000;
     text-transform: uppercase; letter-spacing: 1.5px;
@@ -998,8 +1032,69 @@ body {{
     .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
     .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
     .top10-card {{ padding: 8px; flex: 1 1 45%; min-width: 150px; }}
+    /* Wide-mode PDF: hide TOP panel, shrink matrix to fit page width */
+    .matrix-wide-layout .top-panel {{ display: none !important; }}
+    .matrix-wide-layout .matrix-table {{
+        font-size: 8px !important;
+    }}
+    .matrix-wide-layout .matrix-table th,
+    .matrix-wide-layout .matrix-table td {{
+        padding: 2px 4px !important;
+    }}
+    .matrix-wide-layout .matrix-table .col-header {{
+        font-size: 6.5px !important;
+    }}
+    .matrix-wide-layout .matrix-host {{
+        font-size: 8px !important;
+        max-width: 100px !important;
+    }}
+    .matrix-wide-layout .sticky-col.col-host {{
+        min-width: 100px !important;
+        max-width: 100px !important;
+    }}
+    .matrix-wide-layout .sticky-col.col-score {{
+        min-width: 36px !important;
+        max-width: 36px !important;
+        left: 100px !important;
+    }}
+    .matrix-wide-layout .matrix-score {{
+        font-size: 9px !important;
+    }}
+    .matrix-wide-layout .multi-cell {{
+        padding: 2px 4px !important;
+        font-size: 7px !important;
+    }}
+    .matrix-wide-layout .mii {{
+        display: block;
+        margin: 1px 0;
+        white-space: normal;
+    }}
+    .matrix-wide-layout .mii-name {{
+        font-size: 6.5px !important;
+    }}
+    .matrix-wide-layout .mii-val {{
+        font-size: 8px !important;
+    }}
+    .matrix-wide-layout .mii-val, .matrix-wide-layout .mii-unit {{ font-size: 7px !important; }}
+    .matrix-wide-layout .matrix-val {{ font-size: 8px !important; }}
+    .matrix-wide-layout .val-num {{ font-size: 8px !important; }}
+    .matrix-wide-layout .badge {{ display: none; }}
+    /* Prevent row break inside matrix rows */
+    .matrix-wide-layout .matrix-table tr {{
+        break-inside: avoid;
+    }}
 }}
 @page {{ size: A4 landscape; margin: 0.6cm 0.8cm; }}
+
+/* ---- Web Wide-Mode Font Scaling ---- */
+.matrix-wide-layout .matrix-table {{ font-size: 10px; }}
+.matrix-wide-layout .col-header {{ font-size: 7.5px !important; }}
+.matrix-wide-layout .sticky-col.col-host {{ min-width: 120px; max-width: 120px; }}
+.matrix-wide-layout .sticky-col.col-score {{ min-width: 44px; max-width: 44px; left: 120px !important; }}
+.matrix-wide-layout .matrix-table .multi-cell {{ font-size: 9px; }}
+.matrix-wide-layout .mii-name {{ font-size: 8px; }}
+.matrix-wide-layout .mii-val {{ font-size: 9px; }}
+.matrix-wide-layout .val-num {{ font-size: 10px; }}
 
 /* ---- Mobile ---- */
 @media (max-width: 768px) {{
@@ -1046,7 +1141,6 @@ body {{
                 </div>
             </div>
             <div class="header-actions">
-                <a class="export-btn" onclick="downloadReport('html')">HTML</a>
                 <a class="export-btn export-btn-pdf" onclick="downloadReport('pdf')">PDF</a>
             </div>
         </div>
@@ -1074,7 +1168,7 @@ body {{
     <!-- Metric Matrix + TOP Rankings -->
     <div class="section">
         <h2>指标矩阵 <span style="font-size:11px;color:#999;font-weight:400;text-transform:none;letter-spacing:0">&amp; TOP 排名</span></h2>
-        <div class="matrix-top-layout">
+        <div class="matrix-top-layout{' matrix-wide-layout' if matrix_wide else ''}">
             <div class="matrix-panel">
                 <div class="table-wrap">
                     <table class="matrix-table">

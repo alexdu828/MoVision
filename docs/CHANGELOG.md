@@ -3,6 +3,25 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/) (SemVer)：`主版本.次版本.修订号`。
 新增功能 → 次版本号 +1；仅修复 → 修订号 +1；不兼容变更 → 主版本号 +1。
 
+## v1.2.1 (2026-08-04)
+
+### 新增/增强
+- **巡检任务列表**：`GET /api/v1/inspections/tasks` 支持分页与筛选（触发方式、模板名称模糊搜索、起止日期范围）。
+- **周期报告实例列表**：支持分页与筛选（周期类型、配置名称模糊搜索、起止日期范围），并批量附带配置名称。
+- **报告页（Reports）**：Zabbix 噪音告警抽屉布局优化（两行布局 `zbx-noise-head`），AI 分析交互与缓存逻辑完善。
+- **定时任务页（Schedules）**：表单编辑/重置逻辑补全（含 `report_period` 重置）。
+
+### 修复
+- **AI 分析 prompt 断句**：面板态无当前值时省略「当前值」片段，避免出现「当前值 ，」的断句。
+- **报告邮件兼容性**：使用 `premailer` 将 HTML 报告 CSS 内联，修复 163/Gmail 等 Webmail 删除 `<style>` 标签导致的样式丢失。
+- **灰盒测试**：`test_ai_analyze_contract` 客户端超时由 15s 放宽至 70s，避免真实 LLM 调用（后端 `ai_timeout=60`）被误判为 ReadTimeout。
+
+### 仓库维护
+- 清理历史遗留文件：`patrol-deploy.tar.gz`、`zabbix-patrol-offline-install-2026-07-29/` 离线安装残留。
+- 新增《用户操作手册》（docs/用户操作手册.md）。
+
+---
+
 ## v1.1.0 (2026-07-27)
 
 镜像包：`patrol-images-latest.tar`（前端含本版本全部变更）。

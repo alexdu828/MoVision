@@ -87,8 +87,8 @@ export const inspectionAPI = {
   run: (templateId: number) =>
     http.post<any, any>(`/inspections/run/${templateId}`),
 
-  listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; limit?: number }) =>
-    http.get<any, any[]>('/inspections/tasks', { params }),
+  listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; trigger_type?: string; template_name?: string; start_date?: string; end_date?: string; limit?: number; offset?: number }) =>
+    http.get<any, any>('/inspections/tasks', { params }).then((r: any) => r?.items ?? r ?? []),
 
   listTasksByRange: (start: string, end: string) =>
     http.get<any, any[]>('/inspections/tasks/by-range', { params: { start, end } }),
@@ -136,7 +136,7 @@ export const reportAPI = {
   getZabbixProblemGroups: () =>
     http.get<any, any>('/reports/zabbix-problem-groups'),
 
-  analyzeZabbixProblem: (payload: { eventid: string | number; name: string; severity_label: string; hosts: any[] }) =>
+  analyzeZabbixProblem: (payload: { name: string; severity_label: string; hosts: any[]; count?: number }) =>
     http.post<any, any>('/reports/zabbix-problems/ai-analyze', payload),
 }
 

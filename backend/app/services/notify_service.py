@@ -134,6 +134,15 @@ class NotifyService:
             return False
 
         try:
+            # 内联 CSS：163/Gmail 等 Webmail 会删 <style> 标签，需提前转为 inline style
+            try:
+                import premailer
+                import cssutils
+                cssutils.log.setLevel(cssutils.log.CRITICAL)
+                html_body = premailer.transform(html_body)
+            except Exception as e:
+                logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
+
             msg = MIMEMultipart("alternative")
             msg["Subject"] = subject
             msg["From"] = frm
@@ -227,6 +236,15 @@ class NotifyService:
         from email.mime.multipart import MIMEMultipart
         from email.mime.text import MIMEText
         from email.mime.application import MIMEApplication
+
+        # 内联 CSS：163/Gmail 等 Webmail 会删 <style> 标签，需提前转为 inline style
+        try:
+            import premailer
+            import cssutils
+            cssutils.log.setLevel(cssutils.log.CRITICAL)
+            html = premailer.transform(html)
+        except Exception as e:
+            logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
 
         subject = f"🔍 巡检报告: {getattr(task, 'template_name', '')}"
         msg = MIMEMultipart()

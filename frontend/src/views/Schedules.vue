@@ -67,7 +67,18 @@
           <template #default="{ row }">
             <div style="display:flex;gap:4px;flex-wrap:wrap">
               <el-button size="small" @click="editRow(row)" style="background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)">编辑</el-button>
-              <el-button size="small" @click="runNow(row)" style="background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)">执行</el-button>
+              <el-button size="small" @click="runNow(row)"
+                :disabled="runState(row.id) !== 'idle'"
+                :class="['btn-exec', 'btn-exec--' + runState(row.id)]"
+              >
+                <span v-if="runState(row.id) === 'idle'" class="btn-exec-label">执行</span>
+                <span v-else-if="runState(row.id) === 'running'" class="btn-exec-label">
+                  <span class="btn-exec-spin"></span>执行中
+                </span>
+                <span v-else-if="runState(row.id) === 'success'" class="btn-exec-label">
+                  <span class="btn-exec-check">&#10003;</span>已触发
+                </span>
+              </el-button>
               <el-button size="small" @click="showHistory(row)" style="background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple)">历史</el-button>
               <el-button size="small" @click="toggleEnabled(row, !row.enabled)" :style="row.enabled ? 'background:var(--c-ok-soft);color:var(--c-ok);border:1px solid var(--c-ok)' : 'background:var(--c-blue-soft);color:var(--c-blue);border:1px solid var(--c-blue-mid)'">
                 {{ row.enabled ? '暂停' : '启用' }}
@@ -260,7 +271,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { previewWithAuth } from '@/utils/download'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
@@ -278,6 +289,15 @@ const loadingHistory = ref(false)
 const creating = ref(false)
 const editingId = ref<number | null>(null)
 const createFormRef = ref()
+
+// 执行按钮状态：idle → running → success → idle
+const runningStates = ref<Record<number, 'idle' | 'running' | 'success'>>({})
+const pollingTimers = ref<Record<number, ReturnType<typeof setInterval>>>({})
+const EXEC_TIMEOUT_MS = 120_000  // 巡检执行最长等待 2 分钟
+
+function runState(id: number): 'idle' | 'running' | 'success' {
+  return runningStates.value[id] || 'idle'
+}
 
 const weekDays = ['周一','周二','周三','周四','周五','周六','周日']
 const cronMode = ref('daily')
@@ -405,12 +425,100 @@ function viewReport(id: number) {
 }
 
 async function runNow(row: any) {
+  const sid = row.id
+  if (runState(sid) !== 'idle') return
+  const tmpl = row.template_id
+  if (!tmpl) { ElMessage.warning("未关联模板"); return }
+
+  // 进入运行中
+  runningStates.value = { ...runningStates.value, [sid]: 'running' }
+
   try {
-    const tmpl = row.template_id
-    if (!tmpl) { ElMessage.warning("未关联模板"); return }
-    await http.post('/inspections/run/' + tmpl + '?schedule_job_id=' + row.id)
-    ElMessage.success("巡检已执行，检查巡检报告页查看周期性报告")
-  } catch { ElMessage.error("执行失败") }
+    const resp: any = await http.post(
+      '/inspections/run/' + tmpl + '?schedule_job_id=' + sid,
+      null,
+      { timeout: EXEC_TIMEOUT_MS },
+    )
+    // API 返回成功，校验任务真实状态
+    const status = resp?.status
+    if (status === 'completed') {
+      runningStates.value = { ...runningStates.value, [sid]: 'success' }
+      setTimeout(() => {
+        runningStates.value = { ...runningStates.value, [sid]: 'idle' }
+      }, 1500)
+      return
+    }
+    // 任务已创建但执行结果非 normal（failed / cancelled / 其他）
+    const errMsg = resp?.error_message || `巡检未正常完成（状态：${status || '未知'}）`
+    ElMessage.error(errMsg)
+    runningStates.value = { ...runningStates.value, [sid]: 'idle' }
+  } catch (err: any) {
+    const isTimeout = err?.code === 'ECONNABORTED' || String(err?.message || '').includes('timeout')
+    if (isTimeout) {
+      // HTTP 超时，后端可能仍在执行，通过 schedule_job_id 轮询
+      ElMessage.info('巡检耗时较长，正在后台轮询状态…')
+      pollByScheduleJob(sid, row.id)
+      return
+    }
+    // 其他错误（网络、500 等）直接恢复 idle（错误提示已在拦截器弹出）
+    runningStates.value = { ...runningStates.value, [sid]: 'idle' }
+  }
+}
+
+/** HTTP 超时后，通过计划 ID 找到最新的巡检任务并轮询其完成状态 */
+async function pollByScheduleJob(btnId: number, scheduleJobId: number) {
+  let attempts = 0
+  const maxAttempts = 40   // 40 × 3s = 120s
+  let foundTaskId: number | null = null
+
+  const timer = setInterval(async () => {
+    attempts++
+    try {
+      // 还没找到任务 ID：按计划 ID 查最近一条
+      if (!foundTaskId) {
+        const tasks = await inspectionAPI.listTasks({ schedule_job_id: scheduleJobId, limit: 1 })
+        if (tasks?.length > 0) foundTaskId = tasks[0].id
+      }
+      // 已找到，轮询状态
+      if (foundTaskId) {
+        const task: any = await inspectionAPI.getTaskDetail(foundTaskId)
+        if (task?.status === 'completed') {
+          clearInterval(timer)
+          delete pollingTimers.value[btnId]
+          runningStates.value = { ...runningStates.value, [btnId]: 'success' }
+          setTimeout(() => {
+            runningStates.value = { ...runningStates.value, [btnId]: 'idle' }
+          }, 1500)
+          return
+        }
+        if (task?.status === 'failed' || task?.status === 'cancelled') {
+          clearInterval(timer)
+          delete pollingTimers.value[btnId]
+          runningStates.value = { ...runningStates.value, [btnId]: 'idle' }
+          const errText = task.status === 'failed' ? '执行失败' : '已取消'
+          ElMessage.error(`巡检${errText}${task.error_message ? '：' + task.error_message : ''}`)
+          return
+        }
+        // still running, keep polling
+      }
+      if (attempts >= maxAttempts) {
+        clearInterval(timer)
+        delete pollingTimers.value[btnId]
+        runningStates.value = { ...runningStates.value, [btnId]: 'idle' }
+        ElMessage.warning('巡检状态获取超时，请查看历史记录确认结果')
+      }
+    } catch {
+      if (attempts >= maxAttempts) {
+        clearInterval(timer)
+        delete pollingTimers.value[btnId]
+        runningStates.value = { ...runningStates.value, [btnId]: 'idle' }
+        ElMessage.warning('巡检状态获取超时，请查看历史记录确认结果')
+      }
+      // 瞬时网络错误不中断轮询
+    }
+  }, 3000)
+
+  pollingTimers.value = { ...pollingTimers.value, [btnId]: timer }
 }
 
 function editRow(row: any) {
@@ -457,7 +565,7 @@ async function createSchedule() {
     }
     showCreate.value = false
     editingId.value = null
-    createForm.value = { name: '', template_id: undefined, cron_expression: '0 8 * * *' }
+    createForm.value = { name: '', template_id: undefined, cron_expression: '0 8 * * *', notify_method: '', notify_target: '', report_period: 'daily' }
     await loadData()
   } finally { creating.value = false }
 }
@@ -632,6 +740,10 @@ const execRangeText = computed(() => {
 onMounted(() => {
   loadData()
   loadExecWeek()
+})
+
+onUnmounted(() => {
+  Object.values(pollingTimers.value).forEach(clearInterval)
 })
 </script>
 
@@ -845,6 +957,63 @@ onMounted(() => {
 @keyframes ex-pulse-dot {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+/* ---- 执行按钮三态 ---- */
+.btn-exec {
+  transition: all 0.25s ease;
+}
+/* 默认态：保持原样式 */
+.btn-exec--idle {
+  background: var(--c-ok-soft) !important;
+  color: var(--c-ok) !important;
+  border: 1px solid var(--c-ok) !important;
+}
+/* 运行中：灰色底 + 转圈 */
+.btn-exec--running {
+  background: var(--c-blue-soft) !important;
+  color: var(--c-blue) !important;
+  border: 1px solid var(--c-blue) !important;
+  cursor: not-allowed !important;
+}
+/* 成功态：绿色高亮闪现 */
+.btn-exec--success {
+  background: var(--c-ok) !important;
+  color: #fff !important;
+  border: 1px solid var(--c-ok) !important;
+}
+.btn-exec-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* 转圈动画 */
+.btn-exec-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid transparent;
+  border-top-color: var(--c-blue);
+  border-right-color: var(--c-blue);
+  border-radius: 50%;
+  animation: btn-spin 0.6s linear infinite;
+}
+@keyframes btn-spin {
+  to { transform: rotate(360deg); }
+}
+/* 成功勾 */
+.btn-exec-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--c-ok);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 @media (max-width: 1100px) {
   .ex-grid { grid-template-columns: repeat(3, 1fr); }

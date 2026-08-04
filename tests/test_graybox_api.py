@@ -366,8 +366,9 @@ def test_export_report(admin_token):
 
 
 def test_ai_analyze_contract(admin_token):
+    # 真实 LLM 调用耗时可达 ai_timeout(60s)，客户端超时需放宽，避免误判 ReadTimeout
     r = requests.post(f"{API}/reports/zabbix-problems/ai-analyze", headers={"Authorization": f"Bearer {admin_token}"},
-                      json={"eventid": "1", "name": "测试", "severity_label": "High"}, timeout=15)
+                      json={"eventid": "1", "name": "测试", "severity_label": "High"}, timeout=70)
     assert r.status_code in (200, 400, 502), r.text
 
 

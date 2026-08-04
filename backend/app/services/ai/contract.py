@@ -50,25 +50,29 @@ def normalize_severity(raw: Optional[str]) -> str:
 def normalize_suggestion_problem(raw: dict) -> dict:
     """把两种输入形态统一为契约字段，供 prompt 构造消费。
 
-    - 面板态（Zabbix 当前问题）：
-      ``{eventid, name, severity_label, hosts:[{name/host}]}``
+    - 面板态（Zabbix 当前问题，聚合后）：
+      ``{name, severity_label, hosts:[{name/host}], count}``
     - 报告态（巡检结果）：
       ``{id, severity(enum.value), host_name, check_name, current_value, unit}``
     """
     pid = raw.get("id") or raw.get("eventid") or 1
     sev = normalize_severity(raw.get("severity") or raw.get("severity_label"))
 
+    # 面板态：hosts 可能含多台主机（聚合后），全部取出并去重拼接
     host_name = raw.get("host_name")
     if not host_name:
+        names: list[str] = []
         for h in (raw.get("hosts") or []):
             if isinstance(h, dict):
-                host_name = h.get("name") or h.get("host")
-                if host_name:
-                    break
+                n = h.get("name") or h.get("host")
+                if n and n not in names:
+                    names.append(n)
+        host_name = "、".join(names) if names else None
 
     check_name = raw.get("check_name") or raw.get("name") or "巡检问题"
     current_value = raw.get("current_value", "")
     unit = raw.get("unit", "")
+    count = raw.get("count") or 1
 
     return {
         "id": pid,
@@ -77,6 +81,7 @@ def normalize_suggestion_problem(raw: dict) -> dict:
         "check_name": check_name,
         "current_value": current_value,
         "unit": unit,
+        "count": count,
     }
 
 
@@ -90,6 +95,8 @@ def build_suggestion_messages(problem: dict):
     host = problem.get("host_name") or "未知主机"
     check = problem.get("check_name") or "巡检问题"
     value = f"{problem.get('current_value', '')}{problem.get('unit', '')}"
+    # value 为空（面板态不传当前值）时省略「当前值」片段，避免「当前值 ，」断句
+    value_clause = f"当前值 {value}、" if value else ""
     system_prompt = (
         "你是一名资深 IT 运维专家。针对单条巡检告警，必须只返回一个 JSON 对象，"
         "禁止任何解释文字、禁止 Markdown 代码块、禁止多余符号。"
@@ -98,7 +105,14 @@ def build_suggestion_messages(problem: dict):
         "\"key_findings\":[\"关键发现\"],\"recommendations\":[\"处置建议\"]}。"
         "仅输出 JSON 本身。"
     )
-    user_prompt = f"【{sev}】主机 {host} 的「{check}」当前值 {value}，请给出上述结构的分析。"
+    count = problem.get("count") or 1
+    if count and count > 1:
+        user_prompt = (
+            f"【{sev}】主机 {host} 的「{check}」{value_clause}"
+            f"该告警同时影响 {count} 台主机（聚合分析），请给出上述结构的分析。"
+        )
+    else:
+        user_prompt = f"【{sev}】主机 {host} 的「{check}」{value_clause}请给出上述结构的分析。"
     return system_prompt, user_prompt
 
 

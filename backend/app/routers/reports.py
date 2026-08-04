@@ -535,11 +535,11 @@ def _load_ai_config(db: Session):
 
 
 class ZabbixProblemAIReq(BaseModel):
-    """单条 Zabbix 当前问题（点击「AI 分析」按钮时提交）。"""
-    eventid: str | int
+    """聚合后的 Zabbix 当前问题（点击「AI 分析」按钮时提交，按问题名聚合）。"""
     name: str = ""
     severity_label: str = ""
     hosts: list = []
+    count: int = 1
 
 
 @router.post("/zabbix-problems/ai-analyze")
@@ -560,10 +560,10 @@ async def analyze_zabbix_problem(
 
     # 归一为统一契约输入（面板态 → 规范字段）
     norm = normalize_suggestion_problem({
-        "eventid": body.eventid,
         "severity_label": body.severity_label,
         "name": body.name,
         "hosts": body.hosts,
+        "count": body.count,
     })
     generator = BriefSuggestionGenerator(
         cfg["api_url"], cfg["api_key"], cfg["model"],

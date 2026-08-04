@@ -215,13 +215,14 @@ function scoreBarColor(v: any) {
 async function loadData() {
   loading.value = true
   try {
-    const [score, insp, periodic, tmpls] = await Promise.all([
+    const [score, insp, periodicRaw, tmpls] = await Promise.all([
       reportAPI.getHealthScore(7),
       inspectionAPI.listTasks({ limit: 12 }),
       http.get('/periodic-reports/tasks?limit=10'),
       templateAPI.list(),
     ])
     scoreData.value = score
+    const periodic = periodicRaw?.items ?? periodicRaw ?? []
     const inspectionRows = (insp || []).map((t: any) => ({
       ...t,
       _type: t.trigger_type ? (t.trigger_type.startsWith('scheduled_') ? t.trigger_type.slice(10) : 'manual') : 'manual',

@@ -1,7 +1,7 @@
 """周期性报告路由（日/周/月）"""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date, time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -154,18 +154,46 @@ async def generate_report(
 @router.get("/tasks")
 async def list_tasks(
     period_type: Optional[str] = Query(None),
+    config_name: Optional[str] = Query(None, description="配置名称(模糊搜索)"),
+    start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
     limit: int = Query(20, le=100),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """列出生成的报告实例"""
+    """列出生成的报告实例（支持分页、日期范围、周期类型、配置名称筛选）"""
     query = db.query(PeriodicReportTask).order_by(PeriodicReportTask.id.desc())
     if period_type:
         query = query.filter(PeriodicReportTask.period_type == period_type)
-    tasks = query.limit(limit).all()
-    return [
+    if start_date:
+        try:
+            start_dt = datetime.combine(date.fromisoformat(start_date), time.min)
+            query = query.filter(PeriodicReportTask.date_start >= start_dt)
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            end_dt = datetime.combine(date.fromisoformat(end_date), time.max)
+            query = query.filter(PeriodicReportTask.date_start <= end_dt)
+        except ValueError:
+            pass
+    if config_name:
+        query = query.join(PeriodicReport, PeriodicReportTask.config_id == PeriodicReport.id, isouter=True).filter(
+            PeriodicReport.name.ilike(f"%{config_name}%")
+        )
+    total = query.count()
+    tasks = query.offset(offset).limit(limit).all()
+    # 批量查询 config_name
+    config_ids = {t.config_id for t in tasks if t.config_id}
+    config_map = {}
+    if config_ids:
+        configs = db.query(PeriodicReport).filter(PeriodicReport.id.in_(list(config_ids))).all()
+        config_map = {c.id: c.name for c in configs}
+    items = [
         {
-            "id": t.id, "config_id": t.config_id, "period_type": t.period_type,
+            "id": t.id, "config_id": t.config_id, "config_name": config_map.get(t.config_id, ""),
+            "period_type": t.period_type,
             "date_start": t.date_start.isoformat() if t.date_start else None,
             "date_end": t.date_end.isoformat() if t.date_end else None,
             "avg_score": t.avg_score, "total_tasks": t.total_tasks,
@@ -176,6 +204,7 @@ async def list_tasks(
         }
         for t in tasks
     ]
+    return {"items": items, "total": total}
 
 @router.post("/test-generate/{schedule_id}")
 async def test_generate(

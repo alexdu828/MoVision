@@ -1285,9 +1285,20 @@ function downloadReport(fmt) {{
         try:
             start = task.date_start or datetime.now()
             end = task.date_end or datetime.now()
-            db_tasks = db.query(IT).filter(
+            # 按 template_id 过滤，确保每个巡检计划的周期报告只包含该计划关联模板的巡检数据
+            q = db.query(IT).filter(
                 IT.status == "completed", IT.finished_at >= start, IT.finished_at <= end
-            ).all()
+            )
+            if getattr(task, "template_id", None) is not None:
+                q = q.filter(IT.template_id == task.template_id)
+            elif getattr(task, "config_id", None) is not None:
+                # 从周期报告配置中获取 plan_ids，按巡检计划过滤
+                from app.models.models import PeriodicReport
+                cfg = db.query(PeriodicReport).filter(PeriodicReport.id == task.config_id).first()
+                if cfg and cfg.plan_ids:
+                    pids = cfg.plan_ids if isinstance(cfg.plan_ids, list) else [cfg.plan_ids]
+                    q = q.filter(IT.schedule_job_id.in_(pids))
+            db_tasks = q.all()
             if not db_tasks:
                 db_tasks = db.query(IT).filter(IT.status == "completed").order_by(IT.id.desc()).limit(1).all()
             if not db_tasks:
@@ -1364,13 +1375,19 @@ function downloadReport(fmt) {{
         now = datetime.now()
         date_start = now - timedelta(days=days)
         from app.services.periodic_aggregator import PeriodicAggregator
-        from app.models.models import PeriodicReportTask
-        agg = PeriodicAggregator(db, schedule_id, date_start, now)
+        from app.models.models import PeriodicReportTask, ScheduleJob
+        # 查找调度任务关联的模板ID，用于按模板过滤巡检数据
+        sj = db.query(ScheduleJob).filter(ScheduleJob.id == schedule_id).first()
+        template_id = sj.template_id if sj else None
+        agg = PeriodicAggregator(db, schedule_id, date_start, now, template_id=template_id)
         data = agg.aggregate()
-        prev = PeriodicAggregator(db, schedule_id, date_start - timedelta(days=days), date_start).aggregate()
+        prev = PeriodicAggregator(db, schedule_id, date_start - timedelta(days=days), date_start,
+                                 template_id=template_id).aggregate()
         delta = agg.calc_delta(prev)
         ptask = PeriodicReportTask(
             config_id=config_id,
+            schedule_job_id=schedule_id,
+            template_id=template_id,
             period_type=period,
             date_start=date_start,
             date_end=now,
@@ -1442,6 +1459,14 @@ function downloadReport(fmt) {{
         smtp_user = stg.get("smtp_user", "") or smtp_from
         smtp_pass = stg.get("smtp_password", "")
         html = self.generate_periodic_html(ptask, period)
+        # premailer CSS 内联：兼容 163/Gmail 等 Webmail 删除 <style> 标签的问题
+        try:
+            import premailer
+            import cssutils
+            cssutils.log.setLevel(cssutils.log.CRITICAL)
+            html = premailer.transform(html)
+        except Exception as e:
+            logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
         msg = MIMEMultipart()
         msg["Subject"] = title
         msg["From"] = smtp_from

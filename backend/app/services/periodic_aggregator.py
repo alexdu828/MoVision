@@ -8,22 +8,36 @@ from app.models.models import InspectionTask, InspectionResult
 
 
 class PeriodicAggregator:
-    """聚合指定时间范围内的巡检数据"""
+    """聚合指定时间范围内的巡检数据
 
-    def __init__(self, db: Session, plan_ids: list[int], date_start: datetime, date_end: datetime):
+    template_id 用于按巡检模板过滤，确保每个巡检计划的周期报告只包含
+    该计划关联模板的巡检数据，不会混入其他模板的任务。
+    """
+
+    def __init__(self, db: Session, plan_ids: list[int], date_start: datetime, date_end: datetime,
+                 template_id: int | None = None):
         self.db = db
         self.plan_ids = plan_ids
         self.date_start = date_start
         self.date_end = date_end
+        self.template_id = template_id
 
     def aggregate(self) -> dict[str, Any]:
         """执行聚合，返回统计数据"""
-        # 查询时间范围内的所有已完成的巡检任务
-        tasks = self.db.query(InspectionTask).filter(
+        # 查询时间范围内的所有已完成的巡检任务（按 template_id 过滤）
+        q = self.db.query(InspectionTask).filter(
             InspectionTask.finished_at >= self.date_start,
             InspectionTask.finished_at <= self.date_end,
             InspectionTask.status == "completed",
-        ).all()
+        )
+        if self.template_id is not None:
+            # 按模板过滤（build_periodic_report 路径）
+            q = q.filter(InspectionTask.template_id == self.template_id)
+        elif self.plan_ids:
+            # 按巡检计划ID过滤（generate_report 路径，plan_ids 为 schedule_job_id 列表）
+            pids = self.plan_ids if isinstance(self.plan_ids, list) else [self.plan_ids]
+            q = q.filter(InspectionTask.schedule_job_id.in_(pids))
+        tasks = q.all()
         if not tasks:
             return self._empty_result()
 

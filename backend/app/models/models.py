@@ -294,6 +294,8 @@ class PeriodicReportTask(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     config_id = Column(Integer, ForeignKey("public.patrol_periodic_reports.id"), nullable=True)
+    schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发生成此报告的调度任务ID")
+    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=True, comment="关联模板ID（用于按模板过滤巡检数据）")
     period_type = Column(String(20), default="daily", comment="daily/weekly/monthly")
     date_start = Column(DateTime, nullable=False, comment="统计起始")
     date_end = Column(DateTime, nullable=False, comment="统计截止")

@@ -225,9 +225,10 @@ async def test_generate(
 
     from app.services.periodic_aggregator import PeriodicAggregator
     from app.models.models import PeriodicReportTask
-    agg = PeriodicAggregator(db, schedule_id, date_start, now)
+    agg = PeriodicAggregator(db, schedule_id, date_start, now, template_id=sj.template_id)
     data = agg.aggregate()
-    prev = PeriodicAggregator(db, schedule_id, date_start - timedelta(days=days), date_start).aggregate()
+    prev = PeriodicAggregator(db, schedule_id, date_start - timedelta(days=days), date_start,
+                             template_id=sj.template_id).aggregate()
     delta = agg.calc_delta(prev)
 
     from app.services.report_service import report_service

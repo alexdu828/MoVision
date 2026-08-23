@@ -1,20 +1,19 @@
 """AI 整段巡检概览生成（报告真 AI）。
 
 复用 ``ai_analyzer.AIAnalyzer`` 生成「AI 智能分析」整段 HTML，落库到
-``InspectionTask.ai_overview`` / ``PeriodicReportTask.ai_overview``，
-由 ``report_service.generate_html`` 作为 ``ai_html`` 注入报告。
+``InspectionTask.ai_overview``，由 ``report_service.generate_html`` 作为 ``ai_html`` 注入报告。
 
 降级硬约束（与刀二防护一致）：
 - 任何异常 / AI 不可用 / 未开启 -> 返回 None，报告回退静态概览，绝不抛异常。
 - 单次巡检：``generate_overview_for_task`` 后台 fire-and-forget，自建 Session。
-- 周期报告：``generate_overview_for_periodic`` 在调用方 await 后落库。
+
+综合报告（日报/周报/月报）的 AI 分析见 ``app/services/ai/digest.py``。
 """
 
 import logging
-from datetime import datetime, timedelta
 from typing import Optional
 
-from app.models.models import InspectionResult, InspectionTask, SystemSetting
+from app.models.models import SystemSetting
 
 logger = logging.getLogger(__name__)
 
@@ -105,57 +104,6 @@ def _build_single_inputs(task, results):
     return task_summary, alerts, host_metrics
 
 
-def _build_periodic_inputs(db, period: str, data: dict):
-    """由周期聚合数据与同区间全部巡检结果构造 AIAnalyzer 输入。"""
-    days = {"daily": 1, "weekly": 7, "monthly": 30}.get(period, 1)
-    now = datetime.now()
-    date_start = now - timedelta(days=days)
-    # 与 PeriodicAggregator.aggregate 口径一致：取区间内已完成巡检
-    tasks = db.query(InspectionTask).filter(
-        InspectionTask.finished_at >= date_start,
-        InspectionTask.finished_at <= now,
-        InspectionTask.status == "completed",
-    ).all()
-    task_ids = [t.id for t in tasks]
-    results = (
-        db.query(InspectionResult).filter(InspectionResult.task_id.in_(task_ids)).all()
-        if task_ids else []
-    )
-    counts = {"healthy": 0, "warning": 0, "error": 0, "critical": 0}
-    alerts = []
-    for r in results:
-        sev = getattr(r.severity, "value", str(r.severity))
-        if sev in counts:
-            counts[sev] += 1
-        if sev in ("warning", "error", "critical"):
-            alerts.append({
-                "host_name": r.host_name,
-                "check_name": r.check_name,
-                "severity": sev,
-                "current_value": r.current_value,
-                "unit": r.unit,
-            })
-    task_summary = {
-        "total_hosts": data.get("total_hosts", 0),
-        "total_checks": len(results),
-        "healthy": counts["healthy"],
-        "warning": counts["warning"],
-        "error": counts["error"],
-        "critical": counts["critical"],
-        "overall_score": data.get("avg_score", 0) or 0,
-    }
-    _score = {"healthy": 100, "warning": 60, "error": 30, "critical": 0, "unknown": 50}
-    host_scores: dict = {}
-    for r in results:
-        sev = getattr(r.severity, "value", str(r.severity))
-        host_scores.setdefault(r.host_name, []).append(_score.get(sev, 50))
-    host_metrics = [
-        {"host_name": h, "metrics_summary": f"平均健康分 {round(sum(s) / len(s), 1)}"}
-        for h, s in sorted(host_scores.items(), key=lambda x: sum(x[1]) / len(x[1]))[:5]
-    ]
-    return task_summary, alerts, host_metrics
-
-
 async def generate_overview_for_task(task_id: int) -> None:
     """后台：为某次巡检生成并落库整段 AI 概览（fire-and-forget）。"""
     from app.database import SessionLocal
@@ -179,17 +127,3 @@ async def generate_overview_for_task(task_id: int) -> None:
     finally:
         if db is not None:
             db.close()
-
-
-async def generate_overview_for_periodic(db, period: str, data: dict) -> Optional[str]:
-    """周期报告概览：调用方 await 后落库 PeriodicReportTask.ai_overview。"""
-    if not _ai_overview_ready(db):
-        return None
-    try:
-        task_summary, alerts, host_metrics = _build_periodic_inputs(db, period, data)
-        if not task_summary["total_checks"]:
-            return None
-        return await generate_overview_html(db, task_summary, alerts, host_metrics)
-    except Exception as e:  # 刀二防护
-        logger.warning("周期报告概览生成失败（已降级）: %s", e)
-        return None

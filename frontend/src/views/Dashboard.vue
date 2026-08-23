@@ -165,7 +165,7 @@ import { useTheme } from '@/composables/useTheme'
 import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
 function openReport(row: any) {
   const token = localStorage.getItem('patrol_token') || ''
-  if (row._isPeriodic) previewWithAuth('/reports/periodic/' + row._id + '?fmt=html&period=' + (row.period_type || 'daily'), token)
+  if (row._isPeriodic) previewWithAuth('/digests/' + row._id + '/export', token)
   else previewWithAuth('/reports/export/' + row._id + '?fmt=html', token)
 }
 
@@ -218,7 +218,7 @@ async function loadData() {
     const [score, insp, periodicRaw, tmpls] = await Promise.all([
       reportAPI.getHealthScore(7),
       inspectionAPI.listTasks({ limit: 12 }),
-      http.get('/periodic-reports/tasks?limit=10'),
+      http.get('/digests?limit=10'),
       templateAPI.list(),
     ])
     scoreData.value = score
@@ -229,8 +229,8 @@ async function loadData() {
       _time: t.started_at, _id: t.id, _isPeriodic: false,
     }))
     const periodicRows = (periodic || []).map((t: any) => ({
-      template_name: ({daily:'日报',weekly:'周报',monthly:'月报'}[t.period_type] || t.period_type),
-      overall_score: t.avg_score, total_hosts: t.total_hosts,
+      template_name: ({daily:'综合日报',weekly:'综合周报',monthly:'综合月报'}[t.period_type] || t.period_type),
+      overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
       warning_count: t.total_issues || 0, error_count: 0, critical_count: 0,
       total_issues: t.total_issues || 0,
       _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,

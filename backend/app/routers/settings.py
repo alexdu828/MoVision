@@ -13,6 +13,7 @@ from app.database import get_db
 from app.models.models import SystemSetting, LoginLog
 from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.config import settings
+from app.services.ai.digest import DEFAULT_PROMPT_DIGEST_DAILY, DEFAULT_PROMPT_DIGEST_TREND
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -42,6 +43,9 @@ DEFAULT_SETTINGS = {
     "ai_prompt_overview": "你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。",
     "ai_use_overview": "true",
     "ai_use_suggestions": "false",
+    # -- 综合报告 AI 分析 prompt（日报综合 / 周报月报趋势）--
+    "ai_prompt_digest_daily": DEFAULT_PROMPT_DIGEST_DAILY,
+    "ai_prompt_digest_trend": DEFAULT_PROMPT_DIGEST_TREND,
     # -- 通知配置（前端 Settings 通知页写入，DB 持久化）--
     "smtp_host": "",
     "smtp_port": "587",

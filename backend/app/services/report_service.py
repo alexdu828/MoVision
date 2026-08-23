@@ -1275,6 +1275,7 @@ function downloadReport(fmt) {{
         """日/周/月报 -- 复用 generate_html 基础格式 + 趋势（仅周/月报）"""
         from app.models.models import InspectionTask as IT
         from app.models.models import InspectionResult as IR
+        from app.models.models import TaskStatus
         from app.database import SessionLocal
         from collections import defaultdict
 
@@ -1287,20 +1288,13 @@ function downloadReport(fmt) {{
             end = task.date_end or datetime.now()
             # 按 template_id 过滤，确保每个巡检计划的周期报告只包含该计划关联模板的巡检数据
             q = db.query(IT).filter(
-                IT.status == "completed", IT.finished_at >= start, IT.finished_at <= end
+                IT.status == TaskStatus.COMPLETED, IT.finished_at >= start, IT.finished_at <= end
             )
             if getattr(task, "template_id", None) is not None:
                 q = q.filter(IT.template_id == task.template_id)
-            elif getattr(task, "config_id", None) is not None:
-                # 从周期报告配置中获取 plan_ids，按巡检计划过滤
-                from app.models.models import PeriodicReport
-                cfg = db.query(PeriodicReport).filter(PeriodicReport.id == task.config_id).first()
-                if cfg and cfg.plan_ids:
-                    pids = cfg.plan_ids if isinstance(cfg.plan_ids, list) else [cfg.plan_ids]
-                    q = q.filter(IT.schedule_job_id.in_(pids))
             db_tasks = q.all()
             if not db_tasks:
-                db_tasks = db.query(IT).filter(IT.status == "completed").order_by(IT.id.desc()).limit(1).all()
+                db_tasks = db.query(IT).filter(IT.status == TaskStatus.COMPLETED).order_by(IT.id.desc()).limit(1).all()
             if not db_tasks:
                 return "<h2>\u6682\u65e0\u5de1\u68c0\u6570\u636e</h2>"
 
@@ -1365,12 +1359,10 @@ function downloadReport(fmt) {{
 
 
 
-    # ─── 周期性报告：聚合 + 通知（手动/定时/测试三处复用） ───────────────
+    # ─── 周期性子报告：纯统计聚合（综合日报流水线阶段一调用） ──────────
 
-    def build_periodic_report(
-        self, db, schedule_id: int, period: str, config_id: int | None = None
-    ) -> tuple:
-        """聚合最近周期数据并落库 PeriodicReportTask。返回 (ptask, data)。"""
+    def build_periodic_report(self, db, schedule_id: int, period: str) -> tuple:
+        """聚合最近周期数据并落库 PeriodicReportTask（纯统计，无 AI 分析）。返回 (ptask, data)。"""
         days = {"daily": 1, "weekly": 7, "monthly": 30}.get(period, 1)
         now = datetime.now()
         date_start = now - timedelta(days=days)
@@ -1385,7 +1377,6 @@ function downloadReport(fmt) {{
                                  template_id=template_id).aggregate()
         delta = agg.calc_delta(prev)
         ptask = PeriodicReportTask(
-            config_id=config_id,
             schedule_job_id=schedule_id,
             template_id=template_id,
             period_type=period,
@@ -1403,96 +1394,6 @@ function downloadReport(fmt) {{
         db.add(ptask)
         db.commit()
         return ptask, data
-
-    async def notify_periodic_report(self, db, schedule_job, ptask, data: dict) -> None:
-        """依据 schedule_job.notify_method（逗号分隔多渠道）推送周期报告。"""
-        method = (getattr(schedule_job, "notify_method", "") or "").strip()
-        target = (getattr(schedule_job, "notify_target", "") or "").strip()
-        if not method:
-            return
-        channels = [m.strip() for m in method.split(",") if m.strip()]
-        period = getattr(schedule_job, "report_period", None) or ptask.period_type
-        period_label = {"daily": "日报", "weekly": "周报", "monthly": "月报"}.get(period, period)
-        name = getattr(schedule_job, "name", "")
-        title = f"[{period_label}] {name}"
-        summary = (
-            f"巡检计划「{name}」{period_label}已生成。\n"
-            f"均分: {data.get('avg_score')}\n"
-            f"主机: {data.get('total_hosts')}台\n"
-            f"问题: {data.get('total_issues')}个\n"
-            f"时间: {datetime.now().strftime('%m-%d %H:%M')}"
-        )
-        for ch in channels:
-            try:
-                if ch == "email":
-                    if not target:
-                        logger.warning("邮件通知缺少收件人，跳过: %s", name)
-                        continue
-                    await self._send_report_email(db, target, title, ptask, period)
-                elif ch == "wechat":
-                    from app.services.notify_service import NotifyService
-                    await NotifyService().send_wechat(title, summary)
-                elif ch == "dingtalk":
-                    from app.services.notify_service import NotifyService
-                    await NotifyService().send_dingtalk(title, summary)
-                else:
-                    logger.warning("未知通知渠道，跳过: %s", ch)
-            except Exception as e:
-                logger.error("周期报告通知渠道 %s 发送异常: %s", ch, e)
-
-    async def _send_report_email(self, db, to_addr: str, title: str, ptask, period: str) -> None:
-        """发送周期性报告邮件（HTML；weasyprint 可用时附 PDF）。"""
-        from app.models.models import SystemSetting
-        stg = {s.key: s.value for s in db.query(SystemSetting).filter(
-            SystemSetting.key.in_(("smtp_host", "smtp_port", "smtp_from", "smtp_user", "smtp_password"))
-        ).all()}
-        smtp_host = stg.get("smtp_host", "")
-        if not smtp_host or not to_addr:
-            logger.warning("SMTP 未配置或收件人为空，跳过邮件")
-            return
-        import smtplib
-        from email.mime.multipart import MIMEMultipart
-        from email.mime.text import MIMEText
-        from email.mime.application import MIMEApplication
-        smtp_port = int(stg.get("smtp_port", "465") or "465")
-        smtp_from = stg.get("smtp_from", "patrol@local")
-        smtp_user = stg.get("smtp_user", "") or smtp_from
-        smtp_pass = stg.get("smtp_password", "")
-        html = self.generate_periodic_html(ptask, period)
-        # premailer CSS 内联：兼容 163/Gmail 等 Webmail 删除 <style> 标签的问题
-        try:
-            import premailer
-            import cssutils
-            cssutils.log.setLevel(cssutils.log.CRITICAL)
-            html = premailer.transform(html)
-        except Exception as e:
-            logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
-        msg = MIMEMultipart()
-        msg["Subject"] = title
-        msg["From"] = smtp_from
-        msg["To"] = to_addr
-        msg.attach(MIMEText(html, "html", "utf-8"))
-        try:
-            from weasyprint import HTML as WHTML
-            pdf = WHTML(string=html).write_pdf()
-            a = MIMEApplication(pdf, _subtype="pdf")
-            a.add_header("Content-Disposition", "attachment", filename=f"{period}_report.pdf")
-            msg.attach(a)
-        except Exception as e:
-            logger.warning(f"PDF 生成失败，仅发送 HTML: {e}")
-        try:
-            if smtp_port == 465:
-                server = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10)
-            else:
-                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
-                server.starttls()
-            if smtp_pass:
-                server.login(smtp_user, smtp_pass)
-            server.sendmail(smtp_from, to_addr.split(","), msg.as_string())
-            server.quit()
-            logger.info(f"报告邮件已发送至: {to_addr}")
-        except Exception as e:
-            logger.warning(f"报告邮件发送失败: {e}")
 
 
 report_service = ReportService()

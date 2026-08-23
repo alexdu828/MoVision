@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTask, InspectionResult, PeriodicReportTask, PeriodicReport, TaskStatus, SystemSetting
+from app.models.models import InspectionTask, InspectionResult, TaskStatus, SystemSetting
 from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
@@ -52,18 +52,6 @@ def _inspection_filename(task: InspectionTask) -> str:
     dt = task.finished_at or task.started_at or task.created_at
     date_str = dt.strftime("%Y%m%d") if dt else "unknown"
     return f"{name}_{type_label}_{date_str}"
-
-
-def _periodic_filename(task: PeriodicReportTask, db: Session) -> str:
-    """周期报告文件名：报告名称_日报/周报/月报_周期（起-止）。"""
-    cfg = db.query(PeriodicReport).filter(PeriodicReport.id == task.config_id).first() if task.config_id else None
-    name = _safe_name(cfg.name if cfg else "周期报告")
-    type_label = {"daily": "日报", "weekly": "周报", "monthly": "月报"}.get(task.period_type, task.period_type or "周期")
-    start = task.date_start.strftime("%Y%m%d") if task.date_start else ""
-    end = task.date_end.strftime("%Y%m%d") if task.date_end else ""
-    if start and end and start != end:
-        return f"{name}_{type_label}_{start}-{end}"
-    return f"{name}_{type_label}_{start or end or 'unknown'}"
 
 
 def _content_disposition(disposition: str, base: str, ext: str) -> str:
@@ -149,14 +137,6 @@ async def _render_inspection_html(db: Session, user, task_id: int):
     return task, html
 
 
-def _render_periodic_html(db: Session, periodic_task_id: int, period: str):
-    task = db.query(PeriodicReportTask).filter(PeriodicReportTask.id == periodic_task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="聚合报告不存在")
-    html = report_service.generate_periodic_html(task, period)
-    return task, html
-
-
 def _zip_write(zf: zipfile.ZipFile, name: str, data: str | bytes) -> None:
     info = zipfile.ZipInfo(name)
     info.flag_bits |= 0x800  # 声明 UTF-8 文件名，避免中文乱码
@@ -221,40 +201,9 @@ async def export_report(
                     headers={"Content-Disposition": _content_disposition("inline", base, "html")})
 
 
-@router.get("/periodic/{periodic_task_id}")
-async def export_periodic_report(
-    periodic_task_id: int,
-    fmt: str = Query("html", pattern="^(html|json|pdf)$"),
-    period: str = Query("daily", pattern="^(daily|weekly|monthly)$"),
-    db: Session = Depends(get_db),
-    user: TokenPayload = Depends(get_current_user),
-):
-    """导出日/周/月报聚合报告，文件名：报告名称_日报/周报/月报_周期"""
-    task = db.query(PeriodicReportTask).filter(PeriodicReportTask.id == periodic_task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="聚合报告不存在")
-    base = _periodic_filename(task, db)
-    if fmt == "json":
-        import json as json_mod
-        return Response(content=json_mod.dumps(task.summary_json or {}, ensure_ascii=False, default=str),
-                        media_type="application/json",
-                        headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
-    html = report_service.generate_periodic_html(task, period)
-    if fmt == "pdf":
-        try:
-            pdf_data = _html_to_pdf(html)
-            return Response(content=pdf_data, media_type="application/pdf",
-                             headers={"Content-Disposition": _content_disposition("inline", base, "pdf")})
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"PDF生成失败: {e}")
-    return Response(content=html, media_type="text/html",
-                    headers={"Content-Disposition": _content_disposition("inline", base, "html")})
-
-
 class BatchExportItem(BaseModel):
-    kind: str = "task"            # 'task' = 巡检报告；'periodic' = 日/周/月报
+    kind: str = "task"            # 仅支持巡检报告（周期报告已由综合报告体系替代）
     id: int
-    period: Optional[str] = "daily"
 
 
 class BatchExportRequest(BaseModel):
@@ -273,12 +222,8 @@ async def export_batch_reports(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for it in req.items:
-            if it.kind == "periodic":
-                task, html = _render_periodic_html(db, it.id, it.period or "daily")
-                base = _periodic_filename(task, db)
-            else:
-                task, html = await _render_inspection_html(db, user, it.id)
-                base = _inspection_filename(task)
+            task, html = await _render_inspection_html(db, user, it.id)
+            base = _inspection_filename(task)
             _zip_write(zf, f"{base}.html", html)
             _zip_write(zf, f"{base}.pdf", _html_to_pdf(html))
     buf.seek(0)

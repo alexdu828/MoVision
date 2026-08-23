@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import List
 
 from app.config import settings
-from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, SystemSetting
+from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, SystemSetting, TaskStatus
 
 
 async def _resolve_zabbix_token(db, user=None) -> tuple:
@@ -92,7 +92,7 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
     SEV = {"info": 0, "warning": 2, "error": 3, "critical": 4}
     tasks = db.query(InspectionTask).filter(
         InspectionTask.finished_at >= time_from,
-        InspectionTask.status == "completed",
+        InspectionTask.status == TaskStatus.COMPLETED,
     ).all()
 
     severity_label = {"warning": "警告", "error": "错误", "critical": "严重"}

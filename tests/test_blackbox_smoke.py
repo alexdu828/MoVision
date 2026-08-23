@@ -106,7 +106,7 @@ def test_core_endpoints_no_5xx():
         "/settings/zabbix-info", "/settings/login-logs",
         "/reports/health-score", "/reports/recent-issues",
         "/reports/zabbix-problems", "/reports/zabbix-problem-groups",
-        "/periodic-reports/configs", "/periodic-reports/tasks",
+        "/digests",
         "/ai/suggestions/status",
     ]
     hdr = {"Authorization": f"Bearer {tok}"}

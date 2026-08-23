@@ -372,32 +372,29 @@ def test_ai_analyze_contract(admin_token):
     assert r.status_code in (200, 400, 502), r.text
 
 
-# ─── 周期报告 (periodic_reports) ─────────────────────────────
-@pytest.fixture
-def test_periodic_config(admin_token):
-    body = {"name": f"graybox_pr_{int(time.time())}", "period": "weekly",
-            "cron_expression": "0 7 * * 1", "enabled": True, "notify_method": ""}
-    r = requests.post(f"{API}/periodic-reports/configs", headers={"Authorization": f"Bearer {admin_token}"},
-                      json=body, timeout=15)
-    assert r.status_code in (200, 201), r.text
-    cid = _extract_id(r)
-    assert cid, r.text
-    yield cid
-    requests.delete(f"{API}/periodic-reports/configs/{cid}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=15)
+# ─── 综合报告 (digests) ──────────────────────────────────────
+def test_digest_list(admin_token):
+    r = requests.get(f"{API}/digests", headers={"Authorization": f"Bearer {admin_token}"}, timeout=10)
+    assert r.status_code == 200
+    assert "items" in r.json()
+    r = requests.get(f"{API}/digests", headers={"Authorization": f"Bearer {admin_token}"},
+                     params={"period_type": "daily"}, timeout=10)
+    assert r.status_code == 200
 
 
-def test_periodic_reports(admin_token, test_periodic_config):
-    cid = test_periodic_config
-    r = requests.get(f"{API}/periodic-reports/configs", headers={"Authorization": f"Bearer {admin_token}"}, timeout=10)
+def test_digest_generate_daily(admin_token):
+    # 手动生成 daily 综合报告（覆盖同周期实例）；近 24h 无数据时 400，不应 5xx。
+    # 流水线含 AI 分析，超时放宽到 120s。
+    r = requests.post(f"{API}/digests/generate", headers={"Authorization": f"Bearer {admin_token}"},
+                      json={"period_type": "daily"}, timeout=120)
+    assert r.status_code != 500, r.text
+    if r.status_code != 200:
+        pytest.skip("近 24 小时无巡检数据，跳过详情/导出校验")
+    digest_id = r.json()["id"]
+    r = requests.get(f"{API}/digests/{digest_id}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=15)
     assert r.status_code == 200
-    r = requests.put(f"{API}/periodic-reports/configs/{cid}", headers={"Authorization": f"Bearer {admin_token}"},
-                     json={"enabled": False}, timeout=10)
-    assert r.status_code == 200
-    # 手动生成（聚合真实数据，只读，不发送；未配置通知目标则不外发）
-    r = requests.post(f"{API}/periodic-reports/generate/{cid}", headers={"Authorization": f"Bearer {admin_token}"},
-                     json={}, timeout=30)
-    assert r.status_code != 500
-    r = requests.get(f"{API}/periodic-reports/tasks", headers={"Authorization": f"Bearer {admin_token}"}, timeout=10)
+    assert r.json().get("children") is not None
+    r = requests.get(f"{API}/digests/{digest_id}/export", headers={"Authorization": f"Bearer {admin_token}"}, timeout=15)
     assert r.status_code == 200
 
 

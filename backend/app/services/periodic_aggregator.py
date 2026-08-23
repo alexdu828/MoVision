@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from sqlalchemy.orm import Session
 
-from app.models.models import InspectionTask, InspectionResult
+from app.models.models import InspectionTask, InspectionResult, TaskStatus
 
 
 class PeriodicAggregator:
@@ -28,7 +28,7 @@ class PeriodicAggregator:
         q = self.db.query(InspectionTask).filter(
             InspectionTask.finished_at >= self.date_start,
             InspectionTask.finished_at <= self.date_end,
-            InspectionTask.status == "completed",
+            InspectionTask.status == TaskStatus.COMPLETED,
         )
         if self.template_id is not None:
             # 按模板过滤（build_periodic_report 路径）

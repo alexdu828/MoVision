@@ -151,58 +151,50 @@ class SchedulerService:
         try: self.scheduler.resume_job(str(job_id))
         except Exception as e: logger.warning(f"恢复调度任务失败: {e}")
 
-    def add_periodic_jobs(self):
-        """注册独立的周期聚合报告调度（日报/周报/月报各一个全局 job）。
+    def add_digest_jobs(self):
+        """注册综合报告流水线调度（日报/周报/月报各一个全局 job）。
 
-        周期报告不再在「每次巡检执行」时顺手生成，避免双发与重叠；
-        改由日终/周末/月末统一触发，遍历启用了对应 report_period 的计划各生成一份。
+        新报告体系（废弃旧的逐计划周期报告逻辑）：
+        - 综合日报：每天 23:55。阶段一为每个启用的 daily 计划生成纯统计子日报
+          （不做 AI 分析、不单独发送）；阶段二由 AI 综合汇总当天所有子日报，
+          生成一份综合日报并合并发送一封邮件（子日报作 HTML 附件）。
+        - 综合周报：每周一 00:30，汇总上一完整自然周的所有综合日报，
+          AI 做总体分析 + 详细趋势分析。
+        - 综合月报：每月 1 日 00:30，汇总上一完整自然月的所有综合日报。
         """
         specs = [
-            ("periodic_daily", "daily", CronTrigger(hour=23, minute=55)),
-            ("periodic_weekly", "weekly", CronTrigger(day_of_week="sun", hour=23, minute=55)),
-            ("periodic_monthly", "monthly", CronTrigger(day="last", hour=23, minute=55)),
+            ("digest_daily", "daily", CronTrigger(hour=23, minute=55)),
+            ("digest_weekly", "weekly", CronTrigger(day_of_week="mon", hour=0, minute=30)),
+            ("digest_monthly", "monthly", CronTrigger(day=1, hour=0, minute=30)),
         ]
         for jid, period, trigger in specs:
             try:
                 self.scheduler.add_job(
-                    func=self._aggregate_periodic_reports,
-                    trigger=trigger, id=jid, name=f"周期报告-{period}",
+                    func=self._run_digest_safe,
+                    trigger=trigger, id=jid, name=f"综合报告-{period}",
                     replace_existing=True,
                     kwargs={"period": period},
+                    max_instances=1,
+                    coalesce=True,
                     misfire_grace_time=3600,
                 )
-                logger.info(f"周期报告调度已注册: {jid}")
+                logger.info(f"综合报告调度已注册: {jid}")
             except ConflictingIdError:
-                logger.warning(f"周期报告调度 ID 冲突: {jid}")
+                logger.warning(f"综合报告调度 ID 冲突: {jid}")
             except Exception as e:
-                logger.error(f"注册周期报告调度失败: {jid}: {e}")
+                logger.error(f"注册综合报告调度失败: {jid}: {e}")
 
     @staticmethod
-    async def _aggregate_periodic_reports(period: str):
-        """日终/周末/月末触发：遍历启用了该 report_period 的计划，各生成一份周期聚合报告。"""
-        logger.info(f"周期报告聚合触发: period={period}")
+    async def _run_digest_safe(period: str):
+        """综合报告流水线安全包装：独立 Session + 异常兜底。"""
+        logger.info(f"综合报告流水线触发: period={period}")
+        from app.services.digest_service import run_digest_pipeline
         db = SessionLocal()
         try:
-            jobs = db.query(ScheduleJobModel).filter(
-                ScheduleJobModel.enabled == True,
-                ScheduleJobModel.report_period == period,
-            ).all()
-            from app.services.report_service import report_service
-            for sj in jobs:
-                try:
-                    ptask, data = report_service.build_periodic_report(
-                        db, sj.id, period, config_id=None
-                    )
-                    # 报告真 AI：生成整段概览并落库（须在生成/发送报告前完成，失败降级）
-                    from app.services.ai.overview import generate_overview_for_periodic
-                    overview = await generate_overview_for_periodic(db, period, data)
-                    if overview:
-                        ptask.ai_overview = overview
-                        db.commit()
-                    await report_service.notify_periodic_report(db, sj, ptask, data)
-                except Exception as e:
-                    db.rollback()
-                    logger.warning(f"周期报告生成失败 schedule={sj.id}: {e}")
+            await run_digest_pipeline(db, period, manual=False)
+        except Exception as e:
+            db.rollback()
+            logger.error(f"综合报告({period})执行失败: {e}")
         finally:
             db.close()
 
@@ -269,8 +261,8 @@ class SchedulerService:
                 db.commit()
                 _persist_next_run(schedule_job.id)
 
-            # 巡检执行只产出单次报告（InspectionTask）。周期聚合报告（日报/周报/月报）
-            # 由独立的日终/周末/月末调度任务统一生成（见 add_periodic_jobs），
+            # 巡检执行只产出单次报告（InspectionTask）。综合报告（日报/周报/月报）
+            # 由独立的日终/周末/月末调度任务统一生成（见 add_digest_jobs），
             # 避免每次执行都双发。无论是否周期计划，执行完成均推送一行摘要通知。
             if schedule_job:
                 try:

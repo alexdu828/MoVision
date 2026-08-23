@@ -8,7 +8,7 @@
         v-for="(card, i) in recentCards"
         :key="i"
         class="report-kpi-card"
-        @click="viewReport(card.id)"
+        @click="viewReport(card)"
         style="cursor:pointer"
       >
         <div class="score-ring">
@@ -41,7 +41,7 @@
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <div style="display:flex;align-items:center;gap:12px">
-            <span style="font-weight:700;font-size:13px">巡检报告列表</span>
+            <span style="font-weight:700;font-size:13px">报告列表（巡检报告 + 综合报告）</span>
             <span style="font-size:11px;color:var(--c-text-muted)">共 {{ filterTotal }} 条</span>
             <el-button v-if="selectedIds.length" size="small" type="danger" @click="batchDelete" :loading="deleting" style="font-size:11px">
               <el-icon><Delete /></el-icon> 批量删除 ({{ selectedIds.length }})
@@ -142,8 +142,8 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="html">HTML</el-dropdown-item>
-                    <el-dropdown-item command="pdf">PDF</el-dropdown-item>
-                    <el-dropdown-item command="json">JSON</el-dropdown-item>
+                    <el-dropdown-item v-if="!row._isPeriodic" command="pdf">PDF</el-dropdown-item>
+                    <el-dropdown-item v-if="!row._isPeriodic" command="json">JSON</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -862,7 +862,7 @@ async function loadData() {
     if (fetchPeriodic) {
       const p = new URLSearchParams(params)
       if (type) p.set('period_type', type)
-      promises.push(http.get(`/periodic-reports/tasks?${p.toString()}`))
+      promises.push(http.get(`/digests?${p.toString()}`))
     } else {
       promises.push(Promise.resolve({ items: [], total: 0 }))
     }
@@ -874,15 +874,14 @@ async function loadData() {
       _time: t.started_at, _id: t.id, _isPeriodic: false,
     }))
     const periodicRows = (periItems || []).map((t: any) => ({
-      template_name: {daily:'日报',weekly:'周报',monthly:'月报'}[t.period_type] || t.period_type,
-      overall_score: t.avg_score, total_hosts: t.total_hosts,
-      total_checks: t.total_tasks,
-      healthy_count: Math.max(0,(t.total_checks||0)-(t.total_issues||0)),
+      template_name: {daily:'综合日报',weekly:'综合周报',monthly:'综合月报'}[t.period_type] || t.period_type,
+      overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
+      total_checks: t.total_reports,
+      healthy_count: 0,
       warning_count: t.total_issues||0, error_count: 0, critical_count: 0,
       total_issues: t.total_issues||0,
       _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,
       period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
-      config_name: t.config_name || '',
     }))
     allTasks.value = [...inspectionRows, ...periodicRows].sort((a,b) =>
       new Date(b._time||b.created_at||0).getTime() - new Date(a._time||a.created_at||0).getTime()
@@ -923,16 +922,22 @@ function ringColor(v: any) {
 
 function viewReport(row: any) {
   const token = localStorage.getItem('patrol_token')||''
-  if (row._isPeriodic)
-    previewWithAuth('/reports/periodic/'+row._id+'?fmt=html&period='+(row.period_type||'daily'), token)
+  // 兼容传 id 数字（KPI 卡片 / 近期问题来源任务）与传行对象两种调用
+  const target = (typeof row === 'object' && row !== null)
+    ? row
+    : allTasks.value.find((t: any) => (t._id || t.id) === row)
+  if (!target) return
+  if (target._isPeriodic)
+    previewWithAuth('/digests/'+(target._id||target.id)+'/export', token)
   else
-    previewWithAuth('/reports/export/'+row._id+'?fmt=html', token)
+    previewWithAuth('/reports/export/'+(target._id||target.id)+'?fmt=html', token)
 }
 
 function handleExport(row: any, fmt: string) {
   const token = localStorage.getItem('patrol_token')||''
+  // 综合报告仅提供 HTML 导出；巡检报告支持 html/pdf/json
   const path = row._isPeriodic
-    ? '/reports/periodic/'+row._id+'?fmt='+fmt+'&period='+(row.period_type||'daily')
+    ? '/digests/'+row._id+'/export'
     : '/reports/export/'+row._id+'?fmt='+fmt
   // 直接下载，文件名由服务端按「任务名称_报告类型_日期」规则下发
   downloadWithAuth(path, token, '')
@@ -942,14 +947,13 @@ async function batchExport() {
   try {
     exporting.value = true
     const token = localStorage.getItem('patrol_token')||''
-    const items = allTasks.value
-      .filter((t: any) => selectedIds.value.includes(t._id))
-      .map((t: any) => ({
-        kind: t._isPeriodic ? 'periodic' : 'task',
-        id: t._id,
-        period: t._isPeriodic ? (t.period_type || 'daily') : undefined,
-      }))
-    if (!items.length) { ElMessage.warning('请先勾选要导出的报告'); return }
+    const selectedRows = allTasks.value.filter((t: any) => selectedIds.value.includes(t._id))
+    const digestCount = selectedRows.filter((t: any) => t._isPeriodic).length
+    if (digestCount > 0) ElMessage.warning(`综合报告不支持批量导出，已跳过 ${digestCount} 条（可逐条导出）`)
+    const items = selectedRows
+      .filter((t: any) => !t._isPeriodic)
+      .map((t: any) => ({ kind: 'task', id: t._id }))
+    if (!items.length) { if (!digestCount) ElMessage.warning('请先勾选要导出的报告'); return }
     await downloadWithAuth('/reports/export-batch', token, '', 'POST', { items })
     ElMessage.success('已导出 '+items.length+' 份报告（HTML + PDF 压缩包）')
   } catch (e) {
@@ -961,7 +965,7 @@ async function batchExport() {
 
 async function deleteTask(row: any) {
   try {
-    if (row._isPeriodic) await http.delete('/periodic-reports/tasks/'+row._id)
+    if (row._isPeriodic) await http.delete('/digests/'+row._id)
     else await http.delete('/reports/task/'+row._id)
     allTasks.value = allTasks.value.filter((t:any) => t._id !== row._id)
     ElMessage.success('已删除')
@@ -973,9 +977,9 @@ async function batchDelete() {
     await ElMessageBox.confirm('确认删除选中的 '+selectedIds.value.length+' 条记录？', '批量删除', { type: 'warning' })
     deleting.value = true
     const tasks = allTasks.value.filter((t:any) => selectedIds.value.includes(t._id || t.id))
-    const periodicIds = tasks.filter((t:any) => t._isPeriodic).map((t:any) => t._id)
+    const digestIds = tasks.filter((t:any) => t._isPeriodic).map((t:any) => t._id)
     const inspectionIds = tasks.filter((t:any) => !t._isPeriodic).map((t:any) => t._id)
-    if (periodicIds.length) await http.post('/periodic-reports/tasks/batch', periodicIds)
+    if (digestIds.length) await http.post('/digests/batch-delete', { ids: digestIds })
     for (const id of inspectionIds) { try { await http.delete('/reports/task/'+id) } catch {} }
     allTasks.value = allTasks.value.filter((t:any) => !selectedIds.value.includes(t._id || t.id))
     selectedIds.value = []

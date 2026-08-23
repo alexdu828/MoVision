@@ -267,33 +267,16 @@ class LoginLog(Base):
     fail_reason = Column(String(200), default="", comment="失败原因")
 
 
-class PeriodicReport(Base):
-    """周期性报告配置（日/周/月统一）"""
-    __tablename__ = "patrol_periodic_reports"
-    __table_args__ = {"schema": "public", "comment": "周期性报告配置"}
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    name = Column(String(200), nullable=False, comment="报告名称")
-    period = Column(String(20), default="daily", comment="daily/weekly/monthly")
-    plan_ids = Column(JSON, nullable=False, comment="关联巡检计划ID列表")
-    cron_expression = Column(String(100), default="0 8 * * *", comment="生成时间Cron")
-    compare_enabled = Column(Boolean, default=True, comment="启用环比对比")
-    notify_method = Column(String(60), default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk")
-    notify_target = Column(String(500), default="", comment="通知目标")
-    enabled = Column(Boolean, default=True, comment="是否启用")
-    last_run_at = Column(DateTime, nullable=True, comment="上次生成时间")
-    next_run_at = Column(DateTime, nullable=True, comment="下次生成时间")
-    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
-    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-
-
 class PeriodicReportTask(Base):
-    """周期性报告实例"""
+    """周期性子报告实例（纯统计，不做 AI 分析、不单独发送）。
+
+    由综合日报流水线阶段一生成：每个启用的 daily 巡检计划各落一条统计快照，
+    html_content 为渲染好的子报告 HTML，作为综合日报的邮件附件与详情页下载项。
+    """
     __tablename__ = "patrol_periodic_report_tasks"
-    __table_args__ = {"schema": "public", "comment": "生成的报告实例"}
+    __table_args__ = {"schema": "public", "comment": "周期性子报告实例（纯统计快照）"}
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    config_id = Column(Integer, ForeignKey("public.patrol_periodic_reports.id"), nullable=True)
     schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发生成此报告的调度任务ID")
     template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=True, comment="关联模板ID（用于按模板过滤巡检数据）")
     period_type = Column(String(20), default="daily", comment="daily/weekly/monthly")
@@ -307,11 +290,39 @@ class PeriodicReportTask(Base):
     prev_avg_score = Column(Float, nullable=True, comment="上周期均分")
     score_delta = Column(Float, nullable=True, comment="评分变化")
     summary_json = Column(JSON, nullable=True, comment="聚合数据快照")
-    # 报告真 AI：AI 生成的整段周期分析概览(HTML)，由 ai/overview 落库；空则报告回退静态概览
-    ai_overview = Column(Text, nullable=True)
+    # 子报告不再做单独 AI 分析，保留列兼容旧数据（恒为空）
+    ai_overview = Column(Text, nullable=True, comment="AI分析概览（已废弃，恒为空）")
+    # 子报告 HTML 快照（综合日报附件/下载来源）
+    html_content = Column(Text, nullable=True, comment="子报告HTML快照")
     created_at = Column(DateTime, default=datetime.now)
 
-    config = relationship("PeriodicReport")
+
+class DigestReport(Base):
+    """综合报告实例（日报/周报/月报）。
+
+    - daily：汇总当天所有子报告（PeriodicReportTask）统计，AI 综合分析后合并发送一封邮件，
+      child_ids = 子报告 PeriodicReportTask.id 列表；
+    - weekly/monthly：汇总周期内所有 daily 综合报告，AI 做总体分析 + 详细趋势分析，
+      child_ids = daily DigestReport.id 列表。
+    """
+    __tablename__ = "patrol_digest_reports"
+    __table_args__ = {"schema": "public", "comment": "综合报告实例（日报/周报/月报）"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    period_type = Column(String(20), index=True, comment="daily/weekly/monthly")
+    date_start = Column(DateTime, nullable=False, comment="统计起始")
+    date_end = Column(DateTime, nullable=False, comment="统计截止")
+    child_ids = Column(JSON, default=list, comment="纳入的子报告ID列表（daily=子日报ID，weekly/monthly=日报digest ID）")
+    total_reports = Column(Integer, default=0, comment="纳入的子报告数量")
+    total_hosts = Column(Integer, default=0, comment="主机总数（各子报告合计）")
+    total_issues = Column(Integer, default=0, comment="问题总数（各子报告合计）")
+    overall_avg_score = Column(Float, nullable=True, comment="综合平均得分")
+    trend_json = Column(JSON, default=list, comment="逐日趋势序列（weekly/monthly 趋势分析用）")
+    ai_overview = Column(Text, nullable=True, comment="综合AI分析（HTML片段）")
+    report_html = Column(Text, nullable=True, comment="完整综合报告HTML（查看/导出/邮件正文）")
+    status = Column(String(20), default="success", comment="状态: generating/success/failed")
+    notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")
+    created_at = Column(DateTime, default=datetime.now)
 
 
 class InspectionSuggestion(Base):

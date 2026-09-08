@@ -57,8 +57,13 @@
           <span v-else style="color:#94a3b8;font-size:11px">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="280" fixed="right">
         <template #default="{ row }">
+          <el-button type="success" link :loading="runningRow === row.id" :disabled="!row.enabled"
+            :title="row.enabled ? '立即执行一次巡检' : '模板已禁用，启用后可执行'"
+            @click="runTemplate(row)">
+            巡检
+          </el-button>
           <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
             编辑
           </el-button>
@@ -84,6 +89,20 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { templateAPI, inspectionAPI } from '@/api'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
+const runningRow = ref<number | null>(null)
+
+async function runTemplate(row: any) {
+  runningRow.value = row.id
+  try {
+    const task: any = await inspectionAPI.run(row.id)
+    ElMessage.success(`「${row.name}」巡检完成，评分 ${task?.overall_score ?? '—'}`)
+    if (task?.id) router.push(`/tasks/${task.id}`)
+  } catch { /* 拦截器已提示 */ }
+  finally { runningRow.value = null }
+}
 
 const loading = ref(false)
 const templates = ref<any[]>([])

@@ -40,46 +40,10 @@
         </el-card>
       </el-col>
 
-      <!-- 快速操作 -->
+      <!-- 最新巡检 + 今日报告 -->
       <el-col :span="8">
-        <el-card shadow="hover">
-          <template #header>
-            <span>快速操作</span>
-          </template>
-          <div style="display: flex; flex-direction: column; gap: 12px">
-            <el-select
-              v-model="quickRunTemplateId"
-              placeholder="选择巡检模板"
-              style="width: 100%"
-              filterable
-            >
-              <el-option
-                v-for="t in templates"
-                :key="t.id"
-                :label="t.name"
-                :value="t.id"
-              />
-            </el-select>
-            <el-button
-              type="primary"
-              :disabled="!quickRunTemplateId"
-              :loading="running"
-              style="width: 100%; margin-left: 0"
-              @click="quickRun"
-            >
-              立即巡检
-            </el-button>
-            <el-button
-              style="width: 100%; margin-left: 0"
-              @click="$router.push('/templates/create')"
-            >
-              创建新模板
-            </el-button>
-          </div>
-        </el-card>
-
         <!-- 最新巡检摘要 -->
-        <el-card shadow="hover" style="margin-top: 16px">
+        <el-card shadow="hover">
           <template #header>
             <span>最新巡检</span>
           </template>
@@ -194,7 +158,7 @@ import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
-import { templateAPI, inspectionAPI, reportAPI } from '@/api'
+import { inspectionAPI, reportAPI } from '@/api'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
 import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
@@ -207,10 +171,7 @@ function openReport(row: any) {
 const router = useRouter()
 const { isDark } = useTheme()
 const loading = ref(false)
-const running = ref(false)
 const trendChartRef = ref<HTMLElement>()
-const quickRunTemplateId = ref<number | undefined>()
-const templates = ref<InspectionTemplate[]>([])
 const recentTasks = ref<any[]>([])
 // 今日报告发送状态（v1.8.0 双轨总览）
 const overview = ref<any>(null)
@@ -253,11 +214,10 @@ function scoreBarColor(v: any) {
 async function loadData() {
   loading.value = true
   try {
-    const [score, insp, periodicRaw, tmpls, ov] = await Promise.all([
+    const [score, insp, periodicRaw, ov] = await Promise.all([
       reportAPI.getHealthScore(7),
       inspectionAPI.listTasks({ limit: 12 }),
       http.get('/digests?limit=10'),
-      templateAPI.list(),
       http.get('/digests/overview').catch(() => null),
     ])
     overview.value = ov
@@ -280,25 +240,10 @@ async function loadData() {
     recentTasks.value = [...inspectionRows, ...periodicRows]
       .sort((a: any, b: any) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime())
       .slice(0, 12)
-    templates.value = tmpls
   } catch {
     // 错误已在拦截器处理
   } finally {
     loading.value = false
-  }
-}
-
-async function quickRun() {
-  if (!quickRunTemplateId.value) return
-  running.value = true
-  try {
-    await inspectionAPI.run(quickRunTemplateId.value)
-    ElMessage.success('巡检任务已触发')
-    await loadData()
-  } catch {
-    // 错误已在拦截器处理
-  } finally {
-    running.value = false
   }
 }
 

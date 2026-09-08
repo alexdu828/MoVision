@@ -17,6 +17,54 @@ from app.services.inspector import InspectionEngine
 logger = logging.getLogger(__name__)
 
 
+def _load_digest_settings() -> dict:
+    """读取全局报告调度配置（DB 覆盖默认，异常回落默认值）。"""
+    from app.routers.settings import DEFAULT_SETTINGS
+    cfg = {k: DEFAULT_SETTINGS[k] for k in
+           ("digest_daily_time", "digest_weekly_day", "digest_weekly_time",
+            "digest_monthly_day", "digest_monthly_time")}
+    try:
+        from app.models.models import SystemSetting
+        db = SessionLocal()
+        try:
+            rows = db.query(SystemSetting).filter(SystemSetting.key.in_(list(cfg))).all()
+            for r in rows:
+                if r.value:
+                    cfg[r.key] = r.value
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"读取全局报告调度配置失败，用默认值: {e}")
+    return cfg
+
+
+def digest_job_specs(cfg: dict) -> list:
+    """(job_id, period, CronTrigger) 列表；纯函数便于单测。"""
+    def hm(v, dh, dm):
+        try:
+            h, m = (int(x) for x in str(v).split(":"))
+            return h, m
+        except Exception:
+            return dh, dm
+    dh, dm = hm(cfg.get("digest_daily_time"), 23, 55)
+    weh, wem = hm(cfg.get("digest_weekly_time"), 0, 30)
+    moh, mom = hm(cfg.get("digest_monthly_time"), 0, 30)
+    try:
+        wd = int(cfg.get("digest_weekly_day", 0)) % 7
+    except (TypeError, ValueError):
+        wd = 0
+    try:
+        md = min(max(int(cfg.get("digest_monthly_day", 1)), 1), 28)
+    except (TypeError, ValueError):
+        md = 1
+    dow_names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    return [
+        ("digest_daily", "daily", CronTrigger(hour=dh, minute=dm)),
+        ("digest_weekly", "weekly", CronTrigger(day_of_week=dow_names[wd], hour=weh, minute=wem)),
+        ("digest_monthly", "monthly", CronTrigger(day=md, hour=moh, minute=mom)),
+    ]
+
+
 def _persist_next_run(job_id: int) -> None:
     """将 APScheduler 内存中的 next_run_time 同步回 DB，供前端展示"""
     try:
@@ -152,21 +200,11 @@ class SchedulerService:
         except Exception as e: logger.warning(f"恢复调度任务失败: {e}")
 
     def add_digest_jobs(self):
-        """注册综合报告流水线调度（日报/周报/月报各一个全局 job）。
-
-        新报告体系（废弃旧的逐计划周期报告逻辑）：
-        - 综合日报：每天 23:55。阶段一为每个启用的 daily 计划生成纯统计子日报
-          （不做 AI 分析、不单独发送）；阶段二由 AI 综合汇总当天所有子日报，
-          生成一份综合日报并合并发送一封邮件（子日报作 HTML 附件）。
-        - 综合周报：每周一 00:30，汇总上一完整自然周的所有综合日报，
-          AI 做总体分析 + 详细趋势分析。
-        - 综合月报：每月 1 日 00:30，汇总上一完整自然月的所有综合日报。
+        """注册全局综合报告调度（日报/周报/月报各一个 job），触发时间可在系统设置配置：
+        digest_daily_time / digest_weekly_day+time / digest_monthly_day+time，
+        缺省 23:55 / 每周一 00:30 / 每月 1 日 00:30。保存设置时会即时重注册。
         """
-        specs = [
-            ("digest_daily", "daily", CronTrigger(hour=23, minute=55)),
-            ("digest_weekly", "weekly", CronTrigger(day_of_week="mon", hour=0, minute=30)),
-            ("digest_monthly", "monthly", CronTrigger(day=1, hour=0, minute=30)),
-        ]
+        specs = digest_job_specs(_load_digest_settings())
         for jid, period, trigger in specs:
             try:
                 self.scheduler.add_job(

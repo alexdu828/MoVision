@@ -58,7 +58,33 @@ DEFAULT_SETTINGS = {
     "zabbix_noise_rules": '["虚拟机未运行","VMware Tools 未运行"]',
     # -- 首次配置向导标记：true 表示已完成向导（仅记录，配置本身由各 settings 接口保存）--
     "setup_wizard_done": "false",
+    # -- 全局综合报告调度（v1.7.0 可配置；保存后自动重注册 APScheduler job）--
+    "digest_daily_time": "23:55",
+    "digest_weekly_day": "0",
+    "digest_weekly_time": "00:30",
+    "digest_monthly_day": "1",
+    "digest_monthly_time": "00:30",
 }
+
+DIGEST_SCHEDULE_KEYS = ("digest_daily_time", "digest_weekly_day", "digest_weekly_time",
+                        "digest_monthly_day", "digest_monthly_time")
+
+
+def _validate_digest_schedule(settings: dict):
+    """仅校验本次提交里出现的调度键，非法值直接 400（防止把调度写坏）。"""
+    import re
+    for k in ("digest_daily_time", "digest_weekly_time", "digest_monthly_time"):
+        if k in settings and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(settings[k])):
+            raise HTTPException(status_code=400, detail=f"{k} 格式应为 HH:MM")
+    if "digest_weekly_day" in settings and str(settings["digest_weekly_day"]) not in list("0123456"):
+        raise HTTPException(status_code=400, detail="digest_weekly_day 应为 0~6（0=周一）")
+    if "digest_monthly_day" in settings:
+        try:
+            d = int(settings["digest_monthly_day"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="digest_monthly_day 应为 1~28")
+        if not 1 <= d <= 28:
+            raise HTTPException(status_code=400, detail="digest_monthly_day 应为 1~28")
 
 
 @router.get("")
@@ -120,6 +146,7 @@ async def update_settings(
 ):
     """批量更新系统设置（仅允许预定义键，防止越权写入任意 SystemSetting）"""
     ALLOWED = set(DEFAULT_SETTINGS.keys())
+    _validate_digest_schedule(settings)
     SECRET_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token"}
     for key, value in settings.items():
         if key not in ALLOWED:
@@ -133,6 +160,14 @@ async def update_settings(
         else:
             db.add(SystemSetting(key=key, value=str(value)))
     db.commit()
+    # 全局报告调度变更 → 立即重注册（replace_existing 幂等）
+    if any(k in settings for k in DIGEST_SCHEDULE_KEYS):
+        try:
+            from app.services.scheduler_service import SchedulerService
+            SchedulerService().add_digest_jobs()
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning("全局报告调度重注册失败（重启后仍按新配置生效）: %s", e)
     return {"message": "设置已保存"}
 
 

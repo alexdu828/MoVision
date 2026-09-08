@@ -275,3 +275,41 @@ def test_delete_plan_detaches_jobs(db):
     assert db.query(ReportPlan).filter(ReportPlan.id == pid).count() == 0
     j = db.query(ScheduleJob).filter(ScheduleJob.id == job.id).first()
     assert j is not None and not j.enabled and j.plan_id is None   # 摘离而非删除，保执行历史
+
+
+# ─── v1.7.0 全局报告调度可配置 ───
+
+def test_digest_job_specs_default_and_custom():
+    from app.services.scheduler_service import digest_job_specs
+    from app.routers.settings import DEFAULT_SETTINGS
+    base = {k: DEFAULT_SETTINGS[k] for k in
+            ("digest_daily_time", "digest_weekly_day", "digest_weekly_time",
+             "digest_monthly_day", "digest_monthly_time")}
+    specs = digest_job_specs(base)
+    assert [s[0] for s in specs] == ["digest_daily", "digest_weekly", "digest_monthly"]
+    assert "hour='23'" in str(specs[0][2]) and "minute='55'" in str(specs[0][2])
+    assert "day_of_week='mon'" in str(specs[1][2])
+    assert "day='1'" in str(specs[2][2])
+    # 自定义：日报 21:00、周报周四 08:15、月报 15 号 09:00
+    got = digest_job_specs({**base, "digest_daily_time": "21:00",
+                             "digest_weekly_day": "3", "digest_weekly_time": "08:15",
+                             "digest_monthly_day": "15", "digest_monthly_time": "09:00"})
+    assert "hour='21'" in str(got[0][2]) and "minute='0'" in str(got[0][2])
+    assert "day_of_week='thu'" in str(got[1][2]) and "hour='8'" in str(got[1][2])
+    assert "day='15'" in str(got[2][2])
+    # 非法值回落默认，不抛异常
+    junk = digest_job_specs({**base, "digest_daily_time": "bad", "digest_weekly_day": "x"})
+    assert "hour='23'" in str(junk[0][2]) and "day_of_week='mon'" in str(junk[1][2])
+
+
+def test_digest_schedule_validation_on_put():
+    import pytest as _pt
+    from fastapi import HTTPException
+    from app.routers.settings import _validate_digest_schedule
+    _validate_digest_schedule({"digest_daily_time": "21:00"})          # ok
+    with _pt.raises(HTTPException, match="HH:MM"):
+        _validate_digest_schedule({"digest_weekly_time": "25:70"})
+    with _pt.raises(HTTPException, match="weekly_day"):
+        _validate_digest_schedule({"digest_weekly_day": "7"})
+    with _pt.raises(HTTPException, match="monthly_day"):
+        _validate_digest_schedule({"digest_monthly_day": "31"})

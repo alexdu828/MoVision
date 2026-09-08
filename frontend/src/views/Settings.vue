@@ -75,6 +75,37 @@
           </el-form-item>
 
           <el-divider />
+          <el-form-item label="全局报告调度" class="sched-item">
+            <div class="sched-grid">
+              <div class="sched-row">
+                <span class="sched-name">全局日报</span>
+                <el-time-select v-model="sched.digest_daily_time" start="00:00" step="00:05" end="23:55" style="width:110px" />
+                <span class="sched-desc">每天此时汇总当天全部巡检，AI 综合分析后发送</span>
+              </div>
+              <div class="sched-row">
+                <span class="sched-name">全局周报</span>
+                <el-select v-model="sched.digest_weekly_day" style="width:90px">
+                  <el-option v-for="(n, i) in ['周一','周二','周三','周四','周五','周六','周日']" :key="i" :value="String(i)" :label="n" />
+                </el-select>
+                <el-time-select v-model="sched.digest_weekly_time" start="00:00" step="00:05" end="23:55" style="width:110px" />
+                <span class="sched-desc">汇总上一完整自然周的趋势分析</span>
+              </div>
+              <div class="sched-row">
+                <span class="sched-name">全局月报</span>
+                <el-select v-model="sched.digest_monthly_day" style="width:90px">
+                  <el-option v-for="d in 28" :key="d" :value="String(d)" :label="d + ' 号'" />
+                </el-select>
+                <el-time-select v-model="sched.digest_monthly_time" start="00:00" step="00:05" end="23:55" style="width:110px" />
+                <span class="sched-desc">汇总上一完整自然月（1~28 号可选）</span>
+              </div>
+              <div class="sched-actions">
+                <el-button size="small" type="primary" :loading="savingSched" @click="saveSchedule">保存报告调度</el-button>
+                <span class="sched-desc">保存后即时生效（自动重注册调度）；仅影响全局综合报告，计划报告时间在各计划里配置</span>
+              </div>
+            </div>
+          </el-form-item>
+
+          <el-divider />
           <el-button type="primary" :loading="saving" @click="saveConfig">保存设置</el-button>
         </el-form>
       </el-tab-pane>
@@ -299,6 +330,26 @@ const notify = reactive({
   test_email: '',
 })
 
+// 全局报告调度（v1.7.0，存 SystemSetting，保存后后端即时重注册 job）
+const savingSched = ref(false)
+const sched = reactive({
+  digest_daily_time: '23:55',
+  digest_weekly_day: '0',
+  digest_weekly_time: '00:30',
+  digest_monthly_day: '1',
+  digest_monthly_time: '00:30',
+})
+
+async function saveSchedule() {
+  savingSched.value = true
+  try {
+    await http.put('/settings', { ...sched })
+    ElMessage.success('报告调度已保存并重新注册')
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } finally { savingSched.value = false }
+}
+
 const ai = reactive({
   ai_enabled: 'false',
   ai_api_url: 'https://api.deepseek.com',
@@ -329,6 +380,8 @@ async function loadSettings() {
     if (res.zabbix_api_token) form.zabbix_api_token = res.zabbix_api_token
     if (res.system_title) form.system_title = res.system_title
     if (res.logo_url) form.logo_url = res.logo_url
+    // 全局报告调度（GET /settings 已带默认值）
+    for (const k of Object.keys(sched)) if (res[k]) (sched as any)[k] = String(res[k])
   } catch { /* ignore */ }
 }
 
@@ -555,4 +608,11 @@ onMounted(() => {
   border: 1px solid var(--c-border);
   padding: 2px;
 }
+
+/* 全局报告调度卡片（v1.7.0） */
+.sched-grid { display:flex; flex-direction:column; gap:8px; width:100%; }
+.sched-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.sched-name { font-weight:600; font-size:13px; width:64px; flex:none; }
+.sched-desc { font-size:12px; color:var(--c-text-muted); }
+.sched-actions { display:flex; align-items:center; gap:12px; margin-top:4px; }
 </style>

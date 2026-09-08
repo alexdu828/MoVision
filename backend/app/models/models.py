@@ -279,12 +279,13 @@ class ReportPlan(Base):
     description = Column(Text, default="", comment="描述")
     template_ids = Column(JSON, nullable=False, default=list, comment="关联巡检模板ID列表")
     enabled = Column(Boolean, default=True, comment="是否启用")
-    # 汇总与发送：daily 每天 send_time；weekly=每 day_of_week(0=周一) send_time；
-    # monthly=每月 day_of_month 日 send_time
+    # 汇总与发送：daily 每天 send_time；weekly=day_of_week 多选日子各发一次；
+    # monthly=day_of_month 多选日子各发一次（同一周期内多日发送为周期累计口径，
+    # 判重按发送日：每计划每天至多一份）
     period_type = Column(String(20), nullable=False, default="daily", comment="daily/weekly/monthly")
     send_time = Column(String(5), nullable=False, default="18:30", comment="发送时刻 HH:MM")
-    day_of_week = Column(Integer, default=0, comment="weekly：周几发送 0~6（0=周一）")
-    day_of_month = Column(Integer, default=1, comment="monthly：几号发送 1~28")
+    day_of_week = Column(JSON, nullable=False, default=lambda: [0], comment="weekly：周几发送列表 0~6（0=周一），如 [2,4]=周三、周五")
+    day_of_month = Column(JSON, nullable=False, default=lambda: [1], comment="monthly：几号发送列表 1~28")
     exec_lead_minutes = Column(Integer, default=60, comment="执行提前量（分钟）：自动排巡检 = 发送时刻 - N 分钟，多模板逐 +2min 错峰")
     notify_method = Column(String(60), default="", comment="通知渠道，逗号分隔 email/wechat/dingtalk")
     notify_target = Column(String(500), default="", comment="收件人（邮箱/群机器人目标）")

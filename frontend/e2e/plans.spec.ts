@@ -13,6 +13,13 @@ const TPLS = [
 
 const PLANS = [
   {
+    id: 12, name: '基础平台周报', description: '', template_ids: [3], enabled: true,
+    period_type: 'weekly', send_time: '09:00', day_of_week: [2, 4], day_of_month: [1],
+    exec_lead_minutes: 30, notify_method: 'wechat', notify_target: '',
+    template_names: ['网络巡检'], shared_templates: [],
+    created_at: '2026-09-08T10:00:00', updated_at: null,
+  },
+  {
     id: 11, name: '核心交易日报', description: '', template_ids: [1, 2], enabled: true,
     period_type: 'daily', send_time: '18:30', day_of_week: 0, day_of_month: 1,
     exec_lead_minutes: 60, notify_method: 'email', notify_target: 'ops@a.com',
@@ -116,6 +123,19 @@ test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', as
   await expect(row.getByText('86')).toBeVisible()
   // 带 plan query 时请求应含 plan_id=11（由 mock 命中 scope=plan 分支保证）
   await expect(row.locator('.type-daily')).toBeVisible()
+})
+
+test('PL5 发送日多选：每周三、五 渲染与抽屉编排说明', async ({ page }) => {
+  await mockApi(page, {})
+  await login(page)
+  await page.goto('/plans')
+  const row = page.locator('.el-table__row', { hasText: '基础平台周报' })
+  await expect(row.getByText('每周三、五')).toBeVisible()
+  await expect(row.getByText('09:00')).toBeVisible()
+  // 抽屉编排说明引用多选周期文案
+  await row.getByRole('button', { name: /执行任务/ }).click()
+  await expect(page.locator('.el-drawer').filter({ hasText: '执行任务 · 基础平台周报' })
+    .getByText('每周三、五 09:00 发送')).toBeVisible()
 })
 
 test('PL4 计划抽屉内执行任务：人话调度/启停 PUT/旧路由重定向', async ({ page }) => {

@@ -328,14 +328,30 @@ VALID_PLAN_PERIODS = ("daily", "weekly", "monthly")
 VALID_NOTIFY_METHODS = {"email", "wechat", "dingtalk", ""}
 
 
+def _norm_days(v, lo: int, hi: int, default: list[int], label: str):
+    """发送日归一：None/标量/列表都接受；去重排序并校验范围。"""
+    if v is None or v == "":
+        return list(default)
+    items = v if isinstance(v, (list, tuple)) else [v]
+    try:
+        days = sorted({int(x) for x in items})
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} 取值非法")
+    if not days or any(d < lo or d > hi for d in days):
+        raise ValueError(f"{label} 需在 {lo}~{hi} 内且至少选 1 个")
+    return days
+
+
 class ReportPlanBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
     template_ids: list[int] = Field(..., min_length=1, description="关联模板ID，至少 1 个")
     period_type: str = "daily"
     send_time: str = "18:30"
-    day_of_week: int = Field(0, ge=0, le=6)
-    day_of_month: int = Field(1, ge=1, le=28)
+    day_of_week: list[int] = Field(default_factory=lambda: [0],
+                                   description="weekly 发送日列表（0=周一…6=周日），可多选如 [2,4]")
+    day_of_month: list[int] = Field(default_factory=lambda: [1],
+                                    description="monthly 发送日列表（1~28），可多选")
     exec_lead_minutes: int = Field(60, ge=5, le=720)
     notify_method: str = ""
     notify_target: str = ""
@@ -354,6 +370,16 @@ class ReportPlanBase(BaseModel):
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v or ""):
             raise ValueError("send_time 格式应为 HH:MM")
         return v
+
+    @field_validator("day_of_week", mode="before")
+    @classmethod
+    def _check_dow(cls, v):
+        return _norm_days(v, lo=0, hi=6, default=[0], label="周发送日（0=周一…6=周日）")
+
+    @field_validator("day_of_month", mode="before")
+    @classmethod
+    def _check_dom(cls, v):
+        return _norm_days(v, lo=1, hi=28, default=[1], label="月发送日（1~28）")
 
     @field_validator("template_ids")
     @classmethod
@@ -384,8 +410,8 @@ class ReportPlanUpdate(BaseModel):
     template_ids: list[int] | None = Field(None, min_length=1)
     period_type: str | None = None
     send_time: str | None = None
-    day_of_week: int | None = Field(None, ge=0, le=6)
-    day_of_month: int | None = Field(None, ge=1, le=28)
+    day_of_week: list[int] | int | None = None
+    day_of_month: list[int] | int | None = None
     exec_lead_minutes: int | None = Field(None, ge=5, le=720)
     notify_method: str | None = None
     notify_target: str | None = None
@@ -398,6 +424,20 @@ class ReportPlanUpdate(BaseModel):
         if v is not None and v not in VALID_PLAN_PERIODS:
             raise ValueError(f"period_type 必须为 {'/'.join(VALID_PLAN_PERIODS)}")
         return v
+
+    @field_validator("day_of_week", mode="before")
+    @classmethod
+    def _check_dow(cls, v):
+        if v is None:
+            return v
+        return _norm_days(v, lo=0, hi=6, default=[0], label="周发送日（0=周一…6=周日）")
+
+    @field_validator("day_of_month", mode="before")
+    @classmethod
+    def _check_dom(cls, v):
+        if v is None:
+            return v
+        return _norm_days(v, lo=1, hi=28, default=[1], label="月发送日（1~28）")
 
     @field_validator("send_time")
     @classmethod

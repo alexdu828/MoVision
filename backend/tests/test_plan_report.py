@@ -94,10 +94,41 @@ def test_window_for_periods():
     now = datetime(2026, 9, 8, 18, 30)          # 周二
     s, e, b = window_for(_plan(period_type="daily"), now)
     assert (s, e, b) == (datetime(2026, 9, 8, 0, 0), now, date(2026, 9, 8))
+    # v1.6.0：计划报告 biz_date 统一=发送日（多发送日各出一份周期累计报告）
     s, e, b = window_for(_plan(period_type="weekly"), now)
-    assert s == datetime(2026, 9, 7, 0, 0) and b == date(2026, 9, 7)   # 本周一
+    assert s == datetime(2026, 9, 7, 0, 0) and b == date(2026, 9, 8)   # 窗口本周一，判重发送日
     s, e, b = window_for(_plan(period_type="monthly"), now)
-    assert s == datetime(2026, 9, 1, 0, 0) and b == date(2026, 9, 1)
+    assert s == datetime(2026, 9, 1, 0, 0) and b == date(2026, 9, 8)
+
+
+def test_exec_cron_multi_send_days():
+    """v1.6.0 多发送日：每周三、五 → cron dow=wed,fri。"""
+    from app.services.plan_service import plan_send_trigger
+    w = _plan(period_type="weekly", day_of_week=[2, 4])
+    assert exec_cron_for(w, 0) == "30 17 * * wed,fri"
+    trig = plan_send_trigger(w)
+    assert "wed,fri" in str(trig)
+    m = _plan(period_type="monthly", day_of_month=[1, 15])
+    assert exec_cron_for(m, 1) == "32 17 1,15 * *"
+
+
+def test_multi_day_same_period_two_reports(db):
+    """同一周期内两个发送日各发一份：判重键=发送日，互不冲突且为周期累计口径。"""
+    _tpl(db, 1)
+    now_wed = datetime(2026, 9, 9, 18, 30)      # 周三
+    now_fri = datetime(2026, 9, 11, 18, 30)     # 周五（同周）
+    _task(db, 1, datetime(2026, 9, 9, 17, 30), score=90)
+    _task(db, 1, datetime(2026, 9, 11, 17, 30), score=85)
+    p = _plan(period_type="weekly", day_of_week=[2, 4])
+    db.add(p); db.commit()
+    d1 = asyncio.run(generate_plan_report(db, p, now=now_wed))
+    d2 = asyncio.run(generate_plan_report(db, p, now=now_fri))
+    assert d1 is not None and d2 is not None
+    assert d1.biz_date == date(2026, 9, 9) and d2.biz_date == date(2026, 9, 11)
+    # 均为本自然周累计窗口
+    assert d1.date_start == datetime(2026, 9, 7, 0, 0) and d2.date_start == datetime(2026, 9, 7, 0, 0)
+    # 周五那份取的是周五最近一次（85），窗口覆盖周三数据
+    assert d2.overall_avg_score == 85
 
 
 # ─── 执行任务编排 ───────────────────────────────────────

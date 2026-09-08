@@ -99,12 +99,14 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="form.period_type === 'weekly'" label="发送日">
-          <el-select v-model="form.day_of_week" style="width:120px">
+          <el-select v-model="form.day_of_week" multiple style="width:100%" placeholder="可多选，如周三、周五">
             <el-option v-for="(n, i) in ['周一','周二','周三','周四','周五','周六','周日']" :key="i" :value="i" :label="n" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="form.period_type === 'monthly'" label="发送日">
-          <el-input-number v-model="form.day_of_month" :min="1" :max="28" /> <span class="tip">号</span>
+          <el-select v-model="form.day_of_month" multiple style="width:100%" placeholder="可多选，如 1、15 号">
+            <el-option v-for="d in 28" :key="d" :value="d" :label="`${d} 号`" />
+          </el-select>
         </el-form-item>
         <el-form-item label="发送时刻" required>
           <el-time-picker v-model="form.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px" />
@@ -239,7 +241,7 @@ const drawer = ref(false)
 
 const emptyForm = () => ({
   id: 0, name: '', description: '', template_ids: [] as number[],
-  period_type: 'daily', send_time: '18:30', day_of_week: 0, day_of_month: 1,
+  period_type: 'daily', send_time: '18:30', day_of_week: [0] as number[], day_of_month: [1] as number[],
   exec_lead_minutes: 60, notify_method: 'email', notify_target: '', enabled: true,
 })
 const form = ref(emptyForm())
@@ -248,14 +250,16 @@ const emailTargets = ref('')
 
 const chName = (m: string) => ({ email: '邮件', wechat: '企微', dingtalk: '钉钉' } as any)[m] || m
 const DOW = ['一', '二', '三', '四', '五', '六', '日']
+const toDays = (v: any, def: number[]) =>
+  Array.isArray(v) ? (v.length ? [...v].sort((a, b) => a - b) : def) : (v == null ? def : [Number(v)])
 function periodText(row: any) {
-  if (row.period_type === 'weekly') return `每周${DOW[row.day_of_week ?? 0]}`
-  if (row.period_type === 'monthly') return `每月${row.day_of_month ?? 1}日`
+  if (row.period_type === 'weekly') return '每周' + toDays(row.day_of_week, [0]).map((d: number) => DOW[d]).join('、')
+  if (row.period_type === 'monthly') return '每月' + toDays(row.day_of_month, [1]).join('、') + '号'
   return '每日'
 }
 const periodPreview = computed(() => {
-  if (form.value.period_type === 'weekly') return `每周${DOW[form.value.day_of_week]}将`
-  if (form.value.period_type === 'monthly') return `每月${form.value.day_of_month}日将`
+  if (form.value.period_type === 'weekly') return periodText(form.value) + '将'
+  if (form.value.period_type === 'monthly') return periodText(form.value) + '将'
   return '每天将'
 })
 
@@ -369,7 +373,11 @@ function openCreate() {
 }
 
 function openEdit(row: any) {
-  form.value = { ...emptyForm(), ...row }
+  form.value = {
+    ...emptyForm(), ...row,
+    day_of_week: toDays(row.day_of_week, [0]),
+    day_of_month: toDays(row.day_of_month, [1]),
+  }
   notifyChannels.value = (row.notify_method || '').split(',').filter(Boolean)
   emailTargets.value = notifyChannels.value.includes('email') ? row.notify_target : ''
   drawer.value = true
@@ -387,10 +395,12 @@ async function save() {
   const body: any = {
     name: f.name.trim(), description: f.description || '', template_ids: f.template_ids,
     period_type: f.period_type, send_time: f.send_time,
-    day_of_week: f.day_of_week ?? 0, day_of_month: f.day_of_month ?? 1,
+    day_of_week: toDays(f.day_of_week, [0]), day_of_month: toDays(f.day_of_month, [1]),
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
     notify_method: method, notify_target: target, enabled: f.enabled,
   }
+  if (!body.day_of_week.length) { ElMessage.warning('请至少选择一个发送日'); return }
+  if (!body.day_of_month.length) { ElMessage.warning('请至少选择一个发送日'); return }
   saving.value = true
   try {
     if (f.id) await http.put(`/report-plans/${f.id}`, body)

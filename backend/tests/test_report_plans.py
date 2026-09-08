@@ -97,6 +97,20 @@ def test_schema_dedups_and_sorts_template_ids():
     assert p.template_ids == [1, 2, 3]
 
 
+def test_schema_send_days_normalization():
+    """v1.6.0：发送日支持标量兼容与列表去重排序。"""
+    mk = lambda **kw: ReportPlanCreate(name="x", template_ids=[1],
+                                       period_type="weekly", **kw)
+    assert mk(day_of_week=3).day_of_week == [3]           # 旧标量入参兼容
+    assert mk(day_of_week=[4, 2, 4]).day_of_week == [2, 4]
+    assert mk().day_of_week == [0] and mk().day_of_month == [1]
+    with pytest.raises(ValidationError):
+        mk(day_of_week=7)
+    with pytest.raises(ValidationError):
+        ReportPlanCreate(name="x", template_ids=[1], period_type="monthly",
+                         day_of_month=[])
+
+
 # ─── CRUD 行为 ──────────────────────────────────────────
 
 def test_create_and_get(db):
@@ -161,7 +175,7 @@ def test_list_and_delete(db):
 
 # ─── 迁移链完整性（0001..0013 线性、可 import）──────────
 
-def test_migration_chain_head_0013():
+def test_migration_chain_head_0015():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -173,7 +187,7 @@ def test_migration_chain_head_0013():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0014" and chain["0014"] == "0013"
+    assert prev == "0015" and chain["0015"] == "0014"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

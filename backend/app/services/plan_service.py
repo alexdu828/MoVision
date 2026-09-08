@@ -31,21 +31,33 @@ def _send_minutes(plan: ReportPlan) -> int:
     return h * 60 + m
 
 
+def _days(val, default: list[int]) -> list[int]:
+    """发送日字段归一：兼容标量（旧数据/测试直构）与列表，去重排序。"""
+    if val is None:
+        return default
+    if isinstance(val, int):
+        return [val]
+    days = [int(v) for v in val if isinstance(v, (int, str)) and str(v).isdigit()]
+    return sorted(set(days)) or default
+
+
 def exec_cron_for(plan: ReportPlan, index: int) -> str:
     """第 index 个模板的执行 cron：发送时刻 - 提前量 + 2*index 分钟错峰。
 
     daily    →  每天执行
-    weekly   →  发送当天（day_of_week）执行
-    monthly  →  发送当天（day_of_month）执行
+    weekly   →  发送日列表（可多选，如周三、周五）各自执行
+    monthly  →  发送日列表（几号，可多选）各自执行
     跨零点回绕按“同一 daily cron 时刻”处理（取模到当日时刻）。
     """
     total = _send_minutes(plan) - (plan.exec_lead_minutes or 60) + 2 * index
     total %= 24 * 60
     hh, mm = divmod(total, 60)
     if plan.period_type == "weekly":
-        return f"{mm} {hh} * * {_DOW_NAMES[plan.day_of_week or 0]}"
+        dows = ",".join(_DOW_NAMES[d] for d in _days(plan.day_of_week, [0]))
+        return f"{mm} {hh} * * {dows}"
     if plan.period_type == "monthly":
-        return f"{mm} {hh} {plan.day_of_month or 1} * *"
+        doms = ",".join(str(d) for d in _days(plan.day_of_month, [1]))
+        return f"{mm} {hh} {doms} * *"
     return f"{mm} {hh} * * *"
 
 
@@ -128,13 +140,15 @@ async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
 
 
 def plan_send_trigger(plan: ReportPlan):
-    """计划报告发送 job 的 CronTrigger。"""
+    """计划报告发送 job 的 CronTrigger（多发送日逗号列表）。"""
     from apscheduler.triggers.cron import CronTrigger
     hh, mm = divmod(_send_minutes(plan), 60)
     if plan.period_type == "weekly":
-        return CronTrigger(day_of_week=_DOW_NAMES[plan.day_of_week or 0], hour=hh, minute=mm)
+        dows = ",".join(_DOW_NAMES[d] for d in _days(plan.day_of_week, [0]))
+        return CronTrigger(day_of_week=dows, hour=hh, minute=mm)
     if plan.period_type == "monthly":
-        return CronTrigger(day=plan.day_of_month or 1, hour=hh, minute=mm)
+        doms = ",".join(str(d) for d in _days(plan.day_of_month, [1]))
+        return CronTrigger(day=doms, hour=hh, minute=mm)
     return CronTrigger(hour=hh, minute=mm)
 
 

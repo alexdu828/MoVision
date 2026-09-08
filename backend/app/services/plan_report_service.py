@@ -37,9 +37,13 @@ _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
 def window_for(plan: ReportPlan, now: datetime):
     """返回 (date_start, date_end, biz_date)。
 
-    daily  : 当天 00:00 ~ now，biz_date=触发日（跨零点仍归属触发日，沿用 v1.3.0 判重思想）
-    weekly : 本自然周（周一起）~ now，biz_date=周期起始日
-    monthly: 本月 1 号 ~ now，biz_date=周期起始日
+    daily  : 当天 00:00 ~ now，biz_date=发送日
+    weekly : 本自然周（周一起）~ now，biz_date=发送日
+    monthly: 本月 1 号 ~ now，biz_date=发送日
+
+    v1.6.0 多发送日：计划报告 biz_date 统一取**发送日**（每计划每天至多一份，
+    同一周期内多个发送日各出一份周期累计报告，互不判重冲突）。
+    注：全局综合报告的 biz_date 仍为既有语义（周/月=周期起始日），不受影响。
     """
     if plan.period_type == "weekly":
         start = (now - timedelta(days=(now.weekday()))).replace(
@@ -48,8 +52,7 @@ def window_for(plan: ReportPlan, now: datetime):
         start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     else:
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    biz = start.date() if plan.period_type in ("weekly", "monthly") else now.date()
-    return start, now, biz
+    return start, now, now.date()
 
 
 def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):

@@ -218,7 +218,10 @@ def test_generate_fallback_ai_and_no_channel(db):
     # 未配置 AI（ai_enabled != true）→ 静态降级文案；未配置渠道 → 不发不 snapshot
     assert "AI 分析暂不可用" in d.ai_overview
     assert d.notify_snapshot == []
-    assert "计划核心日报 · 计划日报" in d.report_html or "核心日报" in d.report_html
+    assert "核心日报" in d.report_html
+    # v1.6.4 乱码修复：导出文件必须自带完整文档头与 charset 声明（本地打开无 HTTP 头）
+    assert d.report_html.lstrip().startswith("<!DOCTYPE html>")
+    assert '<meta charset="utf-8">' in d.report_html
 
 
 def test_generate_all_missing_still_produces(db):

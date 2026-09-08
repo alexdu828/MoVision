@@ -274,8 +274,15 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         issues_html = ("<tr><td style='padding:10px;color:#16a34a;border-bottom:1px solid #eee'>"
                        "本期无告警/错误/严重级别异常 ✅</td></tr>")
 
-    return f"""
-<div style="max-width:860px;margin:0 auto;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#111827">
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>计划{label} · {escape(plan.name)}</title>
+</head>
+<body style="margin:0;padding:0;background:#f1f5f9;">
+<div style="max-width:860px;margin:0 auto;padding:16px 8px;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#111827">
   <h2 style="margin:6px 0;font-size:18px">📋 {escape(plan.name)} · 计划{label}</h2>
   <div style="font-size:12px;color:#6b7280;margin-bottom:10px">统计窗口：{escape(win)} 　生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</div>
   {miss_html}
@@ -299,7 +306,9 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
   <div style="font-size:12px;line-height:1.8;border:1px solid #e9d5ff;background:#faf5ff;border-radius:8px;padding:12px 14px">
     {digest.ai_overview or ''}
   </div>
-</div>"""
+</div>
+</body>
+</html>"""
 
 
 # ─── 发送 ───────────────────────────────────────────────

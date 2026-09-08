@@ -135,11 +135,6 @@ class ScheduleJob(Base):
     enabled = Column(Boolean, default=True, comment="是否启用")
     last_run_at = Column(DateTime, nullable=True, comment="上次执行时间")
     next_run_at = Column(DateTime, nullable=True, comment="下次执行时间")
-    notify_method = Column(String(60), default="", comment="通知方式: 逗号分隔多渠道 email/wechat/dingtalk")
-    notify_target = Column(String(500), default="", comment="通知目标: 邮箱地址或用户ID")
-    report_period = Column(String(20), default="daily", comment="生成周期性报告: daily/weekly/monthly")
-    report_day_of_week = Column(Integer, default=0, comment="周报：周一0~周日6")
-    report_day_of_month = Column(Integer, default=1, comment="月报：1~28号")
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
     last_run_status = Column(String(20), nullable=True, default=None, comment="上次执行结果: success/failed")
@@ -175,8 +170,6 @@ class InspectionTask(Base):
     critical_count = Column(Integer, default=0, comment="严重项数")
     overall_score = Column(Float, nullable=True, comment="综合健康度评分(0-100)")
 
-    # 报告真 AI：AI 生成的整段巡检分析概览(HTML)，由 ai/overview 落库；空则报告回退静态概览
-    ai_overview = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
 
@@ -268,36 +261,6 @@ class LoginLog(Base):
     status = Column(String(20), default="success", comment="状态: success/failed")
     user_agent = Column(String(500), default="", comment="浏览器/客户端")
     fail_reason = Column(String(200), default="", comment="失败原因")
-
-
-class PeriodicReportTask(Base):
-    """周期性子报告实例（纯统计，不做 AI 分析、不单独发送）。
-
-    由综合日报流水线阶段一生成：每个启用的 daily 巡检计划各落一条统计快照，
-    html_content 为渲染好的子报告 HTML，作为综合日报的邮件附件与详情页下载项。
-    """
-    __tablename__ = "patrol_periodic_report_tasks"
-    __table_args__ = {"schema": "public", "comment": "周期性子报告实例（纯统计快照）"}
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发生成此报告的调度任务ID")
-    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=True, comment="关联模板ID（用于按模板过滤巡检数据）")
-    period_type = Column(String(20), default="daily", comment="daily/weekly/monthly")
-    date_start = Column(DateTime, nullable=False, comment="统计起始")
-    date_end = Column(DateTime, nullable=False, comment="统计截止")
-    avg_score = Column(Float, nullable=True, comment="平均评分")
-    total_tasks = Column(Integer, default=0, comment="巡检次数")
-    total_hosts = Column(Integer, default=0, comment="去重主机数")
-    total_issues = Column(Integer, default=0, comment="累计问题")
-    recovered_count = Column(Integer, default=0, comment="已恢复数")
-    prev_avg_score = Column(Float, nullable=True, comment="上周期均分")
-    score_delta = Column(Float, nullable=True, comment="评分变化")
-    summary_json = Column(JSON, nullable=True, comment="聚合数据快照")
-    # 子报告不再做单独 AI 分析，保留列兼容旧数据（恒为空）
-    ai_overview = Column(Text, nullable=True, comment="AI分析概览（已废弃，恒为空）")
-    # 子报告 HTML 快照（综合日报附件/下载来源）
-    html_content = Column(Text, nullable=True, comment="子报告HTML快照")
-    created_at = Column(DateTime, default=datetime.now)
 
 
 class ReportPlan(Base):

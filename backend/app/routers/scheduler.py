@@ -69,9 +69,6 @@ async def create_schedule(
         cron_expression=data.cron_expression,
         interval_seconds=data.interval_seconds,
         enabled=data.enabled,
-        notify_method=data.notify_method,
-        notify_target=data.notify_target,
-        report_period=data.report_period,
     )
     db.add(job)
     db.commit()

@@ -173,7 +173,7 @@ def test_migration_chain_head_0013():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0013" and chain["0013"] == "0012"
+    assert prev == "0014" and chain["0014"] == "0013"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

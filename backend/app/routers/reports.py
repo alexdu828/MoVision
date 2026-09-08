@@ -133,7 +133,7 @@ async def _render_inspection_html(db: Session, user, task_id: int):
         raise HTTPException(status_code=404, detail="任务不存在")
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
     zabbix_alerts = await _build_zabbix_alerts(results, user)
-    html = report_service.generate_html(task, results, zabbix_alerts, task.ai_overview or "")
+    html = report_service.generate_html(task, results, zabbix_alerts)
     return task, html
 
 
@@ -190,7 +190,7 @@ async def export_report(
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
     zabbix_alerts = await _build_zabbix_alerts(results, user)
 
-    html = report_service.generate_html(task, results, zabbix_alerts, task.ai_overview or "")
+    html = report_service.generate_html(task, results, zabbix_alerts)
 
     if fmt == "pdf":
         pdf_bytes = _html_to_pdf(html)
@@ -273,41 +273,6 @@ async def batch_delete_tasks(
     db.query(InspectionTask).filter(InspectionTask.id.in_(ids)).delete(synchronize_session=False)
     db.commit()
     return {"message": f"已删除 {len(ids)} 条报告"}
-
-@router.post("/generate-suggestions")
-async def generate_ai_suggestions(
-    data: dict,
-    db: Session = Depends(get_db),
-    user: TokenPayload = Depends(get_current_user),
-):
-    """手动异步重算巡检结果 AI 建议（fire-and-forget）。
-
-    修复契约：读 result_ids（而非旧版 task_ids），仅对
-    severity in (warning, error, critical) 的结果提交异步生成任务；
-    主流程立即返回，不 await AI 调用（与双触发编排 / 异步任务层一致）。
-    不新增前端按钮，仅作为 AI 恢复后的手动 / 脚本触发入口。
-    """
-    result_ids = data.get("result_ids", [])
-    if not result_ids:
-        raise HTTPException(status_code=400, detail="请提供 result_ids 列表")
-
-    # 仅接受 warning/error/critical 范围（与异步任务层生成范围一致）
-    results = db.query(InspectionResult).filter(
-        InspectionResult.id.in_(result_ids),
-        InspectionResult.severity.in_(["warning", "error", "critical"]),
-    ).all()
-    ids = [r.id for r in results]
-    if not ids:
-        return {"success": True, "message": "无符合条件的待生成项", "enqueued": 0}
-
-    # fire-and-forget：标记 pending 后由事件循环异步执行，主流程不 await
-    import asyncio
-    from app.services.ai.tasks import enqueue_result_suggestions, AISuggestionTaskRegistry
-    for rid in ids:
-        AISuggestionTaskRegistry.mark_pending(rid)
-    asyncio.create_task(enqueue_result_suggestions(ids))
-    return {"success": True, "message": f"已提交 {len(ids)} 条建议生成任务", "enqueued": len(ids)}
-
 
 async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> List[dict]:
     """共享：拉取 Zabbix 当前活跃问题，并回查主机名。

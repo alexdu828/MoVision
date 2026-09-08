@@ -118,7 +118,7 @@ class SchedulerService:
 
         try:
             self.scheduler.add_job(
-                func=self._execute_inspection,
+                func=_execute_inspection,
                 trigger=trigger, id=job_id, name=job.name,
                 replace_existing=True,
                 kwargs={"template_id": job.template_id, "schedule_job_id": job.id},
@@ -202,8 +202,31 @@ class SchedulerService:
         jobs = self.scheduler.get_jobs()
         return [{"id": job.id, "name": job.name, "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None, "trigger": str(job.trigger),} for job in jobs]
 
-    @staticmethod
-    async def _execute_inspection(template_id: int, schedule_job_id: int):
+async def _notify_exec_failure(schedule_job_id: int, error: str) -> None:
+    """执行失败一行提醒：仅当任务归属某个启用的汇总分析计划、且系统未关闭
+    exec_fail_notify 时，按该计划的通知渠道发送。成功执行不再有任何通知。"""
+    try:
+        db = SessionLocal()
+        try:
+            from app.models.models import SystemSetting, ReportPlan
+            row = db.query(SystemSetting).filter(SystemSetting.key == "exec_fail_notify").first()
+            if row and (row.value or "").lower() == "false":
+                return
+            job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
+            if not job or not job.plan_id:
+                return
+            plan = db.query(ReportPlan).filter(ReportPlan.id == job.plan_id).first()
+            if not plan or not plan.enabled:
+                return
+            from app.services.notify_service import NotifyService
+            await NotifyService().send_exec_failure(plan, job.name, error)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"执行失败提醒发送异常: {e}")
+
+
+async def _execute_inspection(template_id: int, schedule_job_id: int):
         logger.info(f"定时巡检触发: template_id={template_id}, schedule_job_id={schedule_job_id}")
         db = SessionLocal()
         schedule_job = None
@@ -217,6 +240,7 @@ class SchedulerService:
                     sj.last_run_status = "failed"
                     sj.last_run_error = "模板不存在或已禁用"
                     db.commit()
+                await _notify_exec_failure(schedule_job_id, "模板不存在或已禁用")
                 return
 
             # 每次执行动态解析 Zabbix 凭据（避免启动时固化，改凭据无需重启后端）
@@ -229,29 +253,18 @@ class SchedulerService:
                     sj.last_run_status = "failed"
                     sj.last_run_error = "未配置有效 Zabbix 凭据"
                     db.commit()
+                await _notify_exec_failure(schedule_job_id, "未配置有效 Zabbix 凭据")
                 return
 
             engine = InspectionEngine(token)
             task = await engine.run(template, db)
-            # 双触发编排：engine.run() 后 fire-and-forget 触发 AI 建议生成（主流程不 await）
-            from app.services.inspection_service import trigger_ai_suggestions
-            trigger_ai_suggestions(task.id)
-            # 报告真 AI：先 await 概览落库，确保后续 email / report 能读到 ai_overview；
-            # 刀二防护：失败不阻断主流程，报告回退静态概览
-            from app.services.ai.overview import generate_overview_for_task
-            try:
-                await generate_overview_for_task(task.id)
-            except Exception as e:
-                logger.warning(f"AI 概览生成失败（已降级）task_id={task.id}: {e}")
+            # v1.5.0 P4：单次巡检不再触发任何 AI（建议/概览），报告统一由计划/综合层做一次性 AI
             # 将任务名称改为巡检计划名称，并记录触发它的调度计划 ID（用于执行历史关联）
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:
                 task.template_name = schedule_job.name
                 task.schedule_job_id = schedule_job.id
-                if schedule_job.report_period:
-                    task.trigger_type = "scheduled_" + schedule_job.report_period
-                else:
-                    task.trigger_type = "scheduled"
+                task.trigger_type = "scheduled"
                 db.commit()
 
             if schedule_job:
@@ -261,15 +274,7 @@ class SchedulerService:
                 db.commit()
                 _persist_next_run(schedule_job.id)
 
-            # 巡检执行只产出单次报告（InspectionTask）。综合报告（日报/周报/月报）
-            # 由独立的日终/周末/月末调度任务统一生成（见 add_digest_jobs），
-            # 避免每次执行都双发。无论是否周期计划，执行完成均推送一行摘要通知。
-            if schedule_job:
-                try:
-                    from app.services.notify_service import NotifyService
-                    await NotifyService().dispatch_notify(schedule_job, task)
-                except Exception as e:
-                    logger.warning(f"巡检结果通知发送失败: {e}")
+            # v1.5.0 P4：成功不再发送执行期通知（完整报告由汇总分析计划统一发送）
 
             logger.info(f"定时巡检完成: task_id={task.id}, score={task.overall_score}")
         except Exception as e:
@@ -284,5 +289,6 @@ class SchedulerService:
                     db.commit()
             except Exception:
                 pass
+            await _notify_exec_failure(schedule_job_id, str(e)[:200])
         finally:
             db.close()

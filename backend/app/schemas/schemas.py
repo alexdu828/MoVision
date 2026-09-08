@@ -196,11 +196,6 @@ class TemplateOut(BaseModel):
     weight_config: dict | None = None
     enabled: bool
     created_by: str
-    notify_method: str = ""
-    notify_target: str = ""
-    report_period: str = ""
-    report_day_of_week: int = 0
-    report_day_of_month: int = 1
     created_at: datetime
     updated_at: datetime
 
@@ -217,11 +212,6 @@ class ScheduleCreate(BaseModel):
     cron_expression: str = "0 8 * * *"
     interval_seconds: int = 3600
     enabled: bool = True
-    notify_method: str = ""
-    notify_target: str = ""
-    report_period: str = ""
-    report_day_of_week: int = 0
-    report_day_of_month: int = 1
 
 
 class ScheduleUpdate(BaseModel):
@@ -231,11 +221,6 @@ class ScheduleUpdate(BaseModel):
     cron_expression: str | None = None
     interval_seconds: int | None = None
     enabled: bool | None = None
-    notify_method: str | None = None
-    notify_target: str | None = None
-    report_period: str | None = None
-    report_day_of_week: int | None = None
-    report_day_of_month: int | None = None
 
 
 class ScheduleOut(BaseModel):
@@ -248,11 +233,6 @@ class ScheduleOut(BaseModel):
     cron_expression: str | None = None
     interval_seconds: int | None = None
     enabled: bool
-    notify_method: str = ""
-    notify_target: str = ""
-    report_period: str = ""
-    report_day_of_week: int = 0
-    report_day_of_month: int = 1
     last_run_at: datetime | None = None
     last_run_status: str | None = None
     last_run_error: str | None = None
@@ -310,7 +290,6 @@ class InspectionResultOut(BaseModel):
     has_anomaly: bool = False
     anomaly_detail: dict | None = None
     checked_at: datetime
-    ai_suggestion: str = ""
 
     model_config = {"from_attributes": True}
 

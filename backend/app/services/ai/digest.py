@@ -1,7 +1,8 @@
-"""综合报告 AI 分析（日报综合 / 周报月报趋势）。
+"""报告层 AI 分析（全局综合日报 / 周报月报趋势 / 计划报告复用）。
 
-与单任务 AI 概览（ai/overview.py）相互独立：
-- generate_daily_digest_overview：对当天所有子日报的统计做整体综合分析；
+v1.5.0 起本模块是巡检报告链路唯一的 AI 出口（Zabbix 面板按需分析除外）；
+单任务 AI 概览（ai/overview.py）与逐检查项建议链路已随 P4 删除。
+- generate_daily_digest_overview：对当期巡检统计做整体综合分析（全局日报与计划报告共用）；
 - generate_trend_digest_overview：对周期内所有 daily 综合报告做总体分析 + 详细趋势分析。
 
 实现要点：

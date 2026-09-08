@@ -106,7 +106,7 @@ def compute_report_alerts(results: list, generation_time: datetime) -> tuple[lis
 class ReportService:
     """巡检报告生成"""
 
-    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, ai_html: str = "", duration_results: list | None = None, period: str | None = None) -> str:
+    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, duration_results: list | None = None, period: str | None = None) -> str:
         """生成 HTML 巡检报告（含矩阵总览、TOP排名、告警列表、AI分析）"""
         sev_color = {"healthy": "#1a1a1a", "warning": "#cc9900", "error": "#cc0000", "critical": "#000000", "unknown": "#999999"}
         sev_label = {"healthy": "健康", "warning": "告警", "error": "错误", "critical": "严重", "unknown": "未知"}
@@ -233,32 +233,6 @@ class ReportService:
         _mttr_source = duration_results if duration_results is not None else results
         alert_entries, mttr = compute_report_alerts(_mttr_source, datetime.now())
 
-        # T5: AI 建议注入（join InspectionSuggestion，自建 SessionLocal，不依赖请求级 db）
-        ai_suggestions: dict = {}
-        ai_suggestions_failed = False
-        ai_result_ids = [e.result_id for e in alert_entries if e.result_id]
-        if ai_result_ids:
-            try:
-                from app.database import SessionLocal
-                from app.models.models import InspectionSuggestion
-                _db = SessionLocal()
-                try:
-                    _rows = _db.query(InspectionSuggestion).filter(
-                        InspectionSuggestion.result_id.in_(ai_result_ids),
-                        InspectionSuggestion.source == "ai",
-                    ).all()
-                    ai_suggestions = {
-                        s.result_id: {
-                            "text": s.suggestion or "",
-                            "detail": (s.detail_json if isinstance(s.detail_json, dict) else None),
-                            "generated_at": s.generated_at,
-                        } for s in _rows
-                    }
-                finally:
-                    _db.close()
-            except Exception as e:
-                logger.warning("报告注入 AI 建议失败（降级跳过）: %s", e)
-                ai_suggestions_failed = True
 
         # 设备评分
         host_scores: dict[str, float] = {}
@@ -268,8 +242,6 @@ class ReportService:
             host_scores[hname] = round(sum(scores) / len(scores), 1) if scores else 0
 
         # ─── HTML 构建 ──────────────────────────────────
-        FRESHNESS_THRESHOLD_MINUTES = 10
-        report_gen_time = datetime.now()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # 摘要卡片
@@ -446,63 +418,6 @@ class ReportService:
                     f'<td data-label="数量">{len(host_list)}</td>'
                     f'</tr>'
                 )
-                # AI 建议聚合（取前 2 条有 structured JSON 的）
-                ai_displayed = 0
-                for rid in g["result_ids"]:
-                    if ai_displayed >= 2:
-                        break
-                    ai = ai_suggestions.get(rid)
-                    ai_disp = None
-                    if ai and ai.get("detail"):
-                        detail = ai["detail"]
-                        summary = escape(str(detail.get("summary") or ""))
-                        card = ['<span class="ai-badge">AI</span>']
-                        card.append('<div class="ai-structured">')
-                        card.append(
-                            f'<div class="ai-summary-line"><span class="ai-summary-label">结论</span>{summary}</div>'
-                        )
-                        key_findings = detail.get("key_findings") or []
-                        if key_findings:
-                            lis = "".join(f"<li>{escape(str(k))}</li>" for k in key_findings)
-                            card.append(
-                                f'<div class="ai-sub"><span class="ai-sub-label">关键发现</span>'
-                                f'<ul class="ai-sub-list">{lis}</ul></div>'
-                            )
-                        recs = detail.get("recommendations") or []
-                        if recs:
-                            lis = "".join(f"<li>{escape(str(r))}</li>" for r in recs)
-                            card.append(
-                                f'<div class="ai-sub"><span class="ai-sub-label">处置建议</span>'
-                                f'<ul class="ai-sub-list">{lis}</ul></div>'
-                            )
-                        card.append("</div>")
-                        gen_at = ai.get("generated_at")
-                        if gen_at is not None:
-                            if (report_gen_time - gen_at).total_seconds() <= FRESHNESS_THRESHOLD_MINUTES * 60:
-                                fresh = f"Fresh · {gen_at.strftime('%H:%M')}"
-                            else:
-                                fresh = f"分析于 {gen_at.strftime('%H:%M')} 生成"
-                            card.append(f'<span class="ai-freshness">{escape(fresh)}</span>')
-                        ai_disp = "".join(card)
-                    elif ai and ai.get("text"):
-                        ai_disp = (
-                            f'<span class="ai-badge">AI</span>'
-                            f'<span class="ai-suggestion-text">{escape(ai["text"])}</span>'
-                        )
-                        gen_at = ai.get("generated_at")
-                        if gen_at is not None:
-                            if (report_gen_time - gen_at).total_seconds() <= FRESHNESS_THRESHOLD_MINUTES * 60:
-                                fresh = f"Fresh · {gen_at.strftime('%H:%M')}"
-                            else:
-                                fresh = f"分析于 {gen_at.strftime('%H:%M')} 生成"
-                            ai_disp += f'<span class="ai-freshness">{escape(fresh)}</span>'
-                    if ai_disp:
-                        rows += (
-                            f'<tr class="ai-suggestion-row">'
-                            f'<td colspan="4" class="ai-suggestion-cell">{ai_disp}</td>'
-                            f'</tr>'
-                        )
-                        ai_displayed += 1
 
             alert_html = (
                 f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类)</h3>'
@@ -579,85 +494,6 @@ class ReportService:
             alert_html = '<div class="no-alert"><div class="no-alert-icon">\u2014</div><p>本次巡检未发现任何告警</p></div>'
 
 
-        ai_items = []
-        # ---- Zabbix 原生告警 ----
-        if za:
-            za_by_sev: dict = {}
-            for a in za:
-                sev_label_key = zsl.get(str(a.get("severity", "0")), "其他")
-                za_by_sev[sev_label_key] = za_by_sev.get(sev_label_key, 0) + 1
-            za_parts = [f"{s} {c}条" for s, c in sorted(za_by_sev.items())]
-            ai_items.append(f"<li><strong>Zabbix 原生告警</strong>：{', '.join(za_parts) if za_parts else f'共{len(za)}条'}（详见告警表）</li>")
-        # ---- 巡检发现 ----
-        if n_critical or n_error or n_warning:
-            # 按主机分组
-            host_alerts: dict = defaultdict(list)
-            for r in alerts:
-                if r.severity in ("critical", "error", "warning"):
-                    host_alerts[r.host_name].append(r)
-            sev_order = {"critical": 0, "error": 1, "warning": 2}
-            for host in host_alerts:
-                host_alerts[host].sort(key=lambda r: sev_order.get(r.severity, 99))
-            ai_items.append("<li><strong>巡检发现</strong>")
-            for host in sorted(host_alerts):
-                h_alerts = host_alerts[host]
-                parts = []
-                for r in h_alerts[:4]:
-                    if r.severity in ("critical", "error"):
-                        sev_tag = f"<span style=\"color:#cc0000;font-weight:700\">{sev_label[r.severity]}</span>"
-                    else:
-                        sev_tag = f"<span style=\"color:#cc9900\">{sev_label[r.severity]}</span>"
-                    parts.append(f"{r.check_name}({sev_tag})")
-                more = f" …等{len(h_alerts)}项" if len(h_alerts) > 4 else ""
-                ai_items.append(f"<br>  — {host}：{', '.join(parts)}{more}")
-            ai_items.append("</li>")
-        if not ai_items:
-            check_summary = f"共检查 {hosts_n} 台主机、{total} 项指标，全部正常"
-            ai_items.append(f"<li>{check_summary}，系统运行状态良好。</li>")
-
-        # TOP 趋势分析（取第一个有足够数据的分组）
-        for group, cols in TYPE_GROUPS.items():
-            items = []
-            for cname, _ctype in cols:
-                for hname, hres in host_map.items():
-                    for r in hres:
-                        if r.check_name == cname and r.raw_value is not None:
-                            items.append((r.raw_value, hname))
-            items.sort(key=lambda x: x[0], reverse=True)
-            if len(items) >= 3:
-                max_val, max_host = items[0][0], items[0][1]
-                min_val, min_host = items[-1][0], items[-1][1]
-                diff = float(max_val - min_val) if isinstance(max_val, (int, float)) and isinstance(min_val, (int, float)) else 0
-                ai_items.append(f"<li><strong>{group} 分析</strong>：最高 {max_host}（{max_val}），最低 {min_host}（{min_val}），差异 {diff:.1f}。</li>")
-                break  # 只分析第一个有排名的分组
-
-        ai_analysis = f"""<div class="ai-content">
-            <h3>OVERVIEW</h3>
-            <p>本次巡检覆盖 <strong>{hosts_n}</strong> 台主机，<strong>{total}</strong> 项检查指标。
-            健康 <strong>{healthy}</strong> 项、告警 <strong>{warning}</strong> 项、错误 <strong>{error}</strong> 项、严重 <strong>{critical}</strong> 项。
-            综合健康度评分 <strong>{score}</strong> 分。</p>
-            <h3>ANOMALIES</h3>
-            <ul class="ai-list">{"".join(ai_items)}</ul>
-            <h3>RECOMMENDATIONS</h3>
-            <ul class="ai-list">
-                <li><strong>告警处理</strong>：请优先处理严重和错误级别的告警项，在 Zabbix 中查看详情。</li>
-                <li><strong>趋势关注</strong>：对启用趋势分析的指标，关注偏离基线的异常点。</li>
-                <li><strong>阈值优化</strong>：如频繁误告警，可适当调整告警阈值。</li>
-            </ul>
-        </div>"""
-
-        # AI 状态徽标：已生成(绿) / 生成中(琥珀)。单报告 AI 为后台异步，
-        # 报告渲染时若 ai_html 尚未落库则显示「生成中」，刷新即可见「已生成」。
-        if ai_html:
-            ai_badge = ('<span style="font-size:10px;font-weight:700;color:#000;background:#fff;'
-                        'border:2px solid #000;padding:2px 8px;vertical-align:middle;'
-                        'margin-left:8px;text-transform:uppercase;letter-spacing:0.5px">AI Ready</span>')
-            ai_section = f'<div class="section"><h2>AI 分析{ai_badge}</h2><div class="ai-content">{ai_html}</div></div>'
-        else:
-            ai_badge = ('<span style="font-size:10px;font-weight:700;color:#666;background:#fff;'
-                        'border:2px solid #666;padding:2px 8px;vertical-align:middle;'
-                        'margin-left:8px;text-transform:uppercase;letter-spacing:0.5px">Pending</span>')
-            ai_section = f'<div class="section"><h2>AI 分析{ai_badge}</h2>{ai_analysis}</div>'
 
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1196,7 +1032,6 @@ body {{
         {alert_html}
     </div>
 
-    {ai_section}
 
     <!-- Footer -->
     <div class="footer">
@@ -1269,131 +1104,5 @@ function downloadReport(fmt) {{
             "devices": devices,
         }
         return json.dumps(data, ensure_ascii=False, indent=2, default=str)
-
-
-    def generate_periodic_html(self, task: Any, period: str = "daily") -> str:
-        """日/周/月报 -- 复用 generate_html 基础格式 + 趋势（仅周/月报）"""
-        from app.models.models import InspectionTask as IT
-        from app.models.models import InspectionResult as IR
-        from app.models.models import TaskStatus
-        from app.database import SessionLocal
-        from collections import defaultdict
-
-        period_label = {"daily": "\u65e5\u62a5", "weekly": "\u5468\u62a5", "monthly": "\u6708\u62a5"}.get(period, period)
-        period_icon = {"daily": "", "weekly": "\U0001f4ca ", "monthly": "\U0001f4c8 "}.get(period, "")
-
-        db = SessionLocal()
-        try:
-            start = task.date_start or datetime.now()
-            end = task.date_end or datetime.now()
-            # 按 template_id 过滤，确保每个巡检计划的周期报告只包含该计划关联模板的巡检数据
-            q = db.query(IT).filter(
-                IT.status == TaskStatus.COMPLETED, IT.finished_at >= start, IT.finished_at <= end
-            )
-            if getattr(task, "template_id", None) is not None:
-                q = q.filter(IT.template_id == task.template_id)
-            db_tasks = q.all()
-            if not db_tasks:
-                db_tasks = db.query(IT).filter(IT.status == TaskStatus.COMPLETED).order_by(IT.id.desc()).limit(1).all()
-            if not db_tasks:
-                return "<h2>\u6682\u65e0\u5de1\u68c0\u6570\u636e</h2>"
-
-            all_results = []
-            for dt in db_tasks:
-                all_results.extend(db.query(IR).filter(IR.task_id == dt.id).all())
-
-            groups = defaultdict(list)
-            for r in all_results:
-                # 按 check_name 分组（含实例标签），多实例扇出的分区/网卡各自聚合
-                groups[(r.host_name, r.check_name)].append(r)
-
-            synth_results = []
-            for (hname, _cname), items in groups.items():
-                base = items[0]
-                vals = [r.raw_value for r in items if r.raw_value is not None]
-                avg_val = sum(vals) / len(vals) if vals else None
-                # 取组内最新一条结果，沿用采集时已格式化（值映射/运行时间转换）的 current_value
-                latest = max(items, key=lambda r: getattr(r, "id", 0) or 0)
-                synth_results.append(IR(
-                    id=latest.id,  # 复用最新真实巡检结果 id，使 AI 建议可同源关联（Q4 同源展示）
-                    task_id=db_tasks[-1].id, host_id=base.host_id,
-                    host_name=base.host_name, host_ip=getattr(base, "host_ip", ""),
-                    check_type=base.check_type, check_name=base.check_name,
-                    item_key=base.item_key, unit=base.unit,
-                    instance=getattr(base, "instance", None),
-                    current_value=latest.current_value or base.current_value,
-                    raw_value=avg_val, severity=base.severity,
-                    warning_threshold=getattr(base, "warning_threshold", ""),
-                    error_threshold=getattr(base, "error_threshold", ""),
-                    has_anomaly=getattr(base, "has_anomaly", False),
-                    anomaly_detail=getattr(base, "anomaly_detail", ""),
-                ))
-
-            synth = db_tasks[-1]
-            synth.template_name = period_icon + period_label + " -- " + (synth.template_name or "\u5de1\u68c0\u62a5\u544a")
-            html = self.generate_html(synth, synth_results, zabbix_alerts=None, ai_html=task.ai_overview or "", duration_results=all_results, period=period)
-            if period == "daily":
-                return html
-
-            data = (task.summary_json or {}).get("current", {})
-            delta = (task.summary_json or {}).get("delta", {})
-            trend = data.get("trend", [])
-            if trend:
-                max_s = max((t.get("score", 0) for t in trend), default=100)
-                bars = "".join(
-                    '<div class="trend-bar-col"><span class="trend-val">' + str(int(t.get("score", 0))) + '</span><div class="trend-bar" style="height:' + str(max(4, int(t.get("score", 0) / max(max_s, 1) * 100))) + 'px"></div><span class="trend-label">' + t.get("date", "")[-2:] + '</span></div>'
-                    for t in trend[-14:]
-                )
-                sd = delta.get("score_delta") or 0
-                arrow = "\u2191" if sd > 0 else "\u2193" if sd < 0 else "\u2192"
-                color = "#000" if sd >= 0 else "#cc0000"
-                trend_css = '.trend-bar-col{display:flex;flex-direction:column;align-items:center;flex:1;min-width:20px}.trend-bar{width:100%;background:#000;min-height:4px}.trend-val{font-size:10px;color:#000;margin-bottom:2px;font-weight:700}.trend-label{font-size:9px;color:#999;margin-top:2px}'
-                html = html.replace("</style>", trend_css + "</style>")
-                trend_html = '<div class="section"><h2>SCORE TREND</h2><p style="font-size:14px;margin-bottom:12px;color:#666">相比上周期均分 <span style="color:' + color + ';font-weight:900">' + arrow + " " + str(round(abs(sd), 1)) + '</span></p><div class="trend-chart" style="display:flex;align-items:flex-end;gap:6px;height:120px;padding:8px 0">' + bars + '</div></div>'
-                idx = html.rfind('<div class="section">')
-                if idx > 0:
-                    html = html[:idx] + trend_html + html[idx:]
-        finally:
-            db.close()
-        return html
-
-
-
-    # ─── 周期性子报告：纯统计聚合（综合日报流水线阶段一调用） ──────────
-
-    def build_periodic_report(self, db, schedule_id: int, period: str) -> tuple:
-        """聚合最近周期数据并落库 PeriodicReportTask（纯统计，无 AI 分析）。返回 (ptask, data)。"""
-        days = {"daily": 1, "weekly": 7, "monthly": 30}.get(period, 1)
-        now = datetime.now()
-        date_start = now - timedelta(days=days)
-        from app.services.periodic_aggregator import PeriodicAggregator
-        from app.models.models import PeriodicReportTask, ScheduleJob
-        # 查找调度任务关联的模板ID，用于按模板过滤巡检数据
-        sj = db.query(ScheduleJob).filter(ScheduleJob.id == schedule_id).first()
-        template_id = sj.template_id if sj else None
-        agg = PeriodicAggregator(db, schedule_id, date_start, now, template_id=template_id)
-        data = agg.aggregate()
-        prev = PeriodicAggregator(db, schedule_id, date_start - timedelta(days=days), date_start,
-                                 template_id=template_id).aggregate()
-        delta = agg.calc_delta(prev)
-        ptask = PeriodicReportTask(
-            schedule_job_id=schedule_id,
-            template_id=template_id,
-            period_type=period,
-            date_start=date_start,
-            date_end=now,
-            avg_score=data["avg_score"],
-            total_tasks=data["total_tasks"],
-            total_hosts=data["total_hosts"],
-            total_issues=data["total_issues"],
-            recovered_count=data["recovered_count"],
-            prev_avg_score=prev.get("avg_score"),
-            score_delta=delta.get("score_delta"),
-            summary_json={"current": data, "previous": prev, "delta": delta},
-        )
-        db.add(ptask)
-        db.commit()
-        return ptask, data
-
 
 report_service = ReportService()

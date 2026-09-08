@@ -39,12 +39,8 @@ async def run_inspection(
     task = await engine.run(template, db)
     # 编排（周期报告生成发送 / 非周期一行摘要通知）下沉到 service 层，
     # router 仅做校验、鉴权与执行触发。
-    from app.services.inspection_service import run_inspection_with_notify, trigger_ai_suggestions, trigger_ai_overview
+    from app.services.inspection_service import run_inspection_with_notify
     await run_inspection_with_notify(db, user, template, task, schedule_job_id)
-    # 双触发编排：engine.run() 后 fire-and-forget 触发 AI 建议生成（主流程不 await）
-    trigger_ai_suggestions(task.id)
-    # 报告真 AI：同步 fire-and-forget 生成整段概览
-    trigger_ai_overview(task.id)
     return task
 
 

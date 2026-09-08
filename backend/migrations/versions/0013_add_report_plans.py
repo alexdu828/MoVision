@@ -74,9 +74,11 @@ def upgrade() -> None:
                   comment="所属汇总分析计划（NULL=手工/存量任务）"),
         schema="public",
     )
+    # 注意：当前 alembic 版本的 op.create_foreign_key 不接受 schema kwarg，
+    # 源表已带 public 限定上下文即可；勿再加 schema="public"。
     op.create_foreign_key(
         "fk_patrol_schedule_jobs_plan", "patrol_schedule_jobs",
-        "patrol_report_plans", ["plan_id"], ["id"], schema="public",
+        "patrol_report_plans", ["plan_id"], ["id"],
     )
     op.create_index("ix_patrol_schedule_jobs_plan_id", "patrol_schedule_jobs",
                     ["plan_id"], schema="public")

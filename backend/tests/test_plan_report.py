@@ -239,3 +239,36 @@ def test_generate_send_email_failure_not_blocking(db, monkeypatch):
     # SMTP 未配置（SystemSetting 空）→ 发送返回 False，报告照常落库
     d = _gen(db, p, datetime(2026, 9, 8, 18, 30))
     assert d is not None and d.notify_snapshot == []
+
+
+# ─── v1.6.3 回归：删除计划外键阻塞 / ScheduleOut 缺 plan_id ───
+
+def test_schedule_out_exposes_plan_id():
+    # 前端行内展开按 plan_id 分组，响应模型必须携带该字段
+    from app.schemas.schemas import ScheduleOut
+    assert "plan_id" in ScheduleOut.model_fields
+
+
+def test_delete_plan_detaches_jobs(db):
+    # 删除计划：执行任务摘离为独立任务（禁用+plan_id 置空），不再触发外键 500
+    from app.models.models import ScheduleType
+    from app.routers import report_plans as rp
+    user = type("TP", (), {"sub": "admin", "role": "admin", "pv": 0})()
+    _tpl(db, 1)
+    p = ReportPlan(name="删除测试", template_ids=[1], period_type="daily",
+                   send_time="18:30", enabled=True)
+    db.add(p)
+    db.commit()
+    job = ScheduleJob(name="删除测试·模板1", template_id=1, plan_id=p.id,
+                      schedule_type=ScheduleType.CRON, cron_expression="30 17 * * *",
+                      enabled=True)
+    db.add(job)
+    db.commit()
+    pid = p.id
+
+    res = asyncio.run(rp.delete_plan(pid, db=db, user=user, _r=user))
+    assert res == {"message": "已删除"}
+    db.expire_all()
+    assert db.query(ReportPlan).filter(ReportPlan.id == pid).count() == 0
+    j = db.query(ScheduleJob).filter(ScheduleJob.id == job.id).first()
+    assert j is not None and not j.enabled and j.plan_id is None   # 摘离而非删除，保执行历史

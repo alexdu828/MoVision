@@ -103,14 +103,18 @@ def ensure_plan_jobs(db: Session, plan: ReportPlan) -> List[ScheduleJob]:
     return wanted
 
 
-def disable_plan_jobs(db: Session, plan_id: int) -> List[int]:
-    """删除计划时级联禁用其执行任务。返回被禁用任务 ID（供调度器移除）。"""
-    ids = [j.id for j in db.query(ScheduleJob).filter(
-        ScheduleJob.plan_id == plan_id, ScheduleJob.enabled == True).all()]
-    if ids:
-        db.query(ScheduleJob).filter(ScheduleJob.id.in_(ids)).update(
-            {ScheduleJob.enabled: False}, synchronize_session=False)
-        db.commit()
+def detach_plan_jobs(db: Session, plan_id: int) -> List[int]:
+    """删除计划前摘离其执行任务：禁用 + plan_id 置空（避免外键阻塞删除）。
+
+    任务行保留（执行历史 InspectionTask.schedule_job_id 仍指向它们），
+    摘离后成为「独立任务」，可在明细里自行删除。返回受影响任务 ID。
+    """
+    jobs = db.query(ScheduleJob).filter(ScheduleJob.plan_id == plan_id).all()
+    ids = [j.id for j in jobs]
+    for j in jobs:
+        j.enabled = False
+        j.plan_id = None
+    db.commit()
     return ids
 
 
@@ -135,7 +139,7 @@ async def reschedule_plan(db: Session, plan: ReportPlan) -> None:
 async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
     from app.services.scheduler_service import SchedulerService
     svc = SchedulerService()
-    for jid in disable_plan_jobs(db, plan_id):
+    for jid in detach_plan_jobs(db, plan_id):
         await svc.remove_job(jid)
 
 

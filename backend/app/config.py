@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     # 应用基础配置
     APP_NAME: str = "Zabbix 智能巡检系统"
-    APP_VERSION: str = "1.6.2"
+    APP_VERSION: str = "1.6.3"
     DEBUG: bool = False
 
     # 数据库配置（复用 Zabbix PostgreSQL）

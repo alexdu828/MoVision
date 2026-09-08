@@ -228,6 +228,7 @@ class ScheduleOut(BaseModel):
     id: int
     name: str
     template_id: int
+    plan_id: int | None = None   # 归属汇总分析计划（前端行内展开按此分组）
     template_name: str | None = None
     schedule_type: str
     cron_expression: str | None = None

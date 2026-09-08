@@ -507,13 +507,17 @@ async function save() {
   const emptyKey = form.checks.find((c: any) => c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type))
   if (emptyKey) { ElMessage.warning('巡检指标「' + emptyKey.name + '」的监控项 Key 为空，请填写或点击搜索自动检测'); return }
   saving.value = true
+  // Fix C: 深拷贝 payload，避免直接 mutate 表单数据（保存失败时原始数据不丢失）
+  const payload = JSON.parse(JSON.stringify(form))
   // 清理无需阈值类型的残留阈值配置，避免后端误判
-  for (const c of (form.checks as any[])) {
-    if (!isThresholdType(c.type)) { c.warning = null; c.error = null; c._warningEnabled = false; c._errorEnabled = false }
+  for (const c of (payload.checks as any[])) {
+    if (!isThresholdType(c.type)) { c.warning = null; c.error = null }
+    // 清除前端临时字段
+    delete c._suggestions; delete c._detecting; delete c._warningEnabled; delete c._errorEnabled
   }
   try {
-    if (isEdit.value) { await templateAPI.update(Number(route.params.id), form); ElMessage.success('已保存') }
-    else { await templateAPI.create(form); ElMessage.success('创建成功') }
+    if (isEdit.value) { await templateAPI.update(Number(route.params.id), payload); ElMessage.success('已保存') }
+    else { await templateAPI.create(payload); ElMessage.success('创建成功') }
     router.push('/templates')
   } catch {} finally { saving.value = false }
 }

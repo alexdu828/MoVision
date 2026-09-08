@@ -68,6 +68,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '巡检报告', icon: 'TrendCharts', roles: ['admin','operator','viewer'] },
       },
       {
+        path: 'reports/digest/:id',
+        name: 'DigestReport',
+        component: () => import('@/views/DigestReport.vue'),
+        meta: { title: '综合报告详情', roles: ['admin','operator','viewer'] },
+      },
+      {
         path: 'schedules',
         name: 'Schedules',
         component: () => import('@/views/Schedules.vue'),

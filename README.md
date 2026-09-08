@@ -1,6 +1,6 @@
 # Zabbix 智能巡检系统 (Patrol)
 
-> 当前版本：**v1.1.0** — 变更记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+> 当前版本：**v1.3.0** — 变更记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 基于 Zabbix API 的自动化智能巡检工具，提供 WEB 管理界面和定时任务支持。
 
@@ -77,6 +77,8 @@ bash deploy.sh            # 从仓库拉取镜像，不再本地构建
 > 已知迁移基线缺陷已修复：原 `0001` 迁移漏建 `patrol_periodic_reports` / `patrol_periodic_report_tasks` / `patrol_settings` / `patrol_login_logs` / `patrol_inspection_suggestions` 五张表，且 `patrol_schedule_jobs` 缺 `notify_method` 等列，导致 `alembic upgrade head` 在 `0004`/`0005` 报错。现已在 `0001` 补齐（详见 `backend/migrations/versions/0001_create_patrol_tables.py`）。**全新数据库**直接 `bash deploy.sh` 即可；若旧库已部分建表，请先 `DROP` 所有 `patrol_*` 表与 `alembic_version` 再重建。
 >
 > 方向B 本地账号体系：新增迁移 `0007_local_auth`，为 `patrol_users` 增补 `password_hash` / `password_version` / `must_change_password` / `is_active` 字段并新建 `patrol_audit_logs` 审计日志表。后端 `entrypoint.sh` 启动时的 `alembic upgrade head` 会自动应用。**注意**：若 `patrol_users` 已存在旧账号（如旧模型的 `Admin`），种子不会触发，需在库内为该账号设置 `password_hash` 并置 `is_active=1`、`must_change_password=1` 后才能登录（首登强制改密）。
+>
+> **v1.3.0 综合报告重构（含不兼容变更）**：迁移 `0010_add_digest_reports` 新建 `patrol_digest_reports` 综合报告表，并**删除废弃的 `patrol_periodic_reports` 配置表**（旧配置数据随表移除，升级前务必先备份 `patrol_*` 表）。迁移 `0011_add_digest_biz_date` 为综合报告新增 `biz_date` 业务日期列并加 `UNIQUE(period_type, biz_date)` 唯一约束；升级时会自动回填历史数据并去重（同一业务日期仅保留 id 最大的一条），无需手工清理。迁移 `0012_add_category_json` 为综合报告新增 `category_json` 分类分析数据列（纯增量，无数据风险）。
 
 ### 本地开发
 
@@ -99,9 +101,25 @@ npm run dev
 |------|------|
 | **巡检概览** | 健康度评分总览、趋势图、快速执行巡检 |
 | **巡检模板** | 定义检查项、目标主机组、阈值、评分权重 |
-| **巡检记录** | 查看历史巡检结果、导出 HTML/JSON 报告 |
+| **巡检记录** | 查看历史巡检结果、导出 HTML/PDF/JSON 报告、勾选批量导出 zip / 批量删除 |
 | **定时任务** | Cron 表达式配置定时巡检 |
+| **综合报告** | 日报/周报/月报三级汇总，AI 综合分析与趋势分析，合并发送一封邮件（子报告作 HTML 附件） |
 | **系统设置** | 通知渠道配置（企业微信/钉钉/邮件） |
+
+### 综合报告机制
+
+综合报告由独立的日终/周末/月末调度统一生成（`SchedulerService.add_digest_jobs`），与单次巡检执行解耦，避免每执行一次巡检就重复发送：
+
+| 周期 | 触发时间 | 汇总范围 |
+|------|----------|----------|
+| 日报 | 每天 23:55 | 当天所有启用 daily 巡检计划的子日报统计 |
+| 周报 | 每周一 00:30 | 上一个完整自然周的所有综合日报 |
+| 月报 | 每月 1 日 00:30 | 上一个完整自然月的所有综合日报 |
+
+- **收件人**：所有参与巡检计划的 `notify_target` 合并去重，沿用定时任务现有配置，无需额外配置。
+- **AI 降级**：AI 未启用或调用失败时自动回退静态汇总，报告生成与邮件发送不受影响。
+- **分类分析**：每份日报生成时跨计划聚合全部巡检结果，按「基础设施 / 服务可用性 / 容量风险」三维度输出得分、严重度分布、关注主机与突出问题（落库 `category_json`）；独立于 AI，AI 不可用时分类数据仍完整展示，聚合失败时自动降级不影响主流程。
+- **判重依据**：按业务日期 `biz_date`（日报 = 触发日，周/月报 = 周期起始日），库层面有 `UNIQUE(period_type, biz_date)` 兜底；因此 AI 分析耗时跨过零点也不会重复生成或漏生成。
 
 ## 预置检查项
 

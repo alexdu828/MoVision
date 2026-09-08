@@ -119,7 +119,45 @@ def _build_sub_reports(db, now: datetime) -> List[Tuple[ScheduleJob, PeriodicRep
 # ─── AI 输入构造 ─────────────────────────────────────────────────────
 
 
-def _daily_ai_input(sub_reports, date_start: datetime, date_end: datetime) -> dict:
+def _daily_ai_input(sub_reports, date_start: datetime, date_end: datetime,
+                    categories: dict | None = None) -> dict:
+    """AI 输入构造：包含分类维度分析数据（Phase 2）。
+
+    categories: aggregate_by_category 的输出（按 infra/service/capacity 分类聚合）。
+    若为 None（旧数据 / AI 未启用场景），回退到按计划平面汇总。
+    """
+    # 分类维度数据（优先使用）
+    if categories and any(c.get("total_checks", 0) > 0 for c in categories.values()):
+        cat_summary = {}
+        for cat_key, cat in categories.items():
+            if cat.get("total_checks", 0) == 0:
+                continue
+            cat_summary[cat_key] = {
+                "label": cat["label"],
+                "score": cat["score"],
+                "total_checks": cat["total_checks"],
+                "healthy": cat.get("healthy", 0),
+                "warning": cat.get("warning", 0),
+                "error": cat.get("error", 0),
+                "critical": cat.get("critical", 0),
+                "worst_hosts": [
+                    {"host": h["host"], "score": h["score"], "issues": h["issues"]}
+                    for h in (cat.get("host_stats") or [])[:5]
+                ],
+                "top_issues": (cat.get("top_issues") or [])[:5],
+            }
+        return {
+            "date": date_end.strftime("%Y-%m-%d"),
+            "window": f"{date_start.strftime('%Y-%m-%d %H:%M')} ~ {date_end.strftime('%Y-%m-%d %H:%M')}",
+            "categories": cat_summary,
+            "totals": {
+                "report_count": len(sub_reports),
+                "total_hosts": sum(p.total_hosts or 0 for _, p, _ in sub_reports),
+                "total_issues": sum(p.total_issues or 0 for _, p, _ in sub_reports),
+                "overall_avg_score": _avg([p.avg_score for _, p, _ in sub_reports]),
+            },
+        }
+    # 回退：按计划平面汇总（无分类数据时）
     reports = []
     for sj, ptask, data in sub_reports:
         reports.append({
@@ -194,12 +232,26 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
 def _fallback_daily_overview(ai_input: dict) -> str:
     totals = ai_input.get("totals") or {}
     score = totals.get("overall_avg_score")
-    return (
-        '<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>'
+    parts = [
+        '<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>',
         f'<p>本期共纳入 {totals.get("report_count", 0)} 份巡检子报告，'
         f'覆盖主机 {totals.get("total_hosts", 0)} 台，累计问题 {totals.get("total_issues", 0)} 个，'
-        f'综合平均得分 {score if score is not None else "-"}。</p>'
-    )
+        f'综合平均得分 {score if score is not None else "-"}。</p>',
+    ]
+    # Phase 2: 分类维度摘要（AI 不可用时仍展示分类数据）
+    categories = ai_input.get("categories") or {}
+    if categories:
+        parts.append('<p><strong>分类概览：</strong></p><ul>')
+        for _key, cat in categories.items():
+            label = cat.get("label", "")
+            cat_score = cat.get("score")
+            issues = cat.get("warning", 0) + cat.get("error", 0) + cat.get("critical", 0)
+            parts.append(
+                f'<li>{label}：{cat_score}分，{cat.get("total_checks", 0)} 项检查，'
+                f'{issues} 项问题</li>'
+            )
+        parts.append('</ul>')
+    return "".join(parts)
 
 
 def _fallback_trend_overview(ai_input: dict) -> str:
@@ -442,16 +494,17 @@ async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
     now = datetime.now()
     date_start = now - timedelta(days=1)
     date_end = now
+    # 业务日期在流水线启动时确定：即使 AI 分析耗时跨过零点，
+    # 日报仍归属触发日，避免次日调度误判为「已有日报」而跳过。
+    biz_date = date_end.date()
 
-    # 重复保护：同一天已有日报则跳过（手动触发则覆盖重建）
-    today_start = datetime.combine(now.date(), time.min)
+    # 重复保护：按业务日期判重（手动触发则覆盖重建）
     existing = (
         db.query(DigestReport)
         .filter(
             DigestReport.period_type == "daily",
-            DigestReport.created_at >= today_start,
+            DigestReport.biz_date == biz_date,
         )
-        .order_by(DigestReport.id.desc())
         .first()
     )
     if existing:
@@ -471,8 +524,18 @@ async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
         logger.warning("[digest] 当天无任何子日报数据，跳过综合日报")
         return None
 
+    # Phase 2：分类聚合（按 infra/service/capacity 维度跨计划分析）
+    # 独立于 AI，无论 AI 是否启用都生成并落库 category_json
+    categories = None
+    try:
+        from app.services.category_aggregator import aggregate_by_category
+        schedule_job_ids = [sj.id for sj, _, _ in sub_reports]
+        categories = aggregate_by_category(db, date_start, date_end, schedule_job_ids)
+    except Exception as e:
+        logger.warning(f"[digest] 分类聚合失败（已降级）: {e}")
+
     # 阶段二：AI 综合分析 + 合并发送
-    ai_input = _daily_ai_input(sub_reports, date_start, date_end)
+    ai_input = _daily_ai_input(sub_reports, date_start, date_end, categories=categories)
     ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input)
     if not ai_overview:
         ai_overview = _fallback_daily_overview(ai_input)
@@ -493,6 +556,7 @@ async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
         period_type="daily",
         date_start=date_start,
         date_end=date_end,
+        biz_date=biz_date,
         child_ids=[p.id for _, p, _ in sub_reports],
         total_reports=len(sub_reports),
         total_hosts=sum(p.total_hosts or 0 for _, p, _ in sub_reports),
@@ -501,6 +565,7 @@ async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
         trend_json=[],
         ai_overview=ai_overview,
         status="success",
+        category_json=categories,  # Phase 2: 分类聚合数据
     )
     digest.report_html = _render_digest_html(digest, ai_input, children_rows)
 
@@ -527,13 +592,14 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     now = datetime.now()
     win_start, win_end = _trend_window(period_type, now)
     label = PERIOD_LABEL.get(period_type, period_type)
+    # 业务日期取周期起始日（上周一 / 上月 1 日），每个周期天然唯一
+    biz_date = win_start.date()
 
     existing = (
         db.query(DigestReport)
         .filter(
             DigestReport.period_type == period_type,
-            DigestReport.date_start == win_start,
-            DigestReport.date_end == win_end,
+            DigestReport.biz_date == biz_date,
         )
         .first()
     )
@@ -581,6 +647,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         period_type=period_type,
         date_start=win_start,
         date_end=win_end,
+        biz_date=biz_date,
         child_ids=[d.id for d in daily_digests],
         total_reports=len(daily_digests),
         total_hosts=max([d.total_hosts or 0 for d in daily_digests], default=0),

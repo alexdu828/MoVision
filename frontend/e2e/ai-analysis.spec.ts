@@ -7,7 +7,7 @@ import fs from 'node:fs'
  * 设计原则：
  * - 通过 page.route 拦截并桩化全部 /api/v1/**，包括登录、问题列表、噪音规则、AI 分析端点，
  *   用例完全脱机、确定性，不消耗真实 Zabbix / AI 模型额度。
- * - ai-analyze 端点记录被分析的 eventid，用于断言「批量/自动只分析真实告警、噪音被跳过」。
+ * - ai-analyze 端点记录被分析的问题名（聚合组级分析，key=问题名），用于断言「批量/自动只分析真实告警、噪音被跳过」。
  */
 
 const DEFAULT_NOISE = ['虚拟机未运行', 'VMware Tools 未运行']
@@ -34,8 +34,8 @@ function mockBackend(page: Page, analyzed: Analyzed) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rules: DEFAULT_NOISE }) })
     }
     if (url.includes('/reports/zabbix-problems/ai-analyze')) {
-      const body = route.request().postDataJSON() as { eventid: string | number; name?: string }
-      analyzed.push(String(body.eventid))
+      const body = route.request().postDataJSON() as { name?: string; severity_label?: string }
+      analyzed.push(String(body.name ?? ''))
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ suggestion: `**测试建议**：处理 ${body.name ?? ''}`, detail: null }) })
     }
     if (url.includes('/reports/zabbix-problems')) {
@@ -47,7 +47,7 @@ function mockBackend(page: Page, analyzed: Analyzed) {
 
 async function login(page: Page) {
   await page.goto('/login')
-  await page.getByPlaceholder('Zabbix 用户名').fill('admin')
+  await page.getByPlaceholder('账号').fill('admin')
   await page.getByPlaceholder('密码').fill('admin')
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await page.waitForURL('**/dashboard')
@@ -70,7 +70,7 @@ function analyzedOf(page: Page): Analyzed {
 }
 
 // 点击某行「AI 分析」引用按钮：toggleAi 会在首次展开时自动触发 runAi（按需分析），
-// 无需再点弹层内按钮（弹层内按钮是「重新分析」用）。调用方随后断言分析结果（eventid 或错误提示）。
+// 无需再点弹层内按钮（弹层内按钮是「重新分析」用）。调用方随后断言分析结果（问题名或错误提示）。
 async function openAndAnalyzeRow(page: Page, row: ReturnType<Page['locator']>) {
   await row.getByRole('button', { name: 'AI 分析' }).first().click()
 }
@@ -92,10 +92,11 @@ test('F2 批量「全部分析（真实告警）」只分析真实告警并跳�
   await gotoReports(page)
   await page.getByTitle(/仅对未被识别为噪音/).click()
   // 成功 toast 提示跳过噪音
-  await expect(page.getByText(/已跳过/).and(page.getByText(/条噪音/))).toBeVisible()
+  // 成功 toast 提示跳过噪音（聚合组级口径：「组」）
+  await expect(page.getByText(/已跳过/).and(page.getByText(/组噪音/))).toBeVisible()
   // 仅真实告警被分析
   const got = [...analyzedOf(page)].sort()
-  expect(got).toEqual(['1001', '1002'])
+  expect(got).toEqual(['CPU 使用率过高', '磁盘空间不足'].sort())
 })
 
 // ── F3：汇总抽屉分母与跳过提示 ──────────────────────────────────
@@ -104,7 +105,7 @@ test('F3 汇总抽屉显示「已分析 X / Y 条真实告警（已忽略噪音 
   await page.getByTitle(/仅对未被识别为噪音/).click()
   await expect(page.getByText(/已跳过/)).toBeVisible()
   // 抽屉已自动打开；断言头部文案
-  await expect(page.locator('.el-drawer').getByText(/已分析 2 \/ 2 条真实告警（已忽略噪音 1 条）/)).toBeVisible()
+  await expect(page.locator('.el-drawer').getByText(/已分析 2 \/ 2 组真实告警（已忽略噪音 1 组）/)).toBeVisible()
 })
 
 // ── F4：逐条按需·含噪音（切全显后噪音行可点 AI 分析）────────────
@@ -116,8 +117,8 @@ test('F4 逐条「AI 分析」对噪音告警也按需可用', async ({ page }) 
   await expect(noiseRow).toHaveCount(1)
   // 打开该行 popover（首次展开即自动按需分析该噪音告警）
   await openAndAnalyzeRow(page, noiseRow)
-  // 噪音 eventid 被分析
-  await expect.poll(() => analyzedOf(page)).toContain('2001')
+  // 噪音问题名被分析
+  await expect.poll(() => analyzedOf(page)).toContain('虚拟机未运行 on esxi-01')
 })
 
 // ── F6：自动分析排除噪音 ───────────────────────────────────────
@@ -127,7 +128,7 @@ test('F6 自动分析（autoTrigger）只分析真实告警，排除噪音', asy
   await page.locator('label.ai-config-item', { hasText: '自动分析' }).locator('.el-switch').click()
   // 触发问题刷新 → loadProblems → maybeAutoTrigger（仅真实告警）
   await page.getByRole('button', { name: '刷新' }).first().click()
-  await expect.poll(() => analyzedOf(page).sort()).toEqual(['1001', '1002'])
+  await expect.poll(() => [...analyzedOf(page)].sort()).toEqual(['CPU 使用率过高', '磁盘空间不足'].sort())
 })
 
 // ── F10：异常·模型未配置时显示友好提示 ─────────────────────────
@@ -156,15 +157,15 @@ test('R1 勾选多份巡检报告后批量导出 zip（HTML + PDF）', async ({ 
   // 桩化报告列表数据（其余接口沿用 beforeEach 的默认 mock）
   // 注意 page.route 用正则匹配，避免 glob 因查询串 ?limit=15 失配
   await page.route(/\/api\/v1\/inspections\/tasks/, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([
-      { id: 11, template_name: '核心交易系统巡检', trigger_type: 'manual', started_at: '2026-07-25T08:00:00', overall_score: 92, total_hosts: 8, warning_count: 1, error_count: 0, critical_count: 0 },
-      { id: 12, template_name: '生产环境日报模板', trigger_type: 'scheduled_daily', started_at: '2026-07-24T02:00:00', overall_score: 85, total_hosts: 12, warning_count: 3, error_count: 0, critical_count: 0 },
-    ]) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      items: [
+        { id: 11, template_name: '核心交易系统巡检', trigger_type: 'manual', started_at: '2026-07-25T08:00:00', overall_score: 92, total_hosts: 8, warning_count: 1, error_count: 0, critical_count: 0 },
+        { id: 12, template_name: '生产环境日报模板', trigger_type: 'scheduled_daily', started_at: '2026-07-24T02:00:00', overall_score: 85, total_hosts: 12, warning_count: 3, error_count: 0, critical_count: 0 },
+      ],
+    }) }),
   )
-  await page.route(/\/api\/v1\/periodic-reports\/tasks/, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([
-      { id: 21, period_type: 'weekly', date_start: '2026-07-13', date_end: '2026-07-19', config_id: 1, avg_score: 88, total_hosts: 20, total_tasks: 20, total_issues: 2, created_at: '2026-07-19T03:00:00' },
-    ]) }),
+  await page.route(/\/api\/v1\/digests/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) }),
   )
   await page.route(/\/api\/v1\/reports\/recent-issues/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
@@ -172,7 +173,7 @@ test('R1 勾选多份巡检报告后批量导出 zip（HTML + PDF）', async ({ 
 
   await gotoReports(page)
 
-  // 巡检报告列表 = 页面中第一个 el-table（data=allTasks）
+  // 巡检记录列表 = 页面中第一个 el-table（巡检报告页顶部「巡检记录」卡片）
   const reportTable = page.locator('.el-table').first()
   await expect(reportTable.getByText('核心交易系统巡检')).toBeVisible()
 

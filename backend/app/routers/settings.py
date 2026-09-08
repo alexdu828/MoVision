@@ -249,7 +249,7 @@ async def test_zabbix_connection(config: dict, user: TokenPayload = Depends(get_
                 ah = {**h, "Authorization": f"Bearer {api_token}"}
                 r2 = await client.post(url, json={"jsonrpc":"2.0","method":"hostgroup.get","params":{"output":["groupid"],"limit":1},"id":2}, headers=ah)
                 if r2.status_code == 200 and "result" in r2.json(): authed = True
-            if not authed and username:
+            if not authed and username and password:
                 r3 = await client.post(url, json={"jsonrpc":"2.0","method":"user.login","params":{"username":username,"password":password},"id":1}, headers=h)
                 if r3.status_code == 200 and "result" in r3.json():
                     ah = {**h, "Authorization": f"Bearer {r3.json()['result']}"}
@@ -277,6 +277,8 @@ async def test_smtp(
         to_addr = config.get("to_addr", "")
         if not host or not from_addr or not to_addr:
             return {"success": False, "message": "SMTP 服务器 / 发件人 / 收件地址 不能为空"}
+        if not to_addr or not to_addr.strip():
+            return {"success": False, "message": "收件地址不能为空"}
 
         import smtplib
         from email.mime.text import MIMEText

@@ -154,7 +154,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -164,9 +164,9 @@ import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
 import type { InspectionTemplate, InspectionTask, HealthScoreData } from '@/api/types'
 function openReport(row: any) {
-  const token = localStorage.getItem('patrol_token') || ''
-  if (row._isPeriodic) previewWithAuth('/digests/' + row._id + '/export', token)
-  else previewWithAuth('/reports/export/' + row._id + '?fmt=html', token)
+  // 综合报告跳详情页，巡检报告打开后端 HTML
+  if (row._isPeriodic) router.push(`/reports/digest/${row._id}`)
+  else previewWithAuth('/reports/export/' + row._id + '?fmt=html', localStorage.getItem('patrol_token') || '')
 }
 
 const router = useRouter()
@@ -182,7 +182,8 @@ const scoreData = ref<HealthScoreData>({
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
   total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null, trend: [],
 })
-const latestTask = computed(() => recentTasks.value[0])
+// Fix B: latestTask 只取巡检任务，不取综合报告
+const latestTask = computed(() => recentTasks.value.find((t: any) => !t._isPeriodic) || null)
 
 const scoreColor = computed(() => {
   const s = scoreData.value.overall_score
@@ -231,7 +232,8 @@ async function loadData() {
     const periodicRows = (periodic || []).map((t: any) => ({
       template_name: ({daily:'综合日报',weekly:'综合周报',monthly:'综合月报'}[t.period_type] || t.period_type),
       overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
-      warning_count: t.total_issues || 0, error_count: 0, critical_count: 0,
+      // Fix A: 综合报告不再伪造 warning_count，避免与 total_issues 双重计数
+      warning_count: 0, error_count: 0, critical_count: 0,
       total_issues: t.total_issues || 0,
       _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,
       period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
@@ -264,7 +266,13 @@ async function quickRun() {
 let trendChart: any = null
 function initTrendChart() {
   if (!trendChartRef.value) return
-  if (trendChart) { trendChart.dispose(); trendChart = null }
+  if (trendChart) {
+    // Fix E 补充：主题切换重建图表时，先移除旧的 resize handler 防止泄漏
+    const oldHandler = (trendChart as any).__resizeHandler
+    if (oldHandler) window.removeEventListener('resize', oldHandler)
+    trendChart.dispose()
+    trendChart = null
+  }
   if (!scoreData.value.trend.length) return
   trendChart = echarts.init(trendChartRef.value)
   const dark = isDark.value
@@ -342,7 +350,10 @@ function initTrendChart() {
     const item = scoreData.value.trend[params.dataIndex]
     if (item?.id != null) router.push(`/tasks/${item.id}`)
   })
-  window.addEventListener('resize', () => trendChart && trendChart.resize())
+  // Fix E: 记录 resize handler 引用，onUnmounted 中移除
+  const onResize = () => trendChart && trendChart.resize()
+  window.addEventListener('resize', onResize)
+  ;(trendChart as any).__resizeHandler = onResize
 }
 
 // 主题切换时重渲染趋势图（销毁重建以套用新的坐标/分隔线配色）
@@ -352,5 +363,15 @@ watch(() => isDark.value, () => nextTick(initTrendChart))
 onMounted(async () => {
   await loadData()
   nextTick(initTrendChart)
+})
+
+// Fix E: 清理 resize 监听器，防止路由切换后泄漏
+onUnmounted(() => {
+  if (trendChart) {
+    const handler = (trendChart as any).__resizeHandler
+    if (handler) window.removeEventListener('resize', handler)
+    trendChart.dispose()
+    trendChart = null
+  }
 })
 </script>

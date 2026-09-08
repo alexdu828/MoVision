@@ -7,8 +7,8 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Text, Float, Boolean, DateTime,
-    JSON, ForeignKey, Enum as SAEnum,
+    Column, Integer, String, Text, Float, Boolean, DateTime, Date,
+    JSON, ForeignKey, Enum as SAEnum, UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -306,12 +306,20 @@ class DigestReport(Base):
       child_ids = daily DigestReport.id 列表。
     """
     __tablename__ = "patrol_digest_reports"
-    __table_args__ = {"schema": "public", "comment": "综合报告实例（日报/周报/月报）"}
+    __table_args__ = (
+        UniqueConstraint("period_type", "biz_date", name="uq_patrol_digest_reports_period_biz_date"),
+        {"schema": "public", "comment": "综合报告实例（日报/周报/月报）"},
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     period_type = Column(String(20), index=True, comment="daily/weekly/monthly")
     date_start = Column(DateTime, nullable=False, comment="统计起始")
     date_end = Column(DateTime, nullable=False, comment="统计截止")
+    # 业务日期（判重唯一键，由流水线启动时确定，不随落库时刻漂移）：
+    #   daily  = date_end.date()（即触发日；AI 分析若跨零点，仍归属触发日）
+    #   weekly/monthly = date_start.date()（周期起始日，天然每周期唯一）
+    # 与 period_type 组成 UNIQUE(period_type, biz_date)，从库层面杜绝重复生成。
+    biz_date = Column(Date, index=True, comment="业务日期：daily=统计截止日，weekly/monthly=周期起始日")
     child_ids = Column(JSON, default=list, comment="纳入的子报告ID列表（daily=子日报ID，weekly/monthly=日报digest ID）")
     total_reports = Column(Integer, default=0, comment="纳入的子报告数量")
     total_hosts = Column(Integer, default=0, comment="主机总数（各子报告合计）")
@@ -322,6 +330,8 @@ class DigestReport(Base):
     report_html = Column(Text, nullable=True, comment="完整综合报告HTML（查看/导出/邮件正文）")
     status = Column(String(20), default="success", comment="状态: generating/success/failed")
     notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")
+    # Phase 2：分类聚合数据（按 infra/service/capacity 维度，跨计划汇总）
+    category_json = Column(JSON, nullable=True, comment="分类分析数据 {infra:{score,host_stats,...}, service:{...}, capacity:{...}}")
     created_at = Column(DateTime, default=datetime.now)
 
 

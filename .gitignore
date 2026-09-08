@@ -26,3 +26,6 @@ registry.auth
 *.tar.gz
 
 patrol-images-latest.tar
+
+# 本地虚拟环境（uv/pip 创建）
+.venv/

@@ -5,7 +5,7 @@
 - weekly/monthly：汇总周期内所有综合日报，AI 做总体分析 + 详细趋势分析。
 本路由提供综合报告的列表/详情/导出/附件下载/手动生成/删除接口。
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -78,6 +78,8 @@ def get_digest(
     item["trend_json"] = d.trend_json or []
     item["notify_snapshot"] = d.notify_snapshot or []
     item["children"] = digest_service.get_children_info(db, d)
+    # Phase 2: 分类聚合数据
+    item["category_json"] = d.category_json
     return item
 
 
@@ -105,6 +107,7 @@ def export_digest(
 def download_child(
     digest_id: int,
     child_id: int,
+    inline: int = Query(0, description="1=inline 预览，0=attachment 下载"),
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
@@ -115,10 +118,11 @@ def download_child(
     if not child:
         raise HTTPException(status_code=404, detail="子报告不存在或无内容")
     filename, html_content = child
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=html_content,
         media_type="text/html; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
+        headers={"Content-Disposition": f"{disposition}; filename*=utf-8''{quote(filename)}"},
     )
 
 

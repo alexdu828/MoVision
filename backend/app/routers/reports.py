@@ -70,7 +70,7 @@ def _html_to_pdf(html: str) -> bytes:
         raise HTTPException(status_code=500, detail=f"PDF 生成失败: {e}")
 
 
-async def _build_zabbix_alerts(results, user=None) -> list:
+async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
     """拉取与本次巡检主机相关的当前 Zabbix 告警（查看/导出/邮件报告三入口统一口径，D2）。
 
     方向B：凭据统一走系统设置，由 get_zabbix_client 解析（不再区分会话态）。
@@ -80,7 +80,7 @@ async def _build_zabbix_alerts(results, user=None) -> list:
         host_ids = list(set(int(r.host_id) for r in results if r.host_id))
         if not host_ids:
             return zabbix_alerts
-        client = get_zabbix_client()
+        client = get_zabbix_client(user)
         evt = EventService(client)
 
         # 获取问题列表

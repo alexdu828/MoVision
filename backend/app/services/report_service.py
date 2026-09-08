@@ -508,37 +508,39 @@ body {{
     font-family: -apple-system, 'Helvetica Neue', 'PingFang SC', sans-serif;
     background: #fff; color: #000; font-size: 13px; line-height: 1.5;
 }}
-.report-container {{ max-width: 1480px; margin: 0 auto; background: #fff; min-height: 100vh; }}
+.report-container {{ max-width: 1180px; margin: 0 auto; background: #fff; min-height: 100vh; }}
 
-/* ---- Header ---- */
+/* ---- Header (Sentinel brand) ---- */
 .report-header {{
-    background: #000; color: #fff; padding: 24px 36px 20px;
-    border-bottom: 4px solid #000;
+    background: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
+    color: #fff; padding: 24px 36px 20px;
+    border-bottom: none;
 }}
 .header-top {{ display: flex; justify-content: space-between; align-items: center; }}
 .logo-area {{ display: flex; align-items: center; gap: 16px; }}
 .logo-icon {{
     font-size: 20px; font-weight: 900; width: 44px; height: 44px;
-    background: #fff; color: #000; display: flex; align-items: center; justify-content: center;
+    background: #fff; color: #4F6BED; display: flex; align-items: center; justify-content: center;
+    border-radius: 10px;
 }}
 .report-title {{ font-size: 22px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }}
 .report-subtitle {{ font-size: 11px; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }}
 .report-subtitle-label {{ opacity: .6; }}
 .report-tag {{
-    font-size: 10px; font-weight: 700; color: #000; background: #fff;
+    font-size: 10px; font-weight: 700; color: #4F6BED; background: #fff;
     padding: 1px 8px; border-radius: 3px; margin-left: 10px;
     vertical-align: middle; letter-spacing: 0; text-transform: none;
 }}
 .score-highlight {{ font-size: 20px; font-weight: 900; color: #fff; }}
 .header-actions {{ display: flex; gap: 12px; }}
 .export-btn {{
-    background: #fff; color: #000; padding: 6px 18px;
+    background: #fff; color: #4F6BED; padding: 6px 18px;
     font-size: 10px; font-weight: 700; text-decoration: none;
     border: 2px solid #fff; text-transform: uppercase; letter-spacing: 1px;
-    transition: opacity 0.15s;
+    border-radius: 6px; transition: opacity 0.15s;
 }}
 .export-btn:hover {{ opacity: 0.7; }}
-.export-btn-pdf {{ background: #000; color: #fff; border-color: #fff; }}
+.export-btn-pdf {{ background: transparent; color: #fff; border-color: #fff; }}
 
 /* ---- Info Bar ---- */
 .info-bar {{

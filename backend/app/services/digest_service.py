@@ -29,6 +29,7 @@ from app.models.models import (
     Severity, TaskStatus,
 )
 from app.services.ai import digest as ai_digest
+from app.services import report_style as rst
 
 logger = logging.getLogger(__name__)
 
@@ -287,23 +288,11 @@ def _fallback_trend_overview(ai_input: dict) -> str:
 
 
 def _score_color(score) -> str:
-    if score is None:
-        return "#64748b"
-    if score >= 90:
-        return "#10b981"
-    if score >= 70:
-        return "#f59e0b"
-    return "#ef4444"
+    return rst.score_color(score)
 
 
 def _delta_html(delta) -> str:
-    if delta is None:
-        return '<span style="color:#64748b;">-</span>'
-    if delta > 0:
-        return f'<span style="color:#10b981;">+{delta}</span>'
-    if delta < 0:
-        return f'<span style="color:#ef4444;">{delta}</span>'
-    return '<span style="color:#64748b;">0</span>'
+    return rst.delta_html(delta)
 
 
 def _window_str(digest: DigestReport) -> str:
@@ -321,117 +310,108 @@ _TD = '<td style="padding:8px 10px;color:#334155;">'
 
 
 def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict]) -> str:
-    """渲染完整综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。"""
+    """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
+
+    结构与配色与「计划报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
+    """
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     window_str = _window_str(digest)
+    title = f"综合巡检{label}"
+    meta = f"统计周期：{window_str} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
+
+    def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
+           align: str = "left", width: str = "") -> str:
+        st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
+        if width:
+            st += f"width:{width};"
+        if color:
+            st += f"color:{color};"
+        if bold:
+            st += "font-weight:700;"
+        if mono:
+            st += f"font-family:{rst.MONO};font-size:11px;"
+        return f"<td style=\"{st}\">{text}</td>"
 
     cards = [
-        ("纳入报告", f"{digest.total_reports or 0} 份", "#3b82f6"),
-        ("主机数", f"{digest.total_hosts or 0} 台", "#06b6d4"),
+        ("纳入报告", f"{digest.total_reports or 0} 份", rst.BRAND),
+        ("主机数", f"{digest.total_hosts or 0} 台", rst.INFO),
         ("问题总数", f"{digest.total_issues or 0} 个",
-         "#ef4444" if (digest.total_issues or 0) > 0 else "#10b981"),
-        ("综合均分", f"{digest.overall_avg_score if digest.overall_avg_score is not None else '-'}",
-         _score_color(digest.overall_avg_score)),
+         rst.DANGER if (digest.total_issues or 0) > 0 else rst.OK),
+        ("综合均分", (f"{digest.overall_avg_score}"
+                     if digest.overall_avg_score is not None else "-"),
+         rst.score_color(digest.overall_avg_score)),
     ]
-    cards_html = ""
-    for name, value, color in cards:
-        cards_html += (
-            '<td style="width:25%;padding:8px;">'
-            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;text-align:center;">'
-            f'<div style="font-size:12px;color:#64748b;">{name}</div>'
-            f'<div style="font-size:22px;font-weight:700;color:{color};margin-top:4px;">{value}</div>'
-            '</div></td>'
-        )
 
     if digest.period_type == "daily":
-        head = (_TH + "巡检模板</th>" + _TH + "最近执行</th>" + _TH + "均分</th>" + _TH + "环比</th>"
-                + _TH + "主机数</th>" + _TH + "问题数</th>")
+        headers = ["巡检模板", "最近执行", "均分", "环比", "主机数", "问题数"]
         rows_html = ""
         for c in children_rows:
             score = c.get("avg_score")
-            rows_html += (
-                _TR
-                + _TD + html_mod.escape(c.get("name") or "-") + "</td>"
-                + _TD + html_mod.escape(c.get("run_at") or "-") + "</td>"
-                + f'<td style="padding:8px 10px;color:{_score_color(score)};font-weight:600;">'
-                  f'{score if score is not None else "-"}</td>'
-                + _TD + _delta_html(c.get("score_delta")) + "</td>"
-                + _TD + str(c.get("total_hosts", 0)) + "</td>"
-                + _TD + str(c.get("total_issues", 0)) + "</td></tr>"
-            )
-        table_title = "各模板今日统计（每模板取最近一次）"
+            rows_html += "<tr>" + (
+                td(html_mod.escape(c.get("name") or "-"), bold=True)
+                + td(html_mod.escape(c.get("run_at") or "-"), mono=True, color=rst.MUTED)
+                + td(f'{score if score is not None else "-"}',
+                     color=rst.score_color(score), bold=True, align="right")
+                + td(_delta_html(c.get("score_delta")), align="right")
+                + td(str(c.get("total_hosts", 0)), align="right")
+                + td(str(c.get("total_issues", 0)), align="right",
+                     color=rst.WARN if c.get("total_issues") else rst.OK)
+            ) + "</tr>"
+        table_title = "各模板统计"
+        table_note = "每模板取最近一次巡检结果"
     else:
-        head = (_TH + "日期</th>" + _TH + "均分</th>" + _TH + "问题数</th>"
-                + _TH + "主机数</th>" + _TH + "纳入日报数</th>")
+        headers = ["日期", "均分", "问题数", "主机数", "纳入日报"]
         rows_html = ""
         trend = digest.trend_json or []
         max_issues = max([t.get("total_issues", 0) for t in trend], default=0) or 1
         for t in trend:
             bar_w = int(round((t.get("total_issues", 0) / max_issues) * 100))
             bar = (
-                '<div style="background:#fee2e2;border-radius:3px;height:8px;width:100%;max-width:120px;'
-                f'display:inline-block;vertical-align:middle;margin-left:6px;">'
-                f'<div style="background:#ef4444;border-radius:3px;height:8px;width:{bar_w}%;"></div></div>'
+                '<div style="background:#FEE2E2;border-radius:3px;height:8px;width:100%;max-width:110px;'
+                'display:inline-block;vertical-align:middle;margin-left:6px;">'
+                f'<div style="background:{rst.DANGER};border-radius:3px;height:8px;width:{bar_w}%;"></div></div>'
             )
             score = t.get("avg_score")
-            rows_html += (
-                _TR
-                + _TD + str(t.get("date", "-")) + "</td>"
-                + f'<td style="padding:8px 10px;color:{_score_color(score)};font-weight:600;">'
-                  f'{score if score is not None else "-"}</td>'
-                + _TD + str(t.get("total_issues", 0)) + bar + "</td>"
-                + _TD + str(t.get("total_hosts", 0)) + "</td>"
-                + _TD + str(t.get("total_reports", 0)) + "</td></tr>"
-            )
+            rows_html += "<tr>" + (
+                td(html_mod.escape(str(t.get("date", "-"))), mono=True, color=rst.MUTED)
+                + td(f'{score if score is not None else "-"}',
+                     color=rst.score_color(score), bold=True, align="right")
+                + td(f'{t.get("total_issues", 0)}' + bar)
+                + td(str(t.get("total_hosts", 0)), align="right")
+                + td(str(t.get("total_reports", 0)), align="right")
+            ) + "</tr>"
         table_title = "逐日趋势"
+        table_note = "问题数为当日累计；条状为问题规模占比"
 
     ai_html = digest.ai_overview or ""
-    prev_note = ""
+    ai_body = ""
     if digest.period_type != "daily":
         prev = ai_input.get("prev_period")
         if prev:
             cur = digest.overall_avg_score
             if cur is not None and prev.get("avg_score") is not None:
                 delta = round(cur - prev["avg_score"], 1)
-                prev_note = (
-                    f'<p style="font-size:12px;color:#64748b;">上期（{prev.get("days", 0)} 天）均分 '
-                    f'{prev["avg_score"]}，问题 {prev.get("total_issues", 0)} 个；均分环比 {_delta_html(delta)}。</p>'
+                ai_body += (
+                    f'<p style="font-size:12px;color:{rst.MUTED};margin:0 0 8px;">'
+                    f'上期（{prev.get("days", 0)} 天）均分 {prev["avg_score"]}，'
+                    f'问题 {prev.get("total_issues", 0)} 个；均分环比 {_delta_html(delta)}。</p>'
                 )
+    ai_body += ai_html or (
+        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+    )
 
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>综合巡检{label}</title>
-</head>
-<body style="margin:0;padding:0;background:#f1f5f9;">
-<div style="max-width:900px;margin:0 auto;padding:24px 16px;font-family:'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;">
-  <div style="background:linear-gradient(135deg,#0f172a,#1e3a8a);border-radius:12px 12px 0 0;padding:28px 32px;color:#fff;">
-    <div style="font-size:22px;font-weight:700;">综合巡检{label}</div>
-    <div style="font-size:13px;color:#cbd5e1;margin-top:6px;">统计周期：{window_str} &nbsp;|&nbsp; 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
-  </div>
-  <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 12px 12px;padding:24px 32px;">
-    <table style="width:100%;border-collapse:collapse;"><tr>{cards_html}</tr></table>
-    {prev_note}
-    <div style="margin-top:24px;">
-      <div style="font-size:16px;font-weight:700;color:#0f172a;border-left:4px solid #3b82f6;padding-left:10px;">AI 综合分析</div>
-      <div style="margin-top:12px;font-size:13px;color:#334155;line-height:1.8;">{ai_html}</div>
-    </div>
-    <div style="margin-top:24px;">
-      <div style="font-size:16px;font-weight:700;color:#0f172a;border-left:4px solid #3b82f6;padding-left:10px;">{table_title}</div>
-      <table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:13px;">
-        <thead><tr style="background:#f8fafc;">{head}</tr></thead>
-        <tbody>{rows_html}</tbody>
-      </table>
-    </div>
-    <div style="margin-top:28px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center;">
-      本报告由 Zabbix 智能巡检系统自动生成（全局综合报告；各团队计划报告另行发送）。
-    </div>
-  </div>
-</div>
-</body>
-</html>"""
+    pieces = rst.brand_header(title, meta)
+    pieces += rst.kpi_row(cards)
+    pieces += rst.section(table_title + (" · " + table_note if table_title else ""),
+                          rst.data_table(headers, rows_html))
+    pieces += rst.section("AI 综合分析", ai_body)
+
+    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · 全局综合报告。"
+                   "各团队计划报告由对应计划另行单独发送。")
+    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+            f"<title>{title}</title>\n</head>\n")
+    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
 
 
 # ─── 邮件发送 ────────────────────────────────────────────────────────

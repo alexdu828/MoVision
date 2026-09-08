@@ -20,6 +20,7 @@ from html import escape
 from typing import List, Optional
 
 from sqlalchemy.orm import Session
+from app.services import report_style as rst
 
 from app.models.models import (
     DigestReport, InspectionResult, InspectionTask, InspectionTemplate,
@@ -208,107 +209,107 @@ def _fallback_plan_overview(ai_input: dict) -> str:
 # ─── 渲染（精简骨架：概览卡 + 模板表 + 异常明细 + AI，无附件）───
 
 def _score_color(v) -> str:
-    if v is None:
-        return "#999"
-    n = float(v)
-    return "#16a34a" if n >= 90 else "#d97706" if n >= 70 else "#dc2626"
+    return rst.score_color(v)
 
 
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                       top_issues: List[dict]) -> str:
+    """渲染统一风格计划报告 HTML（邮件正文）。
+
+    结构与配色与「全局综合报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
+    """
     label = PERIOD_LABEL.get(plan.period_type, "")
     t = snap["totals"]
     win = (f"{digest.date_start.strftime('%Y-%m-%d %H:%M')} ~ "
            f"{digest.date_end.strftime('%Y-%m-%d %H:%M')}")
+    title = f"{plan.name} · 计划{label}"
+    meta = f"统计窗口：{win} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
-    miss_html = ""
+    def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
+           align: str = "left", colspan: int = 0) -> str:
+        st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
+        if color:
+            st += f"color:{color};"
+        if bold:
+            st += "font-weight:700;"
+        if mono:
+            st += f"font-family:{rst.MONO};font-size:11px;"
+        cs = f" colspan=\"{colspan}\" " if colspan else ""
+        return f"<td {cs}style=\"{st}\">{text}</td>"
+
+    # 缺失模板警示（红色信息条）
+    miss_tr = ""
     if snap["missing"]:
-        miss_html = (
-            "<div style='background:#fef2f2;border:1px solid #dc2626;border-radius:8px;"
-            "padding:10px 14px;margin:10px 0;color:#991b1b;font-weight:600'>"
-            f"⚠ 以下模板本期未执行或执行失败：{escape('、'.join(snap['missing']))}</div>")
-
-    kpis = "".join(
-        f"<td style='text-align:center;padding:10px 18px;border:1px solid #e5e7eb'>"
-        f"<div style='font-size:22px;font-weight:800;color:{c}'>{v}</div>"
-        f"<div style='font-size:11px;color:#6b7280'>{n}</div></td>"
-        for v, n, c in (
-            (t["avg_score"] if t["avg_score"] is not None else "—", "平均得分", _score_color(t["avg_score"])),
-            (f"{t['covered']}/{t['template_count']}", "模板覆盖", "#111827"),
-            (t["total_hosts"], "主机数", "#111827"),
-            (t["total_issues"], "问题数", "#d97706" if t["total_issues"] else "#16a34a"),
-            (len(snap["missing"]), "缺失模板", "#dc2626" if snap["missing"] else "#16a34a"),
+        miss_tr = (
+            "<tr><td style=\"padding:0 28px;\">"
+            '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+            '<tr><td style="background:#FEE2E2;border:1px solid #FDA4AF;border-radius:8px;'
+            'padding:8px 12px;color:#F43F5E;font-size:12px;font-weight:600;">'
+            f"⚠ 以下模板本期未执行或执行失败：{escape('、'.join(snap['missing']))}</td></tr>"
+            "</table></td></tr>"
         )
-    )
 
+    kpis = [
+        ("平均得分", (f"{t['avg_score']}" if t["avg_score"] is not None else "—"),
+         rst.score_color(t["avg_score"])),
+        ("模板覆盖", f"{t['covered']}/{t['template_count']}", rst.INK),
+        ("主机数", str(t["total_hosts"]), rst.INK),
+        ("问题数", str(t["total_issues"]),
+         rst.WARN if t["total_issues"] else rst.OK),
+        ("缺失模板", str(len(snap["missing"])),
+         rst.DANGER if snap["missing"] else rst.OK),
+    ]
+
+    # 模板得分表
     rows_html = ""
     for r in snap["rows"]:
         d = r["delta"]
-        d_s = "—" if d is None else (f"<span style='color:{'#16a34a' if d>0 else '#dc2626' if d<0 else '#999'}'>"
-                                      f"{'+' if d>0 else ''}{d}</span>")
-        rows_html += (
-            "<tr>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee;font-weight:600'>{escape(r['template_name'])}</td>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee;font-family:monospace'>{r['run_at']}</td>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee;font-weight:700;color:{_score_color(r['score'])}'>{r['score'] if r['score'] is not None else '—'}</td>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee'>{d_s}</td>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee'>{r['hosts']}</td>"
-            f"<td style='padding:7px 10px;border-bottom:1px solid #eee'>{r['warning']} / {r['error']} / {r['critical']}</td>"
-            "</tr>")
+        d_s = "—" if d is None else rst.delta_html(d)
+        rows_html += "<tr>" + (
+            td(escape(r["template_name"]), bold=True)
+            + td(escape(r["run_at"]), mono=True, color=rst.MUTED)
+            + td(f'{r["score"] if r["score"] is not None else "—"}',
+                 color=rst.score_color(r["score"]), bold=True, align="right")
+            + td(d_s, align="right")
+            + td(str(r["hosts"]), align="right")
+            + td(f'{r["warning"]} / {r["error"]} / {r["critical"]}', align="right")
+        ) + "</tr>"
     for name in snap["missing"]:
-        rows_html += (
-            "<tr><td colspan='6' style='padding:7px 10px;border-bottom:1px solid #eee;"
-            f"color:#dc2626;font-weight:600'>⚠ {escape(name)} —— 本期缺失（未执行/执行失败）</td></tr>")
+        rows_html += ("<tr>" + td(escape(name), bold=True, colspan=6, color=rst.DANGER)
+                      + "</tr>")
 
+    # 异常明细表
     issues_html = ""
     for i in top_issues:
-        sev_color = {"critical": "#991b1b", "error": "#dc2626", "warning": "#d97706"}.get(i["severity"], "#666")
-        issues_html += (
-            "<tr>"
-            f"<td style='padding:6px 10px;border-bottom:1px solid #eee'><span style='color:{sev_color};font-weight:700'>{i['severity'].upper()}</span></td>"
-            f"<td style='padding:6px 10px;border-bottom:1px solid #eee'>{escape(i['host'])}</td>"
-            f"<td style='padding:6px 10px;border-bottom:1px solid #eee'>{escape(i['check'])}</td>"
-            f"<td style='padding:6px 10px;border-bottom:1px solid #eee;font-family:monospace'>{escape(i['value'])}</td>"
-            "</tr>")
+        sev_clr = rst.sev_color(i.get("severity", ""))
+        issues_html += "<tr>" + (
+            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>')
+            + td(escape(i["host"]))
+            + td(escape(i["check"]))
+            + td(escape(i["value"]), mono=True, color=rst.MUTED)
+        ) + "</tr>"
     if not issues_html:
-        issues_html = ("<tr><td style='padding:10px;color:#16a34a;border-bottom:1px solid #eee'>"
-                       "本期无告警/错误/严重级别异常 ✅</td></tr>")
+        issues_html = ("<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4)
+                       + "</tr>")
 
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>计划{label} · {escape(plan.name)}</title>
-</head>
-<body style="margin:0;padding:0;background:#f1f5f9;">
-<div style="max-width:860px;margin:0 auto;padding:16px 8px;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#111827">
-  <h2 style="margin:6px 0;font-size:18px">📋 {escape(plan.name)} · 计划{label}</h2>
-  <div style="font-size:12px;color:#6b7280;margin-bottom:10px">统计窗口：{escape(win)} 　生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</div>
-  {miss_html}
-  <table style="border-collapse:collapse;margin:8px 0"><tr>{kpis}</tr></table>
-  <h3 style="font-size:14px;margin:16px 0 6px">模板得分</h3>
-  <table style="border-collapse:collapse;width:100%;font-size:12px">
-    <tr style="background:#f3f4f6;text-align:left">
-      <th style="padding:7px 10px">模板</th><th style="padding:7px 10px">最近执行</th>
-      <th style="padding:7px 10px">得分</th><th style="padding:7px 10px">环比</th>
-      <th style="padding:7px 10px">主机</th><th style="padding:7px 10px">告警/错误/严重</th>
-    </tr>{rows_html}
-  </table>
-  <h3 style="font-size:14px;margin:16px 0 6px">异常明细（Top {len(top_issues) or '无'}）</h3>
-  <table style="border-collapse:collapse;width:100%;font-size:12px">
-    <tr style="background:#f3f4f6;text-align:left">
-      <th style="padding:6px 10px">级别</th><th style="padding:6px 10px">主机</th>
-      <th style="padding:6px 10px">检查项</th><th style="padding:6px 10px">当前值</th>
-    </tr>{issues_html}
-  </table>
-  <h3 style="font-size:14px;margin:16px 0 6px">🤖 AI 整体分析</h3>
-  <div style="font-size:12px;line-height:1.8;border:1px solid #e9d5ff;background:#faf5ff;border-radius:8px;padding:12px 14px">
-    {digest.ai_overview or ''}
-  </div>
-</div>
-</body>
-</html>"""
+    pieces = rst.brand_header(title, meta)
+    pieces += miss_tr
+    pieces += rst.kpi_row(kpis)
+    pieces += rst.section("模板得分", rst.data_table(
+        ["模板", "最近执行", "得分", "环比", "主机数", "告警/错误/严重"], rows_html))
+    pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
+                          rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
+    ai_body = digest.ai_overview or (
+        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+    )
+    pieces += rst.section("AI 整体分析", ai_body)
+
+    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · "
+                   f"{escape(plan.name)} 计划{label}。")
+    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+            f"<title>{escape(title)}</title>\n</head>\n")
+    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
 
 
 # ─── 发送 ───────────────────────────────────────────────

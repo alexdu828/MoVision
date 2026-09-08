@@ -100,7 +100,53 @@
       </div>
     </el-card>
 
-    <div style="font-weight:700;font-size:14px;margin-bottom:10px">综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">日报/周报/月报汇总 · AI 综合分析</span></div>
+    <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
+    <div style="font-weight:700;font-size:14px;margin-bottom:10px">计划报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
+        <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
+      </el-select>
+      <el-button size="small" @click="loadPlanRuns"><el-icon><Refresh /></el-icon> 刷新</el-button>
+      <el-button size="small" type="primary" plain @click="router.push('/plans')">管理计划 →</el-button>
+    </div>
+    <el-table :data="planRuns" v-loading="planLoading" size="small" stripe style="width:100%;margin-bottom:18px"
+      highlight-current-row @row-click="(row: any) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
+      <el-table-column label="计划" min-width="140">
+        <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row.plan_id) }}</span></template>
+      </el-table-column>
+      <el-table-column label="类型" width="70" align="center">
+        <template #default="{ row }">
+          <span :class="'type-tag type-' + row.period_type">{{ { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="统计周期" min-width="150">
+        <template #default="{ row }"><span class="mono">{{ formatRange(row) }}</span></template>
+      </el-table-column>
+      <el-table-column label="覆盖模板" width="90" align="center">
+        <template #default="{ row }"><span class="mono">{{ row.total_reports || 0 }}</span></template>
+      </el-table-column>
+      <el-table-column label="得分" width="80" align="center">
+        <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
+      </el-table-column>
+      <el-table-column label="问题" width="70" align="center">
+        <template #default="{ row }"><span :style="{ color: row.total_issues ? '#d97706' : '#16a34a', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
+      </el-table-column>
+      <el-table-column label="主机" width="70" align="center">
+        <template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template>
+      </el-table-column>
+      <el-table-column label="生成时间" width="130">
+        <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
+      </el-table-column>
+      <el-table-column label="操作" width="110" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" size="small" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
+          <el-button link size="small" @click.stop="exportDigest(row)">导出</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
+
+    <div style="font-weight:700;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 全量直聚 · AI 综合分析 + 分类聚合</span></div>
 
     <!-- ─── 筛选栏 ─── -->
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
@@ -312,7 +358,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Loading, Download, Delete, ArrowDown } from '@element-plus/icons-vue'
 import http from '@/api/http'
@@ -322,8 +368,31 @@ import { useTimeFormat } from '@/composables/useTimeFormat'
 import ZabbixProblemsPanel from '@/components/ZabbixProblemsPanel.vue'
 
 const router = useRouter()
+const route = useRoute()
 const { scoreColor } = useScoreColor()
 const { formatShort } = useTimeFormat()
+
+// ─── 计划报告（v1.5.0 双轨）───
+const plansList = ref<any[]>([])
+const planRuns = ref<any[]>([])
+const planLoading = ref(false)
+const planFilter = ref<number | undefined>(undefined)
+
+function planNameOf(pid: number) {
+  return plansList.value.find((p: any) => p.id === pid)?.name || `计划#${pid}`
+}
+
+async function loadPlanRuns() {
+  planLoading.value = true
+  try {
+    if (!plansList.value.length) plansList.value = (await http.get('/report-plans')) as any
+    let q = '/digests?scope=plan&limit=20'
+    if (planFilter.value) q += `&plan_id=${planFilter.value}`
+    const res: any = await http.get(q)
+    planRuns.value = res.items || []
+  } catch { planRuns.value = [] }
+  finally { planLoading.value = false }
+}
 
 // ─── 列表 ───
 const loading = ref(false)
@@ -475,7 +544,11 @@ async function batchDelete() {
   finally { deleting.value = false }
 }
 
-onMounted(() => { loadData(); loadTasks() })
+onMounted(() => {
+  loadData(); loadTasks()
+  if (route.query.plan) planFilter.value = Number(route.query.plan)   // 计划页「报告」入口带筛选
+  loadPlanRuns()
+})
 </script>
 
 <style scoped>

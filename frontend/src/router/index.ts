@@ -74,10 +74,16 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '综合报告详情', roles: ['admin','operator','viewer'] },
       },
       {
+        path: 'plans',
+        name: 'Plans',
+        component: () => import('@/views/Plans.vue'),
+        meta: { title: '巡检计划', icon: 'Timer', roles: ['admin','operator'] },
+      },
+      {
         path: 'schedules',
         name: 'Schedules',
         component: () => import('@/views/Schedules.vue'),
-        meta: { title: '定时任务', icon: 'Timer', roles: ['admin','operator'] },
+        meta: { title: '执行任务明细', icon: 'Clock', roles: ['admin','operator'] },
       },
       {
         path: 'users',

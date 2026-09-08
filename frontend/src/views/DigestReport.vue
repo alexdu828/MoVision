@@ -5,7 +5,7 @@
       <!-- ─── 工具栏 ─── -->
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
         <el-button @click="$router.push('/reports')">← 返回列表</el-button>
-        <h2 style="font-weight:700;font-size:16px;margin:0">综合巡检{{ periodLabel }}</h2>
+        <h2 style="font-weight:700;font-size:16px;margin:0">{{ digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}` }}</h2>
         <span class="mono" style="color:var(--c-text-muted)">{{ formatRange(digest) }} · {{ formatTime(digest.created_at) }}</span>
         <el-button type="primary" size="small" @click="exportHTML" style="margin-left:auto">导出 HTML</el-button>
       </div>
@@ -154,6 +154,10 @@ const catIcons: Record<string, string> = { infra: '⚡', service: '🔧', capaci
 
 const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' }[digest.value?.period_type] || ''))
 
+// 计划报告（v1.5.0 双轨）：解析所属计划名作标题
+const planName = ref('')
+const planTitle = computed(() => planName.value || `计划#${digest.value?.plan_id ?? ''}`)
+
 const activeCategories = computed(() => {
   const cj = digest.value?.category_json
   if (!cj) return {}
@@ -190,8 +194,13 @@ function openCategoryDrawer(key: string, cat: any) {
 
 onMounted(async () => {
   loading.value = true
-  try { digest.value = await http.get(`/digests/${digestId}`) }
-  finally { loading.value = false }
+  try {
+    digest.value = await http.get(`/digests/${digestId}`)
+    if (digest.value?.plan_id) {
+      try { planName.value = (await http.get(`/report-plans/${digest.value.plan_id}`) as any).name }
+      catch { /* 计划已删除时回落 #id */ }
+    }
+  } finally { loading.value = false }
 })
 </script>
 

@@ -1,6 +1,6 @@
 # Zabbix 智能巡检系统 (Patrol)
 
-> 当前版本：**v1.3.0** — 变更记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+> 当前版本：**v1.4.0** — 变更记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 基于 Zabbix API 的自动化智能巡检工具，提供 WEB 管理界面和定时任务支持。
 
@@ -40,7 +40,7 @@ bash deploy.sh
 
 # 2. 访问前端
 # http://<服务器IP>:8081
-# 使用初始管理员账号登录（默认 admin；若 .env 未设 PATROL_ADMIN_PASSWORD，deploy.sh 会自动生成随机密码并打印，首次登录需强制改密）；首次使用请在「系统设置」配置 Zabbix API 凭据
+# 使用初始管理员账号登录（默认 admin；若 .env 未设 PATROL_ADMIN_PASSWORD，deploy.sh 会自动生成随机密码并打印）。未改密前登录页会自动展示初始账密，首次登录强制改密，改密后提示消失；详见 docs/CHANGELOG.md v1.4.0；首次使用请在「系统设置」配置 Zabbix API 凭据
 ```
 
 > `deploy.sh` 会：检测/创建依赖网络 → 生成随机 `PATROL_JWT_SECRET` → 若未设初始管理员密码则生成随机强密码并打印 → 尝试继承同机 Zabbix 栈的 `POSTGRES_PASSWORD` → 部署前预检（preflight）→ 清理跨项目孤儿容器 → 本地构建（或按 `PATROL_REGISTRY` 拉取/离线加载）镜像后 `docker compose up -d` → 等待后端 `healthy`。后端 `entrypoint.sh` 在启动时已自动执行 `alembic upgrade head`，无需手动建表。

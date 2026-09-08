@@ -98,6 +98,16 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="账号已禁用")
     if (user_row.password_version or 0) != payload.pv:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+    # 强制首登改密（服务端兑现）：未改初始密码前，除改密/登出/会话校验外一律 403
+    if user_row.must_change_password:
+        path = request.url.path
+        _allow_until_changed = (
+            "/api/v1/auth/users/me/password",  # 自助改密
+            "/api/v1/auth/verify",             # 会话恢复探测
+            "/api/v1/auth/logout",
+        )
+        if path not in _allow_until_changed:
+            raise HTTPException(status_code=403, detail="首次登录必须先修改初始密码")
     # 授权用数据库 role（权威源），使改角色后立即生效
     payload.role = user_row.role
     return payload
@@ -272,3 +282,27 @@ async def verify_token(user: TokenPayload = Depends(get_current_user)):
 async def logout(user: TokenPayload = Depends(get_current_user)):
     """无状态 JWT：客户端丢弃 token 即登出（服务端无需清理会话）。"""
     return {"message": "已登出"}
+
+
+@router.get("/default-credentials")
+async def default_credentials(db: Session = Depends(get_db)):
+    """登录页初始账密提示（公开接口）。
+
+    仅当种子管理员仍持有初始密码（未首登改密）时返回账号密码，
+    供登录页展示；一旦改密（must_change_password 置 false 或哈希不再匹配），
+    自动不再返回，提示随之消失。管理员重置/禁用账号同样使提示消失。
+    """
+    empty = {"available": False}
+    if not settings.ADMIN_PASSWORD:
+        return empty
+    row = db.query(PatrolUser).filter(
+        PatrolUser.username == settings.ADMIN_USER).first()
+    if not row or not row.is_active or not row.must_change_password:
+        return empty
+    if not verify_password(settings.ADMIN_PASSWORD, row.password_hash or ""):
+        return empty
+    return {
+        "available": True,
+        "username": settings.ADMIN_USER,
+        "password": settings.ADMIN_PASSWORD,
+    }

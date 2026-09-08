@@ -58,6 +58,7 @@ declare module 'vue' {
     ElTimePicker: typeof import('element-plus/es')['ElTimePicker']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElUpload: typeof import('element-plus/es')['ElUpload']
+    PlanTasksTable: typeof import('./src/components/PlanTasksTable.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ZabbixProblemsPanel: typeof import('./src/components/ZabbixProblemsPanel.vue')['default']

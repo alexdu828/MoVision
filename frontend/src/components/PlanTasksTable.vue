@@ -1,0 +1,83 @@
+<!-- 计划关联执行任务表（v1.6.2）：行内展开与独立任务抽屉共用 -->
+<template>
+  <el-table :data="jobs" size="small" stripe style="width:100%">
+    <el-table-column label="任务" min-width="160">
+      <template #default="{ row }">
+        <span style="font-weight:500">{{ row.name }}</span>
+        <div v-if="!row.plan_id" class="mono sub">模板：{{ row.template_name || '#' + row.template_id }}</div>
+      </template>
+    </el-table-column>
+    <el-table-column label="调度" width="150">
+      <template #default="{ row }">
+        <span style="font-size:12px">{{ cronText(row) }}</span>
+        <div class="mono sub">{{ row.cron_expression || row.schedule_type }}</div>
+      </template>
+    </el-table-column>
+    <el-table-column label="上次执行" width="110">
+      <template #default="{ row }">
+        <span class="mono" style="font-size:11px">{{ fmtShort(row.last_run_at) }}</span>
+        <el-tooltip v-if="row.last_run_status === 'failed' && row.last_run_error" :content="row.last_run_error" placement="top">
+          <div><el-tag size="small" type="danger">失败</el-tag></div>
+        </el-tooltip>
+        <el-tag v-else-if="row.last_run_status === 'success'" size="small" type="success">成功</el-tag>
+        <el-tag v-else-if="!row.last_run_at" size="small" type="info">未执行</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column label="下次执行" width="90">
+      <template #default="{ row }"><span class="mono" style="font-size:11px">{{ row.enabled ? fmtShort(row.next_run_at) : '—' }}</span></template>
+    </el-table-column>
+    <el-table-column label="启用" width="55" align="center">
+      <template #default="{ row }">
+        <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => emit('toggle', row, v)" />
+      </template>
+    </el-table-column>
+    <el-table-column label="操作" width="150">
+      <template #default="{ row }">
+        <el-button size="small" link type="primary" :loading="running[row.id]" @click="emit('run', row)">执行</el-button>
+        <el-button size="small" link @click="emit('history', row)">历史</el-button>
+        <el-popconfirm title="删除该执行任务？" @confirm="emit('remove', row)">
+          <template #reference><el-button size="small" link type="danger">删除</el-button></template>
+        </el-popconfirm>
+      </template>
+    </el-table-column>
+  </el-table>
+</template>
+
+<script setup lang="ts">
+import { useTimeFormat } from '@/composables/useTimeFormat'
+
+defineProps<{
+  jobs: any[]
+  running: Record<number, boolean>
+}>()
+const emit = defineEmits<{
+  (e: 'toggle', row: any, v: boolean): void
+  (e: 'run', row: any): void
+  (e: 'history', row: any): void
+  (e: 'remove', row: any): void
+}>()
+
+const { formatShort: fmtShort } = useTimeFormat()
+
+// cron → 人话（与 Plans 抽屉旧实现一致）
+function cronText(row: any) {
+  const c = row.cron_expression || ''
+  const m = c.match(/^(\d+)\s+(\d+)\s+(\S+)\s+\*\s+(\S+)$/)
+  if (m && row.schedule_type === 'cron') {
+    const [, mm, hh, dom, dow] = m
+    const t = `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`
+    if (dom !== '*' && dow === '*') return `每月${+dom}日 ${t}`
+    if (dow !== '*' && dom === '*') {
+      const map: Record<string, string> = { mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日' }
+      return `每周${map[dow] || dow} ${t}`
+    }
+    if (dom === '*' && dow === '*') return `每天 ${t}`
+  }
+  return c || row.schedule_type || '—'
+}
+</script>
+
+<style scoped>
+.mono { font-family:'JetBrains Mono',ui-monospace,monospace }
+.sub { font-size:10px;color:var(--c-text-muted) }
+</style>

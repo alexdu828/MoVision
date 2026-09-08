@@ -89,8 +89,9 @@ test('PL1 计划列表：模板标签/周期/发送/自动巡检时刻/共享提
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
-  const row = page.locator('.el-table__row', { hasText: '核心交易日报' })
-  await expect(row).toHaveCount(1)
+  // 计划名精确匹配定位主表行（任务行名含「计划名·模板名」不会误配）
+  const main = page.locator('.el-table').first()
+  const row = main.getByText('核心交易日报', { exact: true }).locator('xpath=ancestor::tr[1]')
   await expect(row.getByText('交易巡检')).toBeVisible()
   await expect(row.getByText('DB巡检')).toBeVisible()
   await expect(row.getByText('每日')).toBeVisible()
@@ -125,34 +126,38 @@ test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', as
   await expect(row.locator('.type-daily')).toBeVisible()
 })
 
-test('PL5 发送日多选：每周三、五 渲染与抽屉编排说明', async ({ page }) => {
+test('PL5 发送日多选：每周三、五 渲染 + 行内展开默认可见', async ({ page }) => {
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
   const row = page.locator('.el-table__row', { hasText: '基础平台周报' })
   await expect(row.getByText('每周三、五')).toBeVisible()
   await expect(row.getByText('09:00')).toBeVisible()
-  // 抽屉编排说明引用多选周期文案
-  await row.getByRole('button', { name: /执行任务/ }).click()
-  await expect(page.locator('.el-drawer').filter({ hasText: '执行任务 · 基础平台周报' })
-    .getByText('每周三、五 09:00 发送')).toBeVisible()
+  // v1.6.2 行内展开：默认展开状态下即可看到各计划关联任务；
+  // 周报计划无任务 → 展开区显示「尚未编排」警示
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '计划尚未编排到执行任务' })).toBeVisible()
+  // 计划行展开区内的编排说明引用多选周期文案（核心交易日报有 1 个任务）
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '本计划自动编排 1 个执行任务' })
+    .getByText('每日 18:30 发送')).toBeVisible()
 })
 
-test('PL4 计划抽屉内执行任务：人话调度/启停 PUT/旧路由重定向', async ({ page }) => {
+test('PL4 行内展开执行任务：默认展开/人话调度/启停 PUT/收起/旧路由重定向', async ({ page }) => {
   const seen: any = {}
   await mockApi(page, seen)
   await login(page)
   // 旧地址重定向到计划页（书签兼容）
   await page.goto('/schedules')
   await expect(page).toHaveURL(/\/plans/)
-  // 行内「执行任务」打开抽屉
-  await page.locator('.el-table__row', { hasText: '核心交易日报' })
-    .getByRole('button', { name: /执行任务/ }).click()
-  const drawer = page.locator('.el-drawer').filter({ hasText: '执行任务 · 核心交易日报' })
-  const jobRow = drawer.locator('.el-table__row', { hasText: '核心交易日报·交易巡检' })
+  // v1.6.2：默认行内展开即可见关联任务
+  const jobRow = page.locator('.el-table__expanded-cell .el-table__row', { hasText: '核心交易日报·交易巡检' })
+  await expect(jobRow).toBeVisible()
   await expect(jobRow.getByText('每天 17:30')).toBeVisible()   // cron 人话化
   await jobRow.locator('.el-switch').click()
   await expect.poll(() => seen.putJob?.enabled).toBe(false)
+  // 「执行任务」按钮可收起展开
+  await page.locator('.el-table__row', { hasText: '核心交易日报' }).first()
+    .getByRole('button', { name: /执行任务/ }).click()
+  await expect(page.locator('.el-table__expanded-cell .el-table__row', { hasText: '核心交易日报·交易巡检' })).toHaveCount(0)
 })
 
 test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单次报告', async ({ page }) => {

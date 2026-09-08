@@ -43,6 +43,20 @@ def db():
 ADMIN = type("TP", (), {"sub": "admin", "role": "admin", "pv": 0})()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_scheduler(monkeypatch):
+    """P1 CRUD 测试不碰调度器/执行任务表（联动逻辑由 P2 测试覆盖）。"""
+    from app.services import plan_service
+
+    async def _noop(*a, **k):
+        return None
+
+    monkeypatch.setattr(plan_service, "reschedule_plan", _noop)
+    monkeypatch.setattr(plan_service, "unregister_plan_jobs", _noop)
+    monkeypatch.setattr(plan_service, "register_plan_send_job", lambda p: True)
+    monkeypatch.setattr(plan_service, "unregister_plan_send_job", lambda i: None)
+
+
 def _call(fn, *a, **kw):
     """路由函数是 async：统一用 asyncio.run 调用。"""
     return asyncio.run(fn(*a, **kw))

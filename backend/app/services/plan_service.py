@@ -1,0 +1,195 @@
+"""汇总分析计划编排（v1.5.0 P2）。
+
+职责：
+- ensure_plan_jobs：计划保存后，为其 template_ids 自动创建/更新执行任务
+  （ScheduleJob.plan_id 回填），cron = 发送时刻 - exec_lead_minutes，
+  多模板按 +2min 错峰；已移除的模板对应任务禁用（不删除，保执行历史）。
+- plan_send_trigger：计划到点生成并发送计划报告的调度入口。
+- 调度注册/反注册辅助（供路由与启动装载复用）。
+
+设计文档：docs/汇总分析计划改造方案.md §4.1
+"""
+
+import logging
+from datetime import datetime, timedelta
+from typing import List, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.models import (
+    InspectionTemplate, ReportPlan, ScheduleJob, ScheduleType,
+)
+
+logger = logging.getLogger(__name__)
+
+# day_of_week 语义：0=周一 … 6=周日（与既有综合周报 "mon" 口径一致，非 crontab 的 0=周日）
+_DOW_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def _send_minutes(plan: ReportPlan) -> int:
+    h, m = (int(x) for x in (plan.send_time or "18:30").split(":"))
+    return h * 60 + m
+
+
+def exec_cron_for(plan: ReportPlan, index: int) -> str:
+    """第 index 个模板的执行 cron：发送时刻 - 提前量 + 2*index 分钟错峰。
+
+    daily    →  每天执行
+    weekly   →  发送当天（day_of_week）执行
+    monthly  →  发送当天（day_of_month）执行
+    跨零点回绕按“同一 daily cron 时刻”处理（取模到当日时刻）。
+    """
+    total = _send_minutes(plan) - (plan.exec_lead_minutes or 60) + 2 * index
+    total %= 24 * 60
+    hh, mm = divmod(total, 60)
+    if plan.period_type == "weekly":
+        return f"{mm} {hh} * * {_DOW_NAMES[plan.day_of_week or 0]}"
+    if plan.period_type == "monthly":
+        return f"{mm} {hh} {plan.day_of_month or 1} * *"
+    return f"{mm} {hh} * * *"
+
+
+def ensure_plan_jobs(db: Session, plan: ReportPlan) -> List[ScheduleJob]:
+    """幂等编排计划下执行任务。返回当前应启用的任务列表。"""
+    tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
+    tpl_map = {
+        t.id: t for t in db.query(InspectionTemplate)
+        .filter(InspectionTemplate.id.in_(tids or [-1])).all()
+    }
+    wanted = []
+    for i, tid in enumerate(tids):
+        tpl = tpl_map.get(tid)
+        cron = exec_cron_for(plan, i)
+        name = f"{plan.name}·{tpl.name if tpl else tid}"
+        job = db.query(ScheduleJob).filter(
+            ScheduleJob.plan_id == plan.id,
+            ScheduleJob.template_id == tid,
+        ).first()
+        if job is None:
+            job = ScheduleJob(
+                name=name, template_id=tid, plan_id=plan.id,
+                schedule_type=ScheduleType.CRON, cron_expression=cron,
+                enabled=bool(plan.enabled),
+            )
+            db.add(job)
+        else:
+            job.name = name
+            job.cron_expression = cron
+            job.schedule_type = ScheduleType.CRON
+            job.enabled = bool(plan.enabled)
+        wanted.append(job)
+    # 计划中已移除的模板：禁用其任务（保留行以维持执行历史归属）
+    stale = db.query(ScheduleJob).filter(
+        ScheduleJob.plan_id == plan.id,
+    ).all()
+    for j in stale:
+        if j not in wanted and j.enabled:
+            j.enabled = False
+    db.commit()
+    for j in wanted:
+        db.refresh(j)
+    return wanted
+
+
+def disable_plan_jobs(db: Session, plan_id: int) -> List[int]:
+    """删除计划时级联禁用其执行任务。返回被禁用任务 ID（供调度器移除）。"""
+    ids = [j.id for j in db.query(ScheduleJob).filter(
+        ScheduleJob.plan_id == plan_id, ScheduleJob.enabled == True).all()]
+    if ids:
+        db.query(ScheduleJob).filter(ScheduleJob.id.in_(ids)).update(
+            {ScheduleJob.enabled: False}, synchronize_session=False)
+        db.commit()
+    return ids
+
+
+# ─── 调度器对接 ─────────────────────────────────────────
+
+async def reschedule_plan(db: Session, plan: ReportPlan) -> None:
+    """执行任务落库后同步 APScheduler：新增/更新 wanted、移除已禁用。"""
+    from app.services.scheduler_service import SchedulerService
+    svc = SchedulerService()
+    jobs = ensure_plan_jobs(db, plan)
+    active_ids = {j.id for j in jobs}
+    # 该计划下所有历史上曾注册过的任务（含刚被禁用的）统一对账
+    all_jobs = db.query(ScheduleJob).filter(ScheduleJob.plan_id == plan.id).all()
+    for j in all_jobs:
+        if j.id not in active_ids or not j.enabled:
+            await svc.remove_job(j.id)
+    for j in jobs:
+        if j.enabled:
+            await svc.add_job(j)
+
+
+async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
+    from app.services.scheduler_service import SchedulerService
+    svc = SchedulerService()
+    for jid in disable_plan_jobs(db, plan_id):
+        await svc.remove_job(jid)
+
+
+def plan_send_trigger(plan: ReportPlan):
+    """计划报告发送 job 的 CronTrigger。"""
+    from apscheduler.triggers.cron import CronTrigger
+    hh, mm = divmod(_send_minutes(plan), 60)
+    if plan.period_type == "weekly":
+        return CronTrigger(day_of_week=_DOW_NAMES[plan.day_of_week or 0], hour=hh, minute=mm)
+    if plan.period_type == "monthly":
+        return CronTrigger(day=plan.day_of_month or 1, hour=hh, minute=mm)
+    return CronTrigger(hour=hh, minute=mm)
+
+
+def register_plan_send_job(plan: ReportPlan) -> bool:
+    """注册（或替换）计划的发送 job。"""
+    from apscheduler.jobstores.base import ConflictingIdError
+    from app.services.scheduler_service import get_scheduler
+    try:
+        get_scheduler().add_job(
+            func=_run_plan_safe,
+            trigger=plan_send_trigger(plan),
+            id=f"plan_report_{plan.id}",
+            name=f"计划报告-{plan.name}",
+            replace_existing=True,
+            kwargs={"plan_id": plan.id},
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+        return True
+    except Exception as e:
+        logger.error(f"计划报告调度注册失败 plan={plan.id}: {e}")
+        return False
+
+
+def unregister_plan_send_job(plan_id: int) -> None:
+    from app.services.scheduler_service import get_scheduler
+    try:
+        get_scheduler().remove_job(f"plan_report_{plan_id}")
+    except Exception:
+        pass
+
+
+async def _run_plan_safe(plan_id: int):
+    """调度安全包装：独立 Session + 异常兜底，与综合报告同风格。"""
+    from app.database import SessionLocal
+    from app.services.plan_report_service import generate_plan_report
+    logger.info(f"计划报告调度触发: plan_id={plan_id}")
+    db = SessionLocal()
+    try:
+        plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
+        if not plan or not plan.enabled:
+            return
+        await generate_plan_report(db, plan, manual=False)
+    except Exception as e:
+        db.rollback()
+        logger.error(f"计划报告({plan_id})生成失败: {e}")
+    finally:
+        db.close()
+
+
+def load_all_plan_jobs(db: Session) -> int:
+    """启动装载：注册所有启用计划的发送 job。返回注册数。"""
+    plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
+    n = sum(1 for p in plans if register_plan_send_job(p))
+    if n:
+        logger.info(f"计划报告调度已加载: {n} 个计划")
+    return n

@@ -60,8 +60,12 @@ def aggregate_by_category(
     date_start: datetime,
     date_end: datetime,
     schedule_job_ids: list[int] | None = None,
+    task_ids: list[int] | None = None,
 ) -> dict[str, dict]:
     """跨计划聚合：按分类维度分析所有巡检结果。
+
+    task_ids：限定只聚合指定巡检任务集（计划报告用，每模板取窗口内最近一次）；
+    与 schedule_job_ids 互斥优先。
 
     Returns:
         {
@@ -89,7 +93,9 @@ def aggregate_by_category(
         InspectionTask.finished_at <= date_end,
         InspectionTask.status == TaskStatus.COMPLETED,
     )
-    if schedule_job_ids:
+    if task_ids:
+        q = q.filter(InspectionTask.id.in_(task_ids))
+    elif schedule_job_ids:
         template_ids = [
             sj.template_id for sj in
             db.query(ScheduleJob).filter(ScheduleJob.id.in_(schedule_job_ids)).all()

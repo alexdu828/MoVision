@@ -119,7 +119,10 @@ async def create_plan(
     db.add(plan)
     db.commit()
     db.refresh(plan)
-    # TODO(P2): ensure_plan_jobs(db, plan) —— 自动编排/错峰执行任务并注册调度
+    # P2 联动：自动编排执行任务（错峰 cron）+ 注册计划报告发送调度
+    from app.services import plan_service
+    await plan_service.reschedule_plan(db, plan)
+    plan_service.register_plan_send_job(plan)
     return _plan_out(db, plan)
 
 
@@ -149,7 +152,13 @@ async def update_plan(
         setattr(plan, k, v)
     db.commit()
     db.refresh(plan)
-    # TODO(P2): 模板集合/时间变更时重排执行任务（ensure_plan_jobs 幂等）
+    # P2 联动：模板/时间/开关变更 → 重排执行任务；发送调度同步替换或移除
+    from app.services import plan_service
+    await plan_service.reschedule_plan(db, plan)
+    if plan.enabled:
+        plan_service.register_plan_send_job(plan)
+    else:
+        plan_service.unregister_plan_send_job(plan.id)
     return _plan_out(db, plan)
 
 
@@ -164,5 +173,27 @@ async def delete_plan(
     plan = _get_plan_or_404(db, plan_id)
     db.delete(plan)
     db.commit()
-    # TODO(P2): 级联禁用 plan_id 关联的执行任务（不删除，保留执行历史）
+    # P2 联动：级联禁用执行任务并从调度器移除；移除发送 job（报告历史保留）
+    from app.services import plan_service
+    await plan_service.unregister_plan_jobs(db, plan_id)
+    plan_service.unregister_plan_send_job(plan_id)
     return {"message": "已删除"}
+
+
+@router.post("/{plan_id}/run")
+async def run_plan_now(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """立即生成并发送计划报告（手动触发，覆盖重建同业务日旧报告）。"""
+    plan = _get_plan_or_404(db, plan_id)
+    from app.services.plan_report_service import generate_plan_report
+    digest = await generate_plan_report(db, plan, manual=True)
+    return {
+        "message": "已生成" if digest else "未生成",
+        "digest_id": digest.id if digest else None,
+        "status": digest.status if digest else "skipped",
+        "sent_to": digest.notify_snapshot if digest else [],
+    }

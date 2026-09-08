@@ -71,6 +71,12 @@ async def lifespan(app: FastAPI):
             logger.info("综合报告调度已加载")
         except Exception as e:
             logger.error(f"加载综合报告调度失败: {e}")
+        # 注册汇总分析计划的报告发送调度（v1.5.0，计划执行任务已含在上方 ScheduleJob 装载中）
+        try:
+            from app.services.plan_service import load_all_plan_jobs
+            load_all_plan_jobs(db)
+        except Exception as e:
+            logger.error(f"加载计划报告调度失败: {e}")
         db.close()
     except Exception as e:
         logger.error(f"加载定时任务失败: {e}")

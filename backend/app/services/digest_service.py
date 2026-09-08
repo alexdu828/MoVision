@@ -1,16 +1,14 @@
-"""综合报告流水线（日报/周报/月报）。
+"""全局综合报告流水线（日报/周报/月报，plan_id=0）。
 
-新报告体系（废弃旧的逐计划周期报告逻辑）：
-- daily 23:55：
-    阶段一【只统计，不分析、不发送】遍历所有启用的 daily 巡检计划，
-    各自聚合落库 PeriodicReportTask（子日报）并渲染 HTML 快照；
-    阶段二【AI 综合分析 + 合并发送】收集当天全部子日报 → 一次 AI 综合分析 →
-    落库 DigestReport → 发一封邮件（正文=综合日报，附件=各子日报 HTML）。
-- weekly（周一 00:30）/ monthly（每月 1 日 00:30）：
-    汇总周期内所有 daily 综合报告 → AI 总体分析 + 详细趋势分析 →
-    落库 DigestReport → 发一封邮件（附件=各综合日报 HTML）。
+v1.5.0 P3 双轨改造：
+- daily 23:55：直接聚合当天全部已完成巡检任务（不再经子日报），一次 AI 综合分析
+  + 分类聚合，落库 DigestReport(plan_id=0) 并发送（无附件；计划报告由
+  plan_report_service 按计划各自发送）。
+- weekly/monthly：汇总周期内所有全局综合日报 → AI 总体分析 + 趋势分析。
 
-收件人 = 所有参与日报的巡检计划 notify_target 合并去重（沿用现有配置，无需新增配置）。
+收件人 = 所有启用汇总分析计划的 email 收件人并集（去重）
+         + 系统设置 global_digest_recipients（额外管理层地址，可选）。
+旧「逐计划子日报（PeriodicReportTask）」体系已废除，表由迁移 0014 DROP。
 """
 from __future__ import annotations
 
@@ -19,14 +17,17 @@ import logging
 import re
 import smtplib
 from datetime import datetime, time, timedelta
-from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 from typing import List, Optional, Tuple
 
-from app.models.models import DigestReport, PeriodicReportTask, ScheduleJob
-from app.services.report_service import report_service
+from sqlalchemy import func as sa_func
+
+from app.models.models import (
+    DigestReport, InspectionResult, InspectionTask, ReportPlan,
+    Severity, TaskStatus,
+)
 from app.services.ai import digest as ai_digest
 
 logger = logging.getLogger(__name__)
@@ -52,26 +53,21 @@ def _parse_targets(raw: str) -> List[str]:
     return [t.strip() for t in (raw or "").split(",") if t.strip()]
 
 
-def _collect_recipients(db, jobs) -> List[str]:
-    """合并所有参与计划的邮件收件人去重（沿用 ScheduleJob.notify_method/notify_target）。"""
+def _collect_recipients(db) -> List[str]:
+    """全局综合报告收件人：启用计划 email 收件人并集 + 系统设置补充地址，去重。"""
     to_list: List[str] = []
-    for sj in jobs:
-        methods = [m.strip() for m in (sj.notify_method or "").split(",")]
+    plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
+    for p in plans:
+        methods = [m.strip() for m in (p.notify_method or "").split(",")]
         if "email" not in methods:
             continue
-        for t in _parse_targets(sj.notify_target):
+        for t in _parse_targets(p.notify_target):
             if t not in to_list:
                 to_list.append(t)
+    for t in _parse_targets(_setting(db, "global_digest_recipients")):
+        if t not in to_list:
+            to_list.append(t)
     return to_list
-
-
-def _daily_jobs(db):
-    return (
-        db.query(ScheduleJob)
-        .filter(ScheduleJob.enabled == True, ScheduleJob.report_period == "daily")
-        .order_by(ScheduleJob.id)
-        .all()
-    )
 
 
 def _trend_window(period_type: str, now: datetime) -> Tuple[datetime, datetime]:
@@ -94,39 +90,91 @@ def _avg(values) -> Optional[float]:
     return round(sum(vals) / len(vals), 1) if vals else None
 
 
-# ─── 阶段一：生成子日报（纯统计 + HTML 快照） ─────────────────────────
+# ─── 全局直聚快照（v1.5.0：当天全部已完成任务，每模板取最近一次） ───
 
 
-def _build_sub_reports(db, now: datetime) -> List[Tuple[ScheduleJob, PeriodicReportTask, dict]]:
-    """遍历 daily 计划逐个聚合落库子日报；窗口内无数据的计划不落库。"""
-    out: List[Tuple[ScheduleJob, PeriodicReportTask, dict]] = []
-    for sj in _daily_jobs(db):
-        try:
-            ptask, data = report_service.build_periodic_report(db, sj.id, "daily")
-            if not (ptask.total_tasks or 0):
-                db.delete(ptask)
-                db.commit()
-                continue
-            ptask.html_content = report_service.generate_periodic_html(ptask, "daily")
-            db.commit()
-            out.append((sj, ptask, data))
-        except Exception as e:
-            db.rollback()
-            logger.error(f"[digest] 子日报生成失败 plan={sj.id} ({sj.name}): {e}")
-    return out
+def _global_snapshot(db, start: datetime, end: datetime) -> dict:
+    tasks = (
+        db.query(InspectionTask)
+        .filter(
+            InspectionTask.status == TaskStatus.COMPLETED,
+            InspectionTask.finished_at >= start,
+            InspectionTask.finished_at <= end,
+        )
+        .order_by(InspectionTask.finished_at.desc())
+        .all()
+    )
+    latest = {}
+    for t in tasks:
+        latest.setdefault(t.template_id, t)
+    prev = (
+        db.query(InspectionTask)
+        .filter(
+            InspectionTask.status == TaskStatus.COMPLETED,
+            InspectionTask.finished_at >= start - (end - start),
+            InspectionTask.finished_at < start,
+        )
+        .order_by(InspectionTask.finished_at.desc())
+        .all()
+    )
+    prev_latest = {}
+    for t in prev:
+        prev_latest.setdefault(t.template_id, t)
+
+    all_task_ids = [t.id for t in tasks]
+    rows = []
+    for tid in sorted(latest):
+        t = latest[tid]
+        issues = (t.warning_count or 0) + (t.error_count or 0) + (t.critical_count or 0)
+        p = prev_latest.get(tid)
+        delta = None
+        if p is not None and t.overall_score is not None and p.overall_score is not None:
+            delta = round(float(t.overall_score) - float(p.overall_score), 1)
+        rows.append({
+            "name": t.template_name or f"#{tid}",
+            "run_at": t.finished_at.strftime("%m-%d %H:%M") if t.finished_at else "",
+            "avg_score": t.overall_score,
+            "score_delta": delta,
+            "total_hosts": t.total_hosts or 0,
+            "total_issues": issues,
+        })
+
+    # 主机去重数 / 问题总数：基于窗口内全部任务的结果集
+    hosts, issues = 0, 0
+    if all_task_ids:
+        host_rows = db.query(InspectionResult.host_id).filter(
+            InspectionResult.task_id.in_(all_task_ids)).distinct().count()
+        hosts = host_rows
+        issues = db.query(sa_func.count(InspectionResult.id)).filter(
+            InspectionResult.task_id.in_(all_task_ids),
+            InspectionResult.severity.in_([Severity.WARNING, Severity.ERROR, Severity.CRITICAL]),
+        ).scalar() or 0
+    return {
+        "rows": rows,
+        "all_task_ids": all_task_ids,
+        "total_hosts": hosts,
+        "total_issues": int(issues),
+        "avg_score": _avg([r["avg_score"] for r in rows]),
+    }
 
 
 # ─── AI 输入构造 ─────────────────────────────────────────────────────
 
 
-def _daily_ai_input(sub_reports, date_start: datetime, date_end: datetime,
-                    categories: dict | None = None) -> dict:
-    """AI 输入构造：包含分类维度分析数据（Phase 2）。
-
-    categories: aggregate_by_category 的输出（按 infra/service/capacity 分类聚合）。
-    若为 None（旧数据 / AI 未启用场景），回退到按计划平面汇总。
-    """
-    # 分类维度数据（优先使用）
+def _global_daily_ai_input(snap: dict, categories: dict | None,
+                           date_start: datetime, date_end: datetime) -> dict:
+    """全局日报 AI 输入：分类维度优先（与计划报告同构），无分类数据时回退模板平面汇总。"""
+    totals = {
+        "report_count": len(snap["rows"]),
+        "total_hosts": snap["total_hosts"],
+        "total_issues": snap["total_issues"],
+        "overall_avg_score": snap["avg_score"],
+    }
+    common = {
+        "date": date_end.strftime("%Y-%m-%d"),
+        "window": f"{date_start.strftime('%Y-%m-%d %H:%M')} ~ {date_end.strftime('%Y-%m-%d %H:%M')}",
+        "totals": totals,
+    }
     if categories and any(c.get("total_checks", 0) > 0 for c in categories.values()):
         cat_summary = {}
         for cat_key, cat in categories.items():
@@ -146,42 +194,15 @@ def _daily_ai_input(sub_reports, date_start: datetime, date_end: datetime,
                 ],
                 "top_issues": (cat.get("top_issues") or [])[:5],
             }
-        return {
-            "date": date_end.strftime("%Y-%m-%d"),
-            "window": f"{date_start.strftime('%Y-%m-%d %H:%M')} ~ {date_end.strftime('%Y-%m-%d %H:%M')}",
-            "categories": cat_summary,
-            "totals": {
-                "report_count": len(sub_reports),
-                "total_hosts": sum(p.total_hosts or 0 for _, p, _ in sub_reports),
-                "total_issues": sum(p.total_issues or 0 for _, p, _ in sub_reports),
-                "overall_avg_score": _avg([p.avg_score for _, p, _ in sub_reports]),
-            },
-        }
-    # 回退：按计划平面汇总（无分类数据时）
-    reports = []
-    for sj, ptask, data in sub_reports:
-        reports.append({
-            "plan_name": sj.name,
-            "template_id": sj.template_id,
-            "avg_score": ptask.avg_score,
-            "score_delta": ptask.score_delta,
-            "total_hosts": ptask.total_hosts,
-            "total_issues": ptask.total_issues,
-            "recovered_count": ptask.recovered_count,
-            "top_issues": (data.get("recurring_issues") or [])[:8],
-            "worst_hosts": (data.get("host_ranking") or [])[:8],
-        })
-    return {
-        "date": date_end.strftime("%Y-%m-%d"),
-        "window": f"{date_start.strftime('%Y-%m-%d %H:%M')} ~ {date_end.strftime('%Y-%m-%d %H:%M')}",
-        "totals": {
-            "report_count": len(sub_reports),
-            "total_hosts": sum(p.total_hosts or 0 for _, p, _ in sub_reports),
-            "total_issues": sum(p.total_issues or 0 for _, p, _ in sub_reports),
-            "overall_avg_score": _avg([p.avg_score for _, p, _ in sub_reports]),
-        },
-        "reports": reports,
-    }
+        return {**common, "categories": cat_summary}
+    reports = [{
+        "plan_name": r["name"],
+        "avg_score": r["avg_score"],
+        "score_delta": r["score_delta"],
+        "total_hosts": r["total_hosts"],
+        "total_issues": r["total_issues"],
+    } for r in snap["rows"]]
+    return {**common, "reports": reports}
 
 
 def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
@@ -323,22 +344,22 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         )
 
     if digest.period_type == "daily":
-        head = (_TH + "巡检计划</th>" + _TH + "均分</th>" + _TH + "环比</th>"
-                + _TH + "主机数</th>" + _TH + "问题数</th>" + _TH + "已恢复</th>")
+        head = (_TH + "巡检模板</th>" + _TH + "最近执行</th>" + _TH + "均分</th>" + _TH + "环比</th>"
+                + _TH + "主机数</th>" + _TH + "问题数</th>")
         rows_html = ""
         for c in children_rows:
             score = c.get("avg_score")
             rows_html += (
                 _TR
                 + _TD + html_mod.escape(c.get("name") or "-") + "</td>"
+                + _TD + html_mod.escape(c.get("run_at") or "-") + "</td>"
                 + f'<td style="padding:8px 10px;color:{_score_color(score)};font-weight:600;">'
                   f'{score if score is not None else "-"}</td>'
                 + _TD + _delta_html(c.get("score_delta")) + "</td>"
                 + _TD + str(c.get("total_hosts", 0)) + "</td>"
-                + _TD + str(c.get("total_issues", 0)) + "</td>"
-                + _TD + str(c.get("recovered_count", 0)) + "</td></tr>"
+                + _TD + str(c.get("total_issues", 0)) + "</td></tr>"
             )
-        table_title = "各巡检计划统计"
+        table_title = "各模板今日统计（每模板取最近一次）"
     else:
         head = (_TH + "日期</th>" + _TH + "均分</th>" + _TH + "问题数</th>"
                 + _TH + "主机数</th>" + _TH + "纳入日报数</th>")
@@ -405,7 +426,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
       </table>
     </div>
     <div style="margin-top:28px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center;">
-      本报告由 Zabbix 智能巡检系统自动生成，各子报告详见附件。
+      本报告由 Zabbix 智能巡检系统自动生成（全局综合报告；各团队计划报告另行发送）。
     </div>
   </div>
 </div>
@@ -426,9 +447,9 @@ def _render_email_html(report_html: str) -> str:
         return report_html
 
 
-def _send_digest_email(db, digest: DigestReport, attachments: List[Tuple[str, str]],
+def _send_digest_email(db, digest: DigestReport,
                        to_list: List[str]) -> List[str]:
-    """发送综合报告邮件：正文=综合报告 HTML，附件=子报告 HTML 文件。返回实际收件人。"""
+    """发送全局综合报告邮件：正文=报告 HTML，无附件。返回实际收件人。"""
     if not to_list:
         logger.info("[digest] 无邮件收件人，跳过邮件发送")
         return []
@@ -458,10 +479,6 @@ def _send_digest_email(db, digest: DigestReport, attachments: List[Tuple[str, st
     msg["From"] = formataddr((sys_title, from_addr))
     msg["To"] = ", ".join(to_list)
     msg.attach(MIMEText(_render_email_html(digest.report_html or ""), "html", "utf-8"))
-    for filename, html_content in attachments:
-        part = MIMEApplication((html_content or "").encode("utf-8"), _subtype="html")
-        part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", filename))
-        msg.attach(part)
     try:
         if port == 465:
             server = smtplib.SMTP_SSL(host, port, timeout=30)
@@ -471,7 +488,7 @@ def _send_digest_email(db, digest: DigestReport, attachments: List[Tuple[str, st
         server.login(user, password)
         server.sendmail(from_addr, to_list, msg.as_string())
         server.quit()
-        logger.info(f"[digest] 综合{label}邮件发送成功: {len(to_list)} 个收件人, {len(attachments)} 个附件")
+        logger.info(f"[digest] 综合{label}邮件发送成功: {len(to_list)} 个收件人")
         return to_list
     except Exception as e:
         logger.error(f"[digest] 邮件发送失败: {e}")
@@ -492,98 +509,78 @@ async def run_digest_pipeline(db, period_type: str, manual: bool = False) -> Opt
 
 async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
     now = datetime.now()
-    date_start = now - timedelta(days=1)
+    # 全局日报窗口：当天 00:00 ~ 触发时刻（与计划日报同口径，“以当天为准”）
+    date_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     date_end = now
     # 业务日期在流水线启动时确定：即使 AI 分析耗时跨过零点，
     # 日报仍归属触发日，避免次日调度误判为「已有日报」而跳过。
     biz_date = date_end.date()
 
-    # 重复保护：按业务日期判重（手动触发则覆盖重建）
+    # 重复保护：按业务日期判重（plan_id=0 全局轨；手动触发则覆盖重建）
     existing = (
         db.query(DigestReport)
         .filter(
             DigestReport.period_type == "daily",
             DigestReport.biz_date == biz_date,
+            DigestReport.plan_id == 0,
         )
         .first()
     )
     if existing:
         if not manual:
-            logger.info("[digest] 今日综合日报已存在，跳过重复生成")
+            logger.info("[digest] 今日全局综合日报已存在，跳过重复生成")
             return existing
-        old_child_ids = list(existing.child_ids or [])
         db.delete(existing)
-        if old_child_ids:
-            db.query(PeriodicReportTask).filter(PeriodicReportTask.id.in_(old_child_ids)).delete(
-                synchronize_session=False)
         db.commit()
 
-    # 阶段一：子日报（纯统计 + HTML 快照）
-    sub_reports = _build_sub_reports(db, now)
-    if not sub_reports:
-        logger.warning("[digest] 当天无任何子日报数据，跳过综合日报")
+    snap = _global_snapshot(db, date_start, date_end)
+    if not snap["all_task_ids"]:
+        logger.warning("[digest] 当天无已完成巡检任务，跳过全局综合日报")
         return None
 
-    # Phase 2：分类聚合（按 infra/service/capacity 维度跨计划分析）
-    # 独立于 AI，无论 AI 是否启用都生成并落库 category_json
+    # 分类聚合（全局轨独有，供 AI 与详情页分类抽屉）：限定当天实际纳入的任务集
     categories = None
     try:
         from app.services.category_aggregator import aggregate_by_category
-        schedule_job_ids = [sj.id for sj, _, _ in sub_reports]
-        categories = aggregate_by_category(db, date_start, date_end, schedule_job_ids)
+        categories = aggregate_by_category(db, date_start, date_end,
+                                           task_ids=snap["all_task_ids"])
     except Exception as e:
         logger.warning(f"[digest] 分类聚合失败（已降级）: {e}")
 
-    # 阶段二：AI 综合分析 + 合并发送
-    ai_input = _daily_ai_input(sub_reports, date_start, date_end, categories=categories)
+    ai_input = _global_daily_ai_input(snap, categories, date_start, date_end)
     ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input)
     if not ai_overview:
         ai_overview = _fallback_daily_overview(ai_input)
 
-    children_rows = []
-    for sj, ptask, _data in sub_reports:
-        children_rows.append({
-            "id": ptask.id,
-            "name": sj.name,
-            "avg_score": ptask.avg_score,
-            "score_delta": ptask.score_delta,
-            "total_hosts": ptask.total_hosts or 0,
-            "total_issues": ptask.total_issues or 0,
-            "recovered_count": ptask.recovered_count or 0,
-        })
-
     digest = DigestReport(
         period_type="daily",
+        plan_id=0,
         date_start=date_start,
         date_end=date_end,
         biz_date=biz_date,
-        child_ids=[p.id for _, p, _ in sub_reports],
-        total_reports=len(sub_reports),
-        total_hosts=sum(p.total_hosts or 0 for _, p, _ in sub_reports),
-        total_issues=sum(p.total_issues or 0 for _, p, _ in sub_reports),
-        overall_avg_score=_avg([p.avg_score for _, p, _ in sub_reports]),
+        child_ids=[],
+        total_reports=len(snap["rows"]),
+        total_hosts=snap["total_hosts"],
+        total_issues=snap["total_issues"],
+        overall_avg_score=snap["avg_score"],
         trend_json=[],
         ai_overview=ai_overview,
         status="success",
-        category_json=categories,  # Phase 2: 分类聚合数据
+        category_json=categories,
     )
-    digest.report_html = _render_digest_html(digest, ai_input, children_rows)
+    # 报告内展示各模板行（同时作为前端详情的表格数据）
+    digest.trend_json = snap["rows"]
+    digest.report_html = _render_digest_html(digest, ai_input, snap["rows"])
 
-    jobs = [sj for sj, _, _ in sub_reports]
-    to_list = _collect_recipients(db, jobs)
-    date_tag = date_end.strftime("%Y%m%d")
-    attachments = [
-        (f"{_safe_name(sj.name)}_巡检子日报_{date_tag}.html", ptask.html_content or "")
-        for sj, ptask, _ in sub_reports
-    ]
-    sent_to = _send_digest_email(db, digest, attachments, to_list)
+    to_list = _collect_recipients(db)
+    sent_to = _send_digest_email(db, digest, to_list)
     digest.notify_snapshot = sent_to
 
     db.add(digest)
     db.commit()
     db.refresh(digest)
     logger.info(
-        f"[digest] 综合日报生成成功 id={digest.id} 子报告={digest.total_reports} 收件人={len(sent_to)}"
+        f"[digest] 全局综合日报生成成功 id={digest.id} 模板数={digest.total_reports} 收件人={len(sent_to)}"
     )
     return digest
 
@@ -600,6 +597,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         .filter(
             DigestReport.period_type == period_type,
             DigestReport.biz_date == biz_date,
+            DigestReport.plan_id == 0,
         )
         .first()
     )
@@ -610,11 +608,12 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         db.delete(existing)
         db.commit()
 
-    # 收集周期内的 daily 综合报告
+    # 收集周期内的全局 daily 综合报告（严格限定 plan_id=0，不与计划报告串轨）
     daily_digests = (
         db.query(DigestReport)
         .filter(
             DigestReport.period_type == "daily",
+            DigestReport.plan_id == 0,
             DigestReport.date_end >= win_start,
             DigestReport.date_end < win_end,
         )
@@ -631,6 +630,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         db.query(DigestReport)
         .filter(
             DigestReport.period_type == "daily",
+            DigestReport.plan_id == 0,
             DigestReport.date_end >= win_start - span,
             DigestReport.date_end < win_start,
         )
@@ -645,6 +645,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
 
     digest = DigestReport(
         period_type=period_type,
+        plan_id=0,
         date_start=win_start,
         date_end=win_end,
         biz_date=biz_date,
@@ -659,12 +660,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     )
     digest.report_html = _render_digest_html(digest, ai_input, [])
 
-    to_list = _collect_recipients(db, _daily_jobs(db))
-    attachments = [
-        (f"综合巡检日报_{d.date_end.strftime('%Y%m%d')}.html", d.report_html or "")
-        for d in daily_digests
-    ]
-    sent_to = _send_digest_email(db, digest, attachments, to_list)
+    to_list = _collect_recipients(db)
+    sent_to = _send_digest_email(db, digest, to_list)
     digest.notify_snapshot = sent_to
 
     db.add(digest)
@@ -680,66 +677,34 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
 
 
 def get_children_info(db, digest: DigestReport) -> List[dict]:
-    """综合报告详情中的子项列表（daily=子日报统计，weekly/monthly=各综合日报）。"""
+    """综合报告详情子项：仅 weekly/monthly = 周期内各全局日报；
+    daily 子日报体系已废除（v1.5.0 P3），返回空列表。"""
     ids = list(digest.child_ids or [])
-    if not ids:
+    if not ids or digest.period_type == "daily":
         return []
+    children = db.query(DigestReport).filter(DigestReport.id.in_(ids)).all()
+    cmap = {c.id: c for c in children}
     out = []
-    if digest.period_type == "daily":
-        tasks = db.query(PeriodicReportTask).filter(PeriodicReportTask.id.in_(ids)).all()
-        tmap = {t.id: t for t in tasks}
-        for cid in ids:
-            t = tmap.get(cid)
-            if not t:
-                continue
-            plan_name = ""
-            if t.schedule_job_id:
-                sj = db.query(ScheduleJob).filter(ScheduleJob.id == t.schedule_job_id).first()
-                plan_name = sj.name if sj else ""
-            out.append({
-                "id": t.id,
-                "name": plan_name or f"子日报 #{t.id}",
-                "date": t.date_end.strftime("%Y-%m-%d") if t.date_end else "",
-                "avg_score": t.avg_score,
-                "score_delta": t.score_delta,
-                "total_hosts": t.total_hosts or 0,
-                "total_issues": t.total_issues or 0,
-                "recovered_count": t.recovered_count or 0,
-                "has_html": bool(t.html_content),
-            })
-    else:
-        children = db.query(DigestReport).filter(DigestReport.id.in_(ids)).all()
-        cmap = {c.id: c for c in children}
-        for cid in ids:
-            c = cmap.get(cid)
-            if not c:
-                continue
-            out.append({
-                "id": c.id,
-                "name": f"综合日报 {c.date_end.strftime('%Y-%m-%d')}" if c.date_end else f"综合日报 #{c.id}",
-                "date": c.date_end.strftime("%Y-%m-%d") if c.date_end else "",
-                "avg_score": c.overall_avg_score,
-                "total_hosts": c.total_hosts or 0,
-                "total_issues": c.total_issues or 0,
-                "has_html": bool(c.report_html),
-            })
+    for cid in ids:
+        c = cmap.get(cid)
+        if not c:
+            continue
+        out.append({
+            "id": c.id,
+            "name": f"综合日报 {c.date_end.strftime('%Y-%m-%d')}" if c.date_end else f"综合日报 #{c.id}",
+            "date": c.date_end.strftime("%Y-%m-%d") if c.date_end else "",
+            "avg_score": c.overall_avg_score,
+            "total_hosts": c.total_hosts or 0,
+            "total_issues": c.total_issues or 0,
+            "has_html": bool(c.report_html),
+        })
     return out
 
 
 def get_child_html(db, digest: DigestReport, child_id: int) -> Optional[Tuple[str, str]]:
-    """返回子项 HTML 及下载文件名；不存在时返回 None。"""
-    if child_id not in list(digest.child_ids or []):
+    """周期报告的历史日报附件；daily（子日报已废除）返回 None。"""
+    if digest.period_type == "daily" or child_id not in list(digest.child_ids or []):
         return None
-    if digest.period_type == "daily":
-        t = db.query(PeriodicReportTask).filter(PeriodicReportTask.id == child_id).first()
-        if not t or not t.html_content:
-            return None
-        plan_name = ""
-        if t.schedule_job_id:
-            sj = db.query(ScheduleJob).filter(ScheduleJob.id == t.schedule_job_id).first()
-            plan_name = sj.name if sj else ""
-        date_tag = t.date_end.strftime("%Y%m%d") if t.date_end else ""
-        return f"{_safe_name(plan_name)}_巡检子日报_{date_tag}.html", t.html_content
     c = db.query(DigestReport).filter(DigestReport.id == child_id).first()
     if not c or not c.report_html:
         return None

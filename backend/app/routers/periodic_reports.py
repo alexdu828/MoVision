@@ -1,9 +1,7 @@
-"""综合报告（日报/周报/月报）路由。
+"""全局综合报告（日报/周报/月报，plan_id=0）路由。
 
-新报告体系（废弃旧的逐计划周期报告配置）：
-- daily：子日报只统计数据，AI 综合汇总当天所有子日报做整体分析，合并发送一封邮件；
-- weekly/monthly：汇总周期内所有综合日报，AI 做总体分析 + 详细趋势分析。
-本路由提供综合报告的列表/详情/导出/附件下载/手动生成/删除接口。
+v1.5.0 双轨：本路由默认只看全局轨（scope=global）；计划报告通过 scope=plan 或
+plan_id 参数查同一张表。daily 子日报已废除，附件接口仅对周/月报的历史日报保留。
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -25,6 +23,7 @@ def _digest_item(d: DigestReport) -> dict:
     return {
         "id": d.id,
         "period_type": d.period_type,
+        "plan_id": d.plan_id or 0,
         "date_start": d.date_start.isoformat() if d.date_start else None,
         "date_end": d.date_end.isoformat() if d.date_end else None,
         "total_reports": d.total_reports or 0,
@@ -41,12 +40,21 @@ def list_digests(
     period_type: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    scope: str = Query("global", description="global=全局综合报告 / plan=计划报告 / all=全部"),
+    plan_id: Optional[int] = Query(None, description="scope=plan 时限定具体计划"),
     limit: int = 50,
     offset: int = 0,
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
     q = db.query(DigestReport)
+    if scope == "global":
+        q = q.filter(DigestReport.plan_id == 0)
+    elif scope == "plan":
+        q = q.filter(DigestReport.plan_id > 0)
+        if plan_id is not None:
+            q = q.filter(DigestReport.plan_id == plan_id)
+    # scope=all 不加过滤
     if period_type:
         q = q.filter(DigestReport.period_type == period_type)
     if start_date:

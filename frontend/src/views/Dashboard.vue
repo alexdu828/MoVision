@@ -91,13 +91,48 @@
           </div>
           <div v-else style="color: var(--c-text-muted); font-size: 13px">暂无巡检记录</div>
         </el-card>
+
+        <!-- 今日报告发送状态（v1.8.0 双轨总览） -->
+        <el-card shadow="hover" style="margin-top: 16px" v-if="overview">
+          <template #header>
+            <span>今日报告</span>
+            <span style="float:right;font-size:11px;color:var(--c-text-muted)">{{ overview.date }}</span>
+          </template>
+          <div class="ov-line">
+            <span>启用计划 <b>{{ overview.plans_enabled }}</b></span>
+            <span>· 执行任务 <b>{{ overview.jobs_enabled }}</b></span>
+            <span>· 今日应发 <b>{{ overview.expected_today.length }}</b> 份</span>
+          </div>
+          <div class="ov-plans" v-if="overview.expected_today.length">
+            <div v-for="p in overview.expected_today.slice(0, 5)" :key="p.plan_id" class="ov-plan">
+              <span class="ov-dot" :class="p.sent ? 'ok' : 'pending'">{{ p.sent ? '✓' : '○' }}</span>
+              <span class="ov-name" :title="p.name">{{ p.name }}</span>
+              <span class="ov-time">{{ p.time }}</span>
+            </div>
+            <div v-if="overview.expected_today.length > 5" class="ov-more">…共 {{ overview.expected_today.length }} 个计划</div>
+          </div>
+          <div class="ov-line" style="margin-top:8px">
+            计划报告已发 <b>{{ overview.sent_today }}</b>/{{ overview.expected_today.length }}
+            <template v-if="overview.global_daily.generated">
+              · 全局日报 <span class="ov-dot ok" style="margin:0 2px">✓</span>已生成
+              <el-button link size="small" @click="$router.push('/reports/digest/' + overview.global_daily.digest_id)">查看</el-button>
+            </template>
+            <template v-else>
+              · 全局日报 <b>{{ overview.global_daily.time }}</b> 生成
+            </template>
+          </div>
+          <div style="margin-top:6px;display:flex;gap:12px">
+            <el-button link size="small" @click="$router.push('/reports')">报告中心 →</el-button>
+            <el-button link size="small" @click="$router.push('/plans')">管理计划 →</el-button>
+          </div>
+        </el-card>
       </el-col>
     </el-row>
 
-    <!-- 近期巡检任务 -->
+    <!-- 近期巡检任务与全局报告 -->
     <el-card shadow="hover">
       <template #header>
-        <span>近期巡检任务</span>
+        <span>近期巡检与全局报告</span>
       </template>
       <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
         <el-table-column prop="template_name" label="任务名称" min-width="160">
@@ -177,6 +212,8 @@ const trendChartRef = ref<HTMLElement>()
 const quickRunTemplateId = ref<number | undefined>()
 const templates = ref<InspectionTemplate[]>([])
 const recentTasks = ref<any[]>([])
+// 今日报告发送状态（v1.8.0 双轨总览）
+const overview = ref<any>(null)
 const scoreData = ref<HealthScoreData>({
   overall_score: null, level: '暂无数据',
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
@@ -216,12 +253,14 @@ function scoreBarColor(v: any) {
 async function loadData() {
   loading.value = true
   try {
-    const [score, insp, periodicRaw, tmpls] = await Promise.all([
+    const [score, insp, periodicRaw, tmpls, ov] = await Promise.all([
       reportAPI.getHealthScore(7),
       inspectionAPI.listTasks({ limit: 12 }),
       http.get('/digests?limit=10'),
       templateAPI.list(),
+      http.get('/digests/overview').catch(() => null),
     ])
+    overview.value = ov
     scoreData.value = score
     const periodic = periodicRaw?.items ?? periodicRaw ?? []
     const inspectionRows = (insp || []).map((t: any) => ({
@@ -375,3 +414,14 @@ onUnmounted(() => {
   }
 })
 </script>
+/* 今日报告总览卡（v1.8.0） */
+.ov-line { font-size:12px; color:var(--c-text-sub); line-height:1.9; }
+.ov-plans { margin-top:6px; display:flex; flex-direction:column; gap:2px; }
+.ov-plan { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--c-text-sub); }
+.ov-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ov-time { font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--c-text-muted); }
+.ov-more { font-size:11px; color:var(--c-text-muted); }
+.ov-dot { font-weight:700; }
+.ov-dot.ok { color:#16a34a; }
+.ov-dot.pending { color:#d97706; }
+

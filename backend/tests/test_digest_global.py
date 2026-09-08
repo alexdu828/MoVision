@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models.models import (
-    DigestReport, InspectionResult, InspectionTask, ReportPlan,
+    DigestReport, InspectionResult, InspectionTask, ReportPlan, ScheduleJob,
     Severity, SystemSetting, TaskStatus,
 )
 from app.services import digest_service as ds
@@ -28,7 +28,7 @@ def db():
     Base.metadata.create_all(engine, tables=[
         DigestReport.__table__, ReportPlan.__table__,
         InspectionTask.__table__, InspectionResult.__table__,
-        SystemSetting.__table__,
+        SystemSetting.__table__, ScheduleJob.__table__,
     ])
     s = sessionmaker(bind=engine)()
     yield s
@@ -170,3 +170,28 @@ def test_list_digests_scope_filter(db):
     assert [x["plan_id"] for x in p["items"]] == [3]
     assert [x["plan_id"] for x in p3["items"]] == [3]
     assert a["total"] == 2
+
+
+# ─── v1.8.0 今日报告发送状态总览 ───
+
+def test_digests_overview(db):
+    from datetime import date, datetime
+    from app.routers.periodic_reports import digests_overview
+    today = date.today()
+    dow = today.weekday()                       # 0=周一
+    db.add(ReportPlan(name="每天发", template_ids=[1], period_type="daily",
+                      send_time="18:30", enabled=True))
+    db.add(ReportPlan(name="周头发", template_ids=[2], period_type="weekly",
+                      send_time="09:00", day_of_week=[(dow + 1) % 7], enabled=True))   # 明天发，今天不应发
+    db.add(ReportPlan(name="停用", template_ids=[3], period_type="daily",
+                      send_time="10:00", enabled=False))
+    db.add(ScheduleJob(name="j1", template_id=1, enabled=True))
+    db.add(DigestReport(period_type="daily", plan_id=1, date_start=datetime.now(),
+                        date_end=datetime.now(), biz_date=today, status="success"))
+    db.commit()
+    res = digests_overview(db=db, _user=None)
+    assert res["plans_enabled"] == 2 and res["jobs_enabled"] == 1
+    assert [e["name"] for e in res["expected_today"]] == ["每天发"]
+    assert res["expected_today"][0]["sent"] is True
+    assert res["sent_today"] == 1
+    assert res["global_daily"] == {"generated": False, "digest_id": None, "time": "23:55"}

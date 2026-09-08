@@ -154,3 +154,25 @@ test('PL4 计划抽屉内执行任务：人话调度/启停 PUT/旧路由重定�
   await jobRow.locator('.el-switch').click()
   await expect.poll(() => seen.putJob?.enabled).toBe(false)
 })
+
+test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单次报告', async ({ page }) => {
+  await mockApi(page, {})
+  // 计划报告详情：trend_json 只覆盖 交易巡检，计划模板集含 DB巡检 → 应反推缺失
+  await page.route(/\/api\/v1\/digests\/21$/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      id: 21, period_type: 'daily', plan_id: 11,
+      date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+      trend_json: [{ template_id: 1, template_name: '交易巡检', task_id: 99,
+                     run_at: '09-08 17:31', score: 92, delta: 2, hosts: 8, issues: 1 }],
+    }) }),
+  )
+  await login(page)
+  await page.goto('/reports')
+  await page.locator('.el-table__row', { hasText: '核心交易日报' }).first()
+    .getByRole('button', { name: '记录' }).click()
+  const drawer = page.locator('.el-drawer').filter({ hasText: '原始巡检记录 · 核心交易日报' })
+  await expect(drawer.locator('.el-table__row', { hasText: '交易巡检' })).toBeVisible()
+  await expect(drawer.getByText(/DB巡检/)).toBeVisible()      // 缺失反推警示
+  await drawer.locator('.el-table__row', { hasText: '交易巡检' }).click()
+  await expect(page).toHaveURL(/\/tasks\/99/)                 // 直达单次报告
+})

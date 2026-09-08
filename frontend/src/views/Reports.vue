@@ -137,9 +137,10 @@
       <el-table-column label="生成时间" width="130">
         <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
       </el-table-column>
-      <el-table-column label="操作" width="110" fixed="right">
+      <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
+          <el-button link size="small" @click.stop="openRecords(row, 'plan')">记录</el-button>
           <el-button link size="small" @click.stop="exportDigest(row)">导出</el-button>
         </template>
       </el-table-column>
@@ -213,10 +214,11 @@
           <span class="mono">{{ row.total_reports || 0 }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click.stop="openDrawer(row)">展开</el-button>
           <el-button link @click.stop="viewFullDetail(row)">详情</el-button>
+          <el-button link @click.stop="openRecords(row, 'global')">记录</el-button>
           <el-button link @click.stop="exportDigest(row)">导出</el-button>
         </template>
       </el-table-column>
@@ -353,6 +355,42 @@
 
     <!-- ─── Zabbix 当前问题面板 ─── -->
     <ZabbixProblemsPanel />
+
+    <!-- ─── 原始巡检记录钻取抽屉（v1.6.1 方案A：报告↔记录双向贯通） ─── -->
+    <el-drawer v-model="recVisible" :title="recTitle" size="620px" direction="rtl" append-to-body>
+      <div class="rec-tip">
+        <template v-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」；点击行可直达该次单次报告。</template>
+        <template v-else>统计窗口内全部已完成巡检（含同模板多次）；点击行直达单次报告。</template>
+      </div>
+      <el-alert v-if="recMissing.length" type="error" :closable="false" show-icon style="margin-bottom:10px"
+        :title="'本期缺失模板（窗口内无成功巡检）：' + recMissing.join('、') + '—— 建议到「巡检计划」页检查执行任务状态或手动补跑'" />
+      <el-table :data="recRows" v-loading="recLoading" size="small" stripe style="width:100%"
+        highlight-current-row @row-click="openTaskRow" :row-class-name="() => 'clickable-row'">
+        <el-table-column label="模板/任务" min-width="130">
+          <template #default="{ row }"><span style="font-weight:500">{{ row.name }}</span></template>
+        </el-table-column>
+        <el-table-column label="时间" width="100">
+          <template #default="{ row }"><span class="mono">{{ row.time }}</span></template>
+        </el-table-column>
+        <el-table-column label="得分" width="70" align="center">
+          <template #default="{ row }"><span :style="{ color: scoreColor(row.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.score ?? '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="变化/状态" width="80" align="center">
+          <template #default="{ row }">
+            <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? '#16a34a' : (row.badge ?? 0) < 0 ? '#dc2626' : '#999', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
+            <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ { completed: '完成', failed: '失败', running: '执行中' }[row.badge] || row.badge }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
+        <el-table-column label="问题" width="60" align="center">
+          <template #default="{ row }"><span :style="{ color: row.issues ? '#d97706' : '#16a34a', fontWeight: 600 }">{{ row.issues }}</span></template>
+        </el-table-column>
+        <el-table-column label="" width="50" align="center">
+          <template #default="{ row }"><span style="color:var(--c-text-muted)">→</span></template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!recLoading && !recRows.length && !recMissing.length" :image-size="50" description="窗口内无巡检记录" />
+    </el-drawer>
   </div>
 </template>
 
@@ -392,6 +430,57 @@ async function loadPlanRuns() {
     planRuns.value = res.items || []
   } catch { planRuns.value = [] }
   finally { planLoading.value = false }
+}
+
+// ─── 原始巡检记录钻取（v1.6.1 方案A）───
+const recVisible = ref(false)
+const recLoading = ref(false)
+const recKind = ref<'plan' | 'global'>('plan')
+const recTitle = ref('')
+const recRows = ref<any[]>([])
+const recMissing = ref<string[]>([])
+
+async function openRecords(row: any, kind: 'plan' | 'global') {
+  recKind.value = kind
+  recTitle.value = kind === 'plan' ? `原始巡检记录 · ${planNameOf(row.plan_id)}` : '原始巡检记录 · 全局综合'
+  recVisible.value = true
+  recLoading.value = true
+  recRows.value = []
+  recMissing.value = []
+  try {
+    const d: any = await http.get(`/digests/${row.id}`)
+    if (kind === 'plan') {
+      // 计划轨：直接消费报告快照 trend_json（含 task_id），零新后端接口；
+      // 缺失 = 计划当前关联模板集 − 报告覆盖集（反推，不依赖存储）
+      const rows = d.trend_json || []
+      recRows.value = rows.map((r: any) => ({
+        name: r.template_name, time: r.run_at, score: r.score ?? r.avg_score,
+        issues: r.issues ?? r.total_issues, hosts: r.hosts ?? r.total_hosts,
+        badge: r.delta ?? r.score_delta, badgeKind: 'delta', task_id: r.task_id,
+      }))
+      const plan: any = plansList.value.find((p: any) => p.id === row.plan_id)
+      if (plan) {
+        const covered = new Set(rows.map((r: any) => r.template_name))
+        recMissing.value = (plan.template_names || []).filter((n: string) => !covered.has(n))
+      }
+    } else {
+      // 全局轨：按报告窗口拉全部已完成任务（含同模板多次）
+      const sd = (d.date_start || '').slice(0, 10)
+      const ed = (d.date_end || '').slice(0, 10)
+      const res: any = await http.get(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed`)
+      const items = res.items ?? res ?? []
+      recRows.value = (items as any[]).map((t: any) => ({
+        name: t.template_name, time: formatShort(t.started_at), score: t.overall_score,
+        issues: (t.warning_count || 0) + (t.error_count || 0) + (t.critical_count || 0),
+        hosts: t.total_hosts || 0, badge: t.status, badgeKind: 'status', task_id: t.id,
+      }))
+    }
+  } catch { recRows.value = [] }
+  finally { recLoading.value = false }
+}
+
+function openTaskRow(r: any) {
+  if (r.task_id) router.push('/tasks/' + r.task_id)
 }
 
 // ─── 列表 ───
@@ -553,6 +642,7 @@ onMounted(() => {
 
 <style scoped>
 :deep(.clickable-row) { cursor: pointer; }
+.rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
 .ch-left { display:flex;align-items:center;gap:12px }
 .ch-title { font-weight:700;font-size:13px }

@@ -79,7 +79,7 @@
             {{ aiStatusText }}
           </span>
           <span class="status-item">数据库: {{ zabbixInfo.db_version || '—' }}</span>
-          <span class="status-item" style="margin-left:auto">v1.4.0</span>
+          <span class="status-item" style="margin-left:auto">v1.5.0</span>
         </div>
         <el-main class="main-content">
           <router-view />

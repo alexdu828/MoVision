@@ -281,7 +281,7 @@ onMounted(load)
   justify-content: space-between;
   margin-bottom: 16px;
 }
-.page-title { font-size: 18px; font-weight: 700; color: var(--c-text); margin: 0; }
+.page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-family: 'Outfit', 'Inter', sans-serif; color: var(--c-text); margin: 0; }
 .page-desc { font-size: 13px; color: var(--c-text-muted); margin: 4px 0 0; }
 .table-card { border: 1px solid var(--c-border); }
 </style>

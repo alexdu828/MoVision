@@ -70,9 +70,9 @@ const loading = ref(false)
 const tasks = ref<any[]>([])
 
 const progressColors = [
-  { color: '#f56c6c', percentage: 30 },
-  { color: '#e6a23c', percentage: 70 },
-  { color: '#67c23a', percentage: 100 },
+  { color: '#F43F5E', percentage: 30 },
+  { color: '#F59E0B', percentage: 70 },
+  { color: '#22D3A5', percentage: 100 },
 ]
 
 function calcPercent(task: any) {

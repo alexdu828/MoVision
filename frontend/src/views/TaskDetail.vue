@@ -17,12 +17,12 @@
           <div style="font-size: 36px; font-weight: bold; color: v-bind('scoreColor')">
             {{ task.overall_score ?? '—' }}
           </div>
-          <div style="font-size: 12px; color: #909399">综合健康度</div>
+          <div style="font-size: 12px; color: var(--c-text-muted)">综合健康度</div>
         </div>
         <el-divider direction="vertical" />
         <div>
           <div style="font-size: 14px; font-weight: 500">{{ task.template_name }}</div>
-          <div style="font-size: 12px; color: #909399; margin-top: 4px">
+          <div style="font-size: 12px; color: var(--c-text-muted); margin-top: 4px">
             {{ formatTime(task.started_at) }} ·
             耗时 {{ task.duration_seconds?.toFixed(1) }}s ·
             {{ task.trigger_type?.startsWith('scheduled') ? '巡检计划' : '手动执行' }} ·
@@ -55,14 +55,14 @@
         <el-option label="错误" value="error" />
         <el-option label="严重" value="critical" />
       </el-select>
-      <span style="font-size: 12px; color: #909399; margin-left: 8px">
+      <span style="font-size: 12px; color: var(--c-text-muted); margin-left: 8px">
         共 {{ filteredHosts.length }} 台设备
       </span>
     </div>
 
     <!-- 设备卡片列表 -->
     <div v-if="loading" v-loading="loading" style="height: 200px" />
-    <div v-else-if="!filteredHosts.length" style="text-align: center; padding: 40px; color: #909399">
+    <div v-else-if="!filteredHosts.length" style="text-align: center; padding: 40px; color: var(--c-text-muted)">
       无匹配结果
     </div>
     <div v-else class="device-list">
@@ -74,9 +74,9 @@
             <span v-if="host.ip" class="device-ip">{{ host.ip }}</span>
           </div>
           <div style="display: flex; align-items: center; gap: 12px; font-size: 13px">
-            <span style="color:#67c23a;font-weight:600">{{ host.healthy }} 健康</span>
-            <span style="color:#e6a23c;font-weight:600">{{ host.warning }} 告警</span>
-            <span style="color:#f56c6c;font-weight:600">{{ host.error }} 错误</span>
+            <span style="color:var(--c-ok);font-weight:600">{{ host.healthy }} 健康</span>
+            <span style="color:var(--c-warning);font-weight:600">{{ host.warning }} 告警</span>
+            <span style="color:var(--c-danger);font-weight:600">{{ host.error }} 错误</span>
             <span
               class="device-score"
               :style="{ background: hostScoreColor(host.score) }"
@@ -87,7 +87,7 @@
         <el-table :data="host.metrics" stripe size="small" style="width: 100%">
           <el-table-column prop="check_name" label="指标" min-width="140" />
           <el-table-column label="当前值" width="130">
-            <template #default="{ row }">{{ row.current_value }} <span style="color: #909399">{{ row.unit }}</span></template>
+            <template #default="{ row }">{{ row.current_value }} <span style="color: var(--c-text-muted)">{{ row.unit }}</span></template>
           </el-table-column>
           <el-table-column prop="warning_threshold" label="告警阈值" width="80" />
           <el-table-column prop="error_threshold" label="严重阈值" width="80" />
@@ -101,7 +101,7 @@
           <el-table-column label="趋势" width="80" align="center">
             <template #default="{ row }">
               <el-tag v-if="row.has_anomaly" type="danger" size="small" effect="plain">异常</el-tag>
-              <span v-else style="color: #d9d9d9">—</span>
+              <span v-else style="color: var(--c-text-muted)">—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -167,18 +167,16 @@ const filteredHosts = computed(() => {
 
 const scoreColor = computed(() => {
   const s = task.value?.overall_score
-  if (!s) return '#909399'
-  if (s >= 90) return '#67c23a'
-  if (s >= 70) return '#e6a23c'
-  if (s >= 60) return '#f56c6c'
-  return '#cf1322'
+  if (!s) return 'var(--c-text-muted)'
+  if (s >= 80) return 'var(--c-ok)'
+  if (s >= 60) return 'var(--c-warning)'
+  return 'var(--c-danger)'
 })
 
 function hostScoreColor(s: number) {
-  if (s >= 90) return '#67c23a'
-  if (s >= 70) return '#e6a23c'
-  if (s >= 60) return '#f56c6c'
-  return '#cf1322'
+  if (s >= 80) return 'var(--c-ok)'
+  if (s >= 60) return 'var(--c-warning)'
+  return 'var(--c-danger)'
 }
 
 function severityTag(s: string) {

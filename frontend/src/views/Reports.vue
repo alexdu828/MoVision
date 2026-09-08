@@ -1,6 +1,6 @@
 <template>
   <div class="page-container">
-    <h2 style="font-weight:700;font-size:16px;margin-bottom:14px">巡检报告</h2>
+    <h2 class="card-margin">巡检报告</h2>
 
     <!-- ─── 巡检记录列表（单次巡检，可勾选批量导出/删除；v1.3.0 重构时误删，自 v1.2.1 恢复） ─── -->
     <el-card class="task-card" style="margin-bottom:16px">
@@ -129,7 +129,7 @@
         <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
       </el-table-column>
       <el-table-column label="问题" width="70" align="center">
-        <template #default="{ row }"><span :style="{ color: row.total_issues ? '#d97706' : '#16a34a', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
+        <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
       </el-table-column>
       <el-table-column label="主机" width="70" align="center">
         <template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template>
@@ -199,7 +199,7 @@
       </el-table-column>
       <el-table-column label="问题数" width="80" align="center">
         <template #default="{ row }">
-          <span :style="{ color: row.total_issues ? '#d97706' : '#16a34a', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '13px' }">
+          <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '13px' }">
             {{ row.total_issues || 0 }}
           </span>
         </template>
@@ -248,7 +248,7 @@
             <div class="dkpi-label">纳入计划</div>
           </div>
           <div class="dkpi-item">
-            <div class="dkpi-num" :style="{ color: drawerData.total_issues ? '#dc2626' : '#16a34a' }">{{ drawerData.total_issues || 0 }}</div>
+            <div class="dkpi-num" :style="{ color: drawerData.total_issues ? 'var(--c-danger)' : 'var(--c-ok)' }">{{ drawerData.total_issues || 0 }}</div>
             <div class="dkpi-label">问题总数</div>
           </div>
           <div class="dkpi-item">
@@ -298,7 +298,7 @@
             </el-table-column>
             <el-table-column label="环比" width="70" align="center">
               <template #default="{ row }">
-                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? '#16a34a' : row.score_delta < 0 ? '#dc2626' : '#999', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
+                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
                   {{ row.score_delta > 0 ? '+' : '' }}{{ row.score_delta }}
                 </span>
                 <span v-else style="color:#ccc">—</span>
@@ -306,7 +306,7 @@
             </el-table-column>
             <el-table-column label="主机" width="55" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
             <el-table-column label="问题" width="55" align="center">
-              <template #default="{ row }"><span :style="{ color: row.total_issues ? '#d97706' : '#16a34a', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
+              <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
             </el-table-column>
             <el-table-column label="恢复" width="55" align="center"><template #default="{ row }"><span class="mono" style="color:var(--c-ok)">{{ row.recovered_count || 0 }}</span></template></el-table-column>
             <el-table-column label="" width="40" align="center">
@@ -325,10 +325,10 @@
           <div class="drawer-score" :style="{ color: scoreColor(catDrawerData.score) }">{{ catDrawerData.score }}</div>
           <div class="drawer-label">{{ catDrawerData.label }}</div>
           <div class="drawer-sev-bar">
-            <span style="color:#16a34a">{{ catDrawerData.healthy }} 健康</span>
-            <span style="color:#d97706">{{ catDrawerData.warning }} 告警</span>
-            <span style="color:#dc2626">{{ catDrawerData.error }} 错误</span>
-            <span style="color:#991b1b">{{ catDrawerData.critical }} 严重</span>
+            <span style="color:var(--c-ok)">{{ catDrawerData.healthy }} 健康</span>
+            <span style="color:var(--c-warning)">{{ catDrawerData.warning }} 告警</span>
+            <span style="color:var(--c-danger)">{{ catDrawerData.error }} 错误</span>
+            <span style="color:var(--c-danger)">{{ catDrawerData.critical }} 严重</span>
           </div>
         </div>
         <div v-if="catDrawerData.host_stats?.length" style="margin-top:16px">
@@ -377,13 +377,13 @@
         </el-table-column>
         <el-table-column label="变化/状态" width="80" align="center">
           <template #default="{ row }">
-            <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? '#16a34a' : (row.badge ?? 0) < 0 ? '#dc2626' : '#999', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
+            <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? 'var(--c-ok)' : (row.badge ?? 0) < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
             <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ { completed: '完成', failed: '失败', running: '执行中' }[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
         <el-table-column label="问题" width="60" align="center">
-          <template #default="{ row }"><span :style="{ color: row.issues ? '#d97706' : '#16a34a', fontWeight: 600 }">{{ row.issues }}</span></template>
+          <template #default="{ row }"><span :style="{ color: row.issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.issues }}</span></template>
         </el-table-column>
         <el-table-column label="" width="50" align="center">
           <template #default="{ row }"><span style="color:var(--c-text-muted)">→</span></template>
@@ -548,8 +548,8 @@ const activeCategories = computed(() => {
   if (!cj) return {}
   return Object.fromEntries(Object.entries(cj).filter(([_, v]: any) => v.total_checks > 0))
 })
-function statusClass(s: number) { return s >= 90 ? 'st-ok' : s >= 70 ? 'st-warn' : s >= 50 ? 'st-err' : 'st-crit' }
-function statusText(s: number) { return s >= 90 ? '健康' : s >= 70 ? '亚健康' : s >= 50 ? '告警' : '严重' }
+function statusClass(s: number) { return s >= 80 ? 'st-ok' : s >= 60 ? 'st-warn' : 'st-crit' }
+function statusText(s: number) { return s >= 80 ? '健康' : s >= 60 ? '告警' : '严重' }
 
 // ─── 分类详情抽屉（Phase 2）───
 const catDrawerVisible = ref(false)
@@ -655,7 +655,7 @@ onMounted(() => {
 .type-weekly { background:var(--c-blue-soft);color:var(--c-blue) }
 .type-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
 .score-cell { display:flex;align-items:center;gap:8px }
-.score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,#f0f0f0);border-radius:3px;overflow:hidden }
+.score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,var(--c-border));border-radius:3px;overflow:hidden }
 .score-bar-fill { height:100%;border-radius:3px;transition:width 0.3s }
 .score-num { font-weight:700;font-size:12px;font-family:'JetBrains Mono',monospace;min-width:28px;text-align:right }
 .mono { font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub) }
@@ -679,11 +679,11 @@ onMounted(() => {
 .cat-icon { font-size:16px;flex-shrink:0 }
 .cat-name { font-weight:600;font-size:13px;min-width:70px }
 .cat-score { font-weight:700;font-family:'JetBrains Mono',monospace;font-size:13px;min-width:40px }
-.cat-status { font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px }
+.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;border:1px solid transparent;white-space:nowrap }
 .st-ok { background:var(--c-ok-soft);color:var(--c-ok) }
 .st-warn { background:var(--c-warn-soft);color:var(--c-warning) }
 .st-err { background:var(--c-danger-soft);color:var(--c-danger) }
-.st-crit { background:#fef2f2;color:#991b1b }
+.st-crit { background:var(--c-danger-soft);color:var(--c-danger) }
 .cat-bar { flex:1;height:4px;background:var(--c-tag-bg);border-radius:2px;overflow:hidden;min-width:60px }
 .cat-bar-fill { height:100%;border-radius:2px }
 .cat-stats { font-size:10px;color:var(--c-text-sub);white-space:nowrap;font-family:'JetBrains Mono',monospace }
@@ -699,9 +699,9 @@ onMounted(() => {
 .drawer-issue-row { display:flex;align-items:center;gap:6px;padding:6px 0;font-size:12px;border-bottom:1px solid var(--c-border) }
 .drawer-issue-row:last-child { border-bottom:none }
 .di-sev { display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0 }
-.di-warning { background:#d97706 }
-.di-error { background:#dc2626 }
-.di-critical { background:#991b1b }
+.di-warning { background:var(--c-warning) }
+.di-error { background:var(--c-danger) }
+.di-critical { background:var(--c-danger) }
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }
 </style>

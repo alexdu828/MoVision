@@ -91,6 +91,8 @@
   --c-ok-soft:   #ECFDF5;  /* Success bg-light */
   --c-cyan:      #38BDF8;  /* Info */
   --c-cyan-soft: #F0F9FF;  /* Info bg-light */
+  --c-high:      #F97316;  /* High */
+  --c-high-soft: #FFF7ED;  /* High bg-light */
   
   /* 中性色 */
   --c-hover-bg:  #F8FAFC;  /* Neutral 50 */
@@ -127,6 +129,48 @@
   --sev-crit-fg:#F43F5E;   /* Critical */
   --sev-crit-bg:#FFF1F3;
   --sev-crit-bd:#FDA4AF;
+
+  /* Figma Phase 2: 品牌渐变 / 激活态 / 玻璃顶栏 / 状态标签边框 */
+  --gradient-brand:        linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
+  --gradient-brand-hover:  linear-gradient(135deg, #5E77F0 0%, #8A50F0 100%);
+  --gradient-brand-active: linear-gradient(135deg, #3B57E0 0%, #6D28D9 100%);
+  --shadow-glow-primary:   0 4px 14px rgba(79,107,237,0.28);
+  --c-header-bg:           rgba(255,255,255,0.88);
+  --c-active-bg:           linear-gradient(135deg, rgba(79,107,237,0.10), rgba(124,58,237,0.06));
+  --c-active-border:       rgba(139,92,246,0.25);
+  --c-active-color:        #4F6BED;
+  --c-tag-ok-border:       rgba(34,211,165,0.30);
+  --c-tag-danger-border:   rgba(244,63,94,0.30);
+  --c-tag-info-border:     rgba(139,92,246,0.25);
+  --c-tag-warning-border:  rgba(245,158,11,0.30);
+
+  /* Element Plus 亮色语义覆写（对齐设计令牌，替换默认 #409EFF / EP 灰阶） */
+  --el-color-primary: #4F6BED !important;
+  --el-color-primary-rgb: 79, 107, 237 !important;
+  --el-color-primary-light-3: #7F8DF3 !important;
+  --el-color-primary-light-5: #AAB3F7 !important;
+  --el-color-primary-light-7: #D5D9FB !important;
+  --el-color-primary-light-8: #E3E8FC !important;
+  --el-color-primary-light-9: #EEF0FD !important;
+  --el-color-primary-dark-2: #3B57E0 !important;
+  --el-text-color-primary: #0F172A !important;
+  --el-text-color-regular: #334155 !important;
+  --el-text-color-secondary: #475569 !important;
+  --el-text-color-placeholder: #94A3B8 !important;
+  --el-text-color-disabled: #CBD5E1 !important;
+  --el-border-color: #E2E8F0 !important;
+  --el-border-color-light: #CBD5E1 !important;
+  --el-border-color-lighter: #E2E8F0 !important;
+  --el-border-color-extra-light: #EFF3F9 !important;
+  --el-fill-color: #F1F5F9 !important;
+  --el-fill-color-light: #F1F5F9 !important;
+  --el-fill-color-lighter: #F8FAFC !important;
+  --el-fill-color-extra-light: #F8FAFC !important;
+  --el-fill-color-blank: #FFFFFF !important;
+  --el-bg-color: #FFFFFF !important;
+  --el-bg-color-page: #F1F5FB !important;
+  --el-bg-color-overlay: #FFFFFF !important;
+  --el-mask-color: rgba(247,249,252,0.8) !important;
 }
 
 /* ─── 深色主题 ─── */
@@ -159,6 +203,8 @@
   --c-ok-soft:   rgba(34,211,165,0.15);
   --c-cyan:      #7DD3FC;  /* Info 提亮 */
   --c-cyan-soft: rgba(56,189,248,0.15);
+  --c-high:      #FB923C;  /* High 提亮 */
+  --c-high-soft: rgba(249,115,22,0.15);
   
   /* 中性色 */
   --c-hover-bg:  rgba(79,107,237,0.08);
@@ -195,6 +241,14 @@
   --sev-crit-fg:#FB7185;
   --sev-crit-bg:rgba(244,63,94,0.15);
   --sev-crit-bd:rgba(244,63,94,0.3);
+
+  /* Figma Phase 2 (dark): 渐变复用亮色基准，仅覆盖光晕 / 激活态 / 玻璃顶栏 */
+  --shadow-glow-primary:   0 0 24px rgba(79,107,237,0.25);
+  --c-header-bg:           rgba(8,12,24,0.88);
+  --c-active-bg:           linear-gradient(135deg, rgba(79,107,237,0.20), rgba(124,58,237,0.12));
+  --c-active-border:       rgba(139,92,246,0.30);
+  --c-active-color:        #818CF8;
+  --c-tag-warning-border:  rgba(245,158,11,0.35);
 }
 
 /* ─── 全局重置 ─── */
@@ -223,7 +277,7 @@ a:hover { opacity: 0.85; }
 
 .el-card {
   border: 1px solid var(--c-border) !important;
-  border-radius: 14px !important;  /* 圆角升级: 10px → 14px (radius-lg) */
+  border-radius: 18px !important;  /* radius-xl 对齐 Figma 卡片 */
   box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
   overflow: hidden;
 }
@@ -261,21 +315,23 @@ a:hover { opacity: 0.85; }
 /* ─── 状态标签 (Figma StatusBadge 风格) ─── */
 
 .el-tag {
-  border-radius: 5px !important;
+  border-radius: 9999px !important;  /* Figma 状态徽章: 胶囊 */
   font-weight: 600 !important;
   font-size: 11px !important;
+  letter-spacing: 0.03em;
   border: 1px solid transparent !important;
   font-family: 'JetBrains Mono', monospace !important;
 }
+.el-tag .el-tag__close { font-size: 12px !important; }
 .el-tag--success {
   background: var(--c-ok-soft) !important;
   color: var(--c-ok) !important;
   border-color: var(--c-tag-ok-border, #bbf7d0) !important;
 }
 .el-tag--warning {
-  background: var(--c-blue-soft) !important;
-  color: var(--c-blue) !important;
-  border-color: var(--c-blue-mid) !important;
+  background: var(--c-warn-soft) !important;
+  color: var(--c-warning) !important;
+  border-color: var(--c-tag-warning-border, rgba(245,158,11,0.30)) !important;
 }
 .el-tag--danger {
   background: var(--c-danger-soft) !important;
@@ -291,9 +347,10 @@ a:hover { opacity: 0.85; }
 /* ─── 深色主题增强 ─── */
 
 [data-theme="dark"] {
-  --c-tag-ok-border:     rgba(34, 197, 94, 0.35);
+  --c-tag-ok-border:     rgba(34, 211, 165, 0.35);
   --c-tag-danger-border: rgba(251, 113, 133, 0.35);
   --c-tag-info-border:   rgba(158, 116, 255, 0.35);
+  --c-tag-warning-border:rgba(245, 158, 11, 0.35);
 }
 
 [data-theme="dark"] .el-card {
@@ -312,8 +369,8 @@ a:hover { opacity: 0.85; }
 }
 
 [data-theme="dark"] .el-table {
-  --el-table-border-color: var(--c-border);
-  --el-table-tr-bg-color: transparent;
+  --el-table-border-color: var(--c-border) !important;
+  --el-table-tr-bg-color: transparent !important;
   background: transparent !important;
 }
 [data-theme="dark"] .el-table__header-wrapper tr th.el-table-fixed-column--right,
@@ -340,28 +397,19 @@ a:hover { opacity: 0.85; }
   border-bottom-color: rgba(139, 92, 246, 0.30) !important;
 }
 
-[data-theme="dark"] .el-button--primary {
-  --el-button-bg-color: rgba(79, 107, 237, 0.20);
-  --el-button-border-color: rgba(79, 107, 237, 0.50);
-  --el-button-text-color: #818CF8;
-  --el-button-hover-bg-color: rgba(79, 107, 237, 0.35);
-  --el-button-hover-border-color: #818CF8;
-  --el-button-hover-text-color: #A5B4FC;
-  --el-button-active-bg-color: rgba(79, 107, 237, 0.45);
-}
 [data-theme="dark"] .el-button--primary:not(.is-disabled):hover {
   box-shadow: 0 0 16px rgba(129, 140, 248, 0.35);
 }
 
 [data-theme="dark"] .el-button--default:not(.is-link):not(.is-text) {
-  --el-button-bg-color: rgba(79, 107, 237, 0.10);
-  --el-button-border-color: rgba(79, 107, 237, 0.35);
-  --el-button-text-color: #A5B4FC;
-  --el-button-hover-bg-color: rgba(79, 107, 237, 0.25);
-  --el-button-hover-border-color: #818CF8;
-  --el-button-hover-text-color: #C7D2FE;
-  --el-button-active-bg-color: rgba(79, 107, 237, 0.35);
-  --el-button-active-border-color: #818CF8;
+  --el-button-bg-color: rgba(79, 107, 237, 0.10) !important;
+  --el-button-border-color: rgba(79, 107, 237, 0.35) !important;
+  --el-button-text-color: #A5B4FC !important;
+  --el-button-hover-bg-color: rgba(79, 107, 237, 0.25) !important;
+  --el-button-hover-border-color: #818CF8 !important;
+  --el-button-hover-text-color: #C7D2FE !important;
+  --el-button-active-bg-color: rgba(79, 107, 237, 0.35) !important;
+  --el-button-active-border-color: #818CF8 !important;
 }
 [data-theme="dark"] .el-button--default:not(.is-link):not(.is-text):not(.is-disabled):hover {
   box-shadow: 0 0 12px rgba(129, 140, 248, 0.30);
@@ -397,37 +445,25 @@ a:hover { opacity: 0.85; }
 }
 
 [data-theme="dark"] {
-  --el-fill-color-blank: rgba(12, 16, 36, 0.6);
-  --el-bg-color: rgba(12, 16, 36, 0.88);
-  --el-bg-color-overlay: rgba(20, 26, 52, 0.95);
-  --el-border-color: rgba(139, 92, 246, 0.12);
-  --el-border-color-light: rgba(139, 92, 246, 0.18);
-  --el-border-color-lighter: rgba(139, 92, 246, 0.10);
-  --el-text-color-primary: #E8F0FC;
-  --el-text-color-regular: #7A8AA0;
-  --el-color-primary: #4F6BED;
-  --el-color-primary-light-3: #818CF8;
-  --el-color-primary-light-5: #6366F1;
-  --el-color-primary-light-7: rgba(79, 107, 237, 0.35);
-  --el-color-primary-light-8: rgba(79, 107, 237, 0.25);
-  --el-color-primary-light-9: rgba(79, 107, 237, 0.15);
-  --el-color-primary-dark-2: #3B57E0;
+  --el-fill-color-blank: rgba(12, 16, 36, 0.6) !important;
+  --el-bg-color: rgba(12, 16, 36, 0.88) !important;
+  --el-bg-color-overlay: rgba(20, 26, 52, 0.95) !important;
+  --el-border-color: rgba(139, 92, 246, 0.12) !important;
+  --el-border-color-light: rgba(139, 92, 246, 0.18) !important;
+  --el-border-color-lighter: rgba(139, 92, 246, 0.10) !important;
+  --el-text-color-primary: #E8F0FC !important;
+  --el-text-color-regular: #7A8AA0 !important;
+  --el-color-primary: #4F6BED !important;
+  --el-color-primary-rgb: 79, 107, 237 !important;
+  --el-color-primary-light-3: #818CF8 !important;
+  --el-color-primary-light-5: #6366F1 !important;
+  --el-color-primary-light-7: rgba(79, 107, 237, 0.35) !important;
+  --el-color-primary-light-8: rgba(79, 107, 237, 0.25) !important;
+  --el-color-primary-light-9: rgba(79, 107, 237, 0.15) !important;
+  --el-color-primary-dark-2: #3B57E0 !important;
 }
 
-[data-theme="dark"] .sidebar-menu .el-menu-item.is-active {
-  position: relative;
-  background: rgba(79, 107, 237, 0.12) !important;
-  box-shadow: inset 0 0 12px rgba(79, 107, 237, 0.10);
-}
-[data-theme="dark"] .sidebar-menu .el-menu-item.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0; top: 8px; bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: linear-gradient(180deg, #4F6BED 0%, #7C3AED 100%);
-  box-shadow: 0 0 10px rgba(79, 107, 237, 0.6);
-}
+.sidebar-menu .el-menu-item.is-active { position: relative; }
 
 /* ─── 深色主题全局背景 ─── */
 [data-theme="dark"] body,
@@ -508,4 +544,70 @@ a:hover { opacity: 0.85; }
 @keyframes slide-in {
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ─── Figma Phase 2: 主按钮品牌渐变（双主题一致） ───
+ * 注意：EP 按钮用 background-color 取 --el-button-bg-color，渐变串对其非法，
+ * 因此变量只放纯色兜底，渐变通过 background-image 直接应用。 */
+.el-button--primary {
+  --el-button-bg-color: #4F6BED !important;
+  --el-button-border-color: transparent !important;
+  --el-button-text-color: #FFFFFF !important;
+  --el-button-hover-bg-color: #5E77F0 !important;
+  --el-button-hover-border-color: transparent !important;
+  --el-button-hover-text-color: #FFFFFF !important;
+  --el-button-active-bg-color: #3B57E0 !important;
+  --el-button-active-border-color: transparent !important;
+  --el-button-active-text-color: #FFFFFF !important;
+  background-image: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%) !important;
+  color: #FFFFFF !important;
+  border: none !important;
+  font-weight: 600 !important;
+}
+.el-button--primary:not(.is-disabled):hover {
+  background-image: linear-gradient(135deg, #5E77F0 0%, #8A50F0 100%) !important;
+  box-shadow: var(--shadow-glow-primary);
+}
+.el-button--primary:not(.is-disabled):active {
+  background-image: linear-gradient(135deg, #3B57E0 0%, #6D28D9 100%) !important;
+}
+.el-button--primary.is-disabled {
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+/* ─── 页面标题（各视图顶部 <h2>） ─── */
+.page-title,
+.head-row > h2,
+.page-header h2,
+.page-container > h2,
+.toolbar > h2 {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  color: var(--c-heading);
+  line-height: 1.3;
+}
+
+/* 卡片头副标题（Reports 等 ch-sub） */
+.ch-sub {
+  font-size: 11px;
+  color: var(--c-text-muted);
+  font-weight: 400;
+  margin-left: 2px;
+}
+
+/* ─── 卡片头部统一（对齐 Figma PanelHeader: 标题 15/600） ─── */
+.el-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+}
+.el-card__header > span {
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--c-heading);
 }

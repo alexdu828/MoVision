@@ -2,58 +2,119 @@
   <div class="layout">
     <el-container style="height: 100vh">
       <!-- 侧边栏 -->
-      <el-aside :width="isCollapsed ? '68px' : '220px'" class="sidebar">
+      <el-aside :width="isCollapsed ? '64px' : '220px'" class="sidebar">
+        <!-- Logo -->
         <div class="sidebar-header">
-          <img v-if="logoSrc" :src="logoSrc" class="logo-img" />
-          <span v-else class="logo-dot" />
+          <img v-if="logoSrc" :src="logoSrc" class="logo-img" alt="logo" />
+          <div v-else class="logo-tile">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none">
+              <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="white" stroke-width="1.5"/>
+              <circle cx="9" cy="9" r="2.2" fill="white"/>
+            </svg>
+          </div>
           <Transition name="fade">
-            <span v-if="!isCollapsed" class="logo-name">{{ systemTitle }}</span>
+            <div v-if="!isCollapsed" class="logo-text">
+              <div class="logo-name">{{ systemTitle }}</div>
+              <div class="logo-sub">ZABBIX INSPECT</div>
+            </div>
           </Transition>
         </div>
+
         <el-menu :default-active="route.path" :collapse="isCollapsed" :router="true" class="sidebar-menu">
           <el-menu-item index="/dashboard">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <rect x="1" y="1" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.9"/>
+              <rect x="9.5" y="1" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.5"/>
+              <rect x="1" y="9.5" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.5"/>
+              <rect x="9.5" y="9.5" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.3"/>
+            </svg>
             <template #title>巡检概览</template>
           </el-menu-item>
           <el-menu-item index="/templates">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <rect x="1.5" y="1" width="14" height="15" rx="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <line x1="4.5" y1="5.5" x2="12.5" y2="5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.8"/>
+              <line x1="4.5" y1="8.5" x2="12.5" y2="8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.55"/>
+              <line x1="4.5" y1="11.5" x2="9" y2="11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.35"/>
+            </svg>
             <template #title>巡检模板</template>
           </el-menu-item>
           <el-menu-item index="/reports">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <path d="M2 3h13v9a2 2 0 01-2 2H4a2 2 0 01-2-2V3z" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <polyline points="5,8 7,10 12,6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+            </svg>
             <template #title>巡检报告</template>
           </el-menu-item>
           <el-menu-item index="/plans">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <rect x="1.5" y="3" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <line x1="1.5" y1="7" x2="15.5" y2="7" stroke="currentColor" stroke-width="1.2" opacity="0.45"/>
+              <line x1="5.5" y1="1" x2="5.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
+              <line x1="11.5" y1="1" x2="11.5" y2="5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
+            </svg>
             <template #title>巡检计划</template>
           </el-menu-item>
           <el-menu-item v-if="authStore.isAdmin" index="/users">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <circle cx="8.5" cy="5.5" r="3" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <path d="M2 15c0-3.314 2.91-6 6.5-6s6.5 2.686 6.5 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+            </svg>
             <template #title>用户管理</template>
           </el-menu-item>
           <el-menu-item v-if="authStore.isAdmin" index="/settings">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41"/></svg>
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <circle cx="8.5" cy="8.5" r="2.2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <path d="M8.5 1v2M8.5 14v2M1 8.5h2M14 8.5h2M3.1 3.1l1.4 1.4M12.5 12.5l1.4 1.4M3.1 13.9l1.4-1.4M12.5 4.5l1.4-1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.5"/>
+            </svg>
             <template #title>系统设置</template>
           </el-menu-item>
         </el-menu>
+
+        <!-- 底部: 版本 + 折叠 -->
+        <div class="sidebar-footer">
+          <div v-if="!isCollapsed" class="version-tag">v1.8.1</div>
+          <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
+              <path d="M9.5 11.5L5.5 7.5l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
       </el-aside>
 
       <el-container>
+        <!-- 顶栏: 状态感知 + 用户区 (Figma 对齐) -->
         <el-header class="header">
           <div class="header-left">
-            <el-button class="collapse-btn" @click="isCollapsed = !isCollapsed">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-            </el-button>
+            <span v-if="zabbixInfo" class="h-status" :class="zabbixInfo.server_status === 'connected' ? 'is-ok' : 'is-err'">
+              <span class="h-status-dot" />
+              Zabbix {{ zabbixInfo.server_status === 'connected' ? '运行正常' : '未连接' }}
+            </span>
+            <template v-if="zabbixInfo">
+              <span class="h-meta sep">·</span>
+              <span class="h-meta"><i>数据库</i><b>{{ zabbixInfo.db_version || '—' }}</b></span>
+            </template>
+            <template v-if="aiEnabled">
+              <span class="h-meta sep">·</span>
+              <span class="h-meta"><i>服务商</i><b>{{ aiProviderName }}</b></span>
+              <span class="h-meta sep">·</span>
+              <span class="h-meta"><i>模型</i><b>{{ aiModel }}</b></span>
+            </template>
+            <span v-else-if="zabbixInfo" class="h-meta sep">·</span>
+            <span v-else-if="zabbixInfo" class="h-meta">AI 未启用</span>
           </div>
           <div class="header-right">
-            <el-button class="theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'">
+            <span class="header-clock" v-if="clock">{{ clock }}</span>
+            <button class="icon-btn theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'">
               <el-icon><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
-            </el-button>
-            <div class="header-clock" v-if="clock">{{ clock }}</div>
+            </button>
             <el-dropdown @command="handleCommand">
               <span class="user-info">
                 <span class="user-avatar">{{ (authStore.username || 'A')[0] }}</span>
-                {{ authStore.username || '用户' }}
+                <span class="user-name">{{ authStore.username || '用户' }}</span>
+                <svg class="user-caret" width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
               </span>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -64,19 +125,6 @@
             </el-dropdown>
           </div>
         </el-header>
-        <!-- 状态栏 -->
-        <div class="status-bar" v-if="zabbixInfo">
-          <span class="status-item">
-            <span class="status-dot" :class="zabbixInfo.server_status === 'connected' ? 'status-dot-ok' : 'status-dot-err'" />
-            {{ zabbixInfo.server_status === 'connected' ? 'Zabbix Server 运行正常' : 'Zabbix 未连接' }}
-          </span>
-          <span class="status-item">
-            <span class="status-dot" :class="aiEnabled ? 'status-dot-ok' : 'status-dot-off'" />
-            {{ aiStatusText }}
-          </span>
-          <span class="status-item">数据库: {{ zabbixInfo.db_version || '—' }}</span>
-          <span class="status-item" style="margin-left:auto">v1.8.1</span>
-        </div>
         <el-main class="main-content">
           <router-view />
         </el-main>
@@ -126,7 +174,7 @@ const zabbixInfo = ref<any>(null)
 const systemTitle = ref('Sentinel')
 const logoSrc = ref('')
 
-// AI 分析状态（状态栏展示：启用状态 + 服务商:模型）
+// AI 分析状态（顶栏展示：启用状态 + 服务商:模型）
 const aiEnabled = ref(false)
 const aiProviderPreset = ref('deepseek')
 const aiModel = ref('')
@@ -138,16 +186,12 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
   custom: '自定义',
 }
 const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
-const aiStatusText = computed(() => {
-  if (!aiEnabled.value) return 'AI 未启用'
-  return `服务商：${aiProviderName.value} · 模型：${aiModel.value}`
-})
 let clockTimer: any = null
 
 function updateClock() {
   const now = new Date()
-  const date = now.toLocaleDateString('zh-CN', { month:'2-digit', day:'2-digit', weekday:'short' })
-  const time = now.toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit', second:'2-digit' })
+  const date = now.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' })
+  const time = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   clock.value = date + ' ' + time
 }
 
@@ -236,194 +280,256 @@ async function handleCommand(command: string) {
 .sidebar {
   background: var(--c-sidebar);
   border-right: 1px solid var(--c-border);
-  transition: width 0.2s ease;
+  transition: width 0.3s ease;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
+/* Logo 区 */
 .sidebar-header {
-  height: 56px;
+  height: 64px;
   display: flex;
   align-items: center;
-  padding: 0 18px;
-  gap: 10px;
+  gap: 11px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--c-border);
-}
-
-.logo-img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex-shrink: 0; }
-.logo-dot {
-  width: 8px; height: 8px;
-  background: var(--c-blue);
-  border-radius: 50%;
   flex-shrink: 0;
-  animation: pulse-dot 2s infinite;
 }
 
+.logo-tile {
+  width: 34px; height: 34px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--gradient-brand);
+  box-shadow: var(--shadow-glow-primary);
+}
+.logo-img { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+
+.logo-text { min-width: 0; }
 .logo-name {
+  font-family: 'Outfit', 'Inter', sans-serif;
   font-weight: 700;
   font-size: 15px;
   color: var(--c-text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.logo-sub {
+  font-size: 9.5px;
+  color: var(--c-active-color, #818CF8);
+  letter-spacing: 0.1em;
+  margin-top: 2px;
   white-space: nowrap;
 }
 
 .fade-enter-active, .fade-leave-active { transition: opacity 0.15s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
+/* 主导航 */
 .sidebar-menu {
   border-right: none !important;
-  padding: 8px 0;
+  flex: 1;
+  padding: 12px 8px;
   width: 100% !important;
+  overflow-y: auto;
 }
 
 .sidebar-menu .el-menu-item {
-  margin: 1px 8px;
-  border-radius: 8px;
-  height: 40px;
-  line-height: 40px;
-  color: var(--c-text-sub);
+  margin: 2px 0;
+  border-radius: 12px;
+  height: 42px;
+  line-height: 42px;
+  color: var(--c-text-muted);
   font-size: 13px;
   padding: 0 12px !important;
-  transition: all 0.15s;
+  transition: all 0.18s ease;
   display: flex;
   align-items: center;
   gap: 10px;
 }
-
 .sidebar-menu .el-menu-item:hover {
   background: var(--c-blue-soft);
   color: var(--c-blue);
 }
-
 .sidebar-menu .el-menu-item.is-active {
-  background: var(--c-blue-soft);
-  color: var(--c-blue);
+  background: var(--c-active-bg);
+  border: 1px solid var(--c-active-border);
+  color: var(--c-active-color);
   font-weight: 600;
 }
-
+.sidebar-menu .el-menu-item.is-active::after {
+  content: '';
+  margin-left: auto;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--c-active-color);
+  flex-shrink: 0;
+}
 .sidebar-menu .el-menu-item .el-menu-tooltip__trigger {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-
+.sidebar-menu .el-menu-item svg,
 .sidebar-menu .el-menu-item .el-menu-tooltip__trigger svg {
   flex-shrink: 0;
 }
 
-/* collapsed state */
-.el-menu--collapse {
-  width: 68px;
-}
+/* collapsed */
+.el-menu--collapse { width: 64px; }
 .el-menu--collapse .el-menu-item {
   padding: 0 !important;
   justify-content: center;
 }
-.el-menu--collapse .el-menu-item span {
-  display: none;
-}
+.el-menu--collapse .el-menu-item span { display: none; }
+.el-menu--collapse .el-menu-item.is-active::after { display: none; }
 
+/* 底部: 版本 + 折叠 */
+.sidebar-footer {
+  padding: 8px 8px 14px;
+  border-top: 1px solid var(--c-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+.version-tag {
+  font-size: 10px;
+  color: var(--c-text-muted);
+  letter-spacing: 0.04em;
+}
 .collapse-btn {
-  width: 32px; height: 32px;
-  padding: 0;
+  width: 100%;
+  max-width: 190px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--c-border);
-  border-radius: 8px;
-  background: var(--c-sidebar);
+  border-radius: 10px;
+  background: var(--c-soft-bg);
   cursor: pointer;
   color: var(--c-text-sub);
+  transition: all 0.15s;
 }
-.collapse-btn:hover { background: var(--c-hover-bg); }
+.collapse-btn:hover { background: var(--c-blue-soft); color: var(--c-blue); }
+.collapse-btn svg { transition: transform 0.3s ease; }
 
-.theme-toggle {
-  width: 32px; height: 32px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--c-border);
-  border-radius: 8px;
-  background: var(--c-sidebar);
-  cursor: pointer;
-  color: var(--c-text-sub);
-  font-size: 15px;
-}
-.theme-toggle:hover { background: var(--c-hover-bg); color: var(--c-blue); }
-
+/* 顶栏 */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--c-sidebar);
+  gap: 16px;
+  background: var(--c-header-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--c-border);
   padding: 0 20px;
   height: 56px;
 }
 
-.header-clock {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  color: var(--c-text-sub);
-  background: var(--c-soft-bg);
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--c-border);
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
+.h-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+.h-status.is-ok {
+  background: var(--c-ok-soft);
+  border: 1px solid var(--c-tag-ok-border, rgba(34,211,165,0.3));
+  color: var(--c-ok);
+}
+.h-status.is-err {
+  background: var(--c-danger-soft);
+  border: 1px solid var(--c-tag-danger-border, rgba(244,63,94,0.3));
+  color: var(--c-danger);
+}
+.h-status-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-dot 2s infinite;
+}
+.h-meta { font-size: 11px; color: var(--c-text-secondary); white-space: nowrap; }
+.h-meta.sep { color: var(--c-border); }
+.h-meta i { font-style: normal; color: var(--c-text-muted); }
+.h-meta b { font-weight: 500; color: var(--c-text); }
 
 .header-right {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
+.header-clock {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--c-text-sub);
+  background: var(--c-soft-bg);
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--c-border);
+}
+.icon-btn {
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--c-border);
+  border-radius: 10px;
+  background: var(--c-soft-bg);
+  cursor: pointer;
+  color: var(--c-text-sub);
+  font-size: 15px;
+  transition: all 0.15s;
+}
+.icon-btn:hover { background: var(--c-blue-soft); color: var(--c-blue); }
 
 .user-info {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--c-border);
+  background: var(--c-soft-bg);
   cursor: pointer;
-  font-size: 13px;
-  color: var(--c-text-sub);
+  outline: none;
+  transition: border-color 0.15s;
 }
-
+.user-info:hover { border-color: var(--c-active-border); }
 .user-avatar {
-  width: 28px; height: 28px;
-  background: var(--c-blue-soft);
-  color: var(--c-blue);
-  border-radius: 50%;
+  width: 26px; height: 26px;
+  border-radius: 8px;
+  background: var(--gradient-brand);
+  color: #fff;
+  font-family: 'Outfit', sans-serif;
   font-weight: 700;
   font-size: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-
-.status-bar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 5px 20px;
-  background: var(--c-soft-bg);
-  border-bottom: 1px solid var(--c-border);
-  font-size: 11px;
-  color: var(--c-text-sub);
+.user-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--c-active-color);
 }
-
-.status-item {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-}
-
-.status-dot {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.status-dot-ok { background: var(--c-ok); animation: pulse-dot 2s infinite; }
-.status-dot-err { background: var(--c-danger); animation: pulse-dot 2s infinite; }
-.status-dot-off { background: var(--c-text-sub); }
+.user-caret { color: var(--c-text-muted); flex-shrink: 0; }
 
 .main-content {
   background: var(--c-bg);

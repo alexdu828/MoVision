@@ -1,7 +1,19 @@
 <template>
   <div class="login-container">
-    <div class="login-card">
+    <div class="login-bg" aria-hidden="true">
+      <span class="orb orb-a" />
+      <span class="orb orb-b" />
+      <span class="orb orb-c" />
+      <span class="bg-grid" />
+    </div>
+    <div class="login-card" :class="{ 'is-loading': loading }">
       <div class="login-header">
+        <div class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 18 18" fill="none">
+            <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="white" stroke-width="1.5"/>
+            <circle cx="9" cy="9" r="2.2" fill="white"/>
+          </svg>
+        </div>
         <h1>Zabbix 智能巡检系统</h1>
         <p class="subtitle">使用巡检系统账号登录</p>
       </div>
@@ -9,6 +21,7 @@
         ref="formRef"
         :model="form"
         :rules="rules"
+        class="login-form"
         @keyup.enter="handleLogin"
         size="large"
       >
@@ -113,37 +126,116 @@ async function handleLogin() {
 
 <style scoped>
 .login-container {
+  position: relative;
   height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   background: var(--c-bg, #f0f4f9);
 }
 
+/* ─── 装饰背景层（双主题品牌光晕 + 淡网格） ─── */
+.login-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+}
+.orb-a {
+  width: 560px; height: 560px;
+  left: -8%; top: -22%;
+  background: radial-gradient(circle, #4F6BED 0%, rgba(79,107,237,0) 68%);
+  opacity: 0.16;
+}
+.orb-b {
+  width: 620px; height: 620px;
+  right: -12%; bottom: -30%;
+  background: radial-gradient(circle, #7C3AED 0%, rgba(124,58,237,0) 68%);
+  opacity: 0.15;
+}
+.orb-c {
+  width: 380px; height: 380px;
+  left: 42%; top: 4%;
+  background: radial-gradient(circle, #38BDF8 0%, rgba(56,189,248,0) 68%);
+  opacity: 0.11;
+}
+[data-theme="dark"] .orb-a { opacity: 0.34; }
+[data-theme="dark"] .orb-b { opacity: 0.30; }
+[data-theme="dark"] .orb-c { opacity: 0.18; }
+
+.bg-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--grid-color, rgba(79,107,237,0.07)) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-color, rgba(79,107,237,0.07)) 1px, transparent 1px);
+  background-size: 42px 42px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 75% at 50% 45%, #000 42%, transparent 86%);
+  mask-image: radial-gradient(ellipse 80% 75% at 50% 45%, #000 42%, transparent 86%);
+}
+[data-theme="dark"] .bg-grid { --grid-color: rgba(139,92,246,0.13); }
+
+/* ─── 磨砂登录卡片 ─── */
 .login-card {
+  position: relative;
+  z-index: 1;
   width: 400px;
-  padding: 40px;
-  background: var(--c-card);
-  border-radius: 14px;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.06);
-  border: 1px solid var(--c-border, #e4eaf3);
+  max-width: calc(100vw - 32px);
+  padding: 44px 40px 36px;
+  background: rgba(255, 255, 255, 0.86);
+  border-radius: 18px;
+  box-shadow: 0 16px 44px rgba(15,23,42,0.12), 0 4px 14px rgba(15,23,42,0.06), inset 0 1px 0 rgba(255,255,255,0.6);
+  border: 1px solid rgba(226,232,240,0.9);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+[data-theme="dark"] .login-card {
+  background: rgba(15, 20, 42, 0.58);
+  border-color: rgba(139,92,246,0.22);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 0 0 1px rgba(139,92,246,0.08), inset 0 1px 0 rgba(255,255,255,0.07);
 }
 
 .login-header {
   text-align: center;
-  margin-bottom: 32px;
+  margin-bottom: 30px;
 }
-
+.brand-mark {
+  width: 52px; height: 52px;
+  margin: 0 auto 16px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gradient-brand, linear-gradient(135deg, #4F6BED, #7C3AED));
+  box-shadow: var(--shadow-glow-primary, 0 0 20px rgba(79,107,237,0.35)), inset 0 1px 0 rgba(255,255,255,0.28);
+}
 .login-header h1 {
+  font-family: 'Outfit', 'PingFang SC', sans-serif;
   font-size: 22px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--c-text, #1a2332);
   margin-bottom: 8px;
 }
-
 .subtitle {
-  color: var(--c-text-muted, #96aabf);
+  color: var(--c-text-sub);
   font-size: 13px;
+}
+
+/* 登录按钮：品牌渐变由全局 .el-button--primary 提供，此处显式兜底排版 */
+.login-container :deep(.el-button--primary) {
+  height: 40px !important;
+  line-height: 40px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.2em;
+  border-radius: 10px !important;
 }
 
 .login-error {
@@ -172,5 +264,73 @@ async function handleLogin() {
   font-size: 11px;
   color: var(--c-text-muted);
   line-height: 1.5;
+}
+
+/* ─── 动效：背景光晕缓慢漂移（transform 合成，低成本） ─── */
+.orb { will-change: transform; }
+.orb-a { animation: login-orb-a 22s ease-in-out infinite alternate; }
+.orb-b { animation: login-orb-b 26s ease-in-out infinite alternate; }
+.orb-c { animation: login-orb-c 18s ease-in-out infinite alternate; }
+@keyframes login-orb-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to   { transform: translate3d(5%, 4%, 0) scale(1.08); }
+}
+@keyframes login-orb-b {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to   { transform: translate3d(-5%, -5%, 0) scale(1.12); }
+}
+@keyframes login-orb-c {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-8%, 6%, 0); }
+}
+
+/* ─── 动效：卡片入场 / 表单级联 / 提示淡入 ─── */
+.login-card { animation: login-rise 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) 0.06s both; }
+.login-header { animation: login-rise 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) 0.12s both; }
+.login-form :deep(.el-form-item) { animation: login-rise 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+.login-form :deep(.el-form-item:nth-child(1)) { animation-delay: 0.16s; }
+.login-form :deep(.el-form-item:nth-child(2)) { animation-delay: 0.22s; }
+.login-form :deep(.el-form-item:nth-child(3)) { animation-delay: 0.28s; }
+.login-error,
+.login-default-cred { animation: login-rise 0.35s ease-out 0.34s both; }
+.login-error { animation-delay: 0s; }
+@keyframes login-rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ─── 动效：品牌光晕呼吸 ─── */
+.brand-mark { animation: login-breath 3.4s ease-in-out infinite; }
+@keyframes login-breath {
+  0%, 100% { box-shadow: var(--shadow-glow-primary, 0 0 20px rgba(79,107,237,0.35)), inset 0 1px 0 rgba(255,255,255,0.28); }
+  50%      { box-shadow: 0 0 26px rgba(79,107,237,0.5), inset 0 1px 0 rgba(255,255,255,0.28); }
+}
+
+/* ─── 动效：登录请求中卡片顶部扫光（反馈“正在提交”） ─── */
+.login-card { overflow: hidden; }
+.login-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: transparent;
+  z-index: 2;
+}
+.login-card.is-loading::before {
+  background: linear-gradient(90deg, transparent 0%, #4F6BED 30%, #7C3AED 55%, transparent 80%);
+  background-size: 220% 100%;
+  animation: login-sweep 1.2s linear infinite;
+}
+@keyframes login-sweep {
+  from { background-position: 180% 0; }
+  to   { background-position: -80% 0; }
+}
+
+/* ─── 无障碍：跟随系统减弱动效 ─── */
+@media (prefers-reduced-motion: reduce) {
+  .orb, .brand-mark, .login-card::before, .login-card, .login-header,
+  .login-form :deep(.el-form-item), .login-error, .login-default-cred {
+    animation: none !important;
+  }
 }
 </style>

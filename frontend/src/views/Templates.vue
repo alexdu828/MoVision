@@ -21,7 +21,7 @@
           >
             {{ g }}
           </el-tag>
-          <span v-if="!row.host_group_names?.length" style="color: #909399">—</span>
+          <span v-if="!row.host_group_names?.length" style="color: var(--c-text-muted)">—</span>
         </template>
       </el-table-column>
       <el-table-column label="指标数" width="80">
@@ -33,7 +33,7 @@
         <template #default="{ row }">
           <span v-if="row.host_ids?.length">{{ row.host_ids.length }}</span>
           <span v-else-if="row.host_count">{{ row.host_count }}</span>
-          <span v-else style="color: #909399">全部</span>
+          <span v-else style="color: var(--c-text-muted)">全部</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="100" align="center">
@@ -54,7 +54,7 @@
           <template v-if="row.schedule_names?.length">
             <el-tag v-for="(name, i) in row.schedule_names" :key="i" size="small" type="info" style="margin:1px 2px">{{ name }}</el-tag>
           </template>
-          <span v-else style="color:#94a3b8;font-size:11px">—</span>
+          <span v-else style="color:var(--c-text-muted);font-size:11px">—</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="280" fixed="right">

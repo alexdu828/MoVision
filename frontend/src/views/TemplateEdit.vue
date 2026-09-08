@@ -226,7 +226,7 @@
         <el-alert title="权重说明" type="info" :closable="false" show-icon style="margin-bottom: 16px">
           <template #default>
             <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; &Sigma;(维度权重)，各维度权重总和应为 100%。<strong>权重越高，影响越大。</strong></p>
-            <p style="margin: 4px 0; color: #606266; font-size: 13px">示例：基础设施 40% + 服务可用性 40% + 容量风险 20% = 100%</p>
+            <p style="margin: 4px 0; color: var(--c-text-sub); font-size: 13px">示例：基础设施 40% + 服务可用性 40% + 容量风险 20% = 100%</p>
           </template>
         </el-alert>
         <el-row :gutter="24">
@@ -552,5 +552,5 @@ onMounted(async () => {
 .drag-handle { cursor: grab; opacity: 0.5; transition: opacity 0.15s }
 .drag-handle:hover { opacity: 1 }
 .dragging { opacity: 0.3 }
-.drag-over .el-card { border-color: #2563eb !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.15) !important }
+.drag-over .el-card { border-color: var(--c-blue) !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.15) !important }
 </style>

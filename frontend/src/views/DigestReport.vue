@@ -26,7 +26,7 @@
           <div class="kpi-label">综合评分</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-num" :style="{ color: digest.total_issues ? '#dc2626' : '#16a34a' }">{{ digest.total_issues || 0 }}</div>
+          <div class="kpi-num" :style="{ color: digest.total_issues ? 'var(--c-danger)' : 'var(--c-ok)' }">{{ digest.total_issues || 0 }}</div>
           <div class="kpi-label">问题总数</div>
         </div>
         <div class="kpi-card">
@@ -51,8 +51,8 @@
             <div class="cat-bar"><div class="cat-bar-fill" :style="{ width: cat.score + '%', background: scoreColor(cat.score) }" /></div>
             <span class="cat-stats">
               {{ cat.healthy }}健康 / {{ cat.warning }}告警 /
-              <span :style="{ color: cat.error ? '#dc2626' : '' }">{{ cat.error }}错误</span> /
-              <span :style="{ color: cat.critical ? '#991b1b' : '' }">{{ cat.critical }}严重</span>
+              <span :style="{ color: cat.error ? 'var(--c-danger)' : '' }">{{ cat.error }}错误</span> /
+              <span :style="{ color: cat.critical ? 'var(--c-danger)' : '' }">{{ cat.critical }}严重</span>
             </span>
             <span class="cat-arrow">▸</span>
           </div>
@@ -73,14 +73,14 @@
             </el-table-column>
             <el-table-column label="环比" width="80" align="center">
               <template #default="{ row }">
-                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? '#16a34a' : row.score_delta < 0 ? '#dc2626' : '#999', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
+                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
                   {{ row.score_delta > 0 ? '+' : '' }}{{ row.score_delta }}
                 </span>
                 <span v-else style="color:#ccc">—</span>
               </template>
             </el-table-column>
             <el-table-column label="主机" width="70" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
-            <el-table-column label="问题" width="70" align="center"><template #default="{ row }"><span :style="{ color: row.total_issues ? '#d97706' : '#16a34a', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template></el-table-column>
+            <el-table-column label="问题" width="70" align="center"><template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template></el-table-column>
             <el-table-column label="已恢复" width="70" align="center"><template #default="{ row }"><span class="mono" style="color:var(--c-ok)">{{ row.recovered_count || 0 }}</span></template></el-table-column>
             <el-table-column label="单次报告" width="80">
               <template #default="{ row }">
@@ -100,10 +100,10 @@
           <div class="drawer-score" :style="{ color: scoreColor(catDrawerData.score) }">{{ catDrawerData.score }}</div>
           <div class="drawer-label">{{ catDrawerData.label }}</div>
           <div class="drawer-sev-bar">
-            <span style="color:#16a34a">{{ catDrawerData.healthy }} 健康</span>
-            <span style="color:#d97706">{{ catDrawerData.warning }} 告警</span>
-            <span style="color:#dc2626">{{ catDrawerData.error }} 错误</span>
-            <span style="color:#991b1b">{{ catDrawerData.critical }} 严重</span>
+            <span style="color:var(--c-ok)">{{ catDrawerData.healthy }} 健康</span>
+            <span style="color:var(--c-warning)">{{ catDrawerData.warning }} 告警</span>
+            <span style="color:var(--c-danger)">{{ catDrawerData.error }} 错误</span>
+            <span style="color:var(--c-danger)">{{ catDrawerData.critical }} 严重</span>
           </div>
         </div>
         <!-- 关注主机 -->
@@ -175,8 +175,8 @@ function formatRange(d: any) {
 }
 function formatTime(t: string) { return formatFull(t) }
 
-function statusClass(s: number) { return s >= 90 ? 'st-ok' : s >= 70 ? 'st-warn' : s >= 50 ? 'st-err' : 'st-crit' }
-function statusText(s: number) { return s >= 90 ? '健康' : s >= 70 ? '亚健康' : s >= 50 ? '告警' : '严重' }
+function statusClass(s: number) { return s >= 80 ? 'st-ok' : s >= 60 ? 'st-warn' : 'st-crit' }
+function statusText(s: number) { return s >= 80 ? '健康' : s >= 60 ? '告警' : '严重' }
 
 function exportHTML() { previewWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '') }
 function openSubReport(row: any) {
@@ -225,11 +225,11 @@ onMounted(async () => {
 .cat-icon { font-size:18px;flex-shrink:0 }
 .cat-name { font-weight:600;font-size:13px;min-width:70px }
 .cat-score { font-weight:700;font-family:'JetBrains Mono',monospace;font-size:14px;min-width:45px }
-.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:4px }
+.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;border:1px solid transparent;white-space:nowrap }
 .st-ok { background:var(--c-ok-soft);color:var(--c-ok) }
 .st-warn { background:var(--c-warn-soft);color:var(--c-warning) }
 .st-err { background:var(--c-danger-soft);color:var(--c-danger) }
-.st-crit { background:#fef2f2;color:#991b1b }
+.st-crit { background:var(--c-danger-soft);color:var(--c-danger) }
 .cat-bar { flex:1;height:4px;background:var(--c-tag-bg);border-radius:2px;overflow:hidden;min-width:80px }
 .cat-bar-fill { height:100%;border-radius:2px;transition:width 0.3s }
 .cat-stats { font-size:10px;color:var(--c-text-sub);white-space:nowrap;font-family:'JetBrains Mono',monospace }
@@ -244,9 +244,9 @@ onMounted(async () => {
 .drawer-issue-row { display:flex;align-items:center;gap:6px;padding:8px 0;font-size:12px;border-bottom:1px solid var(--c-border) }
 .drawer-issue-row:last-child { border-bottom:none }
 .di-sev { display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0 }
-.di-warning { background:#d97706 }
-.di-error { background:#dc2626 }
-.di-critical { background:#991b1b }
+.di-warning { background:var(--c-warning) }
+.di-error { background:var(--c-danger) }
+.di-critical { background:var(--c-danger) }
 
 @media (max-width:768px) { .kpi-row { grid-template-columns:repeat(2,1fr) } }
 </style>

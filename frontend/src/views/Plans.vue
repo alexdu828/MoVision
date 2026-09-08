@@ -431,7 +431,7 @@ onMounted(load)
 
 <style scoped>
 .head-row { display:flex;justify-content:space-between;align-items:center;margin-bottom:10px }
-.page-title { font-weight:700;font-size:16px;margin:0 }
+.page-title { font-weight:700;font-size:20px;margin:0;letter-spacing:-0.02em;font-family:'Outfit','Inter',sans-serif }
 .mono { font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }

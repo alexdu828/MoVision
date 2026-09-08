@@ -30,7 +30,7 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), server_default="", comment="描述"),
         sa.Column("template_ids", sa.JSON(), nullable=False,
                   comment="关联巡检模板ID列表"),
-        sa.Column("enabled", sa.Boolean(), server_default=sa.text("1"), comment="是否启用"),
+        sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), comment="是否启用"),
         sa.Column("period_type", sa.String(20), nullable=False, server_default="daily",
                   comment="daily/weekly/monthly"),
         sa.Column("send_time", sa.String(5), nullable=False, server_default="18:30",

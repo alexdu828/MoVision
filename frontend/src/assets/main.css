@@ -293,8 +293,8 @@ a:hover { opacity: 0.85; }
   font-weight: 600;
   font-size: 13px;
 }
-.el-button { font-weight: 500 !important; font-size: 12px !important; }
-.el-button--small { font-size: 11px !important; }
+.el-button { font-weight: 500 !important; font-size: 13px !important; }
+.el-button--small { font-size: 12px !important; }
 .el-table th.el-table__cell {
   background: var(--c-table-head-bg) !important;
   color: var(--c-text-sub) !important;
@@ -574,6 +574,37 @@ a:hover { opacity: 0.85; }
 .el-button--primary.is-disabled {
   background-image: none !important;
   box-shadow: none !important;
+}
+
+/* ─── 表格行内操作区：统一排列/尺寸（不再挤在一行底部） ─── */
+.cell-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.cell-ops .el-button.is-link {
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  margin: 0 !important;
+}
+.cell-ops .el-button.is-link:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.cell-ops .el-button.is-link.is-disabled:hover { background: transparent; }
+.cell-ops .el-button--small {
+  min-height: 26px;
+  padding: 5px 12px;
+}
+
+/* 表格行留白略增，配合 26px 操作按钮 */
+.el-table td.el-table__cell { padding-top: 10px; padding-bottom: 10px; }
+
+@media (max-width: 768px) {
+  .cell-ops { flex-wrap: wrap; row-gap: 4px; }
 }
 
 /* ─── 页面标题（各视图顶部 <h2>） ─── */

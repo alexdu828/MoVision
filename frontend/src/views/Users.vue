@@ -31,22 +31,24 @@
         <el-table-column prop="created_at" label="创建时间" min-width="170">
           <template #default="{ row }">{{ fmt(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="320" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openRole(row)">改角色</el-button>
-            <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
-            <el-button
-              v-if="row.is_active"
-              link type="warning"
-              :disabled="row.username === authStore.username"
-              @click="toggleActive(row, false)"
-            >禁用</el-button>
-            <el-button v-else link type="success" @click="toggleActive(row, true)">启用</el-button>
-            <el-button
-              link type="danger"
-              :disabled="row.username === authStore.username"
-              @click="remove(row)"
-            >删除</el-button>
+            <div class="cell-ops">
+              <el-button link type="primary" @click="openRole(row)">改角色</el-button>
+              <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
+              <el-button
+                v-if="row.is_active"
+                link type="warning"
+                :disabled="row.username === authStore.username"
+                @click="toggleActive(row, false)"
+              >禁用</el-button>
+              <el-button v-else link type="success" @click="toggleActive(row, true)">启用</el-button>
+              <el-button
+                link type="danger"
+                :disabled="row.username === authStore.username"
+                @click="remove(row)"
+              >删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>

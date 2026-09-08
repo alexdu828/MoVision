@@ -72,12 +72,12 @@
             <span :style="{ color: row.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">{{ row.critical_count || 0 }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
-            <div style="display:flex;gap:4px;align-items:center">
-              <el-button size="small" @click="viewTaskReport(row)" style="font-size:11px">查看</el-button>
+            <div class="cell-ops">
+              <el-button size="small" @click="viewTaskReport(row)">查看</el-button>
               <el-dropdown trigger="click" @command="(cmd:string) => exportTask(row, cmd)">
-                <el-button size="small" style="font-size:11px">导出 <el-icon><ArrowDown /></el-icon></el-button>
+                <el-button size="small">导出 <el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="html">HTML</el-dropdown-item>
@@ -88,7 +88,7 @@
               </el-dropdown>
               <el-popconfirm title="确定删除此报告？" @confirm="deleteTask(row)">
                 <template #reference>
-                  <el-button size="small" type="danger" style="font-size:11px"><el-icon><Delete /></el-icon></el-button>
+                  <el-button size="small" type="danger"><el-icon><Delete /></el-icon></el-button>
                 </template>
               </el-popconfirm>
             </div>
@@ -137,11 +137,13 @@
       <el-table-column label="生成时间" width="130">
         <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="170" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
-          <el-button link size="small" @click.stop="openRecords(row, 'plan')">记录</el-button>
-          <el-button link size="small" @click.stop="exportDigest(row)">导出</el-button>
+          <div class="cell-ops">
+            <el-button link type="primary" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
+            <el-button link @click.stop="openRecords(row, 'plan')">记录</el-button>
+            <el-button link @click.stop="exportDigest(row)">导出</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -214,12 +216,14 @@
           <span class="mono">{{ row.total_reports || 0 }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click.stop="openDrawer(row)">展开</el-button>
-          <el-button link @click.stop="viewFullDetail(row)">详情</el-button>
-          <el-button link @click.stop="openRecords(row, 'global')">记录</el-button>
-          <el-button link @click.stop="exportDigest(row)">导出</el-button>
+          <div class="cell-ops">
+            <el-button link type="primary" @click.stop="openDrawer(row)">展开</el-button>
+            <el-button link @click.stop="viewFullDetail(row)">详情</el-button>
+            <el-button link @click.stop="openRecords(row, 'global')">记录</el-button>
+            <el-button link @click.stop="exportDigest(row)">导出</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>

@@ -57,27 +57,29 @@
           <span v-else style="color:var(--c-text-muted);font-size:11px">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="280" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
-          <el-button type="success" link :loading="runningRow === row.id" :disabled="!row.enabled"
-            :title="row.enabled ? '立即执行一次巡检' : '模板已禁用，启用后可执行'"
-            @click="runTemplate(row)">
-            巡检
-          </el-button>
-          <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
-            编辑
-          </el-button>
-          <el-button type="warning" link @click="copyTemplate(row)">
-            复制
-          </el-button>
-          <el-popconfirm
-            title="确定删除此模板？"
-            @confirm="deleteTemplate(row)"
-          >
-            <template #reference>
-              <el-button type="danger" link>删除</el-button>
-            </template>
-          </el-popconfirm>
+          <div class="cell-ops">
+            <el-button type="success" link :loading="runningRow === row.id" :disabled="!row.enabled"
+              :title="row.enabled ? '立即执行一次巡检' : '模板已禁用，启用后可执行'"
+              @click="runTemplate(row)">
+              巡检
+            </el-button>
+            <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
+              编辑
+            </el-button>
+            <el-button type="warning" link @click="copyTemplate(row)">
+              复制
+            </el-button>
+            <el-popconfirm
+              title="确定删除此模板？"
+              @confirm="deleteTemplate(row)"
+            >
+              <template #reference>
+                <el-button type="danger" link>删除</el-button>
+              </template>
+            </el-popconfirm>
+          </div>
         </template>
       </el-table-column>
     </el-table>

@@ -79,13 +79,15 @@
           <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right">
+      <el-table-column label="操作" width="350" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button link size="small" @click="toggleExpand(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template><span style="margin-left:2px">{{ expandedKeys.includes(row.id) ? '▴' : '▾' }}</span></el-button>
-          <el-button link type="primary" size="small" :loading="runningId === row.id" @click="runNow(row)">立即发送</el-button>
-          <el-button link size="small" @click="viewReports(row)">报告</el-button>
-          <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+          <div class="cell-ops">
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button link @click="toggleExpand(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template><span style="margin-left:2px">{{ expandedKeys.includes(row.id) ? '▴' : '▾' }}</span></el-button>
+            <el-button link type="primary" :loading="runningId === row.id" @click="runNow(row)">立即发送</el-button>
+            <el-button link @click="viewReports(row)">报告</el-button>
+            <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>

@@ -341,3 +341,121 @@ class PaginatedResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+# ─── 汇总分析计划（v1.5.0）───────────────────────────────
+
+VALID_PLAN_PERIODS = ("daily", "weekly", "monthly")
+VALID_NOTIFY_METHODS = {"email", "wechat", "dingtalk", ""}
+
+
+class ReportPlanBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str = ""
+    template_ids: list[int] = Field(..., min_length=1, description="关联模板ID，至少 1 个")
+    period_type: str = "daily"
+    send_time: str = "18:30"
+    day_of_week: int = Field(0, ge=0, le=6)
+    day_of_month: int = Field(1, ge=1, le=28)
+    exec_lead_minutes: int = Field(60, ge=5, le=720)
+    notify_method: str = ""
+    notify_target: str = ""
+
+    @field_validator("period_type")
+    @classmethod
+    def _check_period(cls, v: str) -> str:
+        if v not in VALID_PLAN_PERIODS:
+            raise ValueError(f"period_type 必须为 {'/'.join(VALID_PLAN_PERIODS)}")
+        return v
+
+    @field_validator("send_time")
+    @classmethod
+    def _check_send_time(cls, v: str) -> str:
+        import re
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v or ""):
+            raise ValueError("send_time 格式应为 HH:MM")
+        return v
+
+    @field_validator("template_ids")
+    @classmethod
+    def _check_tpl_ids(cls, v: list[int]) -> list[int]:
+        if any(i <= 0 for i in v):
+            raise ValueError("模板ID非法")
+        # 去重保序，避免前端重复勾选落库
+        return sorted(set(v))
+
+    @field_validator("notify_method")
+    @classmethod
+    def _check_notify(cls, v: str) -> str:
+        parts = {p.strip() for p in (v or "").split(",") if p.strip()}
+        bad = parts - VALID_NOTIFY_METHODS
+        if bad:
+            raise ValueError(f"不支持的通知渠道: {','.join(sorted(bad))}")
+        return ",".join(sorted(parts))
+
+
+class ReportPlanCreate(ReportPlanBase):
+    enabled: bool = True
+
+
+class ReportPlanUpdate(BaseModel):
+    """部分字段更新；template_ids 变更时后端同步重排执行任务。"""
+    name: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = None
+    template_ids: list[int] | None = Field(None, min_length=1)
+    period_type: str | None = None
+    send_time: str | None = None
+    day_of_week: int | None = Field(None, ge=0, le=6)
+    day_of_month: int | None = Field(None, ge=1, le=28)
+    exec_lead_minutes: int | None = Field(None, ge=5, le=720)
+    notify_method: str | None = None
+    notify_target: str | None = None
+    enabled: bool | None = None
+
+    # 与 Create 同口径校验；None（未传）直接放行
+    @field_validator("period_type")
+    @classmethod
+    def _check_period(cls, v):
+        if v is not None and v not in VALID_PLAN_PERIODS:
+            raise ValueError(f"period_type 必须为 {'/'.join(VALID_PLAN_PERIODS)}")
+        return v
+
+    @field_validator("send_time")
+    @classmethod
+    def _check_send_time(cls, v):
+        import re
+        if v is not None and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
+            raise ValueError("send_time 格式应为 HH:MM")
+        return v
+
+    @field_validator("template_ids")
+    @classmethod
+    def _check_tpl_ids(cls, v):
+        if v is None:
+            return v
+        if any(i <= 0 for i in v):
+            raise ValueError("模板ID非法")
+        return sorted(set(v))
+
+    @field_validator("notify_method")
+    @classmethod
+    def _check_notify(cls, v):
+        if v is None:
+            return v
+        parts = {p.strip() for p in (v or "").split(",") if p.strip()}
+        bad = parts - VALID_NOTIFY_METHODS
+        if bad:
+            raise ValueError(f"不支持的通知渠道: {','.join(sorted(bad))}")
+        return ",".join(sorted(parts))
+
+
+class ReportPlanOut(ReportPlanBase):
+    id: int
+    enabled: bool
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    # 附加信息（路由层计算）：模板名列表与跨计划引用提醒（同模板允许多计划引用，仅提示）
+    template_names: list[str] = []
+    shared_templates: list[dict] = []  # [{template_id, template_name, other_plans:[名]}]
+
+    model_config = {"from_attributes": True}

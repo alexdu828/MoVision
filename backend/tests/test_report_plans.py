@@ -1,0 +1,182 @@
+"""汇总分析计划 P1 单元测试：迁移结构、schema 校验、CRUD 路由行为。
+
+用内存 SQLite（ATTACH 出 public 库以匹配模型 schema="public"）直调路由函数，
+不依赖 FastAPI 应用/真实 PG，与仓库现有"纯单元/桩"风格一致。
+"""
+
+import asyncio
+import re
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base
+from app.models.models import ReportPlan, InspectionTemplate, DigestReport
+from app.routers import report_plans as rp
+from app.schemas.schemas import ReportPlanCreate, ReportPlanUpdate
+
+
+# ─── 测试库 ─────────────────────────────────────────────
+
+@pytest.fixture()
+def db():
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def _attach(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("ATTACH DATABASE ':memory:' AS public")
+        cur.close()
+
+    Base.metadata.create_all(engine, tables=[
+        InspectionTemplate.__table__, ReportPlan.__table__,
+        DigestReport.__table__,
+    ])
+    session = sessionmaker(bind=engine)()
+    yield session
+    session.close()
+
+
+ADMIN = type("TP", (), {"sub": "admin", "role": "admin", "pv": 0})()
+
+
+def _call(fn, *a, **kw):
+    """路由函数是 async：统一用 asyncio.run 调用。"""
+    return asyncio.run(fn(*a, **kw))
+
+
+def _mk_tpl(db, tid=1, name="交易巡检", enabled=True):
+    t = InspectionTemplate(id=tid, name=name, host_group_ids=[1], checks=[],
+                           enabled=enabled)
+    db.add(t)
+    db.commit()
+    return t
+
+
+def _create(name="核心日报", tids=(1,), period="daily", send="18:30",
+            method="email", target="a@b.com"):
+    return ReportPlanCreate(name=name, template_ids=list(tids),
+                            period_type=period, send_time=send,
+                            notify_method=method, notify_target=target)
+
+
+# ─── schema 校验 ────────────────────────────────────────
+
+def test_schema_validates_fields():
+    with pytest.raises(ValidationError, match="HH:MM"):
+        _create(send="18点30")
+    with pytest.raises(ValidationError, match="period_type"):
+        _create(period="hourly")
+    with pytest.raises(ValidationError, match="通知渠道"):
+        _create(method="email,ftp")
+    with pytest.raises(ValidationError, match="模板ID"):
+        _create(tids=(0,))
+    with pytest.raises(ValidationError):
+        _create(tids=())
+
+
+def test_schema_dedups_and_sorts_template_ids():
+    p = _create(tids=(3, 1, 3, 2))
+    assert p.template_ids == [1, 2, 3]
+
+
+# ─── CRUD 行为 ──────────────────────────────────────────
+
+def test_create_and_get(db):
+    _mk_tpl(db, 1)
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    assert out["id"] > 0 and out["template_names"] == ["交易巡检"]
+    got = _call(rp.get_plan, out["id"], db=db, user=ADMIN)
+    assert got["name"] == "核心日报" and got["send_time"] == "18:30"
+
+
+def test_create_rejects_bad_input(db):
+    # 模板不存在
+    with pytest.raises(HTTPException, match="模板不存在"):
+        _call(rp.create_plan, _create(tids=(99,)), db=db, user=ADMIN, _r=ADMIN)
+    # 有渠道无收件人
+    _mk_tpl(db, 1)
+    with pytest.raises(HTTPException, match="收件人"):
+        _call(rp.create_plan, _create(target=""), db=db, user=ADMIN, _r=ADMIN)
+    # 重名
+    _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    with pytest.raises(HTTPException, match="名称已存在"):
+        _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+
+
+def test_update_partial_fields(db):
+    _mk_tpl(db, 1)
+    _mk_tpl(db, 2, name="DB巡检")
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    upd = _call(rp.update_plan, out["id"],
+                ReportPlanUpdate(template_ids=[1, 2], send_time="09:00"),
+                db=db, user=ADMIN, _r=ADMIN)
+    assert upd["template_ids"] == [1, 2] and upd["send_time"] == "09:00"
+    assert upd["name"] == "核心日报"          # 未传字段保持不变
+    assert upd["period_type"] == "daily"
+    with pytest.raises(ValidationError):     # 非法时间在建 schema 时即拦截（422 级）
+        ReportPlanUpdate(send_time="25:00")
+
+
+def test_shared_templates_hint(db):
+    _mk_tpl(db, 1)
+    _mk_tpl(db, 2, name="DB巡检")
+    a = _call(rp.create_plan, _create(name="计划A", tids=(1, 2)),
+              db=db, user=ADMIN, _r=ADMIN)
+    b = _call(rp.create_plan, _create(name="计划B", tids=(2,)),
+              db=db, user=ADMIN, _r=ADMIN)
+    assert b["shared_templates"] == [
+        {"template_id": 2, "template_name": "DB巡检", "other_plans": ["计划A"]}]
+    # 不互斥：创建成功即提醒；反向提示在事后查询中可见
+    a_after = _call(rp.get_plan, a["id"], db=db, user=ADMIN)
+    assert a_after["shared_templates"][0]["other_plans"] == ["计划B"]
+
+
+def test_list_and_delete(db):
+    _mk_tpl(db, 1)
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    assert [p["id"] for p in _call(rp.list_plans, db=db, user=ADMIN)] == [out["id"]]
+    _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
+    assert _call(rp.list_plans, db=db, user=ADMIN) == []
+    with pytest.raises(HTTPException, match="计划不存在"):
+        _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
+
+
+# ─── 迁移链完整性（0001..0013 线性、可 import）──────────
+
+def test_migration_chain_head_0013():
+    import importlib.util
+    from pathlib import Path
+    vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
+    chain, prev = {}, None
+    for f in vs:
+        spec = importlib.util.spec_from_file_location(f.stem, f)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        chain[mod.revision] = mod.down_revision
+        assert mod.down_revision == prev, f"{f.name} 链断裂"
+        prev = mod.revision
+    assert prev == "0013" and chain["0013"] == "0012"
+
+
+# ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────
+
+def test_digest_plan_id_defaults_to_global(db):
+    from app.models.models import DigestReport
+    from datetime import datetime
+    d = DigestReport(period_type="daily", date_start=datetime(2026, 9, 8),
+                     date_end=datetime(2026, 9, 8, 23, 55), biz_date=datetime(2026, 9, 8).date())
+    db.add(d)
+    db.commit()
+    assert d.plan_id == 0                      # 全局综合报告哨兵
+    uq = [c for c in ReportPlan.__table__.constraints if c.name]  # 冒烟：计划表无多余约束
+    assert not uq
+    from sqlalchemy.schema import UniqueConstraint
+    dig_uqs = [c for c in DigestReport.__table__.constraints
+               if isinstance(c, UniqueConstraint)]
+    assert any(c.name == "uq_patrol_digest_reports_period_biz_plan" and
+               [col.name for col in c.columns] == ["period_type", "biz_date", "plan_id"]
+               for c in dig_uqs)

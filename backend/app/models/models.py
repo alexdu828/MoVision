@@ -126,6 +126,9 @@ class ScheduleJob(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(200), nullable=False, comment="任务名称")
     template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
+    # 汇总分析计划 v1.5.0：计划保存时自动维护的执行任务携带 plan_id；手工/存量任务为 NULL。
+    # 注意：notify_*/report_* 列自 v1.5.0 计内已废弃（由迁移 0014 删除），新代码一律不得读写。
+    plan_id = Column(Integer, ForeignKey("public.patrol_report_plans.id"), index=True, nullable=True, comment="所属汇总分析计划（NULL=手工/存量任务）")
     schedule_type = Column(SAEnum(ScheduleType, native_enum=False), default=ScheduleType.CRON, comment="调度类型")
     cron_expression = Column(String(100), default="0 8 * * *", comment="cron 表达式（默认每天早上8点）")
     interval_seconds = Column(Integer, default=3600, comment="间隔秒数（interval 类型时使用）")
@@ -297,22 +300,53 @@ class PeriodicReportTask(Base):
     created_at = Column(DateTime, default=datetime.now)
 
 
-class DigestReport(Base):
-    """综合报告实例（日报/周报/月报）。
+class ReportPlan(Base):
+    """汇总分析计划（v1.5.0）：面向汇报的计划实体。
 
-    - daily：汇总当天所有子报告（PeriodicReportTask）统计，AI 综合分析后合并发送一封邮件，
-      child_ids = 子报告 PeriodicReportTask.id 列表；
-    - weekly/monthly：汇总周期内所有 daily 综合报告，AI 做总体分析 + 详细趋势分析，
-      child_ids = daily DigestReport.id 列表。
+    一个计划 = 一组巡检模板 + 汇总周期/发送时刻 + 收件人/渠道；
+    保存时自动为每个关联模板维护执行任务（ScheduleJob.plan_id 回填），
+    到点汇总范围内模板的当天数据生成一份计划报告（DigestReport.plan_id=本计划），
+    AI 整体分析仅发生在这顶层一次。设计见 docs/汇总分析计划改造方案.md。
+    """
+    __tablename__ = "patrol_report_plans"
+    __table_args__ = {"schema": "public", "comment": "汇总分析计划"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="计划名称")
+    description = Column(Text, default="", comment="描述")
+    template_ids = Column(JSON, nullable=False, default=list, comment="关联巡检模板ID列表")
+    enabled = Column(Boolean, default=True, comment="是否启用")
+    # 汇总与发送：daily 每天 send_time；weekly=每 day_of_week(0=周一) send_time；
+    # monthly=每月 day_of_month 日 send_time
+    period_type = Column(String(20), nullable=False, default="daily", comment="daily/weekly/monthly")
+    send_time = Column(String(5), nullable=False, default="18:30", comment="发送时刻 HH:MM")
+    day_of_week = Column(Integer, default=0, comment="weekly：周几发送 0~6（0=周一）")
+    day_of_month = Column(Integer, default=1, comment="monthly：几号发送 1~28")
+    exec_lead_minutes = Column(Integer, default=60, comment="执行提前量（分钟）：自动排巡检 = 发送时刻 - N 分钟，多模板逐 +2min 错峰")
+    notify_method = Column(String(60), default="", comment="通知渠道，逗号分隔 email/wechat/dingtalk")
+    notify_target = Column(String(500), default="", comment="收件人（邮箱/群机器人目标）")
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class DigestReport(Base):
+    """报告实例（v1.5.0 双轨：全局综合报告 plan_id=0 / 计划报告 plan_id>0 × 日/周/月）。
+
+    全局与计划报告均直接聚合 InspectionTask（v1.3.0 的子日报 child_ids 链路已废除，
+    存量行的 child_ids 仅作历史参考）。
     """
     __tablename__ = "patrol_digest_reports"
     __table_args__ = (
-        UniqueConstraint("period_type", "biz_date", name="uq_patrol_digest_reports_period_biz_date"),
-        {"schema": "public", "comment": "综合报告实例（日报/周报/月报）"},
+        # v1.5.0 双轨：plan_id=0 为全局综合报告（管理层），>0 为计划报告（各团队）。
+        # 用 0 哨兵而非 NULL：Postgres UNIQUE 不比较 NULL，NULL 会使判重失效。
+        UniqueConstraint("period_type", "biz_date", "plan_id", name="uq_patrol_digest_reports_period_biz_plan"),
+        {"schema": "public", "comment": "报告实例（全局/计划 × 日/周/月）"},
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     period_type = Column(String(20), index=True, comment="daily/weekly/monthly")
+    plan_id = Column(Integer, nullable=False, default=0, server_default="0", index=True,
+                     comment="0=全局综合报告；>0=patrol_report_plans.id 计划报告")
     date_start = Column(DateTime, nullable=False, comment="统计起始")
     date_end = Column(DateTime, nullable=False, comment="统计截止")
     # 业务日期（判重唯一键，由流水线启动时确定，不随落库时刻漂移）：

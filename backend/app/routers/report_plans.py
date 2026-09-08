@@ -1,0 +1,168 @@
+"""汇总分析计划路由（v1.5.0 P1：CRUD 与校验）。
+
+计划的职责模型：面向汇报（关联哪些模板、什么周期、几点发、发给谁）。
+P1 仅提供数据层能力；保存时自动编排执行任务（ensure_plan_jobs）与到点生成
+计划报告的管线在 P2 接入，届时本路由的 create/update/delete 将联动调度器。
+
+设计文档：docs/汇总分析计划改造方案.md
+"""
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.models import InspectionTemplate, ReportPlan
+from app.routers.auth import get_current_user, require_role, TokenPayload
+from app.schemas.schemas import ReportPlanCreate, ReportPlanUpdate, ReportPlanOut
+
+router = APIRouter()
+
+
+def _plan_out(db: Session, plan: ReportPlan) -> dict:
+    """组装输出：补模板名与跨计划引用提示（允许引用，仅提醒不互斥）。"""
+    ids = plan.template_ids or []
+    names = {}
+    if ids:
+        for t in db.query(InspectionTemplate.id, InspectionTemplate.name) \
+                .filter(InspectionTemplate.id.in_(ids)).all():
+            names[t.id] = t.name
+    shared = []
+    if ids:
+        others = db.query(ReportPlan).filter(ReportPlan.id != plan.id).all()
+        for tid in ids:
+            hit = [p.name for p in others if tid in (p.template_ids or [])]
+            if hit:
+                shared.append({"template_id": tid,
+                               "template_name": names.get(tid, str(tid)),
+                               "other_plans": hit})
+    return {
+        "id": plan.id,
+        "name": plan.name,
+        "description": plan.description or "",
+        "template_ids": ids,
+        "period_type": plan.period_type,
+        "send_time": plan.send_time,
+        "day_of_week": plan.day_of_week if plan.day_of_week is not None else 0,
+        "day_of_month": plan.day_of_month if plan.day_of_month is not None else 1,
+        "exec_lead_minutes": plan.exec_lead_minutes if plan.exec_lead_minutes is not None else 60,
+        "notify_method": plan.notify_method or "",
+        "notify_target": plan.notify_target or "",
+        "enabled": bool(plan.enabled),
+        "created_at": plan.created_at,
+        "updated_at": plan.updated_at,
+        "template_names": [names.get(i, f"#{i}(已删除)") for i in ids],
+        "shared_templates": shared,
+    }
+
+
+def _validate_templates(db: Session, template_ids: list[int]) -> None:
+    found = {t.id for t in db.query(InspectionTemplate.id)
+             .filter(InspectionTemplate.id.in_(template_ids)).all()}
+    missing = [i for i in template_ids if i not in found]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"模板不存在: {missing}")
+
+
+def _validate_notify(db: Session, notify_method: str, notify_target: str) -> None:
+    if notify_method and notify_method.strip():
+        if not notify_target or not notify_target.strip():
+            raise HTTPException(status_code=400, detail="配置了通知渠道时必须填写收件人")
+
+
+def _get_plan_or_404(db: Session, plan_id: int) -> ReportPlan:
+    plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="计划不存在")
+    return plan
+
+
+@router.get("", response_model=list[ReportPlanOut])
+async def list_plans(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """计划列表（按 id 倒序）。"""
+    plans = db.query(ReportPlan).order_by(ReportPlan.id.desc()).all()
+    return [_plan_out(db, p) for p in plans]
+
+
+@router.get("/{plan_id}", response_model=ReportPlanOut)
+async def get_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    return _plan_out(db, _get_plan_or_404(db, plan_id))
+
+
+@router.post("", response_model=ReportPlanOut, status_code=201)
+async def create_plan(
+    data: ReportPlanCreate,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """创建计划。重名拒绝；模板 ID 必须全部存在。"""
+    if db.query(ReportPlan).filter(ReportPlan.name == data.name).first():
+        raise HTTPException(status_code=400, detail="计划名称已存在")
+    _validate_templates(db, data.template_ids)
+    _validate_notify(db, data.notify_method, data.notify_target)
+
+    plan = ReportPlan(
+        name=data.name, description=data.description,
+        template_ids=data.template_ids, enabled=data.enabled,
+        period_type=data.period_type, send_time=data.send_time,
+        day_of_week=data.day_of_week, day_of_month=data.day_of_month,
+        exec_lead_minutes=data.exec_lead_minutes,
+        notify_method=data.notify_method, notify_target=data.notify_target,
+    )
+    db.add(plan)
+    db.commit()
+    db.refresh(plan)
+    # TODO(P2): ensure_plan_jobs(db, plan) —— 自动编排/错峰执行任务并注册调度
+    return _plan_out(db, plan)
+
+
+@router.put("/{plan_id}", response_model=ReportPlanOut)
+async def update_plan(
+    plan_id: int,
+    data: ReportPlanUpdate,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """更新计划（部分字段）。"""
+    plan = _get_plan_or_404(db, plan_id)
+    patch = data.model_dump(exclude_unset=True)
+
+    if "name" in patch and patch["name"] != plan.name:
+        if db.query(ReportPlan).filter(ReportPlan.name == patch["name"],
+                                       ReportPlan.id != plan_id).first():
+            raise HTTPException(status_code=400, detail="计划名称已存在")
+    if "template_ids" in patch and patch["template_ids"]:
+        _validate_templates(db, patch["template_ids"])
+    merged_method = patch.get("notify_method", plan.notify_method) or ""
+    merged_target = patch.get("notify_target", plan.notify_target) or ""
+    _validate_notify(db, merged_method, merged_target)
+
+    for k, v in patch.items():
+        setattr(plan, k, v)
+    db.commit()
+    db.refresh(plan)
+    # TODO(P2): 模板集合/时间变更时重排执行任务（ensure_plan_jobs 幂等）
+    return _plan_out(db, plan)
+
+
+@router.delete("/{plan_id}")
+async def delete_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """删除计划。已生成的计划报告（digest.plan_id）保留为历史。"""
+    plan = _get_plan_or_404(db, plan_id)
+    db.delete(plan)
+    db.commit()
+    # TODO(P2): 级联禁用 plan_id 关联的执行任务（不删除，保留执行历史）
+    return {"message": "已删除"}

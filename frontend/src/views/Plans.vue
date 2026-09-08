@@ -3,9 +3,14 @@
   <div class="page-container">
     <div class="head-row">
       <h2 class="page-title">巡检计划</h2>
-      <el-button type="primary" size="small" @click="openCreate">
-        <el-icon><Plus /></el-icon> 新建计划
-      </el-button>
+      <div style="display:flex;gap:8px">
+        <el-badge v-if="orphanJobs.length" :value="orphanJobs.length" type="warning">
+          <el-button size="small" plain @click="openTasks(null)">独立任务</el-button>
+        </el-badge>
+        <el-button type="primary" size="small" @click="openCreate">
+          <el-icon><Plus /></el-icon> 新建计划
+        </el-button>
+      </div>
     </div>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
       title="一个计划 = 一组巡检模板 + 汇总周期 + 发送时刻 + 收件人。保存后系统自动为每个模板编排巡检执行（发送前约 N 分钟、逐个错峰），到点汇总当天数据生成一份精简计划报告并做一次 AI 整体分析。" />
@@ -56,9 +61,10 @@
           <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="250" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button link size="small" @click="openTasks(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template></el-button>
           <el-button link type="primary" size="small" :loading="runningId === row.id" @click="runNow(row)">立即发送</el-button>
           <el-button link size="small" @click="viewReports(row)">报告</el-button>
           <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
@@ -135,6 +141,81 @@
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-drawer>
+
+    <!-- 执行任务抽屉（v1.5.1：自「执行任务明细」页合并而来） -->
+    <el-drawer v-model="tasksVisible" :title="tasksTitle" size="720px" direction="rtl">
+      <div class="tasks-tip">
+        <span v-if="tasksPlan">执行任务由计划自动编排（{{ periodText(tasksPlan) }} {{ tasksPlan.send_time }} 发送，提前 {{ tasksPlan.exec_lead_minutes }} 分钟起逐个错峰巡检）；临时停用后，下次保存计划会按计划配置恢复。</span>
+        <span v-else>未归属任何计划的手工/存量执行任务。建议尽快迁移到「巡检计划」管理：新建计划关联对应模板后，删除这里的旧任务。</span>
+      </div>
+      <el-table :data="drawerJobs" size="small" stripe style="width:100%">
+        <el-table-column label="任务" min-width="150">
+          <template #default="{ row }">
+            <span style="font-weight:500">{{ row.name }}</span>
+            <div v-if="!row.plan_id" class="mono" style="font-size:10px;color:var(--c-text-muted)">模板：{{ row.template_name || '#' + row.template_id }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="调度" width="140">
+          <template #default="{ row }">
+            <span style="font-size:12px">{{ cronText(row) }}</span>
+            <div class="mono" style="font-size:10px;color:var(--c-text-muted)">{{ row.cron_expression || row.schedule_type }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="上次" width="110">
+          <template #default="{ row }">
+            <span class="mono" style="font-size:11px">{{ fmtShort(row.last_run_at) }}</span>
+            <el-tooltip v-if="row.last_run_status === 'failed' && row.last_run_error" :content="row.last_run_error" placement="top">
+              <div><el-tag size="small" type="danger">失败</el-tag></div>
+            </el-tooltip>
+            <el-tag v-else-if="row.last_run_status === 'success'" size="small" type="success">成</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="下次" width="80">
+          <template #default="{ row }"><span class="mono" style="font-size:11px">{{ row.enabled ? fmtShort(row.next_run_at) : '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="启用" width="55" align="center">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggleJob(row, v)" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="155" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" link type="primary" :loading="jobRunning[row.id]" @click="runJob(row)">执行</el-button>
+            <el-button size="small" link @click="showHistory(row)">历史</el-button>
+            <el-popconfirm title="删除该执行任务？" @confirm="removeJob(row)">
+              <template #reference><el-button size="small" link type="danger">删除</el-button></template>
+            </el-popconfirm>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!drawerJobs.length" :image-size="50"
+        :description="tasksPlan ? '计列还未编排执行任务（保存计划后自动生成）' : '没有独立任务'" />
+    </el-drawer>
+
+    <!-- 执行历史弹窗（抽屉内二级） -->
+    <el-dialog v-model="histVisible" :title="'执行历史 · ' + histName" width="640px" append-to-body>
+      <el-table :data="histTasks" v-loading="histLoading" size="small" style="width:100%">
+        <el-table-column label="时间" width="110">
+          <template #default="{ row }"><span class="mono">{{ fmtShort(row.started_at || row.finished_at) }}</span></template>
+        </el-table-column>
+        <el-table-column label="状态" width="80">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 'completed' ? 'success' : row.status === 'failed' ? 'danger' : 'warning'">
+              {{ ({ completed: '完成', failed: '失败', running: '执行中' } as Record<string,string>)[row.status] || row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="overall_score" label="得分" width="60" />
+        <el-table-column label="问题(告/错/严)" width="120">
+          <template #default="{ row }">{{ row.warning_count }} / {{ row.error_count }} / {{ row.critical_count }}</template>
+        </el-table-column>
+        <el-table-column label="" width="70">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="router.push('/tasks/' + row.id)">报告 →</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -144,8 +225,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled } from '@element-plus/icons-vue'
 import http from '@/api/http'
+import { inspectionAPI } from '@/api'
+import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const router = useRouter()
+const { formatShort: fmtShort } = useTimeFormat()
 const loading = ref(false)
 const saving = ref(false)
 const runningId = ref<number | null>(null)
@@ -202,8 +286,79 @@ async function load() {
     plans.value = await http.get('/report-plans') as any
     const tpls: any = await http.get('/templates')
     templates.value = Array.isArray(tpls) ? tpls : (tpls.items || [])
+    jobs.value = await http.get('/scheduler') as any
   } catch { plans.value = [] }
   finally { loading.value = false }
+}
+
+// ─── 执行任务抽屉（v1.5.1 自独立页合并）───
+const jobs = ref<any[]>([])
+const tasksVisible = ref(false)
+const tasksPlan = ref<any>(null)          // null = 独立任务视图
+const tasksTitle = computed(() => tasksPlan.value ? `执行任务 · ${tasksPlan.value.name}` : '独立执行任务（手工/存量）')
+function tasksOf(pid: number) { return jobs.value.filter((j: any) => j.plan_id === pid) }
+const orphanJobs = computed(() => jobs.value.filter((j: any) => !j.plan_id))
+const drawerJobs = computed(() => tasksPlan.value ? tasksOf(tasksPlan.value.id) : orphanJobs.value)
+function openTasks(plan: any) { tasksPlan.value = plan; tasksVisible.value = true }
+
+// cron → 人话（覆盖计划编排生成的常见形态）
+function cronText(row: any) {
+  const c = row.cron_expression || ''
+  const m = c.match(/^(\d+)\s+(\d+)\s+(\S+)\s+\*\s+(\S+)$/)
+  if (m && row.schedule_type === 'cron') {
+    const [, mm, hh, dom, dow] = m
+    const t = `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`
+    if (dom !== '*' && dow === '*') return `每月${+dom}日 ${t}`
+    if (dow !== '*' && dom === '*') {
+      const map: Record<string, string> = { mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日' }
+      return `每周${map[dow] || dow} ${t}`
+    }
+    if (dom === '*' && dow === '*') return `每天 ${t}`
+  }
+  return c || row.schedule_type || '—'
+}
+
+const jobRunning = ref<Record<number, boolean>>({})
+async function toggleJob(row: any, v: boolean) {
+  try {
+    await http.put(`/scheduler/${row.id}`, { enabled: v })
+    row.enabled = v
+    ElMessage.success(v ? '已启用' : '已暂停（下次保存计划时会按计划配置恢复）')
+  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '操作失败') }
+}
+
+async function runJob(row: any) {
+  jobRunning.value = { ...jobRunning.value, [row.id]: true }
+  try {
+    const resp: any = await http.post(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null, { timeout: 600000 })
+    if (resp?.status === 'completed') ElMessage.success('执行完成')
+    else ElMessage.warning(`执行结束：${resp?.status || '未知'}`)
+    load()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '执行失败')
+  } finally { jobRunning.value = { ...jobRunning.value, [row.id]: false } }
+}
+
+async function removeJob(row: any) {
+  try {
+    await http.delete(`/scheduler/${row.id}`)
+    ElMessage.success('已删除（不影响计划：保存计划时会自动重建编排）')
+    load()
+  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '删除失败') }
+}
+
+const histVisible = ref(false)
+const histLoading = ref(false)
+const histName = ref('')
+const histTasks = ref<any[]>([])
+async function showHistory(row: any) {
+  histName.value = row.name
+  histVisible.value = true
+  histLoading.value = true
+  try {
+    histTasks.value = await inspectionAPI.listTasks({ schedule_job_id: row.id, limit: 20 }) as any
+  } catch { histTasks.value = [] }
+  finally { histLoading.value = false }
 }
 
 function openCreate() {
@@ -291,6 +446,7 @@ onMounted(load)
 .notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px }
+.tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .pv-title { font-size:12px;font-weight:700;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }
 </style>

@@ -85,7 +85,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Zabbix 智能巡检系统",
     description="基于 Zabbix API 的自动化巡检工具",
-    version="1.5.0",
+    version="1.5.1",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -114,4 +114,4 @@ app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["系
 @app.get("/api/v1/health")
 async def health_check():
     """健康检查接口"""
-    return {"status": "ok", "version": "1.5.0"}
+    return {"status": "ok", "version": "1.5.1"}

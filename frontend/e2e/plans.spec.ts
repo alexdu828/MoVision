@@ -118,14 +118,19 @@ test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', as
   await expect(row.locator('.type-daily')).toBeVisible()
 })
 
-test('PL4 执行任务明细：归属计划标签 + 启停 PUT', async ({ page }) => {
+test('PL4 计划抽屉内执行任务：人话调度/启停 PUT/旧路由重定向', async ({ page }) => {
   const seen: any = {}
   await mockApi(page, seen)
   await login(page)
+  // 旧地址重定向到计划页（书签兼容）
   await page.goto('/schedules')
-  const row = page.locator('.el-table__row', { hasText: '核心交易日报·交易巡检' })
-  await expect(row.getByText('核心交易日报', { exact: true })).toBeVisible()   // 归属计划 tag
-  await expect(row.getByText('每天 17:30')).toBeVisible()      // cron 人话化
-  await row.locator('.el-switch').click()
+  await expect(page).toHaveURL(/\/plans/)
+  // 行内「执行任务」打开抽屉
+  await page.locator('.el-table__row', { hasText: '核心交易日报' })
+    .getByRole('button', { name: /执行任务/ }).click()
+  const drawer = page.locator('.el-drawer').filter({ hasText: '执行任务 · 核心交易日报' })
+  const jobRow = drawer.locator('.el-table__row', { hasText: '核心交易日报·交易巡检' })
+  await expect(jobRow.getByText('每天 17:30')).toBeVisible()   // cron 人话化
+  await jobRow.locator('.el-switch').click()
   await expect.poll(() => seen.putJob?.enabled).toBe(false)
 })

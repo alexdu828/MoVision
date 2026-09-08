@@ -79,11 +79,9 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/Plans.vue'),
         meta: { title: '巡检计划', icon: 'Timer', roles: ['admin','operator'] },
       },
-      {
+      { // v1.5.1：执行任务明细已合入巡检计划页抽屉，旧地址重定向兼容书签
         path: 'schedules',
-        name: 'Schedules',
-        component: () => import('@/views/Schedules.vue'),
-        meta: { title: '执行任务明细', icon: 'Clock', roles: ['admin','operator'] },
+        redirect: '/plans',
       },
       {
         path: 'users',

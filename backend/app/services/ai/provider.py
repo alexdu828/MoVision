@@ -39,8 +39,10 @@ class OpenAICompatibleProvider(AIProvider):
         model: str,
         timeout: int = 60,
     ) -> None:
-        # 统一补齐端点路径，调用方传入裸 base url 或带 /chat/completions 均可
-        self.api_url = api_url.rstrip("/") + "/chat/completions"
+        # 统一补齐端点路径：裸 base url 或已带 /chat/completions 均可
+        # （此前无条件追加会得到 .../chat/completions/chat/completions → 404 全链路降级）
+        base = api_url.rstrip("/")
+        self.api_url = base if base.endswith("/chat/completions") else base + "/chat/completions"
         self.api_key = api_key
         self.model = model
         self.timeout = timeout

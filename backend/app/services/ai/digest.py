@@ -1,9 +1,11 @@
-"""报告层 AI 分析（全局综合日报 / 周报月报趋势 / 计划报告复用）。
+"""报告层 AI 分析（v1.9.0：计划报告整体分析 / 全局周月报趋势分析）。
 
 v1.5.0 起本模块是巡检报告链路唯一的 AI 出口（Zabbix 面板按需分析除外）；
-单任务 AI 概览（ai/overview.py）与逐检查项建议链路已随 P4 删除。
-- generate_daily_digest_overview：对当期巡检统计做整体综合分析（全局日报与计划报告共用）；
-- generate_trend_digest_overview：对周期内所有 daily 综合报告做总体分析 + 详细趋势分析。
+v1.9.0 全局综合日报下线后：
+- generate_daily_digest_overview：对「汇总分析计划」当期统计做整体综合分析
+  （计划报告唯一调用方；全局日报已下线，不再共用）；
+- generate_trend_digest_overview：对全局周/月报窗口内的**逐日直聚统计**做
+  总体分析 + 详细趋势分析（不再依赖每日日报及其 ai_brief）。
 
 实现要点：
 - 直接使用 OpenAICompatibleProvider.chat_completion，自行构造 prompt（不走 AIAnalyzer.analyze
@@ -23,16 +25,17 @@ logger = logging.getLogger(__name__)
 
 # ─── 默认 Prompt（可被 SystemSetting 覆盖）────────────────────────────────────
 
-DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是当天巡检数据的**分类分析结果**（JSON），
-数据已按领域维度（基础设施/服务可用性/容量风险）分类聚合。
-请按以下结构生成综合日报：
+DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个巡检汇总窗口的**分类分析结果**（JSON，
+数据已按领域维度（基础设施/服务可用性/容量风险）分类聚合；窗口与范围见 window 字段，
+可为某个汇总分析计划的一天或一个累计周期；missing_templates 为该窗口内未成功执行的模板）。
+请按以下结构生成巡检汇总分析：
 
 ## 整体结论
-2-3 句话概括当天系统整体健康状态，点明最需关注的领域。
+2-3 句话概括窗口内系统整体健康状态，点明最需关注的领域。
 
 ## 分类分析
 对**每个有数据的分类维度**，分别给出：
-1. 该维度的健康状态判定（健康/亚健康/告警/严重）及依据
+1. 该维度的健康状态判定（正常/告警/严重；边界与全站一致：≥80 正常、60~79 告警、<60 严重）及依据
 2. 该维度下最突出的 1-2 个问题（具体主机、具体指标、具体值）
 3. 该维度的处置建议
 
@@ -44,7 +47,7 @@ DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是当天�
 对每条关联发现给出验证方法和处置建议。
 
 ## 趋势预警
-基于当天数据特征，预判未来 24-48 小时可能的风险点。
+基于窗口内数据特征，预判未来 24-48 小时（或下一周期）可能的风险点。
 
 要求：
 - 不要编造数据中没有的内容
@@ -54,7 +57,11 @@ DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是当天�
 数据：
 {digest_input}"""
 
-DEFAULT_PROMPT_DIGEST_TREND = """你是资深 IT 运维专家。以下是本{period_label}内每天的 AI 综合日报汇总数据（JSON），请生成一份总体{period_label}，并包含详细的趋势分析。
+DEFAULT_PROMPT_DIGEST_TREND = """你是资深 IT 运维专家。以下是本{period_label}内**每天**的综合巡检统计（JSON，
+逐日直聚：均分=当日每模板最近一次巡检得分平均，问题数=当日全部问题计数，
+主机数=当日巡检覆盖主机数，覆盖模板=当日有数据的模板数；序列只含当天确实有巡检数据的天），
+另附本期总量与上期（prev_period，可能为 null）对照。请生成一份总体{period_label}，
+并包含详细的趋势分析。
 
 要求：
 1. 总体结论：本{period_label}整体健康度、累计问题规模、综合得分走势；
@@ -131,20 +138,23 @@ def _build_prompt(db, setting_key: str, default_prompt: str, digest_input: dict,
         payload = json.dumps(digest_input, ensure_ascii=False, default=str)
     except Exception:
         payload = str(digest_input)
-    return re.sub(r"\{digest_input\}", payload, base)
+    # 用 str.replace 而非 re.sub：数据中的 \\uXXXX（C0 控制字符转义）在 re 替换串里会触发
+    # "bad escape" 异常导致整次 AI 分析静默降级（v1.9.1 修复）
+    return base.replace("{digest_input}", payload)
 
 
 # ─── 对外接口 ────────────────────────────────────────────────────────────────
 
 async def generate_daily_digest_overview(db, digest_input: dict) -> Optional[str]:
-    """当天综合日报 AI 整体分析，返回 HTML 片段；AI 不可用/失败返回 None。"""
+    """计划报告的整体 AI 分析（全局日报已于 v1.9.0 下线），返回 HTML 片段；
+    AI 不可用/失败返回 None。"""
     if not _ai_ready(db):
         return None
     try:
         prompt = _build_prompt(db, "ai_prompt_digest_daily", DEFAULT_PROMPT_DIGEST_DAILY, digest_input)
         return await _call_llm(db, prompt)
     except Exception as e:
-        logger.warning("AI 综合日报分析失败: %s", e)
+        logger.warning("AI 巡检汇总分析失败: %s", e)
         return None
 
 

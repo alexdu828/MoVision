@@ -137,6 +137,7 @@ async def reschedule_plan(db: Session, plan: ReportPlan) -> None:
 
 
 async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
+    """摘离计划关联的巡检执行任务（禁用作废任务并从调度器移除，保留执行历史）。"""
     from app.services.scheduler_service import SchedulerService
     svc = SchedulerService()
     for jid in detach_plan_jobs(db, plan_id):
@@ -179,6 +180,7 @@ def register_plan_send_job(plan: ReportPlan) -> bool:
 
 
 def unregister_plan_send_job(plan_id: int) -> None:
+    """从调度器移除该计划的报告发送 job（计划停用/删除时调用；报告历史保留）。"""
     from app.services.scheduler_service import get_scheduler
     try:
         get_scheduler().remove_job(f"plan_report_{plan_id}")

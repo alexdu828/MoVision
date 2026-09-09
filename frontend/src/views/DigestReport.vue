@@ -90,6 +90,31 @@
           </el-table>
         </el-collapse-item>
       </el-collapse>
+
+      <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚；无子报告落库） ─── -->
+      <div v-if="isGlobalDigest && trendEntries.length" class="section">
+        <h3 class="section-title">
+          逐日趋势 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted)">窗口内逐日统计（{{ trendEntries.length }} 个有数据日）</span>
+        </h3>
+        <el-table :data="trendEntries" size="small" stripe style="width:100%">
+          <el-table-column label="日期" min-width="120">
+            <template #default="{ row }"><span class="mono">{{ row.date }}</span></template>
+          </el-table-column>
+          <el-table-column label="均分" width="100" align="center">
+            <template #default="{ row }">
+              <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="问题数" width="100" align="center">
+            <template #default="{ row }">
+              <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <div v-else-if="isGlobalDigest && !digest.children?.length" class="section empty-note">
+        该报告由逐日直聚生成：统计窗口内暂无逐日巡检数据，且不含历史子报告明细。
+      </div>
     </template>
     <el-empty v-else-if="!loading" description="报告不存在" />
 
@@ -139,7 +164,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import http from '@/api/http'
-import { previewWithAuth } from '@/utils/download'
+import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -165,6 +190,13 @@ const activeCategories = computed(() => {
 })
 const activeCategoryCount = computed(() => Object.keys(activeCategories.value).length)
 
+// v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
+const isGlobalDigest = computed(() => !digest.value?.plan_id)
+const trendEntries = computed(() => {
+  const t: any = digest.value?.trend_json
+  return Array.isArray(t) ? t.filter((r: any) => r && typeof r.date === 'string') : []
+})
+
 const fallbackText = '<p style="color:#999">AI 分析暂不可用，以下为静态汇总数据。请查看各分类维度了解详情。</p>'
 
 function formatRange(d: any) {
@@ -178,7 +210,10 @@ function formatTime(t: string) { return formatFull(t) }
 function statusClass(s: number) { return s >= 80 ? 'st-ok' : s >= 60 ? 'st-warn' : 'st-crit' }
 function statusText(s: number) { return s >= 80 ? '健康' : s >= 60 ? '告警' : '严重' }
 
-function exportHTML() { previewWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '') }
+// 导出改用 downloadWithAuth：尊重后端 Content-Disposition 文件名（window.open(blob) 会丢文件名）
+function exportHTML() {
+  downloadWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.html`)
+}
 function openSubReport(row: any) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')
 }
@@ -218,6 +253,7 @@ onMounted(async () => {
 .section { margin-top:16px }
 .section-title { font-size:14px;font-weight:700;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
 .mono { font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub) }
+.empty-note { font-size:12px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:10px }
 
 .category-list { display:flex;flex-direction:column;gap:6px }
 .category-row { display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid var(--c-border);border-radius:8px;cursor:pointer;transition:all 0.15s }

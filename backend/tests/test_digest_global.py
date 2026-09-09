@@ -1,4 +1,8 @@
-"""v1.5.0 P3 全局综合报告（直聚、双轨、收件人并集）单元测试。"""
+"""v1.9.0 全局综合报告（仅周/月报，逐日直聚趋势）单元测试。
+
+v1.9.0 决策：全局日报下线（日报职责由计划轨承担），全局仅保留周/月报，
+直接聚合窗口内已完成巡检任务生成逐日统计序列，不再依赖每日全局日报落库。
+"""
 
 import asyncio
 from datetime import date, datetime, timedelta
@@ -47,34 +51,53 @@ def _task(db, tid, tname, finished, score, warn=0, err=0, crit=0):
     return t
 
 
-# ─── 快照 ───────────────────────────────────────────────
+def _add_results(db, task, rows, sev=Severity.WARNING):
+    """为任务补充结果行（驱动问题数 / 去重主机数统计，与任务计数字段无关）。"""
+    for host_id, host_name in rows:
+        db.add(InspectionResult(task_id=task.id, host_id=host_id, host_name=host_name,
+                                check_type="cpu_usage", check_name="CPU",
+                                current_value="90", unit="%", severity=sev))
+    db.commit()
 
-def test_global_snapshot_latest_and_dedupe(db):
-    now = datetime(2026, 9, 8, 23, 55)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    t1a = _task(db, 1, "交易", datetime(2026, 9, 8, 8, 0), 80)
-    t1b = _task(db, 1, "交易", datetime(2026, 9, 8, 18, 0), 92, warn=1)
-    t2 = _task(db, 2, "DB", datetime(2026, 9, 8, 19, 0), 70, err=1, crit=1)
-    _task(db, 3, "昨天", datetime(2026, 9, 7, 18, 0), 60)   # 窗口外
-    # 主机去重：t1b 与 t2 共享 h1
-    for task, host_ids in ((t1a, [1, 2]), (t1b, [1, 2]), (t2, [1, 3])):
-        for hid in host_ids:
-            db.add(InspectionResult(task_id=task.id, host_id=hid, host_name=f"h{hid}",
-                                    check_type="cpu_usage", check_name="CPU",
-                                    current_value="90", unit="%",
-                                    severity=Severity.HEALTHY if task is t1a else Severity.WARNING))
-        db.commit()
-    # 上周期（窗口前移一天）：模板1 有数据 → 环比可算
-    _task(db, 1, "交易", datetime(2026, 9, 7, 20, 0), 85)
 
-    snap = ds._global_snapshot(db, start, now)
-    assert len(snap["rows"]) == 2                       # 模板1、2（昨天模板3不入选）
-    r1 = next(r for r in snap["rows"] if r["name"] == "交易")
-    assert r1["avg_score"] == 92                        # 取最近一次（18:00 那次）
-    assert r1["score_delta"] == 7.0                     # 92 - 85
-    assert snap["total_hosts"] == 3                     # h1/h2/h3 去重
-    assert snap["total_issues"] == 4                    # t1b 2条warning + t2 结果warning*2? 见下
-    assert snap["avg_score"] == round((92 + 70) / 2, 1)
+def _frozen_module_dt(now: datetime):
+    """冻结 digest_service.datetime.now()：返回 (patch_ctx, real_dt)。"""
+    import app.services.digest_service as m
+
+    class FrozenDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    real = m.datetime
+    m.datetime = FrozenDT
+    return real
+
+
+# ─── 逐日直聚序列 ───────────────────────────────────────
+
+def test_period_entries_day_latest_and_aggregates(db):
+    """每日取模板最近一次：均分=最近任务分；问题/主机按当日全部任务结果集。"""
+    start, end = ds._trend_window("weekly", datetime(2026, 9, 14, 0, 30))
+    d1 = start + timedelta(days=1)          # 第一个自然日
+    d2 = start + timedelta(days=2)
+    t1a = _task(db, 1, "交易", d1.replace(hour=8), 80)
+    t1b = _task(db, 1, "交易", d1.replace(hour=18), 92, warn=2)
+    t2 = _task(db, 2, "DB", d2.replace(hour=10), 70, err=1, crit=1)
+    _add_results(db, t1b, [(1, "h1"), (2, "h2")])           # 2 个 WARNING 问题
+    _add_results(db, t2, [(3, "h3")], sev=Severity.ERROR)    # 1 个 ERROR 问题
+    db.commit()
+
+    entries = ds._period_entries(db, start, end)
+    assert [e["date"] for e in entries] == [
+        d1.date().strftime("%Y-%m-%d"), d2.date().strftime("%Y-%m-%d"),
+    ]
+    assert entries[0]["avg_score"] == 92.0      # 取当天最近一次（18:00 那次）
+    assert entries[0]["total_issues"] == 2
+    assert entries[0]["total_hosts"] == 2
+    assert entries[0]["total_reports"] == 1
+    assert entries[1]["avg_score"] == 70.0
+    assert entries[1]["total_issues"] == 1
+    assert entries[1]["total_hosts"] == 1
 
 
 # ─── 收件人并集 ─────────────────────────────────────────
@@ -98,86 +121,122 @@ def test_collect_recipients_union_dedupe(db):
     assert got == ["ops1@x.com", "shared@x.com", "ops2@x.com", "cto@x.com"]
 
 
-# ─── 全局日报生成（判重/双轨互扰/无数据） ───────────────
+# ─── 周报直聚生成（判重/覆盖重建/无数据） ───────────────
 
-def _run(db, manual=False):
-    return asyncio.run(ds._run_daily(db, manual))
+async def _run_period(db, period: str, manual: bool = False):
+    return await ds.run_digest_pipeline(db, period, manual=manual)
 
 
-def test_run_daily_create_skip_and_track_isolation(db):
-    now = datetime(2026, 9, 8, 23, 55)
-    t = _task(db, 1, "交易", now - timedelta(hours=1), 88, warn=2)
-    for hid in (1, 2):
-        db.add(InspectionResult(task_id=t.id, host_id=hid, host_name=f"h{hid}",
-                                check_type="cpu_usage", check_name="CPU",
-                                current_value="90", unit="%", severity=Severity.WARNING))
-    db.commit()
-    # 同 biz_date 已存在「计划报告」不应影响全局轨判重
-    db.add(DigestReport(period_type="daily", plan_id=7, date_start=now.replace(hour=0),
-                        date_end=now, biz_date=now.date(), status="success"))
-    db.commit()
-
-    import app.services.digest_service as m
-    orig = m.datetime  # 模块用 datetime.now()：monkeypatch 到 models 的 datetime 不便，改为直接传 now
-    # _run_daily 内部 datetime.now()：打补丁固定时钟
-    class FrozenDT(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now
-    import app.services.digest_service as ds_mod
-    real_dt = ds_mod.datetime
-    ds_mod.datetime = FrozenDT
+def test_run_weekly_create_skip_and_rebuild(db):
+    now = datetime(2026, 9, 14, 0, 30)                       # 周一
+    real = _frozen_module_dt(now)
     try:
-        d = _run(db, False)
-        assert d is not None and d.plan_id == 0 and d.biz_date == date(2026, 9, 8)
+        start, _ = ds._trend_window("weekly", now)
+        t1 = _task(db, 1, "交易", (start + timedelta(days=1)).replace(hour=10), 88, warn=2)
+        _add_results(db, t1, [(1, "h1"), (2, "h2")])
+        # 上周同期任务：环比输入用（不影响本期逐日序列）
+        _task(db, 1, "交易", (start - timedelta(days=1)).replace(hour=10), 90)
+        db.commit()
+
+        d = asyncio.run(_run_period(db, "weekly"))
+        assert d is not None and d.plan_id == 0
+        assert d.period_type == "weekly" and d.biz_date == start.date()
+        assert d.total_reports == 1                       # 1 个有数据的天
         assert d.total_issues == 2 and d.total_hosts == 2
         assert d.overall_avg_score == 88.0
-        assert d.child_ids == []                      # 子日报体系已废除
+        assert d.child_ids == []                          # 逐日不再落库子报告
         assert d.status == "success" and "AI 分析暂不可用" in d.ai_overview
-        # 计划报告未被串轨
-        assert db.query(DigestReport).filter(DigestReport.plan_id == 7).count() == 1
+        assert len(d.trend_json) == 1 and d.trend_json[0]["avg_score"] == 88.0
+        assert "综合巡检周报" in d.report_html and "统计天数" in d.report_html
+
         # 调度重入：判重跳过，返回既有行
-        again = _run(db, False)
+        again = asyncio.run(_run_period(db, "weekly"))
         assert again.id == d.id
         assert db.query(DigestReport).filter(DigestReport.plan_id == 0).count() == 1
-        # 手动：覆盖重建
-        d2 = _run(db, True)
+
+        # 手动：覆盖重建，仍只有一份（SQLite 无 AUTOINCREMENT 时主键可能复用，
+        # 以「库内仅一份 + 仍归属同业务日」为判定）
+        d2 = asyncio.run(_run_period(db, "weekly", manual=True))
+        assert d2 is not None and d2.biz_date == start.date()
         assert db.query(DigestReport).filter(DigestReport.plan_id == 0).count() == 1
-        assert d2.ai_overview
     finally:
-        ds_mod.datetime = real_dt
+        ds.datetime = real
 
 
-def test_run_daily_no_data(db):
-    assert _run(db) is None
+def test_run_monthly_generates_from_previous_month(db):
+    now = datetime(2026, 9, 14, 0, 30)
+    real = _frozen_module_dt(now)
+    try:
+        start, _ = ds._trend_window("monthly", now)   # 2026-08-01 ~ 2026-09-01
+        assert start.month == 8
+        t1 = _task(db, 1, "交易", (start + timedelta(days=2)).replace(hour=9), 81, warn=1)
+        _add_results(db, t1, [(1, "h1")])
+        t2 = _task(db, 2, "DB", (start + timedelta(days=20)).replace(hour=9), 66)
+        _add_results(db, t2, [(2, "h2"), (3, "h3")])
+        # 窗口外（9 月任务）不入选
+        _task(db, 1, "交易", now - timedelta(hours=1), 99)
+        db.commit()
+
+        d = asyncio.run(_run_period(db, "monthly"))
+        assert d is not None and d.period_type == "monthly"
+        assert d.biz_date == date(2026, 8, 1)
+        assert d.total_reports == 2                       # 2 个有数据的天
+        assert d.total_issues == 3
+        assert len(d.trend_json) == 2
+    finally:
+        ds.datetime = real
 
 
-# ─── 列表双轨过滤 ───────────────────────────────────────
+def test_run_period_no_data_returns_none(db):
+    now = datetime(2026, 9, 14, 0, 30)
+    real = _frozen_module_dt(now)
+    try:
+        assert asyncio.run(_run_period(db, "weekly")) is None
+        assert asyncio.run(_run_period(db, "monthly")) is None
+    finally:
+        ds.datetime = real
 
-def test_list_digests_scope_filter(db):
+
+def test_pipeline_rejects_daily(db):
+    with pytest.raises(ValueError, match="全局日报已下线"):
+        asyncio.run(_run_period(db, "daily"))
+
+
+# ─── 列表双轨过滤（v1.9.0：全局日报行默认隐藏，可显式查存量） ───
+
+def test_list_digests_scope_and_daily_hidden(db):
     from app.routers.periodic_reports import list_digests
     now = datetime(2026, 9, 8, 18, 0)
+    db.add(DigestReport(period_type="weekly", plan_id=0, date_start=now, date_end=now,
+                        biz_date=now.date(), status="success"))
     db.add(DigestReport(period_type="daily", plan_id=0, date_start=now, date_end=now,
-                        biz_date=now.date(), status="success"))
+                        biz_date=now.date(), status="success"))          # 存量全局日报
     db.add(DigestReport(period_type="daily", plan_id=3, date_start=now, date_end=now,
-                        biz_date=now.date(), status="success"))
+                        biz_date=now.date(), status="success"))          # 计划日报
     db.commit()
     g = list_digests(None, None, None, "global", None, 50, 0, db=db, _user=None)
+    assert [x["period_type"] for x in g["items"]] == ["weekly"]          # 全局日报行隐藏
+    gd = list_digests("daily", None, None, "global", None, 50, 0, db=db, _user=None)
+    assert [x["period_type"] for x in gd["items"]] == ["daily"]          # 显式过滤仍可查存量
+    assert gd["items"][0]["plan_id"] == 0
     p = list_digests(None, None, None, "plan", None, 50, 0, db=db, _user=None)
+    assert [x["plan_id"] for x in p["items"]] == [3]                     # 计划日报不受影响
     p3 = list_digests(None, None, None, "plan", 3, 50, 0, db=db, _user=None)
-    a = list_digests(None, None, None, "all", None, 50, 0, db=db, _user=None)
-    assert [x["plan_id"] for x in g["items"]] == [0]
-    assert [x["plan_id"] for x in p["items"]] == [3]
     assert [x["plan_id"] for x in p3["items"]] == [3]
-    assert a["total"] == 2
+    a = list_digests(None, None, None, "all", None, 50, 0, db=db, _user=None)
+    assert a["total"] == 2                                               # all 也隐藏全局日报行
 
 
-# ─── v1.8.0 今日报告发送状态总览 ───
+# ─── v1.8.0 今日报告发送状态总览（v1.9.0 起仅计划轨） ───
 
-def test_digests_overview(db):
-    from datetime import date, datetime
+def test_digests_overview_no_global_daily(db, monkeypatch):
+    # v1.9.1：冻结概览时钟（_today），消除午夜跨天执行导致的间歇性翻转
+    from app.routers import periodic_reports
+    fixed = __import__("datetime").date(2026, 9, 9)   # 周三
+    monkeypatch.setattr(periodic_reports, "_today", lambda: fixed)
     from app.routers.periodic_reports import digests_overview
-    today = date.today()
+    today = periodic_reports._today()
+    assert today == fixed
     dow = today.weekday()                       # 0=周一
     db.add(ReportPlan(name="每天发", template_ids=[1], period_type="daily",
                       send_time="18:30", enabled=True))
@@ -194,4 +253,4 @@ def test_digests_overview(db):
     assert [e["name"] for e in res["expected_today"]] == ["每天发"]
     assert res["expected_today"][0]["sent"] is True
     assert res["sent_today"] == 1
-    assert res["global_daily"] == {"generated": False, "digest_id": None, "time": "23:55"}
+    assert "global_daily" not in res              # 全局日报已下线，概览不再含该状态

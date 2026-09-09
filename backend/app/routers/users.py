@@ -72,6 +72,7 @@ async def list_users(
     _: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：按创建时间升序列出全部用户。"""
     rows = db.query(PatrolUser).order_by(PatrolUser.created_at.asc()).all()
     return rows
 
@@ -82,6 +83,7 @@ async def create_user(
     user: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：创建用户（用户名唯一 + 密码强度校验，强制首登改密，写审计）。"""
     if db.query(PatrolUser).filter(PatrolUser.username == body.username).first():
         raise HTTPException(status_code=400, detail="用户名已存在")
     try:
@@ -110,6 +112,7 @@ async def update_role(
     user: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：修改用户角色（禁止改自己、禁止降级最后一个 admin，写审计）。"""
     if username == user.sub:
         raise HTTPException(status_code=400, detail="不能修改自己的角色")
     row = _get_user_or_404(db, username)
@@ -152,6 +155,7 @@ async def disable_user(
     user: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：禁用用户（禁止禁自己、禁止禁用最后一个 admin）。"""
     if username == user.sub:
         raise HTTPException(status_code=400, detail="不能禁用自己")
     row = _get_user_or_404(db, username)
@@ -170,6 +174,7 @@ async def enable_user(
     user: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：启用用户。"""
     row = _get_user_or_404(db, username)
     row.is_active = True
     _audit(db, "user_enable", operator=user.sub, target=username)
@@ -184,6 +189,7 @@ async def delete_user(
     user: TokenPayload = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
+    """管理端：删除用户（禁止删自己、禁止删最后一个 admin，写审计）。"""
     if username == user.sub:
         raise HTTPException(status_code=400, detail="不能删除自己")
     row = _get_user_or_404(db, username)

@@ -1,7 +1,8 @@
-"""全局综合报告（日报/周报/月报，plan_id=0）路由。
+"""全局综合报告（v1.9.0 起仅周报/月报，plan_id=0；全局日报已下线）路由。
 
 v1.5.0 双轨：本路由默认只看全局轨（scope=global）；计划报告通过 scope=plan 或
-plan_id 参数查同一张表。daily 子日报已废除，附件接口仅对周/月报的历史日报保留。
+plan_id 参数查同一张表。历史 daily 行（plan_id=0）仅作存量保留：默认列表隐藏，
+显式 period_type=daily 过滤或详情/附件接口仍可访问（旧报告钻取用）。
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -14,7 +15,7 @@ from urllib.parse import quote
 from app.database import get_db
 from app.models.models import DigestReport
 from app.services import digest_service
-from app.routers.auth import get_current_user, TokenPayload
+from app.routers.auth import get_current_user, require_role, TokenPayload
 
 router = APIRouter()
 
@@ -47,6 +48,11 @@ def list_digests(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
+    """综合报告列表（双轨共表查询：scope=global/plan/all × period_type 过滤）。
+
+    v1.9.0：未显式按 period_type 过滤时，默认隐藏历史全局日报行（plan_id=0 且
+    period_type=daily）；显式 period_type=daily 仍可查询存量，供历史钻取。
+    """
     q = db.query(DigestReport)
     if scope == "global":
         q = q.filter(DigestReport.plan_id == 0)
@@ -54,7 +60,13 @@ def list_digests(
         q = q.filter(DigestReport.plan_id > 0)
         if plan_id is not None:
             q = q.filter(DigestReport.plan_id == plan_id)
-    # scope=all 不加过滤
+    # v1.9.0 全局日报下线：默认列表（未显式按 period_type 过滤时）隐藏历史全局日报行；
+    # scope=plan 不受影响（计划日报照常展示）；显式 period_type=daily 仍可查存量。
+    if not period_type:
+        if scope == "global":
+            q = q.filter(DigestReport.period_type != "daily")
+        elif scope == "all":
+            q = q.filter(~((DigestReport.plan_id == 0) & (DigestReport.period_type == "daily")))
     if period_type:
         q = q.filter(DigestReport.period_type == period_type)
     if start_date:
@@ -71,19 +83,25 @@ def list_digests(
     return {"total": total, "items": [_digest_item(d) for d in items]}
 
 
+def _today():
+    """概览"今天"取值（模块级可注入，测试冻结时钟用，避免午夜跨天翻转）。"""
+    from datetime import date
+    return date.today()
+
+
 @router.get("/overview")
 def digests_overview(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
-    """今日报告发送状态总览（巡检概览页专用，v1.8.0）。
+    """今日报告发送状态总览（巡检概览页专用，v1.8.0；v1.9.0 起仅计划轨）。
 
     计划报告「今日应发」按启用计划的发送日规则判定（daily 每天；weekly/monthly
     命中今日发送日列表）；实发按 DigestReport(biz_date=今天, plan_id>0) 去重计数。
+    全局综合报告仅周/月报（由调度按周期触发，不在此逐日总览内）。
     """
-    from datetime import date, datetime
-    from app.models.models import ReportPlan, ScheduleJob, SystemSetting
-    today = date.today()
+    from app.models.models import ReportPlan, ScheduleJob
+    today = _today()
 
     def _sends_today(p: ReportPlan) -> bool:
         if p.period_type == "weekly":
@@ -100,14 +118,6 @@ def digests_overview(
         .distinct().all()
     )
     sent_ids = {r[0] for r in sent_rows}
-    global_daily = (
-        db.query(DigestReport)
-        .filter(DigestReport.period_type == "daily", DigestReport.plan_id == 0,
-                DigestReport.biz_date == today)
-        .first()
-    )
-    daily_time_row = db.query(SystemSetting).filter(SystemSetting.key == "digest_daily_time").first()
-    daily_time = (daily_time_row.value if daily_time_row and daily_time_row.value else "23:55")
     return {
         "date": today.isoformat(),
         "plans_enabled": len(plans),
@@ -117,11 +127,6 @@ def digests_overview(
             for p in expected
         ],
         "sent_today": len([p for p in expected if p.id in sent_ids]),
-        "global_daily": {
-            "generated": bool(global_daily),
-            "digest_id": global_daily.id if global_daily else None,
-            "time": daily_time,
-        },
     }
 
 
@@ -131,6 +136,7 @@ def get_digest(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
+    """综合报告详情（AI 结论 / 完整 HTML / 逐日序列 / 分类数据 / 历史子项）。"""
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
@@ -151,6 +157,7 @@ def export_digest(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
+    """导出报告完整 HTML 文件（文件名含报告类型与日期）。"""
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
@@ -173,6 +180,7 @@ def download_child(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
+    """存量周/月报的历史「每日全局日报」附件（v1.9.0 起不再落库新子项）。"""
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
@@ -189,7 +197,9 @@ def download_child(
 
 
 class GenerateRequest(BaseModel):
-    period_type: str = "daily"
+    """手动生成全局报告请求体（v1.9.0 起仅 weekly/monthly）。"""
+
+    period_type: str = "weekly"
 
 
 @router.post("/generate")
@@ -197,17 +207,22 @@ async def generate_digest(
     req: GenerateRequest,
     db: Session = Depends(get_db),
     _user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """手动生成综合报告（daily=近24小时，weekly=上一完整自然周，monthly=上一完整自然月）。
+    """手动生成全局综合报告（weekly=上一完整自然周，monthly=上一完整自然月）。
 
-    手动触发会覆盖同周期已有实例。生成包含 AI 分析，可能耗时数十秒。
+    v1.9.0：全局日报已下线（日报职责由计划轨承担），手动仅支持周/月报。
+    手动触发会覆盖同周期已有实例。生成包含 AI 分析，可能耗时数十秒（viewer 禁止：触发 AI 计费）。
     """
-    if req.period_type not in ("daily", "weekly", "monthly"):
-        raise HTTPException(status_code=400, detail="period_type 仅支持 daily/weekly/monthly")
+    if req.period_type not in ("weekly", "monthly"):
+        raise HTTPException(status_code=400, detail="全局日报已下线；period_type 仅支持 weekly/monthly")
     try:
         digest = await digest_service.run_digest_pipeline(db, req.period_type, manual=True)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"生成失败: {e}")
+    except Exception:
+        # 不回显内部异常原文（避免泄漏 SQL/上游细节），细节进服务端日志
+        import logging
+        logging.getLogger(__name__).exception("综合报告手动生成失败")
+        raise HTTPException(status_code=500, detail="综合报告生成失败，请查看服务端日志")
     if not digest:
         label = digest_service.PERIOD_LABEL.get(req.period_type, req.period_type)
         raise HTTPException(status_code=400, detail=f"周期内无可汇总的巡检数据，未生成综合{label}")
@@ -219,7 +234,9 @@ def delete_digest(
     digest_id: int,
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
+    """删除单份综合报告（全局/计划报告同表，删除后不可恢复）。"""
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
@@ -229,6 +246,8 @@ def delete_digest(
 
 
 class BatchDeleteRequest(BaseModel):
+    """批量删除综合报告请求体。"""
+
     ids: List[int]
 
 
@@ -237,7 +256,9 @@ def batch_delete_digests(
     req: BatchDeleteRequest,
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
+    """按 ID 批量删除综合报告（viewer 只读，禁止删除），返回实际删除条数。"""
     if not req.ids:
         return {"deleted": 0}
     deleted = (

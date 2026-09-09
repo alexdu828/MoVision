@@ -7,7 +7,7 @@
 3. 分类聚合复用 category_aggregator（限定到所选任务集），AI 整体分析复用
    ai_digest.generate_daily_digest_overview（分类分析口径的提示词通用）。
 4. 落库为 DigestReport(plan_id=计划ID)，判重 UNIQUE(period_type, biz_date, plan_id)，
-   手动触发覆盖重建（与全局日报同规则）。
+   手动触发覆盖重建（与全局综合报告同规则）。
 5. 发送：email 用报告 HTML（无附件，合并后的一份报告）；wechat/dingtalk 发摘要。
    AI 失败自动降级静态汇总，不阻断发送。
 
@@ -156,7 +156,7 @@ def _top_issues(db: Session, task_ids: List[int], limit: int = 15) -> List[dict]
 
 def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
                    start: datetime, end: datetime) -> dict:
-    """构造与综合日报同构的分类分析输入（复用 ai_digest 提示词模板）。"""
+    """构造与既有报告统计同口径的分类分析输入（复用 ai_digest 提示词模板）。"""
     cats = {}
     for key, cat in (categories or {}).items():
         if not cat or cat.get("total_checks", 0) == 0:
@@ -227,6 +227,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
            align: str = "left", colspan: int = 0) -> str:
+        """渲染计划报告表格单格（内联样式 + 可选颜色/加粗/等宽/对齐/colspan）。"""
         st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
         if color:
             st += f"color:{color};"
@@ -359,6 +360,7 @@ def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label:
     from app.models.models import SystemSetting
 
     def sget(key, default=""):
+        """读取 SystemSetting 键值（缺省空串）；邮件发送内部小工具。"""
         row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         return (row.value if row and row.value else default)
 
@@ -383,8 +385,12 @@ def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label:
     msg.attach(MIMEText(body, "html", "utf-8"))
     try:
         server = smtplib.SMTP_SSL(host, port, timeout=30) if port == 465 else smtplib.SMTP(host, port, timeout=30)
+        # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（默认 required=强制 STARTTLS）
         if port != 465:
-            server.starttls()
+            from app.models.models import SystemSetting
+            _row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_tls_mode").first()
+            if not (_row and (_row.value or "").strip().lower() == "off"):
+                server.starttls()
         server.login(user, password)
         server.sendmail(from_addr, to_list, msg.as_string())
         server.quit()
@@ -453,8 +459,23 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         category_json=categories or None,
     )
     digest.report_html = _render_plan_html(plan, digest, snap, top_issues)
+    # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
+    from sqlalchemy.exc import IntegrityError
     db.add(digest)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        dup = db.query(DigestReport).filter(
+            DigestReport.period_type == plan.period_type,
+            DigestReport.biz_date == biz,
+            DigestReport.plan_id == plan.id,
+        ).first()
+        if dup is not None:
+            logger.warning("[plan] 计划 %s %s 并发重复（已有 id=%s），按幂等成功返回",
+                           plan.name, biz, dup.id)
+            return dup
+        raise
     db.refresh(digest)
 
     digest.notify_snapshot = await _send_plan_report(db, plan, digest, snap)

@@ -311,17 +311,21 @@ async def delete_template(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """删除巡检模板"""
+    """删除巡检模板（历史任务保留：template_id 置 NULL，依赖 template_name 快照，迁移 0016）"""
     template = db.query(InspectionTemplate).filter(InspectionTemplate.id == template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
     # 检查是否被巡检计划关联
-    from app.models.models import ScheduleJob
+    from app.models.models import ScheduleJob, InspectionTask
     ref_count = db.query(ScheduleJob).filter(ScheduleJob.template_id == template_id).count()
     if ref_count > 0:
         raise HTTPException(status_code=400, detail=f"该模板被 {ref_count} 个巡检计划关联，请先解除关联后再删除")
+    history_count = db.query(InspectionTask).filter(
+        InspectionTask.template_id == template_id).count()
     db.delete(template)
     db.commit()
+    if history_count:
+        return {"message": f"已删除。历史 {history_count} 条巡检任务已保留（不再关联该模板）"}
     return {"message": "已删除"}
 
 

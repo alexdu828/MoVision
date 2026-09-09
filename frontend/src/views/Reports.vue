@@ -8,7 +8,8 @@
         <div class="card-head">
           <div class="ch-left">
             <span class="ch-title">巡检记录</span>
-            <span class="ch-sub">共 {{ tasks.length }} 条</span>
+            <span class="ch-sub">{{ taskCountText }}</span>
+            <span v-if="taskTruncated" class="ch-trunc">仅显示最近 {{ tasks.length }} 条，请缩小日期范围或使用筛选</span>
             <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" style="font-size:11px">
               <el-icon><Download /></el-icon> 批量导出 ({{ taskSelected.length }})
             </el-button>
@@ -149,7 +150,7 @@
     </el-table>
     <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
 
-    <div style="font-weight:700;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 全量直聚 · AI 综合分析 + 分类聚合</span></div>
+    <div style="font-weight:700;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
 
     <!-- ─── 筛选栏 ─── -->
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
@@ -158,7 +159,6 @@
         value-format="YYYY-MM-DD" style="width:240px" :shortcuts="dateShortcuts" />
       <el-select v-model="filterType" size="small" placeholder="报告类型" clearable style="width:110px">
         <el-option label="全部" value="" />
-        <el-option label="日报" value="daily" />
         <el-option label="周报" value="weekly" />
         <el-option label="月报" value="monthly" />
       </el-select>
@@ -211,7 +211,7 @@
           <span class="mono">{{ row.total_hosts || 0 }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="纳入计划" width="80" align="center">
+      <el-table-column label="统计天数" width="90" align="center">
         <template #default="{ row }">
           <span class="mono">{{ row.total_reports || 0 }}</span>
         </template>
@@ -227,6 +227,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="digestTruncated" class="list-trunc">仅显示最近 {{ digests.length }} 条，请缩小日期范围或按类型筛选查看更早记录</div>
 
     <!-- ─── 子报告抽屉 ─── -->
     <el-drawer v-model="drawerVisible" :title="drawerTitle" size="540px" direction="rtl" :destroy-on-close="false">
@@ -249,7 +250,7 @@
           </div>
           <div class="dkpi-item">
             <div class="dkpi-num">{{ drawerData.total_reports || 0 }}</div>
-            <div class="dkpi-label">纳入计划</div>
+            <div class="dkpi-label">{{ drawerFirstKpiLabel }}</div>
           </div>
           <div class="dkpi-item">
             <div class="dkpi-num" :style="{ color: drawerData.total_issues ? 'var(--c-danger)' : 'var(--c-ok)' }">{{ drawerData.total_issues || 0 }}</div>
@@ -285,8 +286,30 @@
           </div>
         </div>
 
-        <!-- 子报告表格 -->
-        <div style="margin-top:16px">
+        <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
+        <div v-if="drawerIsGlobal && drawerTrend.length" style="margin-top:16px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">
+            逐日趋势 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">窗口内逐日统计</span>
+          </div>
+          <el-table :data="drawerTrend" size="small" stripe style="width:100%">
+            <el-table-column label="日期" min-width="110">
+              <template #default="{ row }"><span class="mono">{{ row.date }}</span></template>
+            </el-table-column>
+            <el-table-column label="均分" width="90" align="center">
+              <template #default="{ row }">
+                <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="问题数" width="90" align="center">
+              <template #default="{ row }">
+                <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <!-- 子报告明细：仅存量周/月报（v1.9.0 前落库的每日全局日报子项）展示，空则隐藏表头 -->
+        <div v-if="drawerData.children?.length" style="margin-top:16px">
           <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">
             子报告明细 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">点击行查看子报告</span>
           </div>
@@ -318,8 +341,11 @@
             </el-table-column>
           </el-table>
         </div>
+        <div v-else-if="!drawerTrend.length" class="drawer-ai drawer-ai-empty" style="margin-top:16px">
+          {{ drawerIsGlobal ? '该报告由逐日直聚生成，窗口内暂无逐日巡检数据，因此无子报告明细。' : '该报告未生成子报告明细。' }}
+        </div>
       </template>
-      <el-empty v-else description="该报告无子报告数据" />
+      <el-empty v-else description="暂无报告数据" />
     </el-drawer>
 
     <!-- ─── 分类详情抽屉（Phase 2）─── -->
@@ -468,9 +494,10 @@ async function openRecords(row: any, kind: 'plan' | 'global') {
         recMissing.value = (plan.template_names || []).filter((n: string) => !covered.has(n))
       }
     } else {
-      // 全局轨：按报告窗口拉全部已完成任务（含同模板多次）
+      // 全局轨：按报告窗口拉全部已完成任务（含同模板多次）。
+      // date_end 为排他边界 [start,end)，查询按 formatRange 口径收口到前一天
       const sd = (d.date_start || '').slice(0, 10)
-      const ed = (d.date_end || '').slice(0, 10)
+      const ed = endDateParam(d.date_end)
       const res: any = await http.get(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed`)
       const items = res.items ?? res ?? []
       recRows.value = (items as any[]).map((t: any) => ({
@@ -483,6 +510,15 @@ async function openRecords(row: any, kind: 'plan' | 'global') {
   finally { recLoading.value = false }
 }
 
+/** date_end 为排他边界（[start,end)）：展示/查询统一取前一天，返回 YYYY-MM-DD */
+function endDateParam(v?: string | null): string {
+  const raw = (v || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return ''
+  const [y, m, d] = raw.split('-').map(Number)
+  const dt = new Date(y, m - 1, d - 1)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
 function openTaskRow(r: any) {
   if (r.task_id) router.push('/tasks/' + r.task_id)
 }
@@ -490,6 +526,7 @@ function openTaskRow(r: any) {
 // ─── 列表 ───
 const loading = ref(false)
 const digests = ref<any[]>([])
+const digestTotal = ref(0)
 const dateRange = ref<[string, string] | null>(null)
 const filterType = ref('')
 
@@ -507,8 +544,12 @@ async function loadData() {
     if (dateRange.value) { params.set('start_date', dateRange.value[0]); params.set('end_date', dateRange.value[1]) }
     const res: any = await http.get(`/digests?${params}`)
     digests.value = res.items || []
+    digestTotal.value = typeof res?.total === 'number' ? res.total : digests.value.length
   } finally { loading.value = false }
 }
+
+// 列表接口按 limit 截断（后端协议不变）：total 大于已返回条数时给用户可见提示
+const digestTruncated = computed(() => digestTotal.value > digests.value.length)
 
 function onReset() { dateRange.value = null; filterType.value = ''; loadData() }
 
@@ -527,6 +568,15 @@ const drawerData = ref<any>(null)
 const drawerTitle = ref('')
 const aiExpanded = ref(false)
 
+// v1.9.0 双轨分流：计划报告（plan_id>0）计入模板覆盖数；全局周/月报（plan_id=0/缺失）为有数据天数
+const drawerIsGlobal = computed(() => !drawerData.value?.plan_id)
+const drawerFirstKpiLabel = computed(() => (drawerData.value?.plan_id ? '纳入计划' : '统计天数'))
+// 逐日趋势：仅全局周/月报的 trend_json 为逐日序列（字段 date/avg_score/...），按 date 存在与否识别
+const drawerTrend = computed(() => {
+  const t: any = drawerData.value?.trend_json
+  return Array.isArray(t) ? t.filter((r: any) => r && typeof r.date === 'string') : []
+})
+
 async function openDrawer(row: any) {
   const label = { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] || ''
   drawerTitle.value = `综合巡检${label} · ${formatRange(row)}`
@@ -543,7 +593,10 @@ function openChildReport(child: any) {
 
 function viewFullDetail(row: any) { router.push(`/reports/digest/${row.id}`) }
 
-function exportDigest(row: any) { previewWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '') }
+function exportDigest(row: any) {
+  // 尊重后端 Content-Disposition 文件名；window.open(blob) 会丢文件名，改走 downloadWithAuth
+  downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
+}
 
 // ─── 分类分析（Phase 2: category_json）───
 const catIcons: Record<string, string> = { infra: '⚡', service: '🔧', capacity: '💾', compute: '⚡', storage: '💾', network: '🌐', custom: '📊' }
@@ -573,6 +626,10 @@ const taskFilterTrigger = ref('')
 const taskFilterDate = ref<[string, string] | null>(null)
 const taskPage = ref(1)
 const taskPageSize = 15
+const taskTotal = ref(0)
+// 列表接口按 limit=100 截断（后端协议不变）：total 大于已返回条数时提示缩小范围
+const taskCountText = computed(() => (taskTotal.value ? `共 ${taskTotal.value} 条` : `共 ${tasks.value.length} 条`))
+const taskTruncated = computed(() => taskTotal.value > tasks.value.length)
 const pagedTasks = computed(() => {
   const start = (taskPage.value - 1) * taskPageSize
   return tasks.value.slice(start, start + taskPageSize)
@@ -589,7 +646,9 @@ async function loadTasks() {
       if (taskFilterDate.value[1]) params.set('end_date', taskFilterDate.value[1])
     }
     const res: any = await http.get(`/inspections/tasks?${params}`)
-    tasks.value = res.items ?? res ?? []
+    const items = res.items ?? res ?? []
+    tasks.value = Array.isArray(items) ? items : []
+    taskTotal.value = typeof res?.total === 'number' ? res.total : tasks.value.length
     if (taskPage.value > 1 && (taskPage.value - 1) * taskPageSize >= tasks.value.length) taskPage.value = 1
   } catch { tasks.value = [] }
   finally { tasksLoading.value = false }
@@ -651,6 +710,8 @@ onMounted(() => {
 .ch-left { display:flex;align-items:center;gap:12px }
 .ch-title { font-weight:700;font-size:13px }
 .ch-sub { font-size:11px;color:var(--c-text-muted) }
+.ch-trunc { font-size:11px;color:var(--c-warning);font-weight:600 }
+.list-trunc { margin-top:6px;font-size:11px;color:var(--c-warning);font-weight:600 }
 .ch-right { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .task-card { border:1px solid var(--c-border) !important;border-radius:10px !important }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }

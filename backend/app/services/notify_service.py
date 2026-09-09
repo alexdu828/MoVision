@@ -108,7 +108,8 @@ class NotifyService:
                     r.key: r.value
                     for r in db.query(SystemSetting).filter(
                         SystemSetting.key.in_(
-                            ["smtp_host", "smtp_port", "smtp_from", "smtp_user", "smtp_password"]
+                            ["smtp_host", "smtp_port", "smtp_from", "smtp_user", "smtp_password",
+                             "smtp_tls_mode"]
                         )
                     ).all()
                 }
@@ -123,7 +124,7 @@ class NotifyService:
             logger.debug("读取 DB SMTP 配置失败，回退 env: %s", e)
 
         host = host or settings.SMTP_HOST
-        port = port or settings.SMTP_PORT or 465
+        port = port or settings.SMTP_PORT or 587   # 默认端口与 digest/plan 轨一致
         frm = frm or settings.SMTP_FROM
         user = user or settings.SMTP_USER
         pw = pw or settings.SMTP_PASSWORD
@@ -149,11 +150,13 @@ class NotifyService:
             msg["To"] = to_addr
             msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+            tls_off = (rows.get("smtp_tls_mode") or "").strip().lower() == "off"
             if port == 465:
                 server = smtplib.SMTP_SSL(host, port, timeout=10)
             else:
                 server = smtplib.SMTP(host, port, timeout=10)
-                server.starttls()
+                if not tls_off:  # v1.9.1：smtp_tls_mode=off 允许内网明文网关
+                    server.starttls()
             if user and pw:
                 server.login(user, pw)
             server.sendmail(frm, to_addr.split(","), msg.as_string())

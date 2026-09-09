@@ -55,6 +55,7 @@ def score_color(v) -> str:
 
 
 def score_label(v) -> str:
+    """评分 → 文案标签（正常/告警/严重；空值返回 -）。"""
     if v is None or v == "" or v == "-":
         return "-"
     try:
@@ -65,6 +66,7 @@ def score_label(v) -> str:
 
 
 def delta_color(d) -> str:
+    """环比差值 → 语义色（升=正常，降=严重，平/无=灰）。"""
     if d is None:
         return MUTED
     if d > 0:
@@ -75,6 +77,7 @@ def delta_color(d) -> str:
 
 
 def delta_html(d) -> str:
+    """环比差值 → 带符号内联 HTML（+n / -n）；None 渲染为 '-’。"""
     if d is None:
         return f'<span style="color:{MUTED}">-</span>'
     sign = "+" if d > 0 else ""
@@ -89,6 +92,7 @@ SEV_COLOR = {
 
 
 def sev_color(sev: str) -> str:
+    """告警级别 → 语义色；未知级别回落正文色。"""
     return SEV_COLOR.get((sev or "").lower(), TEXT)
 
 
@@ -128,6 +132,7 @@ def brand_header(title: str, meta_lines: str) -> str:
 
 
 def body_open(width: int = 680) -> str:
+    """邮件正文外壳开头（页面底色 + 居中白色卡片容器，宽度可调默认 680）。"""
     return (
         '<body style="margin:0;padding:0;background:#F1F5FB;">'
         f'<table width="100%" cellpadding="0" cellspacing="0" border="0" '
@@ -201,6 +206,7 @@ def kpi_row(items) -> str:
 
 
 def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
+    """数据表骨架：表头行 + 预渲染好的行 HTML。"""
     head_cells = ""
     for i, h in enumerate(headers):
         head_cells += (
@@ -217,6 +223,7 @@ def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
 
 def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left",
          bottom: bool = True, color: str = "") -> str:
+    """单元格 HTML（宽/加粗/对齐/下边框/颜色可选）。"""
     w = f'width:{width};' if width else ""
     b = f'font-weight:600;' if bold else ""
     c = f'color:{color};' if color else ""
@@ -226,6 +233,7 @@ def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left
 
 
 def chip(text: str, color: str = BRAND, solid: bool = False) -> str:
+    """胶囊徽章：solid=实心白字，否则描边淡底。"""
     if solid:
         style = (f"display:inline-block;padding:1px 8px;border-radius:999px;"
                  f"background:{color};color:#FFFFFF;font-size:10px;font-weight:700;")
@@ -237,9 +245,11 @@ def chip(text: str, color: str = BRAND, solid: bool = False) -> str:
 
 
 def gen_time() -> str:
+    """当前时间文本（YYYY-MM-DD HH:MM）。"""
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
 # 兼容旧入口名
 def score_color_old(v) -> str:
+    """旧入口名兼容：等价于 score_color。"""
     return score_color(v)

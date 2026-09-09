@@ -9,6 +9,7 @@
 
 import asyncio
 import logging
+import math
 from datetime import datetime
 from typing import Any
 
@@ -94,22 +95,42 @@ class InspectionEngine:
                 db.add(r)
             db.commit()
 
-            # 计算评分和统计
-            scorer = HealthScorer(template.weight_config)
-            score_result = scorer.calculate(results)
+            # v1.9.1 无数据语义：模板未匹配到主机或全部检查无结果时，
+            # 不按 0 分收尾（0 分会被周/月报与计划报告均分当作"全线严重"），
+            # 而是以 overall_score=None 完成，_avg/UI 均按 None 显示 '—' 并跳过。
+            if not results:
+                logger.warning(
+                    f"模板 {template.id} 无任何检查结果（未匹配主机或全部 N/A），"
+                    "标记为无数据任务（overall_score=None，不参与均分）"
+                )
+                task.status = TaskStatus.COMPLETED
+                task.overall_score = None
+                task.total_hosts = 0
+                task.total_checks = 0
+                task.healthy_count = 0
+                task.warning_count = 0
+                task.error_count = 0
+                task.critical_count = 0
+                task.finished_at = datetime.now()
+                task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
+                db.commit()
+            else:
+                # 计算评分和统计
+                scorer = HealthScorer(template.weight_config)
+                score_result = scorer.calculate(results)
 
-            # 更新任务汇总
-            task.status = TaskStatus.COMPLETED
-            task.finished_at = datetime.now()
-            task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
-            task.total_hosts = score_result["total_hosts"]
-            task.total_checks = score_result["total_checks"]
-            task.healthy_count = score_result["healthy_count"]
-            task.warning_count = score_result["warning_count"]
-            task.error_count = score_result["error_count"]
-            task.critical_count = score_result["critical_count"]
-            task.overall_score = score_result["overall_score"]
-            db.commit()
+                # 更新任务汇总
+                task.status = TaskStatus.COMPLETED
+                task.finished_at = datetime.now()
+                task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
+                task.total_hosts = score_result["total_hosts"]
+                task.total_checks = score_result["total_checks"]
+                task.healthy_count = score_result["healthy_count"]
+                task.warning_count = score_result["warning_count"]
+                task.error_count = score_result["error_count"]
+                task.critical_count = score_result["critical_count"]
+                task.overall_score = score_result["overall_score"]
+                db.commit()
 
         except Exception as e:
             logger.exception("巡检执行失败")
@@ -153,16 +174,27 @@ class InspectionEngine:
             semaphore = asyncio.Semaphore(settings.INSPECTION_CONCURRENCY)
 
             async def check_host(host: dict):
+                """单主机巡检包装：信号量限流下执行该主机的全部检查项。"""
                 async with semaphore:
                     return await self._check_single_host(
                         host, checks, client, item_svc, history_svc, task
                     )
 
             tasks = [check_host(host) for host in hosts]
-            host_results = await asyncio.gather(*tasks)
-
-            for results in host_results:
-                all_results.extend(results)
+            # v1.9.1 主机级隔离：单台主机异常不拖垮整轮；全部主机失败时才整体失败
+            host_results = await asyncio.gather(*tasks, return_exceptions=True)
+            host_failures: list[Exception] = []
+            for host, res in zip(hosts, host_results):
+                if isinstance(res, Exception):
+                    host_failures.append(res)
+                    logger.warning(
+                        f"主机 {host.get('name', host.get('host', '?'))} 巡检失败（已隔离）: {res}"
+                    )
+                    continue
+                all_results.extend(res)
+            if not all_results and host_failures:
+                # 无一成功：整轮按失败处理，保留首因供任务 error_message 展示
+                raise RuntimeError(f"全部 {len(hosts)} 台主机巡检失败: {host_failures[0]}")
 
         return all_results
 
@@ -241,58 +273,77 @@ class InspectionEngine:
                 item = m["item"]
                 inst = m.get("instance") or ""
                 item_key = item["key_"]
+                try:
+                    # 获取最新值（pfree 等按需归一为使用率，保证阈值方向一致）
+                    last_value = item.get("lastvalue", "")
+                    raw_value = normalize_value(
+                        ctype, m.get("mode", ""), self._parse_float(last_value)
+                    )
+                    unit = check.get("unit") or item.get("units", "")
+                    display_value = self._format_value(check, last_value, raw_value, unit)
 
-                # 获取最新值（pfree 等按需归一为使用率，保证阈值方向一致）
-                last_value = item.get("lastvalue", "")
-                raw_value = normalize_value(
-                    ctype, m.get("mode", ""), self._parse_float(last_value)
-                )
-                unit = check.get("unit") or item.get("units", "")
-                display_value = self._format_value(check, last_value, raw_value, unit)
+                    # 阈值判断（全部实例统一阈值）
+                    severity = self._evaluate_threshold(raw_value, check)
+                    warning_desc = self._describe_threshold(check.get("warning", {}))
+                    error_desc = self._describe_threshold(check.get("error", {}))
 
-                # 阈值判断（全部实例统一阈值）
-                severity = self._evaluate_threshold(raw_value, check)
-                warning_desc = self._describe_threshold(check.get("warning", {}))
-                error_desc = self._describe_threshold(check.get("error", {}))
+                    # 多实例扇出时 check_name 附带实例标签，便于报告/告警区分
+                    display_name = base_name or item.get("name", item_key)
+                    if inst:
+                        display_name = f"{display_name} · {inst}"
 
-                # 多实例扇出时 check_name 附带实例标签，便于报告/告警区分
-                display_name = base_name or item.get("name", item_key)
-                if inst:
-                    display_name = f"{display_name} · {inst}"
+                    result = InspectionResult(
+                        task_id=task.id,
+                        host_id=host_id,
+                        host_name=host_name,
+                        host_ip=host_ip,
+                        check_type=ctype,
+                        check_name=display_name,
+                        item_key=item_key,
+                        item_id=int(item["itemid"]),
+                        instance=inst or None,
+                        current_value=display_value,
+                        raw_value=raw_value,
+                        unit=unit,
+                        severity=Severity(severity),
+                        warning_threshold=warning_desc,
+                        error_threshold=error_desc,
+                    )
 
-                result = InspectionResult(
-                    task_id=task.id,
-                    host_id=host_id,
-                    host_name=host_name,
-                    host_ip=host_ip,
-                    check_type=ctype,
-                    check_name=display_name,
-                    item_key=item_key,
-                    item_id=int(item["itemid"]),
-                    instance=inst or None,
-                    current_value=display_value,
-                    raw_value=raw_value,
-                    unit=unit,
-                    severity=Severity(severity),
-                    warning_threshold=warning_desc,
-                    error_threshold=error_desc,
-                )
+                    # 趋势分析（可选）
+                    if check.get("trend_analysis", False) and raw_value is not None:
+                        try:
+                            trend_result = await self._analyze_trend(
+                                client, int(item["itemid"]), raw_value
+                            )
+                            result.trend_value = trend_result.get("trend_value")
+                            result.trend_deviation = trend_result.get("deviation")
+                            result.has_anomaly = trend_result.get("is_anomaly", False)
+                            if result.has_anomaly:
+                                result.anomaly_detail = trend_result.get("detail")
+                        except Exception as e:
+                            logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
 
-                # 趋势分析（可选）
-                if check.get("trend_analysis", False) and raw_value is not None:
-                    try:
-                        trend_result = await self._analyze_trend(
-                            client, int(item["itemid"]), raw_value
-                        )
-                        result.trend_value = trend_result.get("trend_value")
-                        result.trend_deviation = trend_result.get("deviation")
-                        result.has_anomaly = trend_result.get("is_anomaly", False)
-                        if result.has_anomaly:
-                            result.anomaly_detail = trend_result.get("detail")
-                    except Exception as e:
-                        logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
-
-                results.append(result)
+                    results.append(result)
+                except Exception as e:
+                    # v1.9.1 检查项级隔离：单个值/格式/API 异常只丢该项并落 UNKNOWN，
+                    # 不拖垮该主机与整轮巡检
+                    logger.warning(f"检查项处理失败 host={host_id} item={item_key}: {e}")
+                    display_name = base_name or item.get("name", item_key)
+                    if inst:
+                        display_name = f"{display_name} · {inst}"
+                    results.append(InspectionResult(
+                        task_id=task.id,
+                        host_id=host_id,
+                        host_name=host_name,
+                        host_ip=host_ip,
+                        check_type=ctype,
+                        check_name=display_name,
+                        item_key=item_key,
+                        instance=inst or None,
+                        current_value="N/A (检查异常)",
+                        severity=Severity.UNKNOWN,
+                    ))
 
         return results
 
@@ -329,25 +380,22 @@ class InspectionEngine:
 
     def _format_value(self, check: dict, raw_str: str, raw_val: float | None, unit: str) -> str:
         """格式化显示值（运行时间转换 / 值映射）"""
-        # 值映射优先（自定义监控项）
+        # 值映射优先（自定义监控项）：精确匹配，杜绝 "1" 子串误配 "10"/"15"；
+        # 数值 0 也参与匹配（不再被空串判断吞掉）
         vmap = check.get("value_map")
-        if vmap and raw_str:
-            rs = raw_str.strip()
-            # 预计算多种候选值，覆盖数字型监控项的不同表示方式
-            candidates = [rs]
-            if raw_val is not None:
-                # 整数与浮点数两种字符串形式（如 "4" 和 "4.0"）
-                if raw_val == int(raw_val):
-                    candidates.append(str(int(raw_val)))
-                candidates.append(str(raw_val))
+        if vmap and raw_str is not None:
+            rs = str(raw_str).strip()
+            candidates = {rs}
+            if raw_val is not None and math.isfinite(raw_val):
+                if float(raw_val).is_integer():
+                    candidates.add(str(int(raw_val)))
+                candidates.add(str(raw_val))
             for m in vmap:
-                mv = str(m.get("value", "")).strip()
-                if not mv:
+                if "value" not in m:
                     continue
-                for c in candidates:
-                    # 精确匹配 或 包含匹配（如 "1" 匹配 "1 (poweredOn)"）
-                    if mv == c or mv in c:
-                        return m.get("label", raw_str)
+                mv = str(m.get("value")).strip()
+                if mv in candidates:
+                    return m.get("label", raw_str)
         # 运行时间转换
         if check.get("type") == "system_uptime" and raw_val is not None:
             secs = int(raw_val)
@@ -374,9 +422,12 @@ class InspectionEngine:
             if hours: parts.append(f"{hours}小时")
             if mins: parts.append(f"{mins}分")
             return "".join(parts) if parts else f"{secs}秒"
-        # 数值型指标（CPU/内存利用率等）：整数保持整数，浮点数只保留 2 位小数，避免长尾小数
+        # 数值型指标（CPU/内存利用率等）：整数保持整数，浮点数只保留 2 位小数，避免长尾小数；
+        # NaN/Inf（Zabbix 偶发文本）不参与 int()/格式化，以原文展示避免整轮崩溃
         if raw_val is not None:
-            if raw_val == int(raw_val):
+            if isinstance(raw_val, float) and not math.isfinite(raw_val):
+                return raw_str or "N/A (非数值)"
+            if float(raw_val).is_integer():
                 return str(int(raw_val))
             return f"{raw_val:.2f}"
         return raw_str or ""
@@ -389,12 +440,20 @@ class InspectionEngine:
         error_cfg = check.get("error", {})
         warning_cfg = check.get("warning", {})
 
-        if error_cfg and error_cfg.get("value") and self._compare(value, error_cfg.get("operator", "gt"), error_cfg.get("value", 0)):
+        if self._cfg_active(error_cfg) and self._compare(value, error_cfg.get("operator", "gt"), error_cfg.get("value")):
             return Severity.CRITICAL
-        if warning_cfg and warning_cfg.get("value") and self._compare(value, warning_cfg.get("operator", "gt"), warning_cfg.get("value", 0)):
+        if self._cfg_active(warning_cfg) and self._compare(value, warning_cfg.get("operator", "gt"), warning_cfg.get("value")):
             return Severity.WARNING
 
         return Severity.HEALTHY
+
+    @staticmethod
+    def _cfg_active(cfg: dict) -> bool:
+        """阈值配置生效判定：配置存在且显式给出 value（允许 0 作为合法阈值）。
+
+        旧实现用 cfg.get('value') 的真值判断，阈值为 0 时（如丢包 gt 0）被静默当作未配置。
+        """
+        return bool(cfg) and cfg.get("value") is not None
 
     def _compare(self, value: float, operator: str, threshold: float) -> bool:
         """比较运算"""

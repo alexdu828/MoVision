@@ -25,7 +25,9 @@ class NoOpRetrieval(RetrievalService):
     """无检索实现：retrieve 返回空列表，augment 原样返回，保证零副作用。"""
 
     def retrieve(self, query: str, **opts) -> List[str]:
+        """NoOp 实现：不召回任何上下文（契约语义见抽象基类）。"""
         return []
 
     def augment(self, prompt: str, contexts: List[str]) -> str:
+        """NoOp 实现：原样返回 prompt（契约语义见抽象基类）。"""
         return prompt

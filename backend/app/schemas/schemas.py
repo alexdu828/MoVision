@@ -7,9 +7,12 @@ from pydantic import BaseModel, Field, field_validator
 # ─── 认证 ───────────────────────────────────────────────
 
 class LoginRequest(BaseModel):
-    """登录请求（巡检系统本地账号）"""
-    username: str = Field(..., description="巡检系统账号")
-    password: str = Field(..., description="巡检系统密码")
+    """登录请求（巡检系统本地账号）
+
+    长度边界防止超长输入写爆 LoginLog（username 列 100）或在 DB 层触发 DataError。
+    """
+    username: str = Field(..., min_length=1, max_length=100, description="巡检系统账号")
+    password: str = Field(..., min_length=1, max_length=256, description="巡检系统密码")
 
 
 class LoginResponse(BaseModel):
@@ -344,6 +347,7 @@ def _norm_days(v, lo: int, hi: int, default: list[int], label: str):
 
 
 class ReportPlanBase(BaseModel):
+    """计划基础字段模型：模板组 + 周期/发送时刻 + 多发送日 + 通知配置；含各字段归一化与范围校验。"""
     name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
     template_ids: list[int] = Field(..., min_length=1, description="关联模板ID，至少 1 个")
@@ -401,6 +405,7 @@ class ReportPlanBase(BaseModel):
 
 
 class ReportPlanCreate(ReportPlanBase):
+    """创建计划入参：在基础字段之上补充 enabled（默认启用）。"""
     enabled: bool = True
 
 
@@ -470,6 +475,7 @@ class ReportPlanUpdate(BaseModel):
 
 
 class ReportPlanOut(ReportPlanBase):
+    """计划出参：基础字段 + id/启停/时间戳 + 路由层附带的模板名与跨计划引用提示。"""
     id: int
     enabled: bool
     created_at: datetime | None = None

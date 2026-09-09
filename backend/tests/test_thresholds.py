@@ -1,14 +1,12 @@
-"""thresholds.get_health_score_level 单元测试。"""
+"""thresholds.get_health_score_level 单元测试（v1.9.1 统一 80/60 口径）。"""
 
 from app.services.thresholds import get_health_score_level, SCORE_LEVELS
 
 
 def test_get_health_score_level_bands():
-    assert get_health_score_level(95) == "健康"
-    assert get_health_score_level(90) == "健康"
-    assert get_health_score_level(89) == "亚健康"
-    assert get_health_score_level(70) == "亚健康"
-    assert get_health_score_level(69) == "告警"
+    assert get_health_score_level(95) == "正常"
+    assert get_health_score_level(80) == "正常"
+    assert get_health_score_level(79) == "告警"
     assert get_health_score_level(60) == "告警"
     assert get_health_score_level(59) == "严重"
     assert get_health_score_level(0) == "严重"
@@ -19,8 +17,9 @@ def test_get_health_score_level_robust_to_invalid():
     assert get_health_score_level(None) == "严重"
     assert get_health_score_level(-5) == "严重"
     assert get_health_score_level("bad") == "严重"
-    assert get_health_score_level(None) != "健康"
+    assert get_health_score_level(None) != "正常"
 
 
 def test_score_levels_constant():
-    assert SCORE_LEVELS == [(90, "健康"), (70, "亚健康"), (60, "告警")]
+    # 与 report_style / Dashboard 的全站口径一致：正常 ≥80 / 告警 ≥60 / 严重 <60
+    assert SCORE_LEVELS == [(80, "正常"), (60, "告警")]

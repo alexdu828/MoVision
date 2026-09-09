@@ -92,6 +92,7 @@ async def get_plan(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
+    """计划详情（含模板名与跨计划引用提示）。"""
     return _plan_out(db, _get_plan_or_404(db, plan_id))
 
 
@@ -169,14 +170,18 @@ async def delete_plan(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """删除计划。已生成的计划报告（digest.plan_id）保留为历史。"""
+    """删除计划。已生成的计划报告（digest.plan_id）保留为历史。
+
+    顺序必须「先摘离执行任务、后删计划行」：schedule_jobs.plan_id 外键无
+    ondelete（NO ACTION），先删计划会在 DELETE 时直接外键冲突 500。
+    """
     plan = _get_plan_or_404(db, plan_id)
-    db.delete(plan)
-    db.commit()
-    # P2 联动：级联禁用执行任务并从调度器移除；移除发送 job（报告历史保留）
+    # P2 联动：先摘离（plan_id 置空并禁用作废任务、移出调度器）再删除计划行
     from app.services import plan_service
     await plan_service.unregister_plan_jobs(db, plan_id)
     plan_service.unregister_plan_send_job(plan_id)
+    db.delete(plan)
+    db.commit()
     return {"message": "已删除"}
 
 

@@ -11,17 +11,23 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models.models import ScheduleJob as ScheduleJobModel, InspectionTemplate, SystemSetting, ScheduleType
+from app.models.models import (
+    ScheduleJob as ScheduleJobModel, InspectionTemplate, SystemSetting,
+    ScheduleType, TaskStatus,
+)
 from app.services.inspector import InspectionEngine
 
 logger = logging.getLogger(__name__)
 
 
 def _load_digest_settings() -> dict:
-    """读取全局报告调度配置（DB 覆盖默认，异常回落默认值）。"""
+    """读取全局报告调度配置（DB 覆盖默认，异常回落默认值）。
+
+    v1.9.0：全局日报已下线，仅周报/月报可调度。
+    """
     from app.routers.settings import DEFAULT_SETTINGS
     cfg = {k: DEFAULT_SETTINGS[k] for k in
-           ("digest_daily_time", "digest_weekly_day", "digest_weekly_time",
+           ("digest_weekly_day", "digest_weekly_time",
             "digest_monthly_day", "digest_monthly_time")}
     try:
         from app.models.models import SystemSetting
@@ -39,14 +45,17 @@ def _load_digest_settings() -> dict:
 
 
 def digest_job_specs(cfg: dict) -> list:
-    """(job_id, period, CronTrigger) 列表；纯函数便于单测。"""
+    """(job_id, period, CronTrigger) 列表；纯函数便于单测。
+
+    v1.9.0：全局日报下线，仅注册周报/月报两个 job。
+    """
     def hm(v, dh, dm):
+        """解析 HH:MM → (时, 分)；非法值回落调用方默认。"""
         try:
             h, m = (int(x) for x in str(v).split(":"))
             return h, m
         except Exception:
             return dh, dm
-    dh, dm = hm(cfg.get("digest_daily_time"), 23, 55)
     weh, wem = hm(cfg.get("digest_weekly_time"), 0, 30)
     moh, mom = hm(cfg.get("digest_monthly_time"), 0, 30)
     try:
@@ -59,7 +68,6 @@ def digest_job_specs(cfg: dict) -> list:
         md = 1
     dow_names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
     return [
-        ("digest_daily", "daily", CronTrigger(hour=dh, minute=dm)),
         ("digest_weekly", "weekly", CronTrigger(day_of_week=dow_names[wd], hour=weh, minute=wem)),
         ("digest_monthly", "monthly", CronTrigger(day=md, hour=moh, minute=mom)),
     ]
@@ -136,6 +144,7 @@ _scheduler: AsyncIOScheduler | None = None
 
 
 def get_scheduler() -> AsyncIOScheduler:
+    """获取进程级 AsyncIOScheduler 单例（首次调用即启动）。"""
     global _scheduler
     if _scheduler is None:
         _scheduler = AsyncIOScheduler()
@@ -150,6 +159,7 @@ class SchedulerService:
         self.scheduler = get_scheduler()
 
     async def add_job(self, job: ScheduleJobModel):
+        """按 DB 行注册巡检执行 job（仅支持 cron/interval）；冲突/异常已兜底记录。"""
         if not job.enabled:
             return
 
@@ -170,6 +180,9 @@ class SchedulerService:
                 trigger=trigger, id=job_id, name=job.name,
                 replace_existing=True,
                 kwargs={"template_id": job.template_id, "schedule_job_id": job.id},
+                # v1.9.1：与 digest/计划发送 job 对齐，防止长任务跨越触发点并发重入同一模板
+                max_instances=1,
+                coalesce=True,
                 misfire_grace_time=300,
             )
             logger.info(f"调度任务已注册: {job.name} (id={job_id})")
@@ -180,6 +193,7 @@ class SchedulerService:
             logger.error(f"注册调度任务失败: {e}")
 
     async def remove_job(self, job_id: int):
+        """按 id 从调度器移除 job。"""
         try:
             self.scheduler.remove_job(str(job_id))
             logger.info(f"调度任务已移除: {job_id}")
@@ -187,23 +201,32 @@ class SchedulerService:
             logger.warning(f"移除调度任务失败: {e}")
 
     async def load_all_jobs(self, db: Session):
+        """装载 DB 中全部启用的执行任务到调度器。"""
         jobs = db.query(ScheduleJobModel).filter(ScheduleJobModel.enabled == True).all()
         for job in jobs:
             await self.add_job(job)
 
     async def pause_job(self, job_id: int):
+        """暂停 job（下次不再触发，可恢复）。"""
         try: self.scheduler.pause_job(str(job_id))
         except Exception as e: logger.warning(f"暂停调度任务失败: {e}")
 
     async def resume_job(self, job_id: int):
+        """恢复已暂停的 job。"""
         try: self.scheduler.resume_job(str(job_id))
         except Exception as e: logger.warning(f"恢复调度任务失败: {e}")
 
     def add_digest_jobs(self):
-        """注册全局综合报告调度（日报/周报/月报各一个 job），触发时间可在系统设置配置：
-        digest_daily_time / digest_weekly_day+time / digest_monthly_day+time，
-        缺省 23:55 / 每周一 00:30 / 每月 1 日 00:30。保存设置时会即时重注册。
+        """注册全局综合报告调度（v1.9.0 起仅周报/月报，全局日报已下线），触发时间可在
+        系统设置配置：digest_weekly_day+time / digest_monthly_day+time，
+        缺省 每周一 00:30 / 每月 1 日 00:30。保存设置时会即时重注册；
+        顺带清理旧版遗留的 digest_daily job（全局日报下线）。
         """
+        # 旧版本遗留：进程内可能还挂着已下线的全局日报调度，删除之
+        try:
+            self.scheduler.remove_job("digest_daily")
+        except Exception:
+            pass
         specs = digest_job_specs(_load_digest_settings())
         for jid, period, trigger in specs:
             try:
@@ -237,6 +260,7 @@ class SchedulerService:
             db.close()
 
     async def get_jobs(self) -> list[dict]:
+        """调度器当前 job 快照（id/名称/下次触发时间/触发器）。"""
         jobs = self.scheduler.get_jobs()
         return [{"id": job.id, "name": job.name, "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None, "trigger": str(job.trigger),} for job in jobs]
 
@@ -304,6 +328,19 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 task.schedule_job_id = schedule_job.id
                 task.trigger_type = "scheduled"
                 db.commit()
+
+            # engine.run 不抛异常也可能 FAILED（内部已吞掉运行期异常）：
+            # 按任务真实状态回写调度状态，避免"任务失败但面板显示成功"、失败提醒失联。
+            if task.status == TaskStatus.FAILED:
+                err = (task.error_message or "巡检执行失败")[:500]
+                if schedule_job:
+                    schedule_job.last_run_at = datetime.now()
+                    schedule_job.last_run_status = "failed"
+                    schedule_job.last_run_error = err
+                    db.commit()
+                await _notify_exec_failure(schedule_job_id, err[:200])
+                logger.warning(f"定时巡检任务失败: task_id={task.id}: {err}")
+                return
 
             if schedule_job:
                 schedule_job.last_run_at = datetime.now()

@@ -28,9 +28,12 @@ router = APIRouter()
 security = HTTPBearer(auto_error=False)
 
 # ─── 轻量防暴破：内存失败计数（重启丢失，内部工具可接受）─────────────
-LOGIN_FAIL: dict[str, tuple[int, datetime]] = {}
+LOGIN_FAIL: dict[str, tuple[int, datetime]] = {}     # 按用户名
+LOGIN_FAIL_IP: dict[str, list[datetime]] = {}        # 按来源 IP（防匿名循环锁号）
 LOGIN_FAIL_MAX = 5
 LOGIN_LOCK_MINUTES = 5
+IP_FAIL_MAX = 10
+IP_WINDOW_MINUTES = 5
 
 
 def _is_locked(username: str) -> bool:
@@ -54,8 +57,26 @@ def _clear_fail(username: str) -> None:
     LOGIN_FAIL.pop(username, None)
 
 
+def _prune_ip_fails(ip: str) -> list[datetime]:
+    """清理超窗的 IP 失败记录，返回窗口内剩余记录。"""
+    now = datetime.now()
+    kept = [t for t in LOGIN_FAIL_IP.get(ip, []) if now - t < timedelta(minutes=IP_WINDOW_MINUTES)]
+    LOGIN_FAIL_IP[ip] = kept
+    return kept
+
+
+def _record_ip_fail(ip: str) -> None:
+    LOGIN_FAIL_IP.setdefault(ip, []).append(datetime.now())
+
+
+def _is_ip_locked(ip: str) -> bool:
+    """同一来源 IP 在窗口内失败过多即临时拒绝（防匿名批量探测/续锁）。"""
+    return len(_prune_ip_fails(ip)) >= IP_FAIL_MAX
+
+
 # ─── JWT ────────────────────────────────────────────────
 def create_jwt(username: str, role: str = "viewer", pv: int = 0) -> str:
+    """签发 JWT：载荷含 sub/jti/role/pv/exp，密钥取 settings；返回 JWT 串。"""
     expire = datetime.now() + timedelta(hours=settings.JWT_EXPIRE_HOURS)
     payload = {
         "sub": username,
@@ -68,6 +89,7 @@ def create_jwt(username: str, role: str = "viewer", pv: int = 0) -> str:
 
 
 def decode_token(token: str) -> TokenPayload:
+    """解码并校验 JWT 还原 TokenPayload；过期/非法 token 统一抛 401。"""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
@@ -88,6 +110,7 @@ async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> TokenPayload:
+    """FastAPI 依赖：Bearer 令牌 → 校验账号存在/启用/密码版本一致；未完成首登改密时除白名单路径外一律 403；角色以库为准（改角色即时生效）。"""
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
     payload = decode_token(credentials.credentials)
@@ -117,7 +140,9 @@ ROLE_LEVEL = {"viewer": 1, "operator": 2, "admin": 3}
 
 
 def require_role(min_role: str = "operator"):
+    """角色守卫依赖工厂：当前用户角色等级低于 min_role 时抛 403。"""
     async def checker(user: TokenPayload = Depends(get_current_user)):
+        """守卫内部依赖：注入当前用户并执行角色等级比较。"""
         if ROLE_LEVEL.get(user.role, 0) < ROLE_LEVEL.get(min_role, 0):
             raise HTTPException(status_code=403, detail="权限不足")
         return user
@@ -225,9 +250,15 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     user_agent = request.headers.get("user-agent", "")
     login_time = datetime.now()
 
+    # IP 维度限流先于账号维度检查：防止攻击者用同一 IP 对多个账号循环试错
+    if client_ip and _is_ip_locked(client_ip):
+        _fail("ip_locked", "尝试过于频繁，请稍后再试", record=False)
+
     def _fail(reason: str, detail: str, record: bool = True):
         if record:
             _record_fail(req.username)
+            if client_ip:
+                _record_ip_fail(client_ip)
         db.add(LoginLog(
             username=req.username, login_time=login_time,
             ip_address=client_ip, user_agent=user_agent,
@@ -244,14 +275,16 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     if not user_row:
         _fail("no_user", "账号不存在或密码错误")
     if not user_row.is_active:
-        _fail("disabled", "账号已禁用，请联系管理员")
+        _fail("disabled", "账号不可用，请联系管理员")   # 与不存在/错密同文案，防账号状态枚举
     if user_row.password_hash == DISABLED_HASH or not user_row.password_hash:
-        _fail("need_reset", "请联系管理员在用户管理中重置密码")
+        _fail("need_reset", "账号不可用，请联系管理员")
     if not verify_password(req.password, user_row.password_hash):
         _fail("bad_password", "账号不存在或密码错误")
 
-    # 登录成功
+    # 登录成功：清除用户/IP 两侧失败计数
     _clear_fail(req.username)
+    if client_ip:
+        LOGIN_FAIL_IP.pop(client_ip, None)
     db.add(LoginLog(
         username=req.username, login_time=login_time,
         ip_address=client_ip, user_agent=user_agent,
@@ -275,6 +308,7 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
 
 @router.post("/verify")
 async def verify_token(user: TokenPayload = Depends(get_current_user)):
+    """会话校验端点：token 有效即返回用户名与角色（前端恢复会话用）。"""
     return {"valid": True, "username": user.sub, "role": user.role}
 
 

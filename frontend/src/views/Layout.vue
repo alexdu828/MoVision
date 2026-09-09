@@ -30,7 +30,7 @@
             </svg>
             <template #title>巡检概览</template>
           </el-menu-item>
-          <el-menu-item index="/templates">
+          <el-menu-item v-if="canManageInspection" index="/templates">
             <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
               <rect x="1.5" y="1" width="14" height="15" rx="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
               <line x1="4.5" y1="5.5" x2="12.5" y2="5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.8"/>
@@ -46,7 +46,7 @@
             </svg>
             <template #title>巡检报告</template>
           </el-menu-item>
-          <el-menu-item index="/plans">
+          <el-menu-item v-if="canManageInspection" index="/plans">
             <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
               <rect x="1.5" y="3" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
               <line x1="1.5" y1="7" x2="15.5" y2="7" stroke="currentColor" stroke-width="1.2" opacity="0.45"/>
@@ -73,7 +73,7 @@
 
         <!-- 底部: 版本 + 折叠 -->
         <div class="sidebar-footer">
-          <div v-if="!isCollapsed" class="version-tag">v1.8.1</div>
+          <div v-if="!isCollapsed" class="version-tag">v1.9.1</div>
           <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'">
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
               <path d="M9.5 11.5L5.5 7.5l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -100,8 +100,11 @@
               <span class="h-meta sep">·</span>
               <span class="h-meta"><i>模型</i><b>{{ aiModel }}</b></span>
             </template>
-            <span v-else-if="zabbixInfo" class="h-meta sep">·</span>
-            <span v-else-if="zabbixInfo" class="h-meta">AI 未启用</span>
+            <!-- AI 未启用：显示状态标签（原 v-else-if 双分支同条件，后者为死代码恒不渲染） -->
+            <template v-else>
+              <span v-if="zabbixInfo" class="h-meta sep">·</span>
+              <span class="h-meta ai-off">AI 未启用</span>
+            </template>
           </div>
           <div class="header-right">
             <span class="header-clock" v-if="clock">{{ clock }}</span>
@@ -173,6 +176,9 @@ const clock = ref('')
 const zabbixInfo = ref<any>(null)
 const systemTitle = ref('Sentinel')
 const logoSrc = ref('')
+
+// 管理性菜单（巡检模板/巡检计划）按角色过滤：viewer 无权访问，隐藏避免被守卫弹回首页
+const canManageInspection = computed(() => ['admin', 'operator'].includes(authStore.userRole))
 
 // AI 分析状态（顶栏展示：启用状态 + 服务商:模型）
 const aiEnabled = ref(false)
@@ -470,6 +476,7 @@ async function handleCommand(command: string) {
 .h-meta.sep { color: var(--c-border); }
 .h-meta i { font-style: normal; color: var(--c-text-muted); }
 .h-meta b { font-weight: 500; color: var(--c-text); }
+.h-meta.ai-off { color: var(--c-text-muted); }
 
 .header-right {
   display: flex;

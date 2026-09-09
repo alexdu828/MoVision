@@ -151,7 +151,12 @@ class InspectionTask(Base):
     __table_args__ = {"schema": "public", "comment": "巡检执行记录"}
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
+    # v1.9.1：template_id 可空 + ON DELETE SET NULL —— 删除模板保留全部历史任务
+    # （历史展示依赖冗余的 template_name 快照，见迁移 0016）
+    template_id = Column(
+        Integer, ForeignKey("public.patrol_inspection_templates.id", ondelete="SET NULL"),
+        nullable=True, comment="关联模板ID（模板删除后置 NULL，历史保留）",
+    )
     template_name = Column(String(200), nullable=False, comment="模板名称（冗余，便于查询）")
     schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发此任务的调度ID")
     status = Column(SAEnum(TaskStatus, native_enum=False), default=TaskStatus.PENDING, comment="执行状态")
@@ -294,10 +299,10 @@ class ReportPlan(Base):
 
 
 class DigestReport(Base):
-    """报告实例（v1.5.0 双轨：全局综合报告 plan_id=0 / 计划报告 plan_id>0 × 日/周/月）。
+    """报告实例（v1.9.0：全局综合报告仅周/月报 plan_id=0 / 计划报告 plan_id>0 × 日/周/月）。
 
-    全局与计划报告均直接聚合 InspectionTask（v1.3.0 的子日报 child_ids 链路已废除，
-    存量行的 child_ids 仅作历史参考）。
+    全局与计划报告均直接聚合 InspectionTask（v1.3.0 的子日报 child_ids 链路已废除；
+    存量行的 child_ids（v1.9.0 前的每日全局日报）仅作历史钻取参考，新行恒为空）。
     """
     __tablename__ = "patrol_digest_reports"
     __table_args__ = (
@@ -314,17 +319,17 @@ class DigestReport(Base):
     date_start = Column(DateTime, nullable=False, comment="统计起始")
     date_end = Column(DateTime, nullable=False, comment="统计截止")
     # 业务日期（判重唯一键，由流水线启动时确定，不随落库时刻漂移）：
-    #   daily  = date_end.date()（即触发日；AI 分析若跨零点，仍归属触发日）
-    #   weekly/monthly = date_start.date()（周期起始日，天然每周期唯一）
-    # 与 period_type 组成 UNIQUE(period_type, biz_date)，从库层面杜绝重复生成。
-    biz_date = Column(Date, index=True, comment="业务日期：daily=统计截止日，weekly/monthly=周期起始日")
-    child_ids = Column(JSON, default=list, comment="纳入的子报告ID列表（daily=子日报ID，weekly/monthly=日报digest ID）")
-    total_reports = Column(Integer, default=0, comment="纳入的子报告数量")
-    total_hosts = Column(Integer, default=0, comment="主机总数（各子报告合计）")
-    total_issues = Column(Integer, default=0, comment="问题总数（各子报告合计）")
+    #   计划轨：一律 = 发送日（date_end.date()；v1.6.0 多发送日：同一周期内多个发送日各出一份累计报告）
+    #   全局轨：weekly/monthly = 周期起始日（date_start.date()）；存量全局日报 = 触发日
+    # 与 period_type、plan_id 组成 UNIQUE(period_type, biz_date, plan_id)，从库层面杜绝重复生成。
+    biz_date = Column(Date, index=True, comment="业务日期（判重键）：计划轨=发送日；全局周/月=周期起始日")
+    child_ids = Column(JSON, default=list, comment="v1.9.0 前周/月报纳入的每日全局日报ID（历史钻取）；新行恒为空")
+    total_reports = Column(Integer, default=0, comment="汇总计数（语义随类型：计划报告=覆盖模板数；全局周/月报=有数据天数）")
+    total_hosts = Column(Integer, default=0, comment="主机数（计划=覆盖模板主机合计；全局周/月报=单日峰值）")
+    total_issues = Column(Integer, default=0, comment="问题总数（计划=覆盖模板问题合计；全局周/月报=周期内逐日累计）")
     overall_avg_score = Column(Float, nullable=True, comment="综合平均得分")
-    trend_json = Column(JSON, default=list, comment="逐日趋势序列（weekly/monthly 趋势分析用）")
-    ai_overview = Column(Text, nullable=True, comment="综合AI分析（HTML片段）")
+    trend_json = Column(JSON, default=list, comment="结构化快照（全局周/月报=逐日趋势序列；计划报告=模板行快照）")
+    ai_overview = Column(Text, nullable=True, comment="报告层AI分析（HTML片段；计划报告/全局周月报）")
     report_html = Column(Text, nullable=True, comment="完整综合报告HTML（查看/导出/邮件正文）")
     status = Column(String(20), default="success", comment="状态: generating/success/failed")
     notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")

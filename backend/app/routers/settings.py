@@ -43,7 +43,7 @@ DEFAULT_SETTINGS = {
     "ai_prompt_overview": "你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。",
     "ai_use_overview": "true",
     "ai_use_suggestions": "false",
-    # -- 综合报告 AI 分析 prompt（日报综合 / 周报月报趋势）--
+    # -- 报告层 AI prompt（计划报告整体分析 / 全局周报月报趋势；全局日报 v1.9.0 下线）--
     "ai_prompt_digest_daily": DEFAULT_PROMPT_DIGEST_DAILY,
     "ai_prompt_digest_trend": DEFAULT_PROMPT_DIGEST_TREND,
     # -- 通知配置（前端 Settings 通知页写入，DB 持久化）--
@@ -52,28 +52,28 @@ DEFAULT_SETTINGS = {
     "smtp_user": "",
     "smtp_password": "",
     "smtp_from": "",
+    "smtp_tls_mode": "required",   # required=强制 STARTTLS / off=允许明文（内网无 STARTTLS 网关）
     "wechat_webhook": "",
     "dingtalk_webhook": "",
     # -- Zabbix 当前问题面板的噪音规则（子串匹配白名单，JSON 数组，前端可配置）--
     "zabbix_noise_rules": '["虚拟机未运行","VMware Tools 未运行"]',
     # -- 首次配置向导标记：true 表示已完成向导（仅记录，配置本身由各 settings 接口保存）--
     "setup_wizard_done": "false",
-    # -- 全局综合报告调度（v1.7.0 可配置；保存后自动重注册 APScheduler job）--
-    "digest_daily_time": "23:55",
+    # -- 全局综合报告调度（v1.7.0 可配置；v1.9.0 全局日报下线仅周/月报；保存后自动重注册）--
     "digest_weekly_day": "0",
     "digest_weekly_time": "00:30",
     "digest_monthly_day": "1",
     "digest_monthly_time": "00:30",
 }
 
-DIGEST_SCHEDULE_KEYS = ("digest_daily_time", "digest_weekly_day", "digest_weekly_time",
+DIGEST_SCHEDULE_KEYS = ("digest_weekly_day", "digest_weekly_time",
                         "digest_monthly_day", "digest_monthly_time")
 
 
 def _validate_digest_schedule(settings: dict):
     """仅校验本次提交里出现的调度键，非法值直接 400（防止把调度写坏）。"""
     import re
-    for k in ("digest_daily_time", "digest_weekly_time", "digest_monthly_time"):
+    for k in ("digest_weekly_time", "digest_monthly_time"):
         if k in settings and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(settings[k])):
             raise HTTPException(status_code=400, detail=f"{k} 格式应为 HH:MM")
     if "digest_weekly_day" in settings and str(settings["digest_weekly_day"]) not in list("0123456"):
@@ -99,7 +99,8 @@ async def get_settings(
     for k, v in DEFAULT_SETTINGS.items():
         result.setdefault(k, v)
     # 脱敏密码/密钥类字段，避免明文外泄
-    SENSITIVE_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token"}
+    SENSITIVE_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token",
+                       "wechat_webhook", "dingtalk_webhook"}  # webhook URL 查询串含 key，视同密钥脱敏
     for k in SENSITIVE_KEYS:
         if k in result and result[k]:
             result[k] = "******"
@@ -147,7 +148,8 @@ async def update_settings(
     """批量更新系统设置（仅允许预定义键，防止越权写入任意 SystemSetting）"""
     ALLOWED = set(DEFAULT_SETTINGS.keys())
     _validate_digest_schedule(settings)
-    SECRET_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token"}
+    SECRET_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token",
+                    "wechat_webhook", "dingtalk_webhook"}
     for key, value in settings.items():
         if key not in ALLOWED:
             continue
@@ -193,8 +195,9 @@ async def get_login_logs(
     limit: int = Query(50, le=200),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
 ):
-    """获取最近的登录日志"""
+    """获取最近的登录日志（仅 admin；含用户名/IP/UA 等敏感面）"""
     logs = db.query(LoginLog).order_by(LoginLog.id.desc()).limit(limit).all()
     return [
         {
@@ -265,8 +268,12 @@ async def get_zabbix_info(
 
 
 @router.post("/test-zabbix")
-async def test_zabbix_connection(config: dict, user: TokenPayload = Depends(get_current_user)):
-    """测试 Zabbix API 连接"""
+async def test_zabbix_connection(
+    config: dict,
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """测试 Zabbix API 连接（仅 admin；可对内网目标发起探测）"""
     try:
         api_url = config.get("api_url", ""); api_token = config.get("api_token", "")
         username = config.get("username", ""); password = config.get("password", "")
@@ -301,8 +308,9 @@ async def test_zabbix_connection(config: dict, user: TokenPayload = Depends(get_
 async def test_smtp(
     config: dict,
     user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
 ):
-    """发送测试邮件"""
+    """发送测试邮件（仅 admin；SMTP 可被当作外发/探测通道）"""
     try:
         host = config.get("host", "")
         port = int(config.get("port", 587))
@@ -336,15 +344,16 @@ async def test_smtp(
             server.quit()
         return {"success": True, "message": "测试邮件已发送"}
     except Exception as e:
-        return {"success": False, "message": str(e)}
+        return {"success": False, "message": str(e)[:200]}
 
 @router.post("/test-ai")
 async def test_ai_config(
     config: dict,
     user: TokenPayload = Depends(get_current_user),
     db: Session = Depends(get_db),
+    _r: TokenPayload = Depends(require_role("admin")),
 ):
-    """测试 AI 模型连接 + 试分析一次，确认模型真能返回内容（而非仅连通）"""
+    """测试 AI 模型连接 + 试分析一次（仅 admin；触发上游计费与内网探测）"""
     try:
         api_url = config.get("api_url", "")
         api_key = config.get("api_key", "")

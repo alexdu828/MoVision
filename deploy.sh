@@ -264,16 +264,22 @@ if [ ! -f .env ]; then
   echo "     .env 不存在，从 .env.example 复制..."
   cp .env.example .env
 fi
-# 生成强随机 PATROL_JWT_SECRET（若缺失或为空）
-if ! grep -qE '^PATROL_JWT_SECRET=' .env || \
-   [ -z "$(grep -E '^PATROL_JWT_SECRET=' .env | cut -d= -f2-)" ]; then
+# 生成强随机 PATROL_JWT_SECRET（缺失/为空/公开示例弱值/过短时强制重写，
+# 防止 .env.example 历史弱值或手工误填的短密钥被静默沿用）
+_JWT_WEAK="zabbix-patrol-secret-key|zabbix-patrol-secret-key-change-in-production|change-me|changeme|^secret$|please-change-me"
+_JWT_EXISTING=$(grep -E '^PATROL_JWT_SECRET=' .env 2>/dev/null | cut -d= -f2-)
+if [ -z "$_JWT_EXISTING" ] || [ "${#_JWT_EXISTING}" -lt 16 ] || echo "$_JWT_EXISTING" | grep -qE "$_JWT_WEAK"; then
   JWT_SECRET=$(openssl rand -hex 32 2>/dev/null || head -c 64 /dev/urandom | xxd -p | tr -d '\n')
   if grep -qE '^PATROL_JWT_SECRET=' .env; then
     sed -i.bak -E "s|^PATROL_JWT_SECRET=.*|PATROL_JWT_SECRET=${JWT_SECRET}|" .env && rm -f .env.bak
   else
     printf 'PATROL_JWT_SECRET=%s\n' "$JWT_SECRET" >> .env
   fi
-  echo "     已生成随机 PATROL_JWT_SECRET。"
+  if [ -n "$_JWT_EXISTING" ]; then
+    echo "     检测到过弱/示例 PATROL_JWT_SECRET，已强制替换为随机密钥（现有会话将失效，需重新登录）。"
+  else
+    echo "     已生成随机 PATROL_JWT_SECRET。"
+  fi
 fi
 # 首次部署若未设置初始管理员密码，则生成随机强密码并打印，
 # 避免仓库种子逻辑（仅在 patrol_users 为空时创建管理员）建出一个空密码、无法登录的账号。

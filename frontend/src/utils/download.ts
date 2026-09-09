@@ -1,14 +1,33 @@
 // 带鉴权的文件预览/下载工具：token 通过 Authorization 头传递，不再暴露在 URL 中
+import { ElMessage } from 'element-plus'
+
 async function openByAuth(url: string, token: string, asDownload: boolean, filename: string, method = "GET", body: any = null): Promise<void> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
   if (body !== null) headers["Content-Type"] = "application/json"
-  const resp = await fetch(url, {
-    method,
-    headers,
-    body: body !== null ? JSON.stringify(body) : undefined,
-  })
+  let resp: Response
+  try {
+    resp = await fetch(url, {
+      method,
+      headers,
+      body: body !== null ? JSON.stringify(body) : undefined,
+    })
+  } catch (e: any) {
+    console.error("文件获取失败", e)
+    ElMessage.error("文件获取失败，请检查网络或登录状态后重试")
+    return
+  }
   if (!resp.ok) {
+    // 失败分支给出用户可见提示（HTTP 错误体优先取后端 detail）
     console.error("请求失败", resp.status)
+    let msg = `文件获取失败（HTTP ${resp.status}）`
+    try {
+      const text = await resp.text()
+      if (text) {
+        const parsed = JSON.parse(text)
+        if (parsed?.detail) msg = String(parsed.detail)
+      }
+    } catch { /* 非 JSON 错误体则保留通用提示 */ }
+    ElMessage.error(msg)
     return
   }
   const blob = await resp.blob()

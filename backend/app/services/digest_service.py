@@ -1,10 +1,13 @@
-"""全局综合报告流水线（日报/周报/月报，plan_id=0）。
+"""全局综合报告流水线（v1.9.0 起仅周报/月报，plan_id=0；全局日报已下线）。
 
-v1.5.0 P3 双轨改造：
-- daily 23:55：直接聚合当天全部已完成巡检任务（不再经子日报），一次 AI 综合分析
-  + 分类聚合，落库 DigestReport(plan_id=0) 并发送（无附件；计划报告由
-  plan_report_service 按计划各自发送）。
-- weekly/monthly：汇总周期内所有全局综合日报 → AI 总体分析 + 趋势分析。
+定位（v1.9.0 决策）：各团队的每日报告由「汇总分析计划」的计划日报承担，
+全局再出每日综合日报与计划日报高度同质、信息不增量，予以下线；
+管理层保留 周报/月报：直接聚合窗口内全部已完成巡检任务，按自然日生成
+逐日统计序列（不再依赖每日全局日报落库），一次 AI 趋势分析后发送。
+
+- weekly/monthly：窗口=上一完整自然周期；逐日序列（每模板当日取最近一次）
+  → 汇总 KPI + 上周期环比 → AI 总体分析 + 趋势分析，落库 DigestReport(plan_id=0)。
+- 历史 weekly/monthly 的 child_ids（当时的每日日报）仅作存量展示，不再新增。
 
 收件人 = 所有启用汇总分析计划的 email 收件人并集（去重）
          + 系统设置 global_digest_recipients（额外管理层地址，可选）。
@@ -16,7 +19,7 @@ import html as html_mod
 import logging
 import re
 import smtplib
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
@@ -42,12 +45,13 @@ def _setting(db, key: str, default: str = "") -> str:
     return (row.value if row and row.value else default)
 
 
+def _smtp_ready(db) -> bool:
+    """SMTP 是否已配置（host + user）——发送失败自愈重发的前置条件。"""
+    return bool(_setting(db, "smtp_host")) and bool(_setting(db, "smtp_user"))
+
+
 def _safe_name(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", (name or "报告").strip()) or "报告"
-
-
-def _strip_html(s: str) -> str:
-    return re.sub(r"<[^>]+>", "", s or "").strip()
 
 
 def _parse_targets(raw: str) -> List[str]:
@@ -91,145 +95,106 @@ def _avg(values) -> Optional[float]:
     return round(sum(vals) / len(vals), 1) if vals else None
 
 
-# ─── 全局直聚快照（v1.5.0：当天全部已完成任务，每模板取最近一次） ───
+# ─── 周期直聚逐日序列（v1.9.0：周/月报直接聚合任务，不再依赖每日全局日报落库） ───
 
 
-def _global_snapshot(db, start: datetime, end: datetime) -> dict:
-    tasks = (
-        db.query(InspectionTask)
+def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
+    """窗口内逐日统计序列：直接聚合 InspectionTask，每个「有已完成任务」的自然日一条。
+
+    口径与 v1.8.x「每日全局日报 → 周/月报」逐日项完全一致，升级前后趋势可比：
+    - avg_score：当日每模板**最近一次** completed 任务的得分平均；
+    - total_issues：当日全部任务的问题结果计数（与旧日报同口径）；
+    - total_hosts：当日全部任务结果集去重主机数；
+    - total_reports：当日有数据（最近一次可取值）的模板数。
+
+    v1.9.1 实现：不再按自然日逐日循环（月报最多 ~186 次 SQL），改为窗口内
+    一次性取任务 + 按日 GROUP BY 两条聚合计数，共 3 次 SQL，语义不变。
+    """
+    rows = (
+        db.query(
+            InspectionTask.id,
+            InspectionTask.template_id,
+            InspectionTask.overall_score,
+            InspectionTask.finished_at,
+        )
         .filter(
             InspectionTask.status == TaskStatus.COMPLETED,
             InspectionTask.finished_at >= start,
-            InspectionTask.finished_at <= end,
+            InspectionTask.finished_at < end,
         )
         .order_by(InspectionTask.finished_at.desc())
         .all()
     )
-    latest = {}
-    for t in tasks:
-        latest.setdefault(t.template_id, t)
-    prev = (
-        db.query(InspectionTask)
-        .filter(
-            InspectionTask.status == TaskStatus.COMPLETED,
-            InspectionTask.finished_at >= start - (end - start),
-            InspectionTask.finished_at < start,
-        )
-        .order_by(InspectionTask.finished_at.desc())
-        .all()
-    )
-    prev_latest = {}
-    for t in prev:
-        prev_latest.setdefault(t.template_id, t)
+    if not rows:
+        return []
 
-    all_task_ids = [t.id for t in tasks]
-    rows = []
-    for tid in sorted(latest):
-        t = latest[tid]
-        issues = (t.warning_count or 0) + (t.error_count or 0) + (t.critical_count or 0)
-        p = prev_latest.get(tid)
-        delta = None
-        if p is not None and t.overall_score is not None and p.overall_score is not None:
-            delta = round(float(t.overall_score) - float(p.overall_score), 1)
-        rows.append({
-            "name": t.template_name or f"#{tid}",
-            "run_at": t.finished_at.strftime("%m-%d %H:%M") if t.finished_at else "",
-            "avg_score": t.overall_score,
-            "score_delta": delta,
-            "total_hosts": t.total_hosts or 0,
-            "total_issues": issues,
+    # 内存按自然日分组：每模板保留窗口内最近一次（desc 序首见即最新）
+    day_latest: dict = {}
+    day_task_ids: dict = {}
+    for task_id, template_id, score, finished_at in rows:
+        d = finished_at.date()
+        day_latest.setdefault(d, {}).setdefault(template_id, score)
+        day_task_ids.setdefault(d, []).append(task_id)
+
+    def _day_key(v):
+        """聚合键归一：PG 的 date() 返回 date，SQLite 返回 'YYYY-MM-DD' 字符串。"""
+        if isinstance(v, datetime):
+            v = v.date()
+        if isinstance(v, date):
+            return v.isoformat()
+        return str(v)[:10]
+
+    def _day_agg(label):
+        """按自然日聚合：count(distinct host_id) 或问题行计数（label 决定列）。"""
+        col = (sa_func.count(sa_func.distinct(InspectionResult.host_id))
+               if label == "hosts"
+               else sa_func.count(InspectionResult.id))
+        q = (
+            db.query(sa_func.date(InspectionTask.finished_at).label("d"), col)
+            .join(InspectionResult, InspectionResult.task_id == InspectionTask.id)
+            .filter(
+                InspectionTask.status == TaskStatus.COMPLETED,
+                InspectionTask.finished_at >= start,
+                InspectionTask.finished_at < end,
+            )
+        )
+        if label == "issues":
+            q = q.filter(InspectionResult.severity.in_(
+                [Severity.WARNING, Severity.ERROR, Severity.CRITICAL]))
+        return {_day_key(r[0]): (int(r[1]) if r[1] is not None else 0)
+                for r in q.group_by(sa_func.date(InspectionTask.finished_at)).all()}
+
+    hosts_by_day = _day_agg("hosts")
+    issues_by_day = _day_agg("issues")
+
+    entries: List[dict] = []
+    for d in sorted(day_latest):
+        latest = day_latest[d]
+        iso = d.isoformat()
+        entries.append({
+            "date": d.strftime("%Y-%m-%d"),
+            "avg_score": _avg(list(latest.values())),
+            "total_issues": issues_by_day.get(iso, 0),
+            "total_hosts": hosts_by_day.get(iso, 0),
+            "total_reports": len(latest),
         })
-
-    # 主机去重数 / 问题总数：基于窗口内全部任务的结果集
-    hosts, issues = 0, 0
-    if all_task_ids:
-        host_rows = db.query(InspectionResult.host_id).filter(
-            InspectionResult.task_id.in_(all_task_ids)).distinct().count()
-        hosts = host_rows
-        issues = db.query(sa_func.count(InspectionResult.id)).filter(
-            InspectionResult.task_id.in_(all_task_ids),
-            InspectionResult.severity.in_([Severity.WARNING, Severity.ERROR, Severity.CRITICAL]),
-        ).scalar() or 0
-    return {
-        "rows": rows,
-        "all_task_ids": all_task_ids,
-        "total_hosts": hosts,
-        "total_issues": int(issues),
-        "avg_score": _avg([r["avg_score"] for r in rows]),
-    }
-
-
-# ─── AI 输入构造 ─────────────────────────────────────────────────────
-
-
-def _global_daily_ai_input(snap: dict, categories: dict | None,
-                           date_start: datetime, date_end: datetime) -> dict:
-    """全局日报 AI 输入：分类维度优先（与计划报告同构），无分类数据时回退模板平面汇总。"""
-    totals = {
-        "report_count": len(snap["rows"]),
-        "total_hosts": snap["total_hosts"],
-        "total_issues": snap["total_issues"],
-        "overall_avg_score": snap["avg_score"],
-    }
-    common = {
-        "date": date_end.strftime("%Y-%m-%d"),
-        "window": f"{date_start.strftime('%Y-%m-%d %H:%M')} ~ {date_end.strftime('%Y-%m-%d %H:%M')}",
-        "totals": totals,
-    }
-    if categories and any(c.get("total_checks", 0) > 0 for c in categories.values()):
-        cat_summary = {}
-        for cat_key, cat in categories.items():
-            if cat.get("total_checks", 0) == 0:
-                continue
-            cat_summary[cat_key] = {
-                "label": cat["label"],
-                "score": cat["score"],
-                "total_checks": cat["total_checks"],
-                "healthy": cat.get("healthy", 0),
-                "warning": cat.get("warning", 0),
-                "error": cat.get("error", 0),
-                "critical": cat.get("critical", 0),
-                "worst_hosts": [
-                    {"host": h["host"], "score": h["score"], "issues": h["issues"]}
-                    for h in (cat.get("host_stats") or [])[:5]
-                ],
-                "top_issues": (cat.get("top_issues") or [])[:5],
-            }
-        return {**common, "categories": cat_summary}
-    reports = [{
-        "plan_name": r["name"],
-        "avg_score": r["avg_score"],
-        "score_delta": r["score_delta"],
-        "total_hosts": r["total_hosts"],
-        "total_issues": r["total_issues"],
-    } for r in snap["rows"]]
-    return {**common, "reports": reports}
+    return entries
 
 
 def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
-                    daily_digests, prev_digests) -> Tuple[dict, list]:
-    """返回 (AI 输入, trend_json 序列)。"""
-    trend = []
-    series_with_brief = []
-    for d in daily_digests:
-        t = {
-            "date": d.date_end.strftime("%Y-%m-%d"),
-            "avg_score": d.overall_avg_score,
-            "total_issues": d.total_issues or 0,
-            "total_hosts": d.total_hosts or 0,
-            "total_reports": d.total_reports or 0,
-        }
-        trend.append(t)
-        item = dict(t)
-        brief = _strip_html(d.ai_overview)
-        item["ai_brief"] = brief[:200] if brief else ""
-        series_with_brief.append(item)
+                    entries: List[dict], prev_entries: List[dict]) -> Tuple[dict, list]:
+    """返回 (AI 输入, trend_json 序列)。
+
+    v1.9.0：数据源为逐日直聚统计（_period_entries），不再依赖每日日报及其
+    ai_brief；逐日序列仅含数值维度，供趋势 prompt 自行分析。
+    """
+    trend = [dict(e) for e in entries]
     prev_totals = None
-    if prev_digests:
+    if prev_entries:
         prev_totals = {
-            "avg_score": _avg([d.overall_avg_score for d in prev_digests]),
-            "total_issues": sum(d.total_issues or 0 for d in prev_digests),
-            "days": len(prev_digests),
+            "avg_score": _avg([e["avg_score"] for e in prev_entries]),
+            "total_issues": sum(e["total_issues"] for e in prev_entries),
+            "days": len(prev_entries),
         }
     label = PERIOD_LABEL.get(period_type, period_type)
     digest_input = {
@@ -237,43 +202,18 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
         "period_label": label,
         "window": f"{win_start.strftime('%Y-%m-%d')} ~ {(win_end - timedelta(days=1)).strftime('%Y-%m-%d')}",
         "totals": {
-            "days": len(daily_digests),
-            "avg_score": _avg([d.overall_avg_score for d in daily_digests]),
-            "total_issues": sum(d.total_issues or 0 for d in daily_digests),
-            "total_hosts": max([d.total_hosts or 0 for d in daily_digests], default=0),
+            "days": len(entries),
+            "avg_score": _avg([e["avg_score"] for e in entries]),
+            "total_issues": sum(e["total_issues"] for e in entries),
+            "total_hosts": max([e["total_hosts"] for e in entries], default=0),
         },
         "prev_period": prev_totals,
-        "daily_series": series_with_brief,
+        "daily_series": trend,
     }
     return digest_input, trend
 
 
 # ─── 综合报告 HTML 渲染 ──────────────────────────────────────────────
-
-
-def _fallback_daily_overview(ai_input: dict) -> str:
-    totals = ai_input.get("totals") or {}
-    score = totals.get("overall_avg_score")
-    parts = [
-        '<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>',
-        f'<p>本期共纳入 {totals.get("report_count", 0)} 份巡检子报告，'
-        f'覆盖主机 {totals.get("total_hosts", 0)} 台，累计问题 {totals.get("total_issues", 0)} 个，'
-        f'综合平均得分 {score if score is not None else "-"}。</p>',
-    ]
-    # Phase 2: 分类维度摘要（AI 不可用时仍展示分类数据）
-    categories = ai_input.get("categories") or {}
-    if categories:
-        parts.append('<p><strong>分类概览：</strong></p><ul>')
-        for _key, cat in categories.items():
-            label = cat.get("label", "")
-            cat_score = cat.get("score")
-            issues = cat.get("warning", 0) + cat.get("error", 0) + cat.get("critical", 0)
-            parts.append(
-                f'<li>{label}：{cat_score}分，{cat.get("total_checks", 0)} 项检查，'
-                f'{issues} 项问题</li>'
-            )
-        parts.append('</ul>')
-    return "".join(parts)
 
 
 def _fallback_trend_overview(ai_input: dict) -> str:
@@ -304,11 +244,6 @@ def _window_str(digest: DigestReport) -> str:
     )
 
 
-_TH = '<th style="padding:8px 10px;border-bottom:2px solid #e2e8f0;text-align:left;color:#475569;">'
-_TR = '<tr style="border-bottom:1px solid #f1f5f9;">'
-_TD = '<td style="padding:8px 10px;color:#334155;">'
-
-
 def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict]) -> str:
     """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
 
@@ -317,10 +252,13 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     window_str = _window_str(digest)
     title = f"综合巡检{label}"
-    meta = f"统计周期：{window_str} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    # v1.9.1 口径注明：全局周/月报直聚包含手动/临时巡检（产品决策：包含+注明）
+    meta = (f"统计周期：{window_str} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
+            " · 统计含全部已完成巡检（含手动执行）")
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
            align: str = "left", width: str = "") -> str:
+        """渲染报告表格单格（内联样式 + 可选颜色/加粗/等宽/对齐/宽度）。"""
         st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
         if width:
             st += f"width:{width};"
@@ -332,8 +270,16 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
             st += f"font-family:{rst.MONO};font-size:11px;"
         return f"<td style=\"{st}\">{text}</td>"
 
-    cards = [
-        ("纳入报告", f"{digest.total_reports or 0} 份", rst.BRAND),
+    # v1.9.0：daily 分支仅存量兜底；新生成只有 weekly/monthly（首卡=统计天数）
+    if digest.period_type == "daily":
+        cards = [
+            ("纳入报告", f"{digest.total_reports or 0} 份", rst.BRAND),
+        ]
+    else:
+        cards = [
+            ("统计天数", f"{digest.total_reports or 0} 天", rst.BRAND),
+        ]
+    cards += [
         ("主机数", f"{digest.total_hosts or 0} 台", rst.INFO),
         ("问题总数", f"{digest.total_issues or 0} 个",
          rst.DANGER if (digest.total_issues or 0) > 0 else rst.OK),
@@ -360,7 +306,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         table_title = "各模板统计"
         table_note = "每模板取最近一次巡检结果"
     else:
-        headers = ["日期", "均分", "问题数", "主机数", "纳入日报"]
+        headers = ["日期", "均分", "问题数", "主机数", "覆盖模板"]
         rows_html = ""
         trend = digest.trend_json or []
         max_issues = max([t.get("total_issues", 0) for t in trend], default=0) or 1
@@ -460,11 +406,14 @@ def _send_digest_email(db, digest: DigestReport,
     msg["To"] = ", ".join(to_list)
     msg.attach(MIMEText(_render_email_html(digest.report_html or ""), "html", "utf-8"))
     try:
+        # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（内网无 STARTTLS 网关）；
+        # 默认 required（与历史行为一致：465 SSL，其它端口强制 STARTTLS）
         if port == 465:
             server = smtplib.SMTP_SSL(host, port, timeout=30)
         else:
             server = smtplib.SMTP(host, port, timeout=30)
-            server.starttls()
+            if _setting(db, "smtp_tls_mode", "required").lower() != "off":
+                server.starttls()
         server.login(user, password)
         server.sendmail(from_addr, to_list, msg.as_string())
         server.quit()
@@ -479,98 +428,39 @@ def _send_digest_email(db, digest: DigestReport,
 
 
 async def run_digest_pipeline(db, period_type: str, manual: bool = False) -> Optional[DigestReport]:
-    """执行综合报告流水线。返回生成的 DigestReport；无可汇总数据时返回 None。"""
-    if period_type == "daily":
-        return await _run_daily(db, manual)
+    """执行全局综合报告流水线（v1.9.0 起仅周报/月报；全局日报已下线，日报职责由计划轨承担）。
+
+    返回生成的 DigestReport；周期内无已完成巡检任务时返回 None。
+    """
     if period_type in ("weekly", "monthly"):
         return await _run_trend(db, period_type, manual)
-    raise ValueError(f"不支持的周期类型: {period_type}")
-
-
-async def _run_daily(db, manual: bool) -> Optional[DigestReport]:
-    now = datetime.now()
-    # 全局日报窗口：当天 00:00 ~ 触发时刻（与计划日报同口径，“以当天为准”）
-    date_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    date_end = now
-    # 业务日期在流水线启动时确定：即使 AI 分析耗时跨过零点，
-    # 日报仍归属触发日，避免次日调度误判为「已有日报」而跳过。
-    biz_date = date_end.date()
-
-    # 重复保护：按业务日期判重（plan_id=0 全局轨；手动触发则覆盖重建）
-    existing = (
-        db.query(DigestReport)
-        .filter(
-            DigestReport.period_type == "daily",
-            DigestReport.biz_date == biz_date,
-            DigestReport.plan_id == 0,
-        )
-        .first()
-    )
-    if existing:
-        if not manual:
-            logger.info("[digest] 今日全局综合日报已存在，跳过重复生成")
-            return existing
-        db.delete(existing)
-        db.commit()
-
-    snap = _global_snapshot(db, date_start, date_end)
-    if not snap["all_task_ids"]:
-        logger.warning("[digest] 当天无已完成巡检任务，跳过全局综合日报")
-        return None
-
-    # 分类聚合（全局轨独有，供 AI 与详情页分类抽屉）：限定当天实际纳入的任务集
-    categories = None
-    try:
-        from app.services.category_aggregator import aggregate_by_category
-        categories = aggregate_by_category(db, date_start, date_end,
-                                           task_ids=snap["all_task_ids"])
-    except Exception as e:
-        logger.warning(f"[digest] 分类聚合失败（已降级）: {e}")
-
-    ai_input = _global_daily_ai_input(snap, categories, date_start, date_end)
-    ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input)
-    if not ai_overview:
-        ai_overview = _fallback_daily_overview(ai_input)
-
-    digest = DigestReport(
-        period_type="daily",
-        plan_id=0,
-        date_start=date_start,
-        date_end=date_end,
-        biz_date=biz_date,
-        child_ids=[],
-        total_reports=len(snap["rows"]),
-        total_hosts=snap["total_hosts"],
-        total_issues=snap["total_issues"],
-        overall_avg_score=snap["avg_score"],
-        trend_json=[],
-        ai_overview=ai_overview,
-        status="success",
-        category_json=categories,
-    )
-    # 报告内展示各模板行（同时作为前端详情的表格数据）
-    digest.trend_json = snap["rows"]
-    digest.report_html = _render_digest_html(digest, ai_input, snap["rows"])
-
-    to_list = _collect_recipients(db)
-    sent_to = _send_digest_email(db, digest, to_list)
-    digest.notify_snapshot = sent_to
-
-    db.add(digest)
-    db.commit()
-    db.refresh(digest)
-    logger.info(
-        f"[digest] 全局综合日报生成成功 id={digest.id} 模板数={digest.total_reports} 收件人={len(sent_to)}"
-    )
-    return digest
+    raise ValueError(f"不支持的周期类型（全局日报已下线，请使用计划报告）: {period_type}")
 
 
 async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestReport]:
+    """生成全局周报/月报：窗口内逐日直聚 → AI 趋势分析 → 落库并邮件发送。
+
+    判重：UNIQUE(period_type, biz_date=周期起始日, plan_id=0)；手动触发覆盖重建。
+    v1.9.1 时序加固：
+    - 先取数、后删除：手动覆盖在窗口无数据时保留既有报告（不再先删后查丢数据）；
+    - 先落库后发送：邮件只在行提交成功后发送；提交撞唯一键（并发重复）时按幂等成功
+      处理并跳过发送，杜绝"邮件已发但无记录 / 重复邮件"。
+    AI 不可用时回退静态汇总；周期内无已完成巡检任务时返回 None（不落库、不发送）。
+    """
+    from sqlalchemy.exc import IntegrityError
     now = datetime.now()
     win_start, win_end = _trend_window(period_type, now)
     label = PERIOD_LABEL.get(period_type, period_type)
     # 业务日期取周期起始日（上周一 / 上月 1 日），每个周期天然唯一
     biz_date = win_start.date()
+
+    # 逐日直聚统计：窗口内每个「有已完成任务」的自然日一条（不再依赖每日全局日报落库）
+    entries = _period_entries(db, win_start, win_end)
+    if not entries:
+        # 无数据：无论自动/手动都直接返回 None —— 手动时保留既有报告，避免空窗口删除旧报告
+        logger.warning("[digest] 周期内无已完成巡检任务，跳过综合%s%s",
+                       label, "（保留既有报告）" if manual else "")
+        return None
 
     existing = (
         db.query(DigestReport)
@@ -583,42 +473,26 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     )
     if existing:
         if not manual:
-            logger.info("[digest] 综合%s已存在，跳过重复生成", label)
-            return existing
+            # v1.9.1 发送自愈：上一份报告邮件未送达（notify_snapshot 空）且当前具备
+            # 发信条件（SMTP 已配置 + 有收件人）时，自动重建重发；否则跳过。
+            if not existing.notify_snapshot and _smtp_ready(db) and _collect_recipients(db):
+                logger.warning("[digest] 综合%s上一份邮件未送达（id=%s），自动重建重发",
+                               label, existing.id)
+                db.delete(existing)
+                db.commit()
+            else:
+                logger.info("[digest] 综合%s已存在，跳过重复生成", label)
+                return existing
+        # 手动覆盖：此时已确认窗口有数据，才删除旧行重建
+        logger.info("[digest] 手动覆盖重建综合%s（旧行 id=%s）", label, existing.id)
         db.delete(existing)
         db.commit()
 
-    # 收集周期内的全局 daily 综合报告（严格限定 plan_id=0，不与计划报告串轨）
-    daily_digests = (
-        db.query(DigestReport)
-        .filter(
-            DigestReport.period_type == "daily",
-            DigestReport.plan_id == 0,
-            DigestReport.date_end >= win_start,
-            DigestReport.date_end < win_end,
-        )
-        .order_by(DigestReport.date_end)
-        .all()
-    )
-    if not daily_digests:
-        logger.warning("[digest] 周期内无综合日报，跳过综合%s", label)
-        return None
-
-    # 上一周期的 daily 综合报告（环比用）
+    # 上一周期的逐日统计（环比用）
     span = win_end - win_start
-    prev_digests = (
-        db.query(DigestReport)
-        .filter(
-            DigestReport.period_type == "daily",
-            DigestReport.plan_id == 0,
-            DigestReport.date_end >= win_start - span,
-            DigestReport.date_end < win_start,
-        )
-        .order_by(DigestReport.date_end)
-        .all()
-    )
+    prev_entries = _period_entries(db, win_start - span, win_start)
 
-    ai_input, trend = _trend_ai_input(period_type, win_start, win_end, daily_digests, prev_digests)
+    ai_input, trend = _trend_ai_input(period_type, win_start, win_end, entries, prev_entries)
     ai_overview = await ai_digest.generate_trend_digest_overview(db, period_type, ai_input)
     if not ai_overview:
         ai_overview = _fallback_trend_overview(ai_input)
@@ -629,26 +503,46 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         date_start=win_start,
         date_end=win_end,
         biz_date=biz_date,
-        child_ids=[d.id for d in daily_digests],
-        total_reports=len(daily_digests),
-        total_hosts=max([d.total_hosts or 0 for d in daily_digests], default=0),
-        total_issues=sum(d.total_issues or 0 for d in daily_digests),
-        overall_avg_score=_avg([d.overall_avg_score for d in daily_digests]),
+        child_ids=[],                       # v1.9.0：逐日不再落库子报告，直聚生成
+        total_reports=len(entries),
+        total_hosts=max([e["total_hosts"] for e in entries], default=0),
+        total_issues=sum(e["total_issues"] for e in entries),
+        overall_avg_score=_avg([e["avg_score"] for e in entries]),
         trend_json=trend,
         ai_overview=ai_overview,
         status="success",
     )
     digest.report_html = _render_digest_html(digest, ai_input, [])
 
+    # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
+    db.add(digest)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        dup = (
+            db.query(DigestReport)
+            .filter(
+                DigestReport.period_type == period_type,
+                DigestReport.biz_date == biz_date,
+                DigestReport.plan_id == 0,
+            )
+            .first()
+        )
+        if dup is not None:
+            logger.warning("[digest] 综合%s并发重复（已有 id=%s），按幂等成功返回", label, dup.id)
+            return dup
+        raise
+    db.refresh(digest)
+
+    # 后发送：邮件失败不影响报告已落库的事实（notify_snapshot 留空可作后续补发依据）
     to_list = _collect_recipients(db)
     sent_to = _send_digest_email(db, digest, to_list)
     digest.notify_snapshot = sent_to
-
-    db.add(digest)
     db.commit()
-    db.refresh(digest)
     logger.info(
-        f"[digest] 综合{label}生成成功 id={digest.id} 纳入日报={digest.total_reports} 收件人={len(sent_to)}"
+        f"[digest] 综合{label}生成成功 id={digest.id} 有数据天数={digest.total_reports} "
+        f"收件人={len(sent_to)}"
     )
     return digest
 
@@ -657,8 +551,9 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
 
 
 def get_children_info(db, digest: DigestReport) -> List[dict]:
-    """综合报告详情子项：仅 weekly/monthly = 周期内各全局日报；
-    daily 子日报体系已废除（v1.5.0 P3），返回空列表。"""
+    """综合报告详情子项：仅存量 weekly/monthly 的 child_ids = v1.9.0 前落库的
+    每日全局日报（新报告直聚生成、child_ids 为空），用于历史钻取；返回空列表
+    表示无可展开子项。"""
     ids = list(digest.child_ids or [])
     if not ids or digest.period_type == "daily":
         return []
@@ -682,7 +577,7 @@ def get_children_info(db, digest: DigestReport) -> List[dict]:
 
 
 def get_child_html(db, digest: DigestReport, child_id: int) -> Optional[Tuple[str, str]]:
-    """周期报告的历史日报附件；daily（子日报已废除）返回 None。"""
+    """存量周/月报的「每日全局日报」历史附件（v1.9.0 起逐日不再落库，无新子项）。"""
     if digest.period_type == "daily" or child_id not in list(digest.child_ids or []):
         return None
     c = db.query(DigestReport).filter(DigestReport.id == child_id).first()

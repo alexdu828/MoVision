@@ -122,11 +122,7 @@
             </div>
             <div class="ov-foot">
               计划报告已发 <b>{{ overview.sent_today }}</b>/{{ overview.expected_today.length }}
-              <template v-if="overview.global_daily.generated">
-                · 全局日报 <span class="ov-dot ok" style="margin:0 2px">✓</span>已生成
-                <button class="txt-btn" @click="$router.push('/reports/digest/' + overview.global_daily.digest_id)">查看</button>
-              </template>
-              <template v-else>· 全局日报 <b>{{ overview.global_daily.time }}</b> 生成</template>
+              <span class="ov-note">全局综合周/月报按周期调度另发</span>
             </div>
             <div class="ov-actions">
               <button class="pill-btn" @click="$router.push('/reports')">报告中心 →</button>
@@ -160,7 +156,7 @@
         <el-table-column label="巡检时间" width="180">
           <template #default="{ row }">
             <span class="mono-cell">
-              {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end)) : formatDate(row._time) }}
+              {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end, -1)) : formatDate(row._time) }}
             </span>
           </template>
         </el-table-column>
@@ -289,9 +285,10 @@ function formatTime(t?: string) {
   return new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-function formatDate(t?: string) {
+function formatDate(t?: string, dayOffset = 0) {
   if (!t) return ''
   const d = new Date(t)
+  d.setDate(d.getDate() + dayOffset)
   return (d.getMonth() + 1).toString().padStart(2, '0') + '-' + d.getDate().toString().padStart(2, '0') + ' ' + d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0')
 }
 
@@ -313,10 +310,12 @@ async function loadData() {
       _time: t.started_at, _id: t.id, _isPeriodic: false,
     }))
     const periodicRows = (periodic || []).map((t: any) => ({
-      template_name: ({ daily: '综合日报', weekly: '综合周报', monthly: '综合月报' }[t.period_type] || t.period_type),
+      // v1.9.0：全局日报下线，综合报告仅周/月报
+      template_name: ({ weekly: '综合周报', monthly: '综合月报' }[t.period_type] || '综合报告'),
       overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
       warning_count: 0, error_count: 0, critical_count: 0,
       total_issues: t.total_issues || 0,
+      // date_end 为排他边界 [start,end)：周期行展示收口到前一天（formatDate(row.date_end, -1)）
       _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,
       period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
     }))
@@ -680,14 +679,7 @@ onUnmounted(() => {
   line-height: 1.8;
 }
 .ov-foot b { color: var(--c-text); }
-.txt-btn {
-  border: none;
-  background: none;
-  padding: 0 4px;
-  font-size: 12px;
-  color: var(--c-blue);
-  cursor: pointer;
-}
+.ov-note { margin-left: 6px; font-weight: 400; font-size: 11px; color: var(--c-text-muted); }
 .ov-actions { display: flex; gap: 8px; margin-top: 10px; }
 .pill-btn {
   flex: 1;

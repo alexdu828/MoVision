@@ -8,7 +8,7 @@
         <el-form label-width="140px" style="max-width: 700px">
           <h3 style="margin: 16px 0 8px; font-size: 15px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
           <div class="form-hint">
-            此处配置<b>系统级 Zabbix 凭据</b>（API Token 或 用户名/密码），供<b>全部 Zabbix 操作</b>使用——包括手动新建巡检、查看报告等交互操作，以及定时巡检、周期日报/周报/月报等后台任务。
+            此处配置<b>系统级 Zabbix 凭据</b>（API Token 或 用户名/密码），供<b>全部 Zabbix 操作</b>使用——包括手动新建巡检、查看报告等交互操作，以及定时巡检、计划报告、全局周/月报等后台任务（v1.9.0 起全局日报已下线）。
             后端所有调用均从此处读取凭据（API Token 优先，其次用户名/密码），与用户登录状态无关。
             请在下方填写凭据，以保证各项功能（尤其是后台定时任务）能正常连接 Zabbix；若此处为空或无效，连接状态将显示为「断开」。
           </div>
@@ -77,11 +77,7 @@
           <el-divider />
           <el-form-item label="全局报告调度" class="sched-item">
             <div class="sched-grid">
-              <div class="sched-row">
-                <span class="sched-name">全局日报</span>
-                <el-time-select v-model="sched.digest_daily_time" start="00:00" step="00:05" end="23:55" style="width:110px" />
-                <span class="sched-desc">每天此时汇总当天全部巡检，AI 综合分析后发送</span>
-              </div>
+              <!-- v1.9.0：全局日报已下线（每日报告由各汇总分析计划承担），仅调度全局周/月报 -->
               <div class="sched-row">
                 <span class="sched-name">全局周报</span>
                 <el-select v-model="sched.digest_weekly_day" style="width:90px">
@@ -330,10 +326,9 @@ const notify = reactive({
   test_email: '',
 })
 
-// 全局报告调度（v1.7.0，存 SystemSetting，保存后后端即时重注册 job）
+// 全局报告调度（v1.7.0；v1.9.0 全局日报下线，仅周/月报，存 SystemSetting，保存后后端即时重注册 job）
 const savingSched = ref(false)
 const sched = reactive({
-  digest_daily_time: '23:55',
   digest_weekly_day: '0',
   digest_weekly_time: '00:30',
   digest_monthly_day: '1',

@@ -287,23 +287,6 @@ const expandedKeys = ref<number[]>([])    // 默认全展开：一眼看到各�
 function onExpandChange(row: any, rows: any[]) { expandedKeys.value = rows.map((r: any) => r.id) }
 function toggleExpand(row: any) { tableRef.value?.toggleRowExpansion(row, !expandedKeys.value.includes(row.id)) }
 
-// cron → 人话（覆盖计划编排生成的常见形态）
-function cronText(row: any) {
-  const c = row.cron_expression || ''
-  const m = c.match(/^(\d+)\s+(\d+)\s+(\S+)\s+\*\s+(\S+)$/)
-  if (m && row.schedule_type === 'cron') {
-    const [, mm, hh, dom, dow] = m
-    const t = `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`
-    if (dom !== '*' && dow === '*') return `每月${+dom}日 ${t}`
-    if (dow !== '*' && dom === '*') {
-      const map: Record<string, string> = { mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日' }
-      return `每周${map[dow] || dow} ${t}`
-    }
-    if (dom === '*' && dow === '*') return `每天 ${t}`
-  }
-  return c || row.schedule_type || '—'
-}
-
 const jobRunning = ref<Record<number, boolean>>({})
 async function toggleJob(row: any, v: boolean) {
   try {

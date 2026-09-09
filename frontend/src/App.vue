@@ -3,12 +3,5 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useAuthStore } from '@/store/auth'
-
-const authStore = useAuthStore()
-
-onMounted(() => {
-  // 尝试从 localStorage 恢复登录状态
-})
+// 登录态恢复已在 main.ts 中调用 useAuthStore().restoreSession() 完成，无需在此挂载钩子
 </script>

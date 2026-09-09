@@ -45,8 +45,8 @@ const form = reactive({
 onMounted(async () => {
   loading.value = true
   try {
-    const res = await http.get('/settings')
-    const d = res.data || {}
+    // http 拦截器已解包 response，直接消费返回对象（旧写法 res.data 恒空导致预填失效）
+    const d: any = await http.get('/settings')
     const secretMask = '******'
     form.zabbix_api_url = d.zabbix_api_url ?? ''
     form.zabbix_api_timeout = Number(d.zabbix_api_timeout ?? 30)
@@ -81,7 +81,8 @@ function onAiPreset() {
 }
 
 async function saveAll() {
-  await http.put('/settings', {
+  const SECRET_MASK = '******'
+  const payload: Record<string, string> = {
     zabbix_api_url: form.zabbix_api_url,
     zabbix_api_timeout: String(form.zabbix_api_timeout),
     zabbix_verify_ssl: form.zabbix_verify_ssl,
@@ -99,7 +100,16 @@ async function saveAll() {
     ai_api_url: form.ai_api_url,
     ai_api_key: form.ai_api_key,
     ai_model: form.ai_model,
-  })
+  }
+  // 跳过空值与脱敏占位符：防止向导全量提交把已保存配置（含非密钥键）清空、
+  // 或把「******」掩码写回存储；后端对密钥键同样视为“不修改”
+  const body = Object.fromEntries(
+    Object.entries(payload).filter(([, v]) => {
+      const s = String(v ?? '').trim()
+      return s !== '' && s !== SECRET_MASK
+    }),
+  )
+  await http.put('/settings', body)
 }
 
 async function testZabbix() {

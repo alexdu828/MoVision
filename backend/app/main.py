@@ -63,7 +63,7 @@ async def lifespan(app: FastAPI):
             logger.info(f"已加载 {len(jobs)} 个定时巡检计划")
         else:
             logger.warning("无启用的定时巡检计划")
-        # 注册综合报告调度（日报/周报/月报由日终/周末/月末统一生成）
+        # 注册全局综合报告调度（v1.9.0 起仅周报/月报；全局日报已下线，日报由计划轨承担）
         try:
             svc = SchedulerService()
             svc.add_digest_jobs()
@@ -85,7 +85,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Zabbix 智能巡检系统",
     description="基于 Zabbix API 的自动化巡检工具",
-    version="1.8.0",
+    # 版本单一来源：与 health/config 保持一致（settings.APP_VERSION）
+    version=settings.APP_VERSION,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -114,4 +115,4 @@ app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["系
 @app.get("/api/v1/health")
 async def health_check():
     """健康检查接口"""
-    return {"status": "ok", "version": "1.8.0"}
+    return {"status": "ok", "version": settings.APP_VERSION}

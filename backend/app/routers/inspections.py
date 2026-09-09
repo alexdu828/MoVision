@@ -11,7 +11,9 @@ from app.models.models import InspectionTemplate, InspectionTask, InspectionResu
 from app.schemas.schemas import (
     InspectionTaskOut, InspectionResultOut, InspectionDetailOut,
 )
-from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
+from app.routers.auth import (
+    get_current_user, require_role, TokenPayload, get_zabbix_client,
+)
 from app.services.inspector import InspectionEngine
 
 router = APIRouter()
@@ -23,8 +25,9 @@ async def run_inspection(
     schedule_job_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """手动触发一次巡检，可选关联巡检计划"""
+    """手动触发一次巡检，可选关联巡检计划（viewer 只读，禁止触发）"""
     template = db.query(InspectionTemplate).filter(
         InspectionTemplate.id == template_id,
         InspectionTemplate.enabled == True,

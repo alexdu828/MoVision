@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import InspectionTask, InspectionResult, TaskStatus, SystemSetting
-from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
+from app.routers.auth import (
+    get_current_user, require_role, TokenPayload, get_zabbix_client,
+)
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
 from app.services.ai.tasks import BriefSuggestionGenerator
@@ -151,6 +153,7 @@ async def get_health_score(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
+    """近 N 天健康度总览：最新评分/分级计数 + 时间正序趋势序列（面板 KPI 用）。"""
     time_from = datetime.now() - timedelta(days=days)
     tasks = db.query(InspectionTask).filter(
         InspectionTask.status == TaskStatus.COMPLETED,
@@ -202,11 +205,13 @@ async def export_report(
 
 
 class BatchExportItem(BaseModel):
+    """批量导出条目：kind 仅支持 task（巡检报告，周期报告已由综合报告体系替代）。"""
     kind: str = "task"            # 仅支持巡检报告（周期报告已由综合报告体系替代）
     id: int
 
 
 class BatchExportRequest(BaseModel):
+    """批量导出请求体：待导出条目列表。"""
     items: List[BatchExportItem]
 
 
@@ -249,8 +254,9 @@ async def delete_task(
     task_id: int,
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """删除单条巡检报告"""
+    """删除单条巡检报告（viewer 只读，禁止删除）"""
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
@@ -265,8 +271,9 @@ async def batch_delete_tasks(
     ids: list[int],
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """批量删除巡检报告"""
+    """批量删除巡检报告（viewer 只读，禁止删除）"""
     if not ids:
         raise HTTPException(status_code=400, detail="请选择要删除的报告")
     db.query(InspectionResult).filter(InspectionResult.task_id.in_(ids)).delete(synchronize_session=False)

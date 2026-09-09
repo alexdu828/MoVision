@@ -3,6 +3,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '@/router'
+import { useAuthStore } from '@/store/auth'
 
 const http = axios.create({
   baseURL: '/api/v1',
@@ -33,10 +34,9 @@ http.interceptors.response.use(
     const detail = error.response?.data?.detail || error.message
 
     if (status === 401) {
-      localStorage.removeItem('patrol_token')
-      localStorage.removeItem('patrol_username')
-      localStorage.removeItem('patrol_role')
-      localStorage.removeItem('patrol_must_change')
+      // 仅清 localStorage 不够：路由守卫以 Pinia store 的 token 判断登录态，
+      // 需同步清空 store，否则跳 /login 会被守卫以“已登录”弹回，无法重新登录
+      useAuthStore().clearSession()
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
     } else if (status === 403) {

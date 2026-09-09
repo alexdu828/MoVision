@@ -284,24 +284,24 @@ class ReportService:
                     val = r.current_value
                     unit = (r.unit or "").strip()
                     sev_clr = sev_color.get(r.severity, "#333")
-                    label = f'<span class="inst-tag">{inst}</span> ' if inst else ""
+                    label = f'<span class="inst-tag">{escape(inst)}</span> ' if inst else ""
                     unit_html = f'<span class="val-unit">{escape(unit)}</span>' if unit else ""
-                    cells += f'<td class="{td_cls} matrix-val">{label}<span class="val-num" style="color:{sev_clr}">{val}</span>{unit_html}</td>'
+                    cells += f'<td class="{td_cls} matrix-val">{label}<span class="val-num" style="color:{sev_clr}">{escape(val)}</span>{unit_html}</td>'
                 else:
                     # 多实例：inline 列表（实例名 + 值 + 单位），按实例名排序
                     inst_results.sort(key=lambda x: x[0])
                     parts = []
                     for inst, r in inst_results:
                         sev_clr = sev_color.get(r.severity, "#333")
-                        name = f'<span class="mii-name">{inst}</span>' if inst else ""
+                        name = f'<span class="mii-name">{escape(inst)}</span>' if inst else ""
                         val_text = r.current_value
                         unit = (r.unit or "").strip()
                         unit_html = f'<span class="mii-unit">{escape(unit)}</span>' if unit else ""
-                        parts.append(f'<span class="mii">{name}<span class="mii-val" style="color:{sev_clr}">{val_text}</span>{unit_html}</span>')
+                        parts.append(f'<span class="mii">{name}<span class="mii-val" style="color:{sev_clr}">{escape(val_text)}</span>{unit_html}</span>')
                     cells += f'<td class="{td_cls} multi-cell">{"  ".join(parts)}</td>'
 
             matrix_rows += f"""<tr>
-                <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{hname}</span></td>
+                <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{escape(hname)}</span></td>
                 <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=90 and "#000" or host_scores.get(hname,0)>=70 and "#cc9900" or "#cc0000"}">{int(host_scores.get(hname,0))}</span></td>
                 {cells}
             </tr>"""
@@ -311,7 +311,7 @@ class ReportService:
         for _grp, _gcls, _tdc, ctype, base, cnames in col_iter_order:
             # 优先模板显示名 > 标准指标缩略名 > base 本身
             display = col_display.get(base, CTYPE_SHORT.get(ctype) or base.strip())
-            header_l2 += f'<th class="col-header">{display}</th>'
+            header_l2 += f'<th class="col-header">{escape(display)}</th>'
 
         # TOP 排名：按检查类型聚合（多实例合并到同一排行榜 + 水平进度条）
         top_sections = ""
@@ -361,9 +361,9 @@ class ReportService:
                 label = cn.split(" · ", 1)[1] if " · " in cn else ""
                 rows += f"""<tr>
                     <td class="rank">#{idx}</td>
-                    <td class="top-host">{hn}<span class="top-inst">{label}</span></td>
+                    <td class="top-host">{escape(hn)}<span class="top-inst">{escape(label)}</span></td>
                     <td class="top-bar-cell">
-                        <span class="top-bar-val" style="color:{c}">{cv}<span class="top-raw"> {unit}</span></span>
+                        <span class="top-bar-val" style="color:{c}">{escape(cv)}<span class="top-raw"> {escape(unit)}</span></span>
                         <div class="top-bar-wrap">
                             <div class="top-bar-fill" style="width:{bar_pct:.0f}%;background:{bar_clr}"></div>
                         </div>
@@ -412,9 +412,9 @@ class ReportService:
                 sev_badge_name = sev_label.get(worst_sev, worst_sev)
                 rows += (
                     f'<tr>'
-                    f'<td data-label="检查项">{check_name}</td>'
+                    f'<td data-label="检查项">{escape(check_name)}</td>'
                     f'<td data-label="级别"><span class="sev-badge sev-{worst_sev}">{sev_badge_name}</span></td>'
-                    f'<td data-label="影响主机">{host_str}</td>'
+                    f'<td data-label="影响主机">{escape(host_str)}</td>'
                     f'<td data-label="数量">{len(host_list)}</td>'
                     f'</tr>'
                 )
@@ -473,9 +473,9 @@ class ReportService:
 
                 zrows += (
                     f'<tr>'
-                    f'<td data-label="告警名称">{name}</td>'
+                    f'<td data-label="告警名称">{escape(name)}</td>'
                     f'<td data-label="级别"><span class="sev-badge sev-{sev_cls}">{sev_name}</span></td>'
-                    f'<td data-label="影响主机">{host_str}</td>'
+                    f'<td data-label="影响主机">{escape(host_str)}</td>'
                     f'<td data-label="触发时间" class="mono">{trigger_str}</td>'
                     f'<td data-label="状态"><span class="status-{status_cls}">{status_str}</span></td>'
                     f'<td data-label="条数">{g["count"]}</td>'
@@ -500,7 +500,7 @@ class ReportService:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{task_name} — 巡检报告</title>
+<title>{escape(task_name)} — 巡检报告</title>
 <style>
 
 * {{ margin:0; padding:0; box-sizing:border-box; }}
@@ -974,7 +974,7 @@ body {{
             <div class="logo-area">
                 <div class="logo-icon">巡</div>
                 <div>
-                    <div class="report-title">{task_name}{period_tag_html}</div>
+                    <div class="report-title">{escape(task_name)}{period_tag_html}</div>
                     <div class="report-subtitle"><span class="report-subtitle-label">系统健康评分</span> <span class="score-highlight">{score_display}</span> <span class="report-subtitle-label">/ 100</span></div>
                 </div>
             </div>

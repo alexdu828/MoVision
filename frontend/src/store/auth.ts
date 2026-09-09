@@ -53,12 +53,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function logout() {
-    try {
-      await authAPI.logout()
-    } catch {
-      // 忽略登出错误
-    }
+  /** 清空登录态（内存 + localStorage），不发登出请求。供 401 拦截器等同步重置，避免 store 与 localStorage 不一致 */
+  function clearSession() {
     token.value = null
     username.value = ''
     role.value = 'viewer'
@@ -71,9 +67,18 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('patrol_needs_setup')
   }
 
+  async function logout() {
+    try {
+      await authAPI.logout()
+    } catch {
+      // 忽略登出错误
+    }
+    clearSession()
+  }
+
   return {
     token, username, role, mustChangePassword, needsSetup,
     isLoggedIn, userRole, isAdmin,
-    login, updateToken, setNeedsSetup, restoreSession, logout,
+    login, updateToken, setNeedsSetup, restoreSession, logout, clearSession,
   }
 })

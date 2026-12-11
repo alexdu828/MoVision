@@ -328,11 +328,15 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
 
+    # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 趋势（SVG 图 + 表）
     pieces = rst.brand_header(title, meta)
-    pieces += rst.kpi_row(cards)
-    pieces += rst.section(table_title + (" · " + table_note if table_title else ""),
-                          rst.data_table(headers, rows_html))
+    pieces += rst.verdict_banner(digest.overall_avg_score, issues=digest.total_issues or 0)
     pieces += rst.section("AI 综合分析", ai_body)
+    pieces += rst.kpi_row(cards)
+    pieces += rst.category_section(digest.category_json or {})
+    svg = rst.trend_svg(digest.trend_json or []) if digest.period_type != "daily" else ""
+    trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
+    pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
 
     footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · 全局综合报告。"
                    "各团队计划报告由对应计划另行单独发送。")
@@ -457,6 +461,14 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     if not ai_overview:
         ai_overview = _fallback_trend_overview(ai_input)
 
+    # 分类聚合（与计划报告同口径，供邮件/导出分类分析段；失败降级为空不阻断）
+    categories = {}
+    try:
+        from app.services.category_aggregator import aggregate_by_category
+        categories = aggregate_by_category(db, win_start, win_end)
+    except Exception as e:
+        logger.warning(f"[digest] 分类聚合失败（已降级）: {e}")
+
     digest = DigestReport(
         period_type=period_type,
         plan_id=0,
@@ -471,6 +483,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         trend_json=trend,
         ai_overview=ai_overview,
         status="success",
+        category_json=categories or None,
     )
     digest.report_html = _render_digest_html(digest, ai_input, [])
 

@@ -282,17 +282,20 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         issues_html = ("<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4)
                        + "</tr>")
 
+    ai_body = digest.ai_overview or (
+        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+    )
+    # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
     pieces = rst.brand_header(title, meta)
+    pieces += rst.verdict_banner(t["avg_score"], issues=t["total_issues"], missing=len(snap["missing"]))
     pieces += miss_tr
+    pieces += rst.section("AI 整体分析", ai_body)
     pieces += rst.kpi_row(kpis)
+    pieces += rst.category_section(digest.category_json or {})
     pieces += rst.section("模板得分", rst.data_table(
         ["模板", "最近执行", "得分", "环比", "主机数", "告警/错误/严重"], rows_html))
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
                           rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
-    ai_body = digest.ai_overview or (
-        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
-    )
-    pieces += rst.section("AI 整体分析", ai_body)
 
     footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")

@@ -215,3 +215,153 @@ def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left
             f"{text_html}</td>")
 
 
+
+def verdict_banner(score, issues: int = 0, missing: int = 0) -> str:
+    """红黄绿总体判定条（结论先行，置于 KPI 之前）。
+
+    判定口径与全站 80/60 一致：≥80 正常 / 60-79 告警 / <60 严重；
+    缺失模板或严重问题存在时降级提示。score 为 None（无数据）灰色。
+    """
+    if score is None or score == "" or score == "-":
+        color, bg, label, note = MUTED, "#F1F5F9", "暂无数据", "本周期无可用巡检评分"
+    else:
+        try:
+            n = float(score)
+        except (TypeError, ValueError):
+            n = 0
+        if n >= 80:
+            color, bg, label = OK, "#ECFDF5", "正常"
+        elif n >= 60:
+            color, bg, label = WARN, "#FFFBEB", "告警"
+        else:
+            color, bg, label = DANGER, "#FEF2F2", "严重"
+        note = f"综合均分 {score}"
+    extras = []
+    if missing:
+        extras.append(f"{missing} 个模板缺失")
+    if issues:
+        extras.append(f"{issues} 个问题待关注")
+    extra_txt = (" · " + "，".join(extras)) if extras else ""
+    return (
+        '<tr><td style="padding:14px 24px 0;">'
+        f'<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+        f'<tr><td style="background:{bg};border:1px solid {color}33;border-radius:10px;padding:10px 14px;">'
+        f'<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{color};'
+        f'margin-right:8px;vertical-align:middle;"></span>'
+        f'<span style="font-size:14px;font-weight:800;color:{color};vertical-align:middle;">总体判定：{label}</span>'
+        f'<span style="font-size:12px;color:{TEXT};margin-left:10px;vertical-align:middle;">{escape(note)}{escape(extra_txt)}</span>'
+        '</td></tr></table></td></tr>'
+    )
+
+
+def category_section(categories: dict) -> str:
+    """分类分析段：三维度得分卡 + 各维度问题主机/Top 异常（邮件安全 table 布局）。
+
+    categories 为 category_aggregator 输出（infra/service/capacity）；
+    空 dict / 全零检查数返回空串（聚合降级时不渲染）。
+    """
+    if not categories:
+        return ""
+    order = ["infra", "service", "capacity"]
+    cats = [(k, categories[k]) for k in order if k in categories]
+    cats += [(k, v) for k, v in categories.items() if k not in order]
+    if not any(c.get("total_checks") for _, c in cats):
+        return ""
+    # 维度得分卡（三列均分）
+    cards = ""
+    unit = 100 // max(1, len(cats))
+    for _key, c in cats:
+        sc = c.get("score")
+        clr = score_color(sc)
+        issues = (c.get("warning", 0) + c.get("error", 0) + c.get("critical", 0))
+        cards += (
+            f'<td width="{unit}%" style="padding:5px;">'
+            '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+            '<tr><td align="center" style="border:1px solid #E2E8F0;border-radius:10px;background:#FFFFFF;padding:12px 6px;">'
+            f'<div style="font-size:11px;color:#64748B;">{escape(str(c.get("label", "")))}</div>'
+            f'<div style="font-size:22px;font-weight:800;color:{clr};margin-top:3px;line-height:1.2;">{sc if sc is not None else "—"}</div>'
+            f'<div style="font-size:10px;color:#94A3B8;margin-top:2px;">{c.get("total_checks", 0)} 项 · {issues} 异常</div>'
+            '</td></tr></table></td>'
+        )
+    body = (
+        '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+        f'<tr>{cards}</tr></table>'
+    )
+    # 各维度问题明细（仅渲染有异常的维度，避免空表刷屏）
+    for _key, c in cats:
+        tops = c.get("top_issues") or []
+        hosts = c.get("host_stats") or []
+        bad_hosts = [h for h in hosts if h.get("issues")]
+        if not tops and not bad_hosts:
+            continue
+        rows = ""
+        for h in bad_hosts[:5]:
+            rows += "<tr>" + (
+                cell(escape(str(h.get("host", ""))), bold=True)
+                + cell(f'{h.get("score", "—")}', color=score_color(h.get("score")), align="right")
+                + cell(escape("；".join(h.get("issues", [])[:3])), color=MUTED)
+            ) + "</tr>"
+        if rows:
+            body += (
+                f'<div style="margin-top:10px;font-size:12px;font-weight:700;color:{TEXT};">'
+                f'{escape(str(c.get("label", "")))} · 问题主机</div>'
+                + data_table(["主机", "得分", "异常项"], rows)
+            )
+    return section("分类分析", body)
+
+
+def trend_svg(trend: list, width: int = 620, height: int = 180) -> str:
+    """逐日趋势纯 SVG 折线图（均分折线 + 80/60 参考线 + 问题数柱，无 JS 依赖）。
+
+    trend: [{date, avg_score, total_issues, ...}]；空/单点返回空串。
+    邮件客户端与 weasyprint 均原生渲染 SVG； Outlook 桌面降级为不显示（表格仍在）。
+    """
+    pts = [t for t in (trend or []) if t.get("avg_score") is not None]
+    if len(pts) < 2:
+        return ""
+    pad_l, pad_r, pad_t, pad_b = 34, 12, 14, 26
+    iw, ih = width - pad_l - pad_r, height - pad_t - pad_b
+    n = len(pts)
+    max_issues = max([t.get("total_issues", 0) for t in pts], default=0) or 1
+
+    def x(i):
+        return pad_l + (iw * i / (n - 1))
+
+    def y(score):
+        return pad_t + ih * (1 - max(0, min(100, float(score))) / 100)
+
+    # 问题柱（底部浅红，高度按问题数占比）
+    bars = ""
+    bw = max(4, min(18, iw / n * 0.5))
+    for i, t in enumerate(pts):
+        bh = ih * (t.get("total_issues", 0) / max_issues) * 0.35
+        if bh > 0:
+            bars += (f'<rect x="{x(i) - bw / 2:.1f}" y="{pad_t + ih - bh:.1f}" '
+                     f'width="{bw:.1f}" height="{bh:.1f}" fill="#FEE2E2" rx="2"/>')
+    # 80/60 参考线
+    refs = ""
+    for val, clr, lbl in [(80, OK, "80"), (60, WARN, "60")]:
+        yy = y(val)
+        refs += (f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{width - pad_r}" y2="{yy:.1f}" '
+                 f'stroke="{clr}" stroke-width="1" stroke-dasharray="4 3" opacity="0.55"/>'
+                 f'<text x="{pad_l - 6}" y="{yy + 3:.1f}" font-size="9" fill="{clr}" text-anchor="end">{lbl}</text>')
+    # 均分折线 + 数据点
+    poly = " ".join(f"{x(i):.1f},{y(t['avg_score']):.1f}" for i, t in enumerate(pts))
+    dots = "".join(
+        f'<circle cx="{x(i):.1f}" cy="{y(t["avg_score"]):.1f}" r="3" fill="{score_color(t["avg_score"])}" stroke="#FFFFFF" stroke-width="1"/>'
+        for i, t in enumerate(pts))
+    # X 轴日期标签（最多 8 个，避免拥挤）
+    step = max(1, n // 8)
+    labels = "".join(
+        f'<text x="{x(i):.1f}" y="{height - 8}" font-size="9" fill="{MUTED}" text-anchor="middle">{escape(str(t.get("date", ""))[-5:])}</text>'
+        for i, t in enumerate(pts) if i % step == 0 or i == n - 1)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" style="max-width:100%;height:auto;font-family:{FONT};">'
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#FFFFFF" rx="8"/>'
+        f'{bars}{refs}'
+        f'<polyline points="{poly}" fill="none" stroke="{BRAND}" stroke-width="2" stroke-linejoin="round"/>'
+        f'{dots}{labels}'
+        f'<text x="{pad_l}" y="{height - 8}" font-size="9" fill="{FAINT}">均分折线 · 浅红柱=问题数</text>'
+        '</svg>'
+    )

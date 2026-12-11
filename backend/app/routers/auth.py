@@ -149,12 +149,12 @@ def require_role(min_role: str = "operator"):
     return checker
 
 
-def get_zabbix_client(user=None) -> ZabbixClient:
+async def get_zabbix_client(user=None) -> ZabbixClient:
     """解析 Zabbix 凭据并做健康校验；统一走系统设置凭据（API Token > 用户名/密码）。
 
-    方向B：不再使用登录用户的会话态 Zabbix token，凭据完全来自系统设置。
-    `user` 参数仅为兼容既有调用点保留，内部不使用。保持 sync def，调用方继续用
-    `async with get_zabbix_client() as client` / `client = get_zabbix_client()`。
+    全仓唯一凭据/连接解析入口（调度器复用）：async httpx 校验/登录，
+    不再同步阻塞事件循环（慢 Zabbix 时其余请求保持响应）。
+    `user` 参数仅为兼容既有调用点保留，内部不使用。
     """
     from app.routers.settings import DEFAULT_SETTINGS
 
@@ -195,47 +195,44 @@ def get_zabbix_client(user=None) -> ZabbixClient:
     from app.zabbix.client import normalize_api_url
     url = normalize_api_url(api_url)
 
-    def _token_valid(tok: str) -> bool:
-        """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
-        if not tok or not url:
-            return False
-        try:
-            resp = httpx.post(
-                url,
-                json={"jsonrpc": "2.0", "method": "host.get",
-                      "params": {"output": ["hostid"], "limit": 1}, "id": 1},
-                headers={"Content-Type": "application/json-rpc",
-                         "Authorization": f"Bearer {tok}"},
-                timeout=timeout,
-                verify=verify,
-            )
-            return "error" not in resp.json()
-        except Exception as e:
-            logger.warning("Zabbix 凭据健康校验失败: %s", e)
-            return False
+    async with httpx.AsyncClient(timeout=timeout, verify=verify) as hc:
+        async def _token_valid(tok: str) -> bool:
+            """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
+            if not tok or not url:
+                return False
+            try:
+                resp = await hc.post(
+                    url,
+                    json={"jsonrpc": "2.0", "method": "host.get",
+                          "params": {"output": ["hostid"], "limit": 1}, "id": 1},
+                    headers={"Content-Type": "application/json-rpc",
+                             "Authorization": f"Bearer {tok}"},
+                )
+                return "error" not in resp.json()
+            except Exception as e:
+                logger.warning("Zabbix 凭据健康校验失败: %s", e)
+                return False
 
-    def _login_userpass() -> str | None:
-        if not (uname and pwd):
-            return None
-        try:
-            resp = httpx.post(
-                url,
-                json={"jsonrpc": "2.0", "method": "user.login",
-                      "params": {"username": uname, "password": pwd}, "id": 1},
-                timeout=timeout,
-                verify=verify,
-            )
-            return resp.json().get("result")
-        except Exception as e:
-            logger.warning("动态登录 Zabbix 失败: %s", e)
-            return None
+        async def _login_userpass() -> str | None:
+            if not (uname and pwd):
+                return None
+            try:
+                resp = await hc.post(
+                    url,
+                    json={"jsonrpc": "2.0", "method": "user.login",
+                          "params": {"username": uname, "password": pwd}, "id": 1},
+                )
+                return resp.json().get("result")
+            except Exception as e:
+                logger.warning("动态登录 Zabbix 失败: %s", e)
+                return None
 
-    # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
-    chosen = None
-    if apitok and _token_valid(apitok.strip()):
-        chosen = apitok.strip()
-    if not chosen:
-        chosen = _login_userpass()
+        # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
+        chosen = None
+        if apitok and await _token_valid(apitok.strip()):
+            chosen = apitok.strip()
+        if not chosen:
+            chosen = await _login_userpass()
     if not chosen:
         raise HTTPException(
             status_code=401,

@@ -6,6 +6,7 @@ import re
 import zipfile
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Set
+import asyncio
 from urllib.parse import quote
 
 from pydantic import BaseModel
@@ -82,7 +83,7 @@ async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
         host_ids = list(set(int(r.host_id) for r in results if r.host_id))
         if not host_ids:
             return zabbix_alerts
-        client = get_zabbix_client(user)
+        client = await get_zabbix_client(user)
         evt = EventService(client)
 
         # 获取问题列表
@@ -196,7 +197,7 @@ async def export_report(
     html = report_service.generate_html(task, results, zabbix_alerts)
 
     if fmt == "pdf":
-        pdf_bytes = _html_to_pdf(html)
+        pdf_bytes = await asyncio.to_thread(_html_to_pdf, html)
         return Response(content=pdf_bytes, media_type="application/pdf",
                         headers={"Content-Disposition": _content_disposition("inline", base, "pdf")})
 
@@ -230,7 +231,7 @@ async def export_batch_reports(
             task, html = await _render_inspection_html(db, user, it.id)
             base = _inspection_filename(task)
             _zip_write(zf, f"{base}.html", html)
-            _zip_write(zf, f"{base}.pdf", _html_to_pdf(html))
+            _zip_write(zf, f"{base}.pdf", await asyncio.to_thread(_html_to_pdf, html))
     buf.seek(0)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     return Response(
@@ -344,7 +345,7 @@ async def get_zabbix_problems(
     统一从系统设置解析（API Token 优先，其次用户名/密码），与登录会话无关。
     """
     try:
-        client = get_zabbix_client(user)
+        client = await get_zabbix_client(user)
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"无法解析 Zabbix 凭据: {e}")
     try:
@@ -370,7 +371,7 @@ async def get_zabbix_problem_groups(
     仅统计存在未恢复问题的主机组，不展示「干净」的主机组，避免用户盲选。
     """
     try:
-        client = get_zabbix_client(user)
+        client = await get_zabbix_client(user)
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"无法解析 Zabbix 凭据: {e}")
     try:

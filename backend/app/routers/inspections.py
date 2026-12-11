@@ -37,7 +37,7 @@ async def run_inspection(
 
     # 方向B：Zabbix 凭据统一走系统设置（zabbix_api_token / zabbix_username+password），
     # 由 get_zabbix_client 动态解析并做健康校验，不再依赖登录用户的会话态 token。
-    zx_client = get_zabbix_client(user)
+    zx_client = await get_zabbix_client(user)
     engine = InspectionEngine(zx_client._auth_token, api_url=zx_client.url,
                               timeout=zx_client.timeout, verify=zx_client.verify)
     task = await engine.run(template, db)

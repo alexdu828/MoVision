@@ -156,8 +156,8 @@ class HostService:
             "sortfield": "host",
         })
 
-    async def get_hosts(self, host_ids: list[int] = None) -> list[dict]:
-        """获取主机列表"""
+    async def get_hosts(self, host_ids: list[int] = None, group_ids: list[int] = None) -> list[dict]:
+        """获取主机列表；hostids 与 groupids 同传时为 AND 语义（选中且在组内）。"""
         params = {
             "output": ["hostid", "host", "name", "status"],
             "selectGroups": ["groupid", "name"],
@@ -165,6 +165,8 @@ class HostService:
         }
         if host_ids:
             params["hostids"] = host_ids
+        if group_ids:
+            params["groupids"] = group_ids
         return await self._client.call("host.get", params)
 
 

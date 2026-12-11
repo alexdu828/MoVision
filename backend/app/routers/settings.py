@@ -233,7 +233,7 @@ async def get_zabbix_info(
     # Zabbix 连通状态：get_zabbix_client 内部已用 host.get 做健康校验，
     # 只要能拿到客户端即说明 Zabbix 已对接且凭据有效 → connected。
     try:
-        client = get_zabbix_client(user)  # 无可用凭据会抛 401
+        client = await get_zabbix_client(user)  # 无可用凭据会抛 401
         info["server_status"] = "connected"
         # 版本号：apiinfo.version 为公开方法，不带鉴权裸调最稳（与 test-zabbix 一致）
         try:

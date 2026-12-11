@@ -21,7 +21,7 @@ async def list_host_groups(
     user: TokenPayload = Depends(get_current_user),
 ):
     """获取 Zabbix 主机组列表"""
-    async with get_zabbix_client(user) as client:
+    async with await get_zabbix_client(user) as client:
         svc = HostService(client)
         groups = await svc.get_groups()
     return [HostGroupOut(groupid=g["groupid"], name=g["name"]) for g in groups]
@@ -33,7 +33,7 @@ async def list_hosts(
     user: TokenPayload = Depends(get_current_user),
 ):
     """获取主机列表，可选按主机组过滤"""
-    async with get_zabbix_client(user) as client:
+    async with await get_zabbix_client(user) as client:
         svc = HostService(client)
         if group_ids:
             ids = [int(x) for x in group_ids.split(",") if x.strip()]
@@ -93,7 +93,7 @@ async def suggest_item_keys(
     if not pattern:
         return {"items": []}
 
-    async with get_zabbix_client(user) as client:
+    async with await get_zabbix_client(user) as client:
         host_svc = HostService(client)
         item_svc = ItemService(client)
 
@@ -142,7 +142,7 @@ async def preview_item_match(
     from app.services.inspector import CHECK_ITEM_MAP, CHECK_ITEM_FALLBACK
     from app.services.item_matcher import resolve_matches, normalize_value
 
-    async with get_zabbix_client(user) as client:
+    async with await get_zabbix_client(user) as client:
         host_svc = HostService(client)
         item_svc = ItemService(client)
 
@@ -225,7 +225,7 @@ async def create_template(
     group_names = []
     host_names = []
     host_count = 0
-    async with get_zabbix_client(user) as client:
+    async with await get_zabbix_client(user) as client:
         svc = HostService(client)
         groups = await svc.get_groups()
         group_map = {int(g["groupid"]): g["name"] for g in groups}
@@ -275,7 +275,7 @@ async def update_template(
 
     update_data = data.model_dump(exclude_unset=True)
     if "host_group_ids" in update_data and update_data["host_group_ids"]:
-        async with get_zabbix_client(user) as client:
+        async with await get_zabbix_client(user) as client:
             svc = HostService(client)
             groups = await svc.get_groups()
             group_map = {int(g["groupid"]): g["name"] for g in groups}
@@ -283,7 +283,7 @@ async def update_template(
                 group_map.get(gid, str(gid)) for gid in update_data["host_group_ids"]
             ]
     if "host_ids" in update_data and update_data["host_ids"]:
-        async with get_zabbix_client(user) as client:
+        async with await get_zabbix_client(user) as client:
             svc = HostService(client)
             hosts = await svc.get_hosts(update_data["host_ids"])
             host_map = {int(h["hostid"]): h.get("name", h.get("host", "")) for h in hosts}

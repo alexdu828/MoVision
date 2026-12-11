@@ -161,16 +161,10 @@ class InspectionEngine:
             item_svc = ItemService(client)
             history_svc = HistoryService(client)
 
-            # 获取目标主机（优先使用 host_ids，否则从主机组获取全部）
+            # 获取目标主机：hostids+groupids 单次 host.get（AND 语义即「选中且在组内」，
+            # 替代旧两次调用 + 本地交集，省一次全组拉取）
             host_ids = getattr(template, 'host_ids', None) or []
-            if host_ids:
-                hosts = await host_svc.get_hosts(host_ids)
-                # 也获取主机组信息用于过滤
-                all_hosts_in_groups = await host_svc.get_hosts_by_group(host_group_ids)
-                group_host_ids = {h["hostid"] for h in all_hosts_in_groups}
-                hosts = [h for h in hosts if h["hostid"] in group_host_ids]
-            else:
-                hosts = await host_svc.get_hosts_by_group(host_group_ids)
+            hosts = await host_svc.get_hosts(host_ids=host_ids or None, group_ids=host_group_ids)
             if not hosts:
                 logger.warning(f"模板 {template.id} 未匹配到任何主机")
                 return []
@@ -247,6 +241,29 @@ class InspectionEngine:
                         all_keys.append(k)
             items = await item_svc.get_by_keys(host_id, all_keys) if all_keys else []
 
+        # 趋势数据预取：本主机全部开启趋势分析的匹配项一次 trend.get（替代逐项串行 RTT）
+        trend_map: dict[int, list[dict]] = {}
+        trend_item_ids: list[int] = []
+        for check in host_checks:
+            if not check.get("trend_analysis", False):
+                continue
+            ctype = check.get("type", "")
+            eff_key = self._effective_item_key(check)
+            default_keys = self._default_item_keys(check) if not eff_key else []
+            _, ms = resolve_matches(ctype, eff_key, items, default_keys)
+            selected = check.get("matched_items") or None
+            for m in ms:
+                if selected and (m.get("instance") or "") not in set(selected):
+                    continue
+                iid = int(m["item"]["itemid"])
+                if iid not in trend_item_ids:
+                    trend_item_ids.append(iid)
+        if trend_item_ids:
+            try:
+                trend_map = await self._fetch_trends(client, trend_item_ids)
+            except Exception as e:
+                logger.warning(f"趋势数据批量预取失败 host={host_id}: {e}")
+
         for check in host_checks:
             ctype = check.get("type", "")
             eff_key = self._effective_item_key(check)
@@ -319,8 +336,8 @@ class InspectionEngine:
                     # 趋势分析（可选）
                     if check.get("trend_analysis", False) and raw_value is not None:
                         try:
-                            trend_result = await self._analyze_trend(
-                                client, int(item["itemid"]), raw_value
+                            trend_result = self._analyze_trend(
+                                trend_map.get(int(item["itemid"]), []), raw_value
                             )
                             result.trend_value = trend_result.get("trend_value")
                             result.trend_deviation = trend_result.get("deviation")
@@ -493,19 +510,23 @@ class InspectionEngine:
         except (ValueError, TypeError):
             return None
 
-    async def _analyze_trend(
-        self, client: ZabbixClient, item_id: int, current_value: float
-    ) -> dict:
-        """趋势分析：计算当前值相对基线的偏离程度"""
+    async def _fetch_trends(self, client: ZabbixClient, item_ids: list[int]) -> dict[int, list[dict]]:
+        """一次 trend.get 批量取回本主机全部趋势项（替代逐项串行 RTT），按 itemid 分组。"""
+        if not item_ids:
+            return {}
         from datetime import timedelta
-
         trend_svc = TrendService(client)
-        days = settings.BASELINE_DAYS
-
-        trend_data = await trend_svc.get(
-            item_ids=[item_id],
-            time_from=datetime.now() - timedelta(days=days),
+        rows = await trend_svc.get(
+            item_ids=item_ids,
+            time_from=datetime.now() - timedelta(days=settings.BASELINE_DAYS),
         )
+        grouped: dict[int, list[dict]] = {}
+        for t in rows or []:
+            grouped.setdefault(int(t.get("itemid", 0)), []).append(t)
+        return grouped
+
+    def _analyze_trend(self, trend_data: list[dict], current_value: float) -> dict:
+        """趋势分析：计算当前值相对基线的偏离程度（纯计算，数据由 _fetch_trends 批量提供）"""
 
         if not trend_data:
             return {"is_anomaly": False}

@@ -94,55 +94,19 @@ def _persist_next_run(job_id: int) -> None:
 
 
 async def _resolve_zabbix_conn(db: Session) -> tuple[str, str, int, bool]:
-    """每次执行时动态解析 Zabbix 鉴权凭据：优先 api_token（需校验有效性），
-    失效则回退 username+password 登录。
+    """每次执行时动态解析 Zabbix 连接（避免启动时固化，改凭据无需重启后端）。
 
-    避免启动时固化 token 导致改凭据后必须重启后端；同时避免"一串坏 api_token
-    把自动巡检路径一锅端"——api_token 校验不通过时仍能靠 username/password 救场。
+    复用 get_zabbix_client 唯一解析入口（API Token 校验失败自动回退用户名/密码）；
+    无可用凭据时返回空 token，由调用方落失败状态。
     """
-    from app.zabbix.client import ZabbixClient
-    api_url = settings.ZABBIX_API_URL
-    timeout = settings.ZABBIX_API_TIMEOUT
-    url_row = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_url").first()
-    if url_row and url_row.value:
-        api_url = url_row.value
-    t = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_timeout").first()
-    if t and t.value:
-        timeout = int(t.value)
-    v = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_verify_ssl").first()
-    verify = settings.ZABBIX_VERIFY_SSL
-    if v and v.value not in (None, ""):
-        verify = str(v.value).strip().lower() == "true"
+    from app.routers.auth import get_zabbix_client
+    try:
+        client = await get_zabbix_client()
+    except Exception as e:
+        logger.warning("定时巡检解析 Zabbix 凭据失败: %s", e)
+        return "", settings.ZABBIX_API_URL, settings.ZABBIX_API_TIMEOUT, settings.ZABBIX_VERIFY_SSL
+    return client._auth_token, client.url, client.timeout, client.verify
 
-    uname = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first()
-    pwd = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first()
-    apitok = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first()
-
-    async def _token_valid(tok: str) -> bool:
-        if not tok:
-            return False
-        try:
-            async with ZabbixClient(url=api_url, timeout=timeout, verify=verify) as client:
-                client._auth_token = tok
-                await client.call("host.get", {"output": ["hostid"], "limit": 1})
-            return True
-        except Exception as e:
-            logger.warning("Zabbix api_token 校验失败，将回退用户名/密码: %s", e)
-            return False
-
-    async def _login_userpass() -> str:
-        if not (uname and uname.value and pwd is not None and pwd.value):
-            return ""
-        try:
-            async with ZabbixClient(url=api_url, timeout=timeout, verify=verify) as client:
-                return await client.login(uname.value, pwd.value)
-        except Exception as e:
-            logger.warning("动态登录 Zabbix 失败: %s", e)
-            return ""
-
-    if apitok and apitok.value and await _token_valid(apitok.value.strip()):
-        return apitok.value.strip(), api_url, timeout, verify
-    return await _login_userpass(), api_url, timeout, verify
 
 _scheduler: AsyncIOScheduler | None = None
 

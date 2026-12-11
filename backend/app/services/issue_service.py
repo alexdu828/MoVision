@@ -8,67 +8,9 @@ import logging
 from datetime import datetime, timedelta
 from typing import List
 
-from app.config import settings
-from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, SystemSetting, TaskStatus
+from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, TaskStatus
 
 
-async def _resolve_zabbix_token(db, user=None) -> tuple:
-    """解析 Zabbix 凭据（统一走系统设置）：api_token > 用户名密码登录。
-
-    方向B：不再使用登录用户的会话态 token，凭据完全来自系统设置。`user` 参数仅为兼容
-    既有调用点保留，内部不使用。
-    """
-    from app.zabbix.client import ZabbixClient
-    from app.routers.settings import DEFAULT_SETTINGS
-
-    def _val(key: str, row):
-        """DB 值优先；未配置时回退 DEFAULT_SETTINGS（与 get_settings 读取口径一致）。"""
-        if row is not None and row.value not in (None, ""):
-            return row.value
-        return DEFAULT_SETTINGS.get(key, "")
-
-    api_url = settings.ZABBIX_API_URL
-    timeout = settings.ZABBIX_API_TIMEOUT
-    url_row = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_url").first()
-    if url_row and url_row.value:
-        api_url = url_row.value
-    t = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_timeout").first()
-    if t and t.value:
-        try:
-            timeout = int(t.value)
-        except ValueError:
-            pass
-    apitok = _val("zabbix_api_token", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first())
-    uname = _val("zabbix_username", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first())
-    pwd = _val("zabbix_password", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first())
-
-    async def _token_valid(tok: str) -> bool:
-        if not tok or not api_url:
-            return False
-        try:
-            async with ZabbixClient(url=api_url, timeout=timeout) as client:
-                client._auth_token = tok
-                await client.call("host.get", {"output": ["hostid"], "limit": 1})
-            return True
-        except Exception:
-            return False
-
-    async def _login_userpass() -> str | None:
-        if not (uname and pwd):
-            return None
-        try:
-            async with ZabbixClient(url=api_url, timeout=timeout) as client:
-                return await client.login(uname, pwd)
-        except Exception:
-            return None
-
-    # 统一走系统设置凭据：api_token > 用户名密码登录
-    if apitok and await _token_valid(apitok.strip()):
-        return apitok.strip(), api_url
-    tok = await _login_userpass()
-    if tok:
-        return tok, api_url
-    return None, api_url
 from app.routers.auth import TokenPayload
 
 logger = logging.getLogger(__name__)
@@ -97,11 +39,17 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
 
     severity_label = {"warning": "警告", "error": "错误", "critical": "严重"}
     agg: dict = {}
-    for t in tasks:
-        res = db.query(InspectionResult).filter(
-            InspectionResult.task_id == t.id,
+    # 单条 IN 查询取回窗口内全部异常结果，本地按 task 分组（替代逐任务 N+1）
+    results_by_task: dict[int, list] = {}
+    if tasks:
+        rows = db.query(InspectionResult).filter(
+            InspectionResult.task_id.in_([t.id for t in tasks]),
             InspectionResult.severity.in_(["warning", "error", "critical"]),
         ).all()
+        for r in rows:
+            results_by_task.setdefault(r.task_id, []).append(r)
+    for t in tasks:
+        res = results_by_task.get(t.id, [])
         entries, _ = compute_report_alerts(res, t.finished_at or datetime.now())
         for e in entries:
             key = (e.host_name, e.check_name)

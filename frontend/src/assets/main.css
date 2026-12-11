@@ -154,7 +154,7 @@
   /* 文本 */
   --c-text:      #f5f5f5;
   --c-text-sub:  #8a8a8a;
-  --c-text-muted:#5f5f5f;
+  --c-text-muted:#9a9a9a;  /* AA≥4.5 on #141414（原 #5f5f5f 仅 2.89，93 处引用受益） */
   --c-heading:   #f5f5f5;
   
   /* 主色 — Omarchy 橙色强调 */
@@ -517,7 +517,9 @@ a:hover { opacity: 0.85; }
  * 暗色主题：橙色渐变（Omarchy Dark）
  * 注意：EP 按钮用 background-color 取 --el-button-bg-color，渐变串对其非法，
  * 因此变量只放纯色兜底，渐变通过 background-image 直接应用。 */
-.el-button--primary {
+/* 实心 primary 按钮品牌渐变；排除 is-link/is-text（它们应保留 EP 语义文字色，
+   否则亮色下 link 按钮白字白底不可见——对比度 1.00） */
+.el-button--primary:not(.is-link):not(.is-text) {
   --el-button-bg-color: #4F6BED !important;
   --el-button-border-color: transparent !important;
   --el-button-text-color: #FFFFFF !important;
@@ -532,11 +534,49 @@ a:hover { opacity: 0.85; }
   border: none !important;
   font-weight: 600 !important;
 }
-.el-button--primary:not(.is-disabled):hover {
+/* link 按钮语义色（亮色）：EP 默认 warning/danger 在白底对比度不足（2.19/2.90），
+   取深一档保证 AA≥4.5；primary 蓝 4.51 达标保留 */
+.el-button--primary.is-link {
+  color: var(--el-color-primary) !important;
+  background: transparent !important;
+  background-image: none !important;
+}
+.el-button--primary.is-link:hover {
+  color: var(--el-color-primary-light-3) !important;
+}
+.el-button--warning.is-link {
+  color: #B45309 !important;  /* amber-700，白底 5.02 */
+  background: transparent !important;
+}
+.el-button--warning.is-link:hover {
+  color: #D97706 !important;
+}
+.el-button--danger.is-link {
+  color: #DC2626 !important;  /* red-600，白底 4.83 */
+  background: transparent !important;
+}
+.el-button--danger.is-link:hover {
+  color: #EF4444 !important;
+}
+.el-button--success.is-link {
+  color: #047857 !important;  /* emerald-700，白底 5.48（实测 #059669 仅 3.77） */
+  background: transparent !important;
+}
+.el-button--success.is-link:hover {
+  color: #10B981 !important;
+}
+.el-button--info.is-link {
+  color: #6B7280 !important;  /* gray-500，白底 4.83 */
+  background: transparent !important;
+}
+.el-button--info.is-link:hover {
+  color: #9CA3AF !important;
+}
+.el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):hover {
   background-image: linear-gradient(135deg, #5E77F0 0%, #8A50F0 100%) !important;
   box-shadow: var(--shadow-glow-primary);
 }
-.el-button--primary:not(.is-disabled):active {
+.el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):active {
   background-image: linear-gradient(135deg, #3B57E0 0%, #6D28D9 100%) !important;
 }
 .el-button--primary.is-disabled {
@@ -545,7 +585,7 @@ a:hover { opacity: 0.85; }
 }
 
 /* 暗色主题：覆盖为 Omarchy 橙色渐变 */
-[data-theme="dark"] .el-button--primary {
+[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text) {
   --el-button-bg-color: #f6862a !important;
   --el-button-text-color: #0a0a0a !important;
   --el-button-hover-bg-color: #ff9a43 !important;
@@ -555,11 +595,11 @@ a:hover { opacity: 0.85; }
   background-image: linear-gradient(135deg, #f6862a 0%, #e55a00 100%) !important;
   color: #0a0a0a !important;
 }
-[data-theme="dark"] .el-button--primary:not(.is-disabled):hover {
+[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):hover {
   background-image: linear-gradient(135deg, #ff9a43 0%, #f6862a 100%) !important;
   box-shadow: var(--shadow-glow-primary);
 }
-[data-theme="dark"] .el-button--primary:not(.is-disabled):active {
+[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):active {
   background-image: linear-gradient(135deg, #d94e00 0%, #c44400 100%) !important;
 }
 
@@ -700,7 +740,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   --el-switch-on-color: #f6862a !important;
 }
 [data-theme="dark"] .el-switch__label {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
 }
 [data-theme="dark"] .el-switch__label.is-active {
   color: #f5f5f5 !important;
@@ -787,7 +827,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   background: #141414 !important;
 }
 [data-theme="dark"] .el-step__title {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
 }
 [data-theme="dark"] .el-step__title.is-process {
   color: #f5f5f5 !important;
@@ -796,7 +836,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   color: #f6862a !important;
 }
 [data-theme="dark"] .el-step__description {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
 }
 [data-theme="dark"] .el-step__head.is-finish .el-step__icon {
   color: #f6862a !important;
@@ -827,7 +867,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   color: #f5f5f5 !important;
 }
 [data-theme="dark"] .el-dialog__headerbtn .el-dialog__close {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
 }
 [data-theme="dark"] .el-dialog__headerbtn:hover .el-dialog__close {
   color: #f5f5f5 !important;
@@ -890,7 +930,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 
 /* --- el-empty --- */
 [data-theme="dark"] .el-empty__description p {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
 }
 [data-theme="dark"] .el-empty__image svg {
   color: #3a3a3a !important;
@@ -996,7 +1036,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   color: #8a8a8a !important;
 }
 [data-theme="dark"] .el-date-table th {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
   border-bottom-color: #262626 !important;
 }
 [data-theme="dark"] .el-picker-panel__footer {
@@ -1084,12 +1124,57 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   border-bottom: 1px solid #262626 !important;
 }
 
-/* --- el-button link 暗色 --- */
+/* --- el-button link 暗色：保留语义色（primary 橙 / warning 琥珀 / danger 红 / success 绿 / info 灰），
+   不再统一染橙——否则「禁用/删除/改角色」同色无法区分；disabled 降透明度与可用态区分 --- */
 [data-theme="dark"] .el-button.is-link {
-  color: #f6862a !important;
+  color: #f6862a !important;  /* primary：Omarchy 橙 */
 }
 [data-theme="dark"] .el-button.is-link:hover {
   color: #ff9a43 !important;
+}
+[data-theme="dark"] .el-button--warning.is-link {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .el-button--warning.is-link:hover {
+  color: #fcd34d !important;
+}
+[data-theme="dark"] .el-button--danger.is-link {
+  color: #ff6b6b !important;
+}
+[data-theme="dark"] .el-button--danger.is-link:hover {
+  color: #fca5a5 !important;
+}
+[data-theme="dark"] .el-button--success.is-link {
+  color: #6fcf6f !important;
+}
+[data-theme="dark"] .el-button--success.is-link:hover {
+  color: #86efac !important;
+}
+[data-theme="dark"] .el-button--info.is-link {
+  color: #9a9a9a !important;
+}
+[data-theme="dark"] .el-button--info.is-link:hover {
+  color: #d4d4d4 !important;
+}
+/* 禁用态：降透明度与可用态区分；各 type 语义色由上方规则保留（不用 inherit，
+   否则继承父级白色失去语义）。EP 默认 disabled 色被 type 规则覆盖。 */
+[data-theme="dark"] .el-button.is-link.is-disabled {
+  opacity: 0.45;
+}
+[data-theme="dark"] .el-button--primary.is-link.is-disabled {
+  color: #f6862a !important;
+}
+[data-theme="dark"] .el-button--warning.is-link.is-disabled {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .el-button--danger.is-link.is-disabled {
+  color: #ff6b6b !important;
+}
+[data-theme="dark"] .el-button--success.is-link.is-disabled {
+  color: #6fcf6f !important;
+}
+[data-theme="dark"] .el-button--info.is-link.is-disabled {
+  color: #9a9a9a !important;
 }
 
 /* --- el-button text 暗色 --- */
@@ -1102,7 +1187,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 
 /* --- el-descriptions --- */
 [data-theme="dark"] .el-descriptions__label {
-  color: #5f5f5f !important;
+  color: #9a9a9a !important;
   background: #1b1b1b !important;
 }
 [data-theme="dark"] .el-descriptions__content {

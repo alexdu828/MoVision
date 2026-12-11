@@ -100,6 +100,15 @@
 - **首登路由死循环修复（页面验证抓出，run 10 自动部署验证）**：`must_change_password` 与 `needs_setup` 同真（全新部署首登必然态）时，守卫 setup 分支未排除改密态，`change-password ↔ setup-wizard` 互踢无限递归；vue-router 环检测仅 dev 构建生效，生产构建同步递归卡死渲染进程（真实浏览器首登同样会卡）。修复：setup 分支加 `!mustChangePassword` 前置。登录后跳转/根路径/各入口全路径复验通过。
 - **明暗双模式对比度全面修复（WCAG AA，用户反馈暗色用户管理按钮看不清抓出，run 18 部署验证）**：① 暗色 link 按钮原统一染橙致改角色/禁用/删除同色无法区分，恢复语义色（primary 橙/warning 琥珀/danger 红/success 绿/info 灰），disabled 降透明度 0.45 与可用态区分；② 暗色 muted 文字 #5f5f5f→#9a9a9a（对比度 2.89→6.55，93 处变量引用 + step/empty/对话框关闭/switch/descriptions/date-th 7 处硬编码受益）；③ 亮色 primary 实心渐变覆盖误伤 is-link/is-text 致 link 白字白底对比度 1.00 完全不可见，亮/暗实心渐变均排除 link/text；④ 亮色 link 语义色取深一档保 AA（EP 默认 warning/danger 白底仅 2.19/2.90 → 5.02/4.83，success 5.48/info 4.83）。探针实测 23 项暗色组合 + 双模式 7 类按钮全部 AA≥4.5，实心按钮渐变保留。
 
+#### 体验与工程化（v1.9.2 发布后追加）
+
+- **Zabbix 凭据 401→502（点巡检报告即退登根因）**：`get_zabbix_client` 无可用凭据原抛 401，与「本系统会话失效」语义冲突，前端拦截器清 token 踢回登录页；改 502（上游错误），reports 包装透传，会话保留。
+- **字体统一 Google Sans Flex + MiSans**：英文/数字 GSF（OFL 可变字重 400–700 本地自托管），中文 MiSans（小米免费商用五字重 500 分片按需加载），替代 Inter/Outfit/系统回退；JetBrains Mono 等宽保留；视图层 14 处 font-family 统一。
+- **报表布局升级（计划/全局综合报告）**：结论先行新布局「品牌头→红黄绿总体判定条→AI 摘要→KPI→分类分析→明细表」；分类分析进邮件/导出（三维度得分卡+问题主机表，全局管线补分类聚合）；趋势纯 SVG 折线图（80/60 参考线+问题柱，无 JS 依赖，邮件/weasyprint 原生渲染）。
+- **单次巡检报告告警区行动导向重构**：未解决组优先排序（严重级→持续时长降序），新增状态/持续列，已恢复主机淡化标注，标题显示未解决类数；打印表头跨页重复（table-header-group），长 section 允许跨页+标题绑定首行。
+- **Python 版本对齐 + 前端类型清零**：容器镜像 python:3.11→3.12-slim（与本地 venv/CI 对齐，根除 f-string 反斜杠类「本地过容器崩」）；CI gate 从 Dockerfile 读容器版本，venv 不一致自动重建；前端 vue-tsc 30→0（AxiosResponse 解包泛型/索引签名/Map 中间态/无效 tsconfig 选项）。
+- **报告渲染测试**：新增 test_report_render.py 18 用例（骨架/转义/空态锁定 + 分类段/SVG/判定条/AI 上移/未解决优先/打印表头断言），全量后端单测 139 passed。
+
 ### 升级注意
 
 1. 迁移 0016/0017 随 entrypoint 自动执行。

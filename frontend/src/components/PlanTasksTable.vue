@@ -66,10 +66,15 @@ function cronText(row: any) {
   if (m && row.schedule_type === 'cron') {
     const [, mm, hh, dom, dow] = m
     const t = `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`
-    if (dom !== '*' && dow === '*') return `每月${+dom}日 ${t}`
+    // 生产方 plan_service 对 weekly/monthly 生成逗号列表（"1,15" / "wed,fri"），逐项映射
+    if (dom !== '*' && dow === '*') {
+      const days = dom.split(',').map((d: string) => +d).filter((n: number) => !Number.isNaN(n))
+      if (days.length) return `每月${days.join('、')}日 ${t}`
+    }
     if (dow !== '*' && dom === '*') {
       const map: Record<string, string> = { mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日' }
-      return `每周${map[dow] || dow} ${t}`
+      const days = dow.split(',').map((d: string) => map[d.trim()] || d.trim())
+      return `每周${days.join('、')} ${t}`
     }
     if (dom === '*' && dow === '*') return `每天 ${t}`
   }

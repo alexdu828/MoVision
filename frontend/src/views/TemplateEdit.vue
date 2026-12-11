@@ -169,7 +169,7 @@
                 <el-form-item label="告警阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._warningEnabled" size="small" @change="(v) => toggleThreshold(check, 'warning', v)" />
-                    <el-input-number v-model="check.warning!.value" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
+                    <el-input-number :model-value="check.warning?.value" @update:model-value="(v: any) => { if (check.warning) check.warning.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -177,7 +177,7 @@
                 <el-form-item label="严重阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._errorEnabled" size="small" @change="(v) => toggleThreshold(check, 'error', v)" />
-                    <el-input-number v-model="check.error!.value" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
+                    <el-input-number :model-value="check.error?.value" @update:model-value="(v: any) => { if (check.error) check.error.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -511,7 +511,8 @@ async function save() {
   const payload = JSON.parse(JSON.stringify(form))
   // 清理无需阈值类型的残留阈值配置，避免后端误判
   for (const c of (payload.checks as any[])) {
-    if (!isThresholdType(c.type)) { c.warning = null; c.error = null }
+    if (!isThresholdType(c.type) || !c._warningEnabled) { c.warning = null }
+    if (!isThresholdType(c.type) || !c._errorEnabled) { c.error = null }
     // 清除前端临时字段
     delete c._suggestions; delete c._detecting; delete c._warningEnabled; delete c._errorEnabled
   }

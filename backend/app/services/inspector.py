@@ -69,8 +69,14 @@ CHECK_ITEM_FALLBACK = {
 class InspectionEngine:
     """巡检执行引擎"""
 
-    def __init__(self, zabbix_token: str):
+    def __init__(self, zabbix_token: str, api_url: str | None = None,
+                 timeout: int | None = None, verify: bool | None = None):
         self.zabbix_token = zabbix_token
+        # 连接参数由调用方从系统设置解析传入（缺省回退 env）：
+        # 引擎裸建 ZabbixClient() 会忽略 DB 配置，导致 UI 改地址/SSL 不生效
+        self.api_url = api_url
+        self.timeout = timeout
+        self.verify = verify
 
     async def run(self, template: InspectionTemplate, db: Session) -> InspectionTask:
         """执行一次巡检"""
@@ -149,7 +155,7 @@ class InspectionEngine:
         checks = template.checks or []
         host_group_ids = template.host_group_ids or []
 
-        async with ZabbixClient() as client:
+        async with ZabbixClient(url=self.api_url, timeout=self.timeout, verify=self.verify) as client:
             client._auth_token = self.zabbix_token
             host_svc = HostService(client)
             item_svc = ItemService(client)

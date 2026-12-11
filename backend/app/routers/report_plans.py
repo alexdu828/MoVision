@@ -64,9 +64,10 @@ def _validate_templates(db: Session, template_ids: list[int]) -> None:
 
 
 def _validate_notify(db: Session, notify_method: str, notify_target: str) -> None:
-    if notify_method and notify_method.strip():
-        if not notify_target or not notify_target.strip():
-            raise HTTPException(status_code=400, detail="配置了通知渠道时必须填写收件人")
+    # 与投递逻辑对齐：仅 email 需要收件人；企微/钉钉走全局 webhook，无需 target
+    channels = [c.strip() for c in (notify_method or "").split(",") if c.strip()]
+    if "email" in channels and (not notify_target or not notify_target.strip()):
+        raise HTTPException(status_code=400, detail="配置了邮件渠道时必须填写收件人")
 
 
 def _get_plan_or_404(db: Session, plan_id: int) -> ReportPlan:

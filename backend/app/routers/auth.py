@@ -166,6 +166,7 @@ def get_zabbix_client(user=None) -> ZabbixClient:
 
     api_url = settings.ZABBIX_API_URL
     timeout = settings.ZABBIX_API_TIMEOUT
+    verify = settings.ZABBIX_VERIFY_SSL
     db = None
     uname = pwd = apitok = None
     try:
@@ -178,6 +179,9 @@ def get_zabbix_client(user=None) -> ZabbixClient:
         t = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_timeout").first()
         if t and t.value:
             timeout = int(t.value)
+        v = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_verify_ssl").first()
+        if v and v.value not in (None, ""):
+            verify = str(v.value).strip().lower() == "true"
         uname = _val("zabbix_username", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first())
         pwd = _val("zabbix_password", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first())
         apitok = _val("zabbix_api_token", db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_token").first())
@@ -203,7 +207,7 @@ def get_zabbix_client(user=None) -> ZabbixClient:
                 headers={"Content-Type": "application/json-rpc",
                          "Authorization": f"Bearer {tok}"},
                 timeout=timeout,
-                verify=settings.ZABBIX_VERIFY_SSL,
+                verify=verify,
             )
             return "error" not in resp.json()
         except Exception as e:
@@ -219,7 +223,7 @@ def get_zabbix_client(user=None) -> ZabbixClient:
                 json={"jsonrpc": "2.0", "method": "user.login",
                       "params": {"username": uname, "password": pwd}, "id": 1},
                 timeout=timeout,
-                verify=settings.ZABBIX_VERIFY_SSL,
+                verify=verify,
             )
             return resp.json().get("result")
         except Exception as e:
@@ -237,7 +241,7 @@ def get_zabbix_client(user=None) -> ZabbixClient:
             status_code=401,
             detail="无法获取可用的 Zabbix 凭据（系统设置中的 API Token / 用户名密码均不可用或已失效），请检查系统设置中的 Zabbix 凭据。",
         )
-    client = ZabbixClient(url=api_url, timeout=timeout)
+    client = ZabbixClient(url=api_url, timeout=timeout, verify=verify)
     client._auth_token = chosen
     # 不要在此预建 httpx.AsyncClient：ZabbixClient.__aenter__ 会用正确的
     # verify 配置创建并托管 _client 生命周期，预建会导致该客户端永不关闭（泄漏）。

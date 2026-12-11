@@ -241,7 +241,7 @@ async def get_zabbix_info(
             from app.zabbix.client import normalize_api_url
             url = normalize_api_url(client.url)
             if url:
-                async with httpx.AsyncClient(timeout=client.timeout, verify=settings.ZABBIX_VERIFY_SSL) as hc:
+                async with httpx.AsyncClient(timeout=client.timeout, verify=client.verify) as hc:
                     r = await hc.post(
                         url,
                         json={"jsonrpc": "2.0", "method": "apiinfo.version", "params": {}, "id": 1},
@@ -291,12 +291,17 @@ async def test_zabbix_connection(
             api_url = _stored("zabbix_api_url") or settings.ZABBIX_API_URL
         if not username:
             username = _stored("zabbix_username")
+        # verify_ssl 随表单提交（'true'/'false'）；未传时回查 DB，再回退 env
+        _v = config.get("verify_ssl")
+        if _v in (None, ""):
+            _v = _stored("zabbix_verify_ssl")
+        verify = (str(_v).strip().lower() == "true") if _v not in (None, "") else settings.ZABBIX_VERIFY_SSL
         import httpx
         from app.zabbix.client import normalize_api_url
         url = normalize_api_url(api_url)
         if not url: return {"success": False, "message": "API 地址为空"}
         h = {"Content-Type": "application/json-rpc"}
-        async with httpx.AsyncClient(timeout=10, verify=settings.ZABBIX_VERIFY_SSL) as client:
+        async with httpx.AsyncClient(timeout=10, verify=verify) as client:
             r = await client.post(url, json={"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}, headers=h)
             if r.status_code != 200: return {"success": False, "message": f"HTTP {r.status_code}"}
             d = r.json()

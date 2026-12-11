@@ -93,7 +93,7 @@ def _persist_next_run(job_id: int) -> None:
         pass
 
 
-async def _resolve_zabbix_token(db: Session) -> str:
+async def _resolve_zabbix_conn(db: Session) -> tuple[str, str, int, bool]:
     """每次执行时动态解析 Zabbix 鉴权凭据：优先 api_token（需校验有效性），
     失效则回退 username+password 登录。
 
@@ -109,6 +109,10 @@ async def _resolve_zabbix_token(db: Session) -> str:
     t = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_api_timeout").first()
     if t and t.value:
         timeout = int(t.value)
+    v = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_verify_ssl").first()
+    verify = settings.ZABBIX_VERIFY_SSL
+    if v and v.value not in (None, ""):
+        verify = str(v.value).strip().lower() == "true"
 
     uname = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_username").first()
     pwd = db.query(SystemSetting).filter(SystemSetting.key == "zabbix_password").first()
@@ -118,7 +122,7 @@ async def _resolve_zabbix_token(db: Session) -> str:
         if not tok:
             return False
         try:
-            async with ZabbixClient(url=api_url, timeout=timeout) as client:
+            async with ZabbixClient(url=api_url, timeout=timeout, verify=verify) as client:
                 client._auth_token = tok
                 await client.call("host.get", {"output": ["hostid"], "limit": 1})
             return True
@@ -130,15 +134,15 @@ async def _resolve_zabbix_token(db: Session) -> str:
         if not (uname and uname.value and pwd is not None and pwd.value):
             return ""
         try:
-            async with ZabbixClient(url=api_url, timeout=timeout) as client:
+            async with ZabbixClient(url=api_url, timeout=timeout, verify=verify) as client:
                 return await client.login(uname.value, pwd.value)
         except Exception as e:
             logger.warning("动态登录 Zabbix 失败: %s", e)
             return ""
 
     if apitok and apitok.value and await _token_valid(apitok.value.strip()):
-        return apitok.value.strip()
-    return await _login_userpass()
+        return apitok.value.strip(), api_url, timeout, verify
+    return await _login_userpass(), api_url, timeout, verify
 
 _scheduler: AsyncIOScheduler | None = None
 
@@ -306,7 +310,7 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 return
 
             # 每次执行动态解析 Zabbix 凭据（避免启动时固化，改凭据无需重启后端）
-            token = await _resolve_zabbix_token(db)
+            token, api_url, api_timeout, api_verify = await _resolve_zabbix_conn(db)
             if not token:
                 logger.error("未配置有效 Zabbix 凭据，定时巡检无法执行")
                 sj = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
@@ -318,7 +322,7 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 await _notify_exec_failure(schedule_job_id, "未配置有效 Zabbix 凭据")
                 return
 
-            engine = InspectionEngine(token)
+            engine = InspectionEngine(token, api_url=api_url, timeout=api_timeout, verify=api_verify)
             task = await engine.run(template, db)
             # v1.5.0 P4：单次巡检不再触发任何 AI（建议/概览），报告统一由计划/综合层做一次性 AI
             # 将任务名称改为巡检计划名称，并记录触发它的调度计划 ID（用于执行历史关联）

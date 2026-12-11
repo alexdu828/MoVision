@@ -18,7 +18,7 @@
           <el-form-item label="超时时间 (秒)">
             <el-input-number v-model="form.zabbix_api_timeout" :min="5" :max="120" />
           </el-form-item>
-          <el-form-item label="跳过 SSL 验证">
+          <el-form-item label="启用 SSL 校验">
             <el-switch v-model="form.zabbix_verify_ssl" :active-value="'true'" :inactive-value="'false'" />
           </el-form-item>
           <el-divider style="margin:8px 0" />

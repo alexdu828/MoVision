@@ -44,15 +44,17 @@ class ZabbixClient:
         hosts = await client.host.get(...)
     """
 
-    def __init__(self, url: str = None, timeout: int = None):
+    def __init__(self, url: str = None, timeout: int = None, verify: bool | None = None):
         self.url = normalize_api_url(url or settings.ZABBIX_API_URL)
         self.timeout = timeout or settings.ZABBIX_API_TIMEOUT
+        # verify=None 回退 env；调用方（get_zabbix_client）传入 DB 系统设置值
+        self.verify = settings.ZABBIX_VERIFY_SSL if verify is None else verify
         self._auth_token: str | None = None
         self._client: httpx.AsyncClient | None = None
         self._request_id = 0
 
     async def __aenter__(self):
-        self._client = httpx.AsyncClient(timeout=self.timeout, verify=settings.ZABBIX_VERIFY_SSL)
+        self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify)
         return self
 
     async def __aexit__(self, *args):
@@ -69,7 +71,7 @@ class ZabbixClient:
     async def call(self, method: str, params: dict = None) -> Any:
         """执行 JSON-RPC 调用"""
         if not self._client:
-            self._client = httpx.AsyncClient(timeout=self.timeout, verify=settings.ZABBIX_VERIFY_SSL)
+            self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify)
 
         self._request_id += 1
         payload = {

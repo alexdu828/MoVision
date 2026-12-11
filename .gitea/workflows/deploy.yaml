@@ -58,13 +58,15 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PATROL_WORKDIR/repo/backend"
-          # venv 持久复用；requirements 变化时重装（hash 比对）
+          # venv 持久复用；requirements 变化时重装（hash 比对）。
+          # python3.12（Rocky 9 系统 python3=3.9 过旧）；pip 走阿里云镜像（内网可达，pypi.org 不通）
+          PY=$(command -v python3.12 || command -v python3)
           if [ ! -x .venv/bin/python ]; then
-            python3 -m venv .venv
+            "$PY" -m venv .venv
           fi
           REQ_HASH=$(sha256sum requirements.txt | cut -d' ' -f1)
           if [ ! -f .venv/.req-hash ] || [ "$(cat .venv/.req-hash)" != "$REQ_HASH" ]; then
-            .venv/bin/pip install -q -r requirements.txt
+            .venv/bin/pip install -q -i https://mirrors.aliyun.com/pypi/simple/ -r requirements.txt
             echo "$REQ_HASH" > .venv/.req-hash
           fi
           .venv/bin/python -m pytest -m "not e2e and not manual" -q

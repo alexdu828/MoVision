@@ -27,17 +27,25 @@ jobs:
     runs-on: patrol-host
     steps:
       - name: 拉取代码（内网原生 git，免 actions/checkout）
+        env:
+          # Gitea 注入的自动 token 在部分版本不暴露为环境变量；
+          # 优先用仓库 secrets.GIT_CLONE_TOKEN（部署密钥即可），回退自动 token
+          CLONE_TOKEN: ${{ secrets.GIT_CLONE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "${CLONE_TOKEN:-}" ]; then
+            echo "::error::缺少拉取凭据：请在仓库 Settings→Actions→Secrets 配置 GIT_CLONE_TOKEN（git 只读部署密钥即可）"
+            exit 1
+          fi
           mkdir -p "$PATROL_WORKDIR"
           if [ -d "$PATROL_WORKDIR/repo/.git" ]; then
             cd "$PATROL_WORKDIR/repo"
-            git remote set-url origin "http://oauth2:${GITHUB_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git"
+            git remote set-url origin "http://oauth2:${CLONE_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git"
             git fetch origin main
             git checkout -B main origin/main
           else
             git clone --branch main \
-              "http://oauth2:${GITHUB_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git" \
+              "http://oauth2:${CLONE_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git" \
               "$PATROL_WORKDIR/repo"
             cd "$PATROL_WORKDIR/repo"
           fi

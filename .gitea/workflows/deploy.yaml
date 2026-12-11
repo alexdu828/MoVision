@@ -1,0 +1,94 @@
+name: deploy
+
+# CI/CD：main 合并后自动「测试 gate → 构建 → 部署」到 runner 所在主机。
+# - runner 以 host 模式注册（labels: patrol-host:host），job 直接在主机 shell 执行，
+#   复用主机 docker，无需 docker-in-docker。
+# - 内网无外网：不用 actions/checkout（默认从 github.com 拉），改用 Gitea 注入的
+#   GITHUB_TOKEN 原生 git clone 本仓库。
+# - 生产通道建议用 workflow_dispatch 手动触发；push 自动通道用于测试机。
+#   破坏性迁移（0013/0014/0016/0017）随 entrypoint 自动执行，部署前自动 pg_dump 备份。
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "跳过测试 gate（紧急回滚/修复通道）"
+        type: boolean
+        default: false
+
+env:
+  # 目标机上的持久工作目录（venv/镜像缓存跨次复用，避免每次全量 pip install）
+  PATROL_WORKDIR: /opt/patrol-ci
+
+jobs:
+  test-and-deploy:
+    runs-on: patrol-host
+    steps:
+      - name: 拉取代码（内网原生 git，免 actions/checkout）
+        run: |
+          set -euo pipefail
+          mkdir -p "$PATROL_WORKDIR"
+          if [ -d "$PATROL_WORKDIR/repo/.git" ]; then
+            cd "$PATROL_WORKDIR/repo"
+            git remote set-url origin "http://oauth2:${GITHUB_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git"
+            git fetch origin main
+            git checkout -B main origin/main
+          else
+            git clone --branch main \
+              "http://oauth2:${GITHUB_TOKEN}@git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git" \
+              "$PATROL_WORKDIR/repo"
+            cd "$PATROL_WORKDIR/repo"
+          fi
+          git log --oneline -1
+          # remote URL 含 token：clone 后立即改写为不含凭据的形式，落盘最小化
+          git remote set-url origin "http://git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git"
+
+      - name: 后端测试 gate（121 单测 + 迁移 smoke，无外部依赖）
+        if: ${{ !inputs.skip_tests }}
+        run: |
+          set -euo pipefail
+          cd "$PATROL_WORKDIR/repo/backend"
+          # venv 持久复用；requirements 变化时重装（hash 比对）
+          if [ ! -x .venv/bin/python ]; then
+            python3 -m venv .venv
+          fi
+          REQ_HASH=$(sha256sum requirements.txt | cut -d' ' -f1)
+          if [ ! -f .venv/.req-hash ] || [ "$(cat .venv/.req-hash)" != "$REQ_HASH" ]; then
+            .venv/bin/pip install -q -r requirements.txt
+            echo "$REQ_HASH" > .venv/.req-hash
+          fi
+          .venv/bin/python -m pytest -m "not e2e and not manual" -q
+
+      - name: 部署前数据库备份（破坏性迁移兜底，生产手册 §7）
+        run: |
+          set -euo pipefail
+          cd "$PATROL_WORKDIR/repo"
+          mkdir -p /opt/patrol-backups
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          if docker ps --format '{{.Names}}' | grep -q '^zabbix74-postgres$'; then
+            docker exec zabbix74-postgres pg_dump -U zabbix zabbix \
+              > "/opt/patrol-backups/patrol-db-${STAMP}.sql"
+            echo "备份完成: /opt/patrol-backups/patrol-db-${STAMP}.sql"
+            # 保留最近 10 份
+            ls -1t /opt/patrol-backups/patrol-db-*.sql | tail -n +11 | xargs -r rm -f
+          else
+            echo "::warning::zabbix74-postgres 容器未运行，跳过备份（首次部署/独立环境）"
+          fi
+
+      - name: 构建并部署（deploy.sh：preflight → build → alembic 自动迁移 → healthy 等待）
+        run: |
+          set -euo pipefail
+          cd "$PATROL_WORKDIR/repo"
+          bash deploy.sh --build
+
+      - name: 部署后验证
+        run: |
+          set -euo pipefail
+          cd "$PATROL_WORKDIR/repo"
+          docker compose ps
+          docker compose exec -T patrol-backend python3 -c \
+            "import urllib.request,json;print(json.load(urllib.request.urlopen('http://localhost:8000/api/v1/health')))"
+          PORT=$(grep -E '^PATROL_PORT=' .env | cut -d= -f2 || true)
+          curl -fsS -o /dev/null -w "前端 HTTP %{http_code}\n" "http://localhost:${PORT:-8081}/"

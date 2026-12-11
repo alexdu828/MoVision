@@ -234,9 +234,11 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
         if not chosen:
             chosen = await _login_userpass()
     if not chosen:
+        # 502 而非 401：这是「上游 Zabbix 凭据不可用」，不是本系统会话失效。
+        # 401 会被前端拦截器当会话过期清 token 踢回登录页（点巡检报告即退登的根因）。
         raise HTTPException(
-            status_code=401,
-            detail="无法获取可用的 Zabbix 凭据（系统设置中的 API Token / 用户名密码均不可用或已失效），请检查系统设置中的 Zabbix 凭据。",
+            status_code=502,
+            detail="无法获取可用的 Zabbix 凭据（系统设置中的 API Token / 用户名密码均不可用或已失效），请在「系统设置」配置 Zabbix 凭据。",
         )
     client = ZabbixClient(url=api_url, timeout=timeout, verify=verify)
     client._auth_token = chosen

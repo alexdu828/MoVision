@@ -346,8 +346,10 @@ async def get_zabbix_problems(
     """
     try:
         client = await get_zabbix_client(user)
+    except HTTPException:
+        raise   # 凭据不可用已是 502，原样透传（勿再包成 401 触发前端退登）
     except Exception as e:
-        raise HTTPException(status_code=401, detail=f"无法解析 Zabbix 凭据: {e}")
+        raise HTTPException(status_code=502, detail=f"无法解析 Zabbix 凭据: {e}")
     try:
         gids = None
         if host_group_ids:
@@ -372,8 +374,10 @@ async def get_zabbix_problem_groups(
     """
     try:
         client = await get_zabbix_client(user)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=401, detail=f"无法解析 Zabbix 凭据: {e}")
+        raise HTTPException(status_code=502, detail=f"无法解析 Zabbix 凭据: {e}")
     try:
         items = await _fetch_zabbix_problems(client, groupids=None, limit=1000)
         # 收集所有 hostid -> 主机组映射。

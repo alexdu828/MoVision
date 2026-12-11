@@ -97,6 +97,7 @@
 - **deploy.sh pipefail 修复**：全新 .env 无 JWT/管理员密码/REGISTRY 键时 grep rc=1 + pipefail 误杀脚本，三处取值管道补 `|| true`（CI 首次全新部署抓出的存量缺陷）。
 - **requirements-dev.txt**：pytest 从运行时依赖分离（生产镜像不装），CI gate 安装 dev 依赖。
 - **文档**：生产部署手册新增 3.5 节（接入 6 步/日常使用/安全回滚）+ 6 行 CI 实战故障排查 + runner 运维命令。
+- **首登路由死循环修复（页面验证抓出，run 10 自动部署验证）**：`must_change_password` 与 `needs_setup` 同真（全新部署首登必然态）时，守卫 setup 分支未排除改密态，`change-password ↔ setup-wizard` 互踢无限递归；vue-router 环检测仅 dev 构建生效，生产构建同步递归卡死渲染进程（真实浏览器首登同样会卡）。修复：setup 分支加 `!mustChangePassword` 前置。登录后跳转/根路径/各入口全路径复验通过。
 
 ### 升级注意
 

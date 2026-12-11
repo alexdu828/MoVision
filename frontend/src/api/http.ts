@@ -1,4 +1,7 @@
-/** Axios 实例封装 */
+/** Axios 实例封装
+ *  响应拦截器统一解包 response.data：调用方拿到的是业务体而非 AxiosResponse。
+ *  axios 泛型的第二个参数 R 即解包后的返回类型（默认 AxiosResponse<T>），
+ *  需要具体类型时显式传入，如 http.post<unknown, TestResult>(...)，与 api/index.ts 的 http.post<any, LoginResponse> 同口径。 */
 
 import axios from 'axios'
 import { ElMessage } from 'element-plus'

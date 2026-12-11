@@ -117,7 +117,7 @@
       </el-table-column>
       <el-table-column label="类型" width="70" align="center">
         <template #default="{ row }">
-          <span :class="'type-tag type-' + row.period_type">{{ { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] }}</span>
+          <span :class="'type-tag type-' + row.period_type">{{ ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] }}</span>
         </template>
       </el-table-column>
       <el-table-column label="统计周期" min-width="180">
@@ -177,7 +177,7 @@
       <el-table-column label="类型" width="80" align="center">
         <template #default="{ row }">
           <span :class="'type-tag type-' + row.period_type">
-            {{ { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] }}
+            {{ ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] }}
           </span>
         </template>
       </el-table-column>
@@ -372,7 +372,7 @@
         <el-table-column label="变化/状态" width="80" align="center">
           <template #default="{ row }">
             <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? 'var(--c-ok)' : (row.badge ?? 0) < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
-            <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ { completed: '完成', failed: '失败', running: '执行中' }[row.badge] || row.badge }}</el-tag>
+            <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
@@ -534,7 +534,7 @@ const drawerTrend = computed(() => {
 })
 
 async function openDrawer(row: any) {
-  const label = { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] || ''
+  const label = ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] || ''
   drawerTitle.value = `综合巡检${label} · ${formatRange(row)}`
   drawerVisible.value = true; drawerLoading.value = true; drawerData.value = null; aiExpanded.value = false
   try { drawerData.value = await http.get(`/digests/${row.id}`) }

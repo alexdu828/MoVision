@@ -1,3 +1,12 @@
+<script lang="ts">
+/** settings 测试端点响应体。http 拦截器已解包 data，以类型谓词收窄到真实业务体
+ *  （运行时即拦截器返回的 JSON 对象）。导出供 Settings 页三个测试端点复用。 */
+export interface TestResult { success: boolean; message?: string; version?: string }
+export function isTestResult(v: unknown): v is TestResult {
+  return typeof v === 'object' && v !== null && typeof (v as TestResult).success === 'boolean'
+}
+</script>
+
 <script setup lang="ts">
 import { reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -112,23 +121,17 @@ async function saveAll() {
   await http.put('/settings', body)
 }
 
-/** settings 测试端点响应体。http 拦截器已解包 data，但 axios 类型仍标 AxiosResponse；
- *  以类型谓词收窄到真实业务体（运行时即拦截器返回的 JSON 对象）。 */
-interface TestResult { success: boolean; message?: string; version?: string }
-function isTestResult(v: unknown): v is TestResult {
-  return typeof v === 'object' && v !== null && typeof (v as TestResult).success === 'boolean'
-}
 
 async function testZabbix() {
   loading.value = true
   try {
-    const res = await http.post('/settings/test-zabbix', {
+    const res = await http.post<unknown, TestResult>('/settings/test-zabbix', {
       api_url: form.zabbix_api_url,
       api_token: form.zabbix_api_token,
       username: form.zabbix_username,
       password: form.zabbix_password,
     })
-    if (res.success) {
+    if (isTestResult(res) && res.success) {
       ElMessage.success('Zabbix 连接成功' + (res.version ? ` (${res.version})` : ''))
     } else {
       ElMessage.error('Zabbix 连接失败：' + (res.message || '未知错误'))
@@ -147,7 +150,7 @@ async function testSmtp() {
   }
   loading.value = true
   try {
-    const res = await http.post<TestResult>('/settings/test-smtp', {
+    const res = await http.post<unknown, TestResult>('/settings/test-smtp', {
       host: form.smtp_host,
       port: Number(form.smtp_port),
       from_addr: form.smtp_from,
@@ -173,7 +176,7 @@ async function testAi() {
   }
   loading.value = true
   try {
-    const res = await http.post<TestResult>('/settings/test-ai', {
+    const res = await http.post<unknown, TestResult>('/settings/test-ai', {
       api_url: form.ai_api_url,
       api_key: form.ai_api_key,
       model: form.ai_model,

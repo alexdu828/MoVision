@@ -150,7 +150,7 @@
         </el-table-column>
         <el-table-column label="类型" width="90" align="center">
           <template #default="{ row }">
-            <span :class="['src-tag', 'src-' + row._type]">{{ { daily: '日报', weekly: '周报', monthly: '月报', manual: '手动' }[row._type] }}</span>
+            <span :class="['src-tag', 'src-' + row._type]">{{ ({ daily: '日报', weekly: '周报', monthly: '月报', manual: '手动' } as Record<string, string>)[row._type] }}</span>
           </template>
         </el-table-column>
         <el-table-column label="巡检时间" width="180">
@@ -277,12 +277,12 @@ async function loadData() {
     const [score, insp, periodicRaw, ov] = await Promise.all([
       reportAPI.getHealthScore(7),
       inspectionAPI.listTasks({ limit: 12 }),
-      http.get('/digests?limit=10'),
+      http.get<unknown, { items?: Record<string, unknown>[] }>('/digests?limit=10'),
       http.get('/digests/overview').catch(() => null),
     ])
     overview.value = ov
     scoreData.value = score
-    const periodic = periodicRaw?.items ?? periodicRaw ?? []
+    const periodic = periodicRaw?.items ?? []
     const inspectionRows = (insp || []).map((t: any) => ({
       ...t,
       _type: t.trigger_type ? (t.trigger_type.startsWith('scheduled_') ? t.trigger_type.slice(10) : 'manual') : 'manual',
@@ -290,7 +290,7 @@ async function loadData() {
     }))
     const periodicRows = (periodic || []).map((t: any) => ({
       // v1.9.0：全局日报下线，综合报告仅周/月报
-      template_name: ({ weekly: '综合周报', monthly: '综合月报' }[t.period_type] || '综合报告'),
+      template_name: ({ weekly: '综合周报', monthly: '综合月报' } as Record<string, string>)[t.period_type] || '综合报告',
       overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
       warning_count: 0, error_count: 0, critical_count: 0,
       total_issues: t.total_issues || 0,

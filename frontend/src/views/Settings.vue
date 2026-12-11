@@ -260,6 +260,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Setting, Lock, Bell, MagicStick, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import http from '@/api/http'
+import { isTestResult, type TestResult } from './SetupWizard.vue'
 
 // 提示词默认值，与后端 DEFAULT_SETTINGS 保持一致（用于「恢复默认」）
 const DEFAULT_PROMPT_OVERVIEW = '你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。'
@@ -270,7 +271,7 @@ const testResult = ref('')
 const testInfo = ref('')
 const testingAI = ref(false)
 const aiTestResult = ref('')
-const aiTestMsg = ref('')
+const aiTestMsg = ref<string | undefined>('')
 const testingSMTP = ref(false)
 const smtpResult = ref('')
 const smtpInfo = ref('')
@@ -439,14 +440,14 @@ async function loadLoginLogs() {
 async function testConnection() {
   testing.value = true; testResult.value = ''
   try {
-    const res = await http.post('/settings/test-zabbix', {
+    const res = await http.post<unknown, TestResult>('/settings/test-zabbix', {
       api_url: form.zabbix_api_url,
       api_token: form.zabbix_api_token,
       username: form.zabbix_username,
       password: form.zabbix_password,
       verify_ssl: form.zabbix_verify_ssl,
     })
-    if (res.success) {
+    if (isTestResult(res) && res.success) {
       testResult.value = 'success'
       testInfo.value = res.version || ''
     } else {
@@ -463,7 +464,7 @@ async function testConnection() {
 async function testAI() {
   testingAI.value = true; aiTestResult.value = ''; aiTestMsg.value = ''
   try {
-    const res = await http.post('/settings/test-ai', {
+    const res = await http.post<unknown, TestResult>('/settings/test-ai', {
       api_url: ai.ai_api_url,
       api_key: ai.ai_api_key,
       model: ai.ai_model,
@@ -538,7 +539,7 @@ async function testSMTP() {
   if (!notify.test_email) { ElMessage.warning('请先填写接收测试邮件地址'); return }
   testingSMTP.value = true; smtpResult.value = ''; smtpInfo.value = ''
   try {
-    const res = await http.post('/settings/test-smtp', {
+    const res = await http.post<unknown, TestResult>('/settings/test-smtp', {
       host: notify.smtp_host, port: notify.smtp_port,
       from_addr: notify.smtp_from, user: notify.smtp_user,
       password: notify.smtp_password, to_addr: notify.test_email,

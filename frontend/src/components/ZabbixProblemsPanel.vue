@@ -299,14 +299,20 @@ const noiseFold = ref(true)
 const noiseExpanded = ref(false)
 
 // ─── 聚合 ───
+interface GroupHost { hostid: number; name: string }
+interface GroupEvent { eventid: string; clock: number; acknowledged: boolean; hosts: any[] }
 interface AggregatedGroup {
   name: string; severity: number; severity_label: string; count: number
-  hosts: { hostid: number; name: string }[]
-  events: { eventid: string; clock: number; acknowledged: boolean; hosts: any[] }[]
+  hosts: GroupHost[]
+  events: GroupEvent[]
   firstClock: number; lastClock: number; acknowledgedCount: number; noise: boolean
 }
+// 聚合中间态：hosts 以 Map 按 hostid 去重，最终输出转为数组
+interface GroupAccumulator extends Omit<AggregatedGroup, 'hosts' | 'noise'> {
+  hosts: Map<number, GroupHost>
+}
 const aggregatedProblems = computed<AggregatedGroup[]>(() => {
-  const groups: Record<string, any> = {}
+  const groups: Record<string, GroupAccumulator> = {}
   for (const p of problems.value) {
     const key = p.name
     if (!groups[key]) groups[key] = {
@@ -322,14 +328,14 @@ const aggregatedProblems = computed<AggregatedGroup[]>(() => {
     if (p.acknowledged) g.acknowledgedCount += 1
   }
   return Object.values(groups)
-    .map((g: any) => ({
+    .map((g): AggregatedGroup => ({
       name: g.name, severity: g.severity, severity_label: g.severity_label, count: g.count,
       hosts: Array.from(g.hosts.values()),
-      events: g.events.sort((a: any, b: any) => a.clock - b.clock),
+      events: g.events.sort((a, b) => a.clock - b.clock),
       firstClock: g.firstClock, lastClock: g.lastClock,
       acknowledgedCount: g.acknowledgedCount, noise: isNoise(g.name),
     }))
-    .sort((a: any, b: any) => a.noise !== b.noise ? (a.noise ? 1 : -1) : b.count - a.count)
+    .sort((a, b) => a.noise !== b.noise ? (a.noise ? 1 : -1) : b.count - a.count)
 })
 const nonNoiseAggregated = computed(() => aggregatedProblems.value.filter((g) => !g.noise))
 const noisyAggregated = computed(() => aggregatedProblems.value.filter((g) => g.noise))

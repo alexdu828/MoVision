@@ -127,7 +127,7 @@
             <el-row :gutter="12">
               <el-col :span="7">
                 <el-form-item label="类型">
-                  <el-select v-model="check.type" @change="(v) => onCheckTypeChange(check, v)">
+                  <el-select v-model="check.type" @change="(v: string) => onCheckTypeChange(check, v)">
                     <el-option label="CPU 使用率" value="cpu_usage" /><el-option label="CPU 负载" value="cpu_load" />
                     <el-option label="内存使用率" value="memory_usage" /><el-option label="磁盘使用率" value="disk_usage" />
                     <el-option label="磁盘 IO" value="disk_io" /><el-option label="网络入流量" value="network_in" />
@@ -168,7 +168,7 @@
               <el-col :span="7">
                 <el-form-item label="告警阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
-                    <el-switch v-model="check._warningEnabled" size="small" @change="(v) => toggleThreshold(check, 'warning', v)" />
+                    <el-switch v-model="check._warningEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'warning', v)" />
                     <el-input-number :model-value="check.warning?.value" @update:model-value="(v: any) => { if (check.warning) check.warning.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
@@ -176,7 +176,7 @@
               <el-col :span="7">
                 <el-form-item label="严重阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
-                    <el-switch v-model="check._errorEnabled" size="small" @change="(v) => toggleThreshold(check, 'error', v)" />
+                    <el-switch v-model="check._errorEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'error', v)" />
                     <el-input-number :model-value="check.error?.value" @update:model-value="(v: any) => { if (check.error) check.error.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>

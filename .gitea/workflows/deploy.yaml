@@ -53,15 +53,23 @@ jobs:
           # remote URL 含 token：clone 后立即改写为不含凭据的形式，落盘最小化
           git remote set-url origin "http://git.baimoinfo.com:8418/${GITHUB_REPOSITORY}.git"
 
-      - name: 后端测试 gate（121 单测 + 迁移 smoke，无外部依赖）
+      - name: 后端测试 gate（单测 + 迁移 smoke，Python 版本与容器镜像对齐）
         if: ${{ !inputs.skip_tests }}
         run: |
           set -euo pipefail
           cd "$PATROL_WORKDIR/repo/backend"
           # venv 持久复用；依赖文件变化时重装（hash 比对，含 dev 依赖）。
-          # python3.12（Rocky 9 系统 python3=3.9 过旧）；pip 走阿里云镜像（内网可达，pypi.org 不通）
-          PY=$(command -v python3.12 || command -v python3)
+          # Python 版本必须与 docker/backend.Dockerfile 的 FROM python:X.Y 一致，
+          # 否则「本地/CI 过、容器崩」（如 3.12 f-string 反斜杠在 3.11 是 SyntaxError）。
+          CONTAINER_PY=$(grep -oE 'FROM python:[0-9]+\.[0-9]+' ../docker/backend.Dockerfile | head -1 | cut -d: -f2)
+          PY=$(command -v "python${CONTAINER_PY}" || command -v python3.12 || command -v python3)
           if [ ! -x .venv/bin/python ]; then
+            "$PY" -m venv .venv
+          fi
+          VENV_PY=$(.venv/bin/python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+          if [ "$VENV_PY" != "$CONTAINER_PY" ]; then
+            echo "::warning::venv Python $VENV_PY 与容器 $CONTAINER_PY 不一致，重建 venv"
+            rm -rf .venv
             "$PY" -m venv .venv
           fi
           REQ_HASH=$(cat requirements.txt requirements-dev.txt | sha256sum | cut -d' ' -f1)

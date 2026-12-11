@@ -8,7 +8,7 @@ ARG APT_SECURITY_MIRROR=http://mirrors.aliyun.com/debian-security
 ARG PYPI_MIRROR=https://mirrors.aliyun.com/pypi/simple/
 
 # ── 构建阶段 ──
-FROM python:3.11-slim AS builder
+FROM python:3.12-slim AS builder
 
 # 引入全局 ARG 默认值（必须，否则下方 ${APT_MIRROR} 为空）
 ARG APT_MIRROR
@@ -40,7 +40,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --user -i ${PYPI_MIRROR} -r requirements.txt
 
 # ── 运行阶段 ──
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ARG APT_MIRROR
 ARG APT_SECURITY_MIRROR

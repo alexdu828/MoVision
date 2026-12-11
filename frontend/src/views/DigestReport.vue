@@ -127,7 +127,7 @@ const { formatFull, formatRange } = useTimeFormat()
 const loading = ref(false)
 const digest = ref<any>(null)
 
-const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' }[digest.value?.period_type] || ''))
+const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[digest.value?.period_type] || '')
 
 // 计划报告（v1.5.0 双轨）：解析所属计划名作标题
 const planName = ref('')

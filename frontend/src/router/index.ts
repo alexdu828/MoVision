@@ -130,8 +130,15 @@ router.beforeEach((to, _from, next) => {
     next('/change-password')
     return
   }
-  // 改密完成后，未完成向导前强制留在向导页
-  if (authStore.isLoggedIn && authStore.needsSetup && to.path !== '/setup-wizard') {
+  // 改密完成后，未完成向导前强制留在向导页。
+  // 必须排除 mustChangePassword：否则双 flag 同真时 change-password ↔ setup-wizard
+  // 互踢死循环（vue-router 环检测仅 dev 生效，生产构建同步递归卡死渲染进程）。
+  if (
+    authStore.isLoggedIn &&
+    authStore.needsSetup &&
+    !authStore.mustChangePassword &&
+    to.path !== '/setup-wizard'
+  ) {
     next('/setup-wizard')
     return
   }

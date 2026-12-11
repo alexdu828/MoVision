@@ -38,15 +38,15 @@ def downgrade() -> None:
     op.add_column("patrol_inspection_tasks",
                   sa.Column("ai_overview", sa.Text(), nullable=True), schema="public")
     job_defaults = {
-        "notify_method": ("varchar(60)", ""),
-        "notify_target": ("varchar(500)", ""),
-        "report_period": ("varchar(20)", "daily"),
-        "report_day_of_week": ("integer", "0"),
-        "report_day_of_month": ("integer", "1"),
+        "notify_method": (sa.String(60), ""),
+        "notify_target": (sa.String(500), ""),
+        "report_period": (sa.String(20), "daily"),
+        "report_day_of_week": (sa.Integer(), "0"),
+        "report_day_of_month": (sa.Integer(), "1"),
     }
     for col, (typ, default) in job_defaults.items():
         op.add_column("patrol_schedule_jobs",
-                      sa.Column(col, sa.text(typ), server_default=default), schema="public")
+                      sa.Column(col, typ, server_default=default), schema="public")
     op.create_table(
         "patrol_periodic_report_tasks",
         sa.Column("id", sa.Integer(), autoincrement=True, primary_key=True),

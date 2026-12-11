@@ -281,66 +281,7 @@
         <div v-else class="drawer-ai drawer-ai-empty">AI 分析暂不可用，以下为静态统计数据。</div>
 
         <!-- ─── 分类分析卡片（Phase 2：category_json 存在时渲染）─── -->
-        <div v-if="drawerData.category_json" style="margin-top:16px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">分类分析</div>
-          <div v-for="(cat, key) in activeCategories" :key="key" class="cat-row"
-            :class="{ 'is-open': expandedCatKey === String(key) }"
-            :aria-expanded="expandedCatKey === String(key) ? 'true' : 'false'"
-            @click="toggleCat(String(key))">
-            <div class="cr-top">
-              <span class="cat-icon">{{ catIcons[String(key)] || '📊' }}</span>
-              <span class="cat-name">{{ cat.label }}</span>
-              <span class="cr-spacer"></span>
-              <span class="cat-score" :style="{ color: scoreColor(cat.score) }">{{ cat.score }}<em>分</em></span>
-              <span class="cat-status" :class="statusClass(cat.score)">{{ statusText(cat.score) }}</span>
-              <span class="cat-arrow">▸</span>
-            </div>
-            <div class="cr-bar" v-if="(cat.healthy + cat.warning + cat.error + cat.critical) > 0">
-              <div class="cr-bar-seg seg-ok" :style="{ flexGrow: cat.healthy || 0 }"></div>
-              <div class="cr-bar-seg seg-warn" :style="{ flexGrow: cat.warning || 0 }"></div>
-              <div class="cr-bar-seg seg-err" :style="{ flexGrow: cat.error || 0 }"></div>
-              <div class="cr-bar-seg seg-crit" :style="{ flexGrow: cat.critical || 0 }"></div>
-            </div>
-            <div class="cr-counts">
-              <span class="cr-count"><i class="cr-dot c-ok"></i>{{ cat.healthy }} 健康</span>
-              <span class="cr-count"><i class="cr-dot c-warn"></i>{{ cat.warning }} 告警</span>
-              <span class="cr-count"><i class="cr-dot c-err"></i>{{ cat.error }} 错误</span>
-              <span class="cr-count"><i class="cr-dot c-crit"></i>{{ cat.critical }} 严重</span>
-            </div>
-          </div>
-          <!-- v1.9.2：分类详情改为行内下方展开（不再弹右侧抽屉） -->
-          <div v-if="catDetail" class="cat-detail">
-            <div class="ds-head">
-              <span class="ds-score" :style="{ color: scoreColor(catDetail.score) }">{{ catDetail.score }}<em>分</em></span>
-              <span class="ds-label">{{ catDetail.label }}</span>
-              <span class="ds-spacer"></span>
-              <span class="ds-pill p-ok">{{ catDetail.healthy }} 健康</span>
-              <span class="ds-pill p-warn">{{ catDetail.warning }} 告警</span>
-              <span class="ds-pill p-err">{{ catDetail.error }} 错误</span>
-              <span class="ds-pill p-crit">{{ catDetail.critical }} 严重</span>
-            </div>
-            <div v-if="catDetail.host_stats?.length" style="margin-top:14px">
-              <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">关注主机</h4>
-              <div v-for="h in catDetail.host_stats" :key="h.host" class="drawer-host-row">
-                <span style="font-weight:600;font-size:12px">{{ h.host }}</span>
-                <span :style="{ color: scoreColor(h.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', marginLeft: 'auto' }">{{ h.score }}</span>
-                <div v-if="h.issues?.length" style="font-size:11px;color:var(--c-text-sub);margin-top:2px">
-                  <span v-for="(iss, i) in h.issues.slice(0, 3)" :key="i" style="display:block">{{ iss }}</span>
-                </div>
-              </div>
-            </div>
-            <div v-if="catDetail.top_issues?.length" style="margin-top:14px">
-              <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">突出问题</h4>
-              <div v-for="iss in catDetail.top_issues" :key="iss.host + iss.check" class="drawer-issue-row">
-                <span :class="'di-sev di-' + iss.severity" />
-                <span style="font-weight:500">{{ iss.host }}</span>
-                <span style="color:var(--c-text-sub)">{{ iss.check }}</span>
-                <span style="font-family:'JetBrains Mono',monospace;margin-left:auto">{{ iss.value }}{{ iss.unit }}</span>
-              </div>
-            </div>
-          </div>
-
-        </div>
+        <CategoryAnalysis :category-json="drawerData.category_json" />
 
         <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
         <div v-if="drawerIsGlobal && drawerTrend.length" style="margin-top:16px">
@@ -456,12 +397,12 @@ import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
-import ZabbixProblemsPanel from '@/components/ZabbixProblemsPanel.vue'
+import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
 
 const router = useRouter()
 const route = useRoute()
 const { scoreColor } = useScoreColor()
-const { formatShort } = useTimeFormat()
+const { formatShort, formatRange } = useTimeFormat()
 
 // ─── 计划报告（v1.5.0 双轨）───
 const plansList = ref<any[]>([])
@@ -576,14 +517,6 @@ const digestTruncated = computed(() => digestTotal.value > digests.value.length)
 
 function onReset() { dateRange.value = null; filterType.value = ''; loadData() }
 
-function formatRange(row: any) {
-  if (!row.date_start || !row.date_end) return '—'
-  const s = new Date(row.date_start), e = new Date(row.date_end)
-  const fmt = (d: Date) => `${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`
-  if (row.period_type === 'daily') return fmt(e)
-  return `${fmt(s)} ~ ${fmt(new Date(e.getTime() - 86400000))}`
-}
-
 // ─── 子报告抽屉 ───
 const drawerVisible = ref(false)
 const drawerLoading = ref(false)
@@ -604,7 +537,6 @@ async function openDrawer(row: any) {
   const label = { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] || ''
   drawerTitle.value = `综合巡检${label} · ${formatRange(row)}`
   drawerVisible.value = true; drawerLoading.value = true; drawerData.value = null; aiExpanded.value = false
-  expandedCatKey.value = null
   try { drawerData.value = await http.get(`/digests/${row.id}`) }
   catch { ElMessage.error('加载子报告失败') }
   finally { drawerLoading.value = false }
@@ -621,27 +553,6 @@ function exportDigest(row: any) {
   // 尊重后端 Content-Disposition 文件名；window.open(blob) 会丢文件名，改走 downloadWithAuth
   downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
 }
-
-// ─── 分类分析（Phase 2: category_json）───
-const catIcons: Record<string, string> = { infra: '⚡', service: '🔧', capacity: '💾', compute: '⚡', storage: '💾', network: '🌐', custom: '📊' }
-const activeCategories = computed(() => {
-  const cj = drawerData.value?.category_json
-  if (!cj) return {}
-  return Object.fromEntries(Object.entries(cj).filter(([_, v]: any) => v.total_checks > 0))
-})
-function statusClass(s: number) { return s >= 80 ? 'st-ok' : s >= 60 ? 'st-warn' : 'st-crit' }
-function statusText(s: number) { return s >= 80 ? '健康' : s >= 60 ? '告警' : '严重' }
-
-// v1.9.2：分类详情行内展开（单开手风琴，替代原右侧抽屉）
-const expandedCatKey = ref<string | null>(null)
-function toggleCat(key: string) {
-  expandedCatKey.value = expandedCatKey.value === key ? null : key
-}
-const catDetail = computed(() =>
-  expandedCatKey.value && activeCategories.value[expandedCatKey.value]
-    ? activeCategories.value[expandedCatKey.value]
-    : null)
-
 
 // ─── 巡检记录（单次巡检报告列表 · 批量导出/删除）───
 const tasks = ref<any[]>([])
@@ -764,76 +675,8 @@ onMounted(() => {
 .drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
 .ai-badge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;background:#000;color:#fff;letter-spacing:0.5px }
 
-/* 分类行（Phase 2） */
-.cat-row { display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--c-border);border-radius:8px;margin-bottom:6px;cursor:pointer;transition:all 0.15s }
-.cat-row:hover { border-color:var(--c-blue);background:var(--c-blue-soft) }
-.cat-icon { font-size:16px;flex-shrink:0 }
-.cat-name { font-weight:600;font-size:13px;min-width:70px }
-.cat-score { font-weight:700;font-family:'JetBrains Mono',monospace;font-size:13px;min-width:40px }
-.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;border:1px solid transparent;white-space:nowrap }
-.st-ok { background:var(--c-ok-soft);color:var(--c-ok) }
-.st-warn { background:var(--c-warn-soft);color:var(--c-warning) }
-.st-err { background:var(--c-danger-soft);color:var(--c-danger) }
-.st-crit { background:var(--c-danger-soft);color:var(--c-danger) }
-.cat-bar { flex:1;height:4px;background:var(--c-tag-bg);border-radius:2px;overflow:hidden;min-width:60px }
-.cat-bar-fill { height:100%;border-radius:2px }
-.cat-stats { font-size:10px;color:var(--c-text-sub);white-space:nowrap;font-family:'JetBrains Mono',monospace }
-.cat-arrow { color:var(--c-text-muted);font-size:14px }
-
-/* 分类抽屉 */
-.drawer-summary { text-align:center;padding:16px;background:var(--c-soft-bg);border-radius:8px;border:1px solid var(--c-border) }
-.drawer-score { font-size:36px;font-weight:900;font-family:'JetBrains Mono',monospace }
-.drawer-label { font-size:12px;color:var(--c-text-sub);margin-top:4px }
-.drawer-sev-bar { display:flex;justify-content:center;gap:12px;margin-top:8px;font-size:11px;font-weight:600 }
-.drawer-host-row { padding:8px 0;border-bottom:1px solid var(--c-border) }
-.drawer-host-row:last-child { border-bottom:none }
-.drawer-issue-row { display:flex;align-items:center;gap:6px;padding:6px 0;font-size:12px;border-bottom:1px solid var(--c-border) }
-.drawer-issue-row:last-child { border-bottom:none }
-.di-sev { display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0 }
-.di-warning { background:var(--c-warning) }
-.di-error { background:var(--c-danger) }
-.di-critical { background:var(--c-danger) }
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }
 
-/* v1.9.2 分类行内展开 */
-.cat-detail { margin:-2px 0 10px; padding:14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
-.cat-row.is-open, .category-row.is-open { border-color:var(--c-blue); background:var(--c-blue-soft) }
-.cat-row .cat-arrow, .category-row .cat-arrow { transition:transform 0.15s ease; display:inline-block }
-.cat-row.is-open .cat-arrow, .category-row.is-open .cat-arrow { transform:rotate(90deg) }
-
-
-/* 分类分析：两段式行排版 + 行式详情头，杜绝单行拥挤 */
-.category-row, .cat-row { display:block; gap:0; padding:11px 14px; }
-.cat-name { min-width:0; font-size:13.5px; color:var(--c-heading); white-space:nowrap; }
-.cat-score { min-width:0; font-size:16px; font-weight:800; }
-.cat-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); margin-left:1px; }
-.cr-top { display:flex; align-items:center; gap:10px; }
-.cr-spacer { flex:1; }
-.cat-status { flex-shrink:0; }
-.cat-arrow { flex-shrink:0; }
-.cr-bar { display:flex; gap:2px; height:6px; border-radius:3px; overflow:hidden; background:var(--c-tag-bg); margin:10px 0 7px; }
-.cr-bar-seg { height:100%; min-width:0; }
-.seg-ok { background:var(--c-ok); } .seg-warn { background:var(--c-warning); }
-.seg-err { background:var(--c-danger); } .seg-crit { background:var(--c-danger); }
-.cr-counts { display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--c-text-sub); font-family:'JetBrains Mono',monospace; }
-.cr-count { display:inline-flex; align-items:center; gap:5px; }
-.cr-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-.c-ok{background:var(--c-ok)} .c-warn{background:var(--c-warning)} .c-err{background:var(--c-danger)} .c-crit{background:var(--c-danger)}
-.ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
-.ds-score { font-size:24px; font-weight:900; font-family:'JetBrains Mono',monospace; line-height:1.1; }
-.ds-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); }
-.ds-label { font-size:13px; font-weight:600; color:var(--c-text-sub); }
-.ds-spacer { flex:1; }
-.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; border:1px solid transparent; white-space:nowrap; font-family:'JetBrains Mono',monospace; }
-.p-ok{color:var(--c-ok);background:var(--c-ok-soft)} .p-warn{color:var(--c-warning);background:var(--c-warn-soft)}
-.p-err{color:var(--c-danger);background:var(--c-danger-soft)} .p-crit{color:var(--c-danger);background:var(--c-danger-soft)}
-.cat-detail .drawer-host-row { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:9px 2px; }
-.cat-detail .drawer-host-row > div { flex-basis:100%; }
-.cat-detail .drawer-issue-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:7px 0; }
-.cat-detail .drawer-issue-row > span:nth-child(2) { white-space:nowrap; }
-.cat-detail .drawer-issue-row > span:nth-child(3) { flex:1; min-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.cat-detail .drawer-issue-row > span:last-child { white-space:nowrap; }
-@media (max-width:640px){ .cr-counts { gap:10px; } }
 
 </style>

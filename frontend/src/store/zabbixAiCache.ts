@@ -68,13 +68,6 @@ export function isStale(key: string): boolean {
   return Date.now() - e.ts > ttl
 }
 
-/**
- * 将指定缓存条目标记为「当前时刻刚刚写入」，刷新其 ts（用于已存在条目的续期场景）。
- */
-export function markFresh(key: string): void {
-  if (zabbixAiCache[key]) zabbixAiCache[key].ts = Date.now()
-}
-
 // sessionStorage 持久化：persist 关闭时清掉；开启时存 cache+config
 const CACHE_KEY = 'zabbix-ai-cache'
 const CONFIG_KEY = 'zabbix-ai-config'

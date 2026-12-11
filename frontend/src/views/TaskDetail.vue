@@ -14,7 +14,7 @@
     <el-card shadow="hover" class="card-margin" v-if="task">
       <div style="display: flex; gap: 24px; flex-wrap: wrap">
         <div style="text-align: center; min-width: 80px">
-          <div style="font-size: 36px; font-weight: bold; color: v-bind('scoreColor')">
+          <div style="font-size: 36px; font-weight: bold; color: v-bind('taskScoreColor')">
             {{ task.overall_score ?? '—' }}
           </div>
           <div style="font-size: 12px; color: var(--c-text-muted)">综合健康度</div>
@@ -79,7 +79,7 @@
             <span style="color:var(--c-danger);font-weight:600">{{ host.error }} 错误</span>
             <span
               class="device-score"
-              :style="{ background: hostScoreColor(host.score) }"
+              :style="{ background: scoreColor(host.score) }"
             >{{ host.score }}</span>
           </div>
         </div>
@@ -117,9 +117,13 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search, Monitor } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
+import { useScoreColor } from '@/composables/useScoreColor'
+import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const route = useRoute()
 const taskId = Number(route.params.id)
+const { scoreColor } = useScoreColor()
+const { formatLocale: formatTime } = useTimeFormat()
 
 const task = ref<any>(null)
 const results = ref<any[]>([])
@@ -165,29 +169,14 @@ const filteredHosts = computed(() => {
   return hosts
 })
 
-const scoreColor = computed(() => {
-  const s = task.value?.overall_score
-  if (!s) return 'var(--c-text-muted)'
-  if (s >= 80) return 'var(--c-ok)'
-  if (s >= 60) return 'var(--c-warning)'
-  return 'var(--c-danger)'
-})
-
-function hostScoreColor(s: number) {
-  if (s >= 80) return 'var(--c-ok)'
-  if (s >= 60) return 'var(--c-warning)'
-  return 'var(--c-danger)'
-}
+// 0 分与无评分同显灰（保留原 !s 口径），其余分级统一取自 useScoreColor
+const taskScoreColor = computed(() => (task.value?.overall_score ? scoreColor(task.value.overall_score) : 'var(--c-text-muted)'))
 
 function severityTag(s: string) {
   return { healthy: 'success', warning: 'warning', error: 'danger', critical: 'danger' }[s] || 'info'
 }
 function severityLabel(s: string) {
   return { healthy: '健康', warning: '告警', error: '错误', critical: '严重' }[s] || s
-}
-function formatTime(t?: string) {
-  if (!t) return '—'
-  return new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })
 }
 
 function exportReport() {

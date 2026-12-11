@@ -1,11 +1,10 @@
 """AI 智能分析服务 — 调用 OpenAI 兼容 API
 
-分析编排与纯逻辑（prompt 构造 / markdown 转换 / 建议解析）保留在本类；
+分析编排与纯逻辑（prompt 构造 / markdown 转换）保留在本类；
 具体 LLM HTTP 调用下沉到 ``services/ai/provider.OpenAICompatibleProvider``。
 运行状态仅保留实例级 ``self._last_status``（无模块级全局态）。
 """
 
-import json
 import logging
 import time
 from datetime import datetime
@@ -31,9 +30,9 @@ class AIAnalyzer:
     """基于 LLM 的巡检数据分析
 
     支持 OpenAI 兼容 API（OpenAI / DeepSeek / Qwen / 本地模型）。
-    具体网络调用委托给 ``AIProvider`` 实现，本类聚焦 prompt 构造与结果解析。
+    具体网络调用委托给 ``AIProvider`` 实现，本类聚焦 prompt 构造与 Markdown 渲染。
 
-    temperature / max_tokens / timeout / prompt_overview / prompt_suggestion
+    temperature / max_tokens / timeout / prompt_overview
     均为可选入参，缺失时回退到代码内置默认值，保证旧调用方向后兼容。
     """
 
@@ -41,12 +40,6 @@ class AIAnalyzer:
     DEFAULT_PROMPT_OVERVIEW = (
         "你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。"
         "使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。"
-    )
-    DEFAULT_PROMPT_SUGGESTION = (
-        "你是一名资深IT运维专家。我将给出若干巡检问题，请为每一个问题生成一条"
-        "精炼、可操作的处理建议（中文，不超过30字）。"
-        "你必须且只能返回一个 JSON 数组，不要任何额外说明文字。"
-        '格式严格为：[{"id": 问题序号, "suggestion": "建议内容"}]'
     )
 
     def __init__(
@@ -58,7 +51,6 @@ class AIAnalyzer:
         max_tokens: int = 1500,
         timeout: int = 60,
         prompt_overview: str = "",
-        prompt_suggestion: str = "",
     ):
         # 兼容旧调用方可能读取 analyzer.api_url（provider 内部也会自行 rstrip）
         self.api_url = api_url.rstrip("/") + "/chat/completions"
@@ -68,7 +60,6 @@ class AIAnalyzer:
         self.max_tokens = max_tokens
         self.timeout = timeout
         self.prompt_overview = prompt_overview or self.DEFAULT_PROMPT_OVERVIEW
-        self.prompt_suggestion = prompt_suggestion or self.DEFAULT_PROMPT_SUGGESTION
         # 具体 LLM 调用委托给 provider（默认 OpenAI 兼容实现）
         self._provider = OpenAICompatibleProvider(api_url, api_key, model, timeout=timeout)
         # 仅实例级运行状态，无模块级全局态
@@ -267,86 +258,3 @@ class AIAnalyzer:
             out.append(f"</{list_type}>")
         return "\n".join(out)
 
-    def _e(self, text: str) -> str:
-        """HTML 转义（保留以兼容潜在调用）。"""
-        return html.escape(text, quote=False)
-
-    async def analyze_suggestions(self, problems):
-        """为一组巡检问题生成结构化处理建议。
-
-        强制模型返回 JSON 数组，并对解析失败做多策略兜底，
-        保证返回与输入等长的列表（按 id 归位）。
-        """
-        if not problems:
-            return []
-        items = []
-        for p in problems:
-            items.append(
-                f"{p['id']}. [{p.get('severity', '')}] {p.get('host_name', '')} "
-                f"— {p.get('check_name', '')}: {p.get('current_value', '')}{p.get('unit', '')}"
-            )
-        user = "请为以下问题生成建议：\n" + "\n".join(items)
-
-        messages = [
-            {"role": "system", "content": self.prompt_suggestion},
-            {"role": "user", "content": user},
-        ]
-        start = time.monotonic()
-        try:
-            content = await self._provider.chat_completion(
-                messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                response_format={"type": "json_object"},
-            )
-        except Exception as e:
-            logger.error(f"AI suggestions request failed: {e}")
-            self._record_status(False, "suggestion", error=str(e), elapsed=time.monotonic() - start)
-            return [{"id": p["id"], "suggestion": "AI 分析暂不可用，请在 Zabbix 中人工排查"} for p in problems]
-
-        parsed = self._parse_suggestions(content, problems)
-        result = self._normalize_suggestions(parsed, problems)
-        self._record_status(True, "suggestion", elapsed=time.monotonic() - start)
-        return result
-
-    def _parse_suggestions(self, content, problems):
-        """多策略解析 AI 返回。"""
-        content = (content or "").strip()
-        try:
-            data = json.loads(content)
-            if isinstance(data, list):
-                return data
-            if isinstance(data, dict) and "suggestions" in data:
-                return data["suggestions"]
-        except Exception:
-            pass
-        m = re.search(r"\[.*\]", content, re.DOTALL)
-        if m:
-            try:
-                return json.loads(m.group())
-            except Exception:
-                pass
-        out = []
-        for line in content.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            mm = re.match(r"^\D*(\d+)\D*\.?\s*(.*)$", line)
-            if mm:
-                out.append({"id": int(mm.group(1)), "suggestion": mm.group(2).strip()})
-        return out
-
-    def _normalize_suggestions(self, parsed, problems):
-        """将解析结果按 id 归位，缺失项给兜底建议。"""
-        by_id = {}
-        for item in parsed:
-            try:
-                by_id[int(item.get("id"))] = str(item.get("suggestion", "")).strip()
-            except Exception:
-                continue
-        result = []
-        for p in problems:
-            pid = p["id"]
-            sug = by_id.get(pid) or "请在 Zabbix 中查看该项详情并人工排查"
-            result.append({"id": pid, "suggestion": sug[:80]})
-        return result

@@ -101,7 +101,7 @@ def _parse_mail(raw: str):
 
 def test_digest_email_success_path(db, monkeypatch):
     """周报邮件成功路径：主题含周期、正文为内联后 HTML、收件人解析正确。"""
-    from app.services import digest_service as mod
+    from app.services import mailer as mod
     monkeypatch.setattr(mod.smtplib, "SMTP_SSL", lambda *a, **k: _FakeSMTP(*a, **k, ssl=True))
     monkeypatch.setattr(mod.smtplib, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
     _seed_smtp(db)
@@ -120,7 +120,7 @@ def test_digest_email_success_path(db, monkeypatch):
 
 
 def test_digest_email_ssl_465(db, monkeypatch):
-    from app.services import digest_service as mod
+    from app.services import mailer as mod
     db.query(SystemSetting).delete()
     db.add(SystemSetting(key="smtp_host", value="smtp.test.local"))
     db.add(SystemSetting(key="smtp_port", value="465"))
@@ -136,9 +136,9 @@ def test_digest_email_ssl_465(db, monkeypatch):
 
 
 def test_plan_email_success_path(db, monkeypatch):
-    import smtplib as smtp_mod
-    monkeypatch.setattr(smtp_mod, "SMTP_SSL", lambda *a, **k: _FakeSMTP(*a, **k, ssl=True))
-    monkeypatch.setattr(smtp_mod, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
+    from app.services import mailer as smtp_mod
+    monkeypatch.setattr(smtp_mod.smtplib, "SMTP_SSL", lambda *a, **k: _FakeSMTP(*a, **k, ssl=True))
+    monkeypatch.setattr(smtp_mod.smtplib, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
     _seed_smtp(db)
     _FakeSMTP._reset()
     plan = ReportPlan(name="核心日报", template_ids=[1], period_type="daily",

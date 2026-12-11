@@ -30,7 +30,7 @@ from app.models.models import (
 
 logger = logging.getLogger(__name__)
 
-PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+from app.services.report_style import PERIOD_LABEL
 _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
 
 
@@ -209,10 +209,6 @@ def _fallback_plan_overview(ai_input: dict) -> str:
 
 # ─── 渲染（精简骨架：概览卡 + 模板表 + 异常明细 + AI，无附件）───
 
-def _score_color(v) -> str:
-    return rst.score_color(v)
-
-
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                       top_issues: List[dict]) -> str:
     """渲染统一风格计划报告 HTML（邮件正文）。
@@ -228,16 +224,8 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
            align: str = "left", colspan: int = 0) -> str:
-        """渲染计划报告表格单格（内联样式 + 可选颜色/加粗/等宽/对齐/colspan）。"""
-        st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
-        if color:
-            st += f"color:{color};"
-        if bold:
-            st += "font-weight:700;"
-        if mono:
-            st += f"font-family:{rst.MONO};font-size:11px;"
-        cs = f" colspan=\"{colspan}\" " if colspan else ""
-        return f"<td {cs}style=\"{st}\">{text}</td>"
+        """计划报告表格单格：委托 rst.cell（统一内联样式真相源）。"""
+        return rst.cell(text, bold=bold, align=align, color=color, mono=mono, colspan=colspan)
 
     # 缺失模板警示（红色信息条）
     miss_tr = ""
@@ -357,35 +345,11 @@ def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,
                         port: int, from_addr: str, user: str, password: str,
                         to_list: List[str], tls_off: bool) -> None:
     """计划报告邮件的 CSS 内联 + SMTP 投递（纯网络/CPU 工作，线程池执行）。
-    异常向上抛给 async 调用方统一记日志返回 False，不影响报告落库。"""
-    import smtplib
-    from email.mime.multipart import MIMEMultipart
-    from email.mime.text import MIMEText
-    from email.utils import formataddr
-
-    try:
-        from premailer import transform
-        body = transform(body)      # CSS 内联，同 v1.2.1 Webmail 兼容修复
-    except Exception:
-        pass
-
-    msg = MIMEMultipart()
-    msg["Subject"] = subject
-    msg["From"] = formataddr((sys_title, from_addr))
-    msg["To"] = ", ".join(to_list)
-    msg.attach(MIMEText(body, "html", "utf-8"))
-
-    import ssl
-    ctx = ssl.create_default_context()   # 校验证书链+主机名，防 SMTP 凭据被 MITM 截获
-    server = smtplib.SMTP_SSL(host, port, timeout=30, context=ctx) if port == 465 else smtplib.SMTP(host, port, timeout=30)
-    # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（默认 required=强制 STARTTLS）
-    if port != 465 and not tls_off:
-        server.starttls(context=ctx)
-    try:
-        server.login(user, password)
-        server.sendmail(from_addr, to_list, msg.as_string())
-    finally:
-        server.quit()
+    委托 services.mailer 统一实现；异常向上抛给 async 调用方统一记日志返回
+    False，不影响报告落库。"""
+    from app.services import mailer
+    mailer.deliver_html(subject, body, to_list, host, port, from_addr, user,
+                        password, tls_off, from_name=sys_title)
 
 
 async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label: str) -> bool:

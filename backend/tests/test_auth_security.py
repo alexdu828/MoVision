@@ -1,0 +1,238 @@
+"""鉴权高风险路径单元测试（评审补齐：锁定/pv 失效/角色守卫/过期 token/改密白名单）。
+
+全部走真实 sqlite 会话 + 真实 scrypt/JWT，不 mock 密码学校验；
+内存防暴破计数在每个用例前后清理，避免跨用例污染。
+"""
+
+import asyncio
+import types
+from datetime import datetime, timedelta
+
+import jwt as pyjwt
+import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+
+from app.config import settings
+from app.database import Base
+from app.models.models import LoginLog, PatrolUser, SystemSetting
+from app.routers import auth as m
+from app.schemas.schemas import LoginRequest
+from app.security import hash_password
+
+PWD = "Str0ng#Pass2026"
+
+
+@pytest.fixture()
+def db():
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def _attach(conn, _):
+        cur = conn.cursor()
+        cur.execute("ATTACH DATABASE ':memory:' AS public")
+        cur.close()
+
+    Base.metadata.create_all(engine, tables=[PatrolUser.__table__, LoginLog.__table__, SystemSetting.__table__])
+    s = sessionmaker(bind=engine)()
+    yield s
+    s.close()
+
+
+@pytest.fixture(autouse=True)
+def _clean_lockouts():
+    m.LOGIN_FAIL.clear()
+    m.LOGIN_FAIL_IP.clear()
+    yield
+    m.LOGIN_FAIL.clear()
+    m.LOGIN_FAIL_IP.clear()
+
+
+def _user(db, username="admin", role="admin", pv=0, must_change=False, active=True):
+    row = PatrolUser(username=username, password_hash=hash_password(PWD),
+                     password_version=pv, must_change_password=must_change,
+                     is_active=active, role=role)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _request(path="/api/v1/templates", ip="10.0.0.9"):
+    return types.SimpleNamespace(
+        url=types.SimpleNamespace(path=path),
+        client=types.SimpleNamespace(host=ip),
+        headers={"user-agent": "pytest"},
+    )
+
+
+def _creds(token):
+    return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _login(db, username="admin", password=PWD, ip="10.0.0.9"):
+    return _run(m.login(LoginRequest(username=username, password=password), _request(ip=ip), db))
+
+
+# ─── 登录防暴破：账号维度 ─────────────────────────────────
+
+
+def test_account_lockout_after_max_failures(db):
+    _user(db)
+    for _ in range(m.LOGIN_FAIL_MAX):
+        with pytest.raises(HTTPException) as e:
+            _login(db, password="wrong-password")
+        assert e.value.status_code == 401
+    # 第 6 次：即使密码正确也锁定
+    with pytest.raises(HTTPException) as e:
+        _login(db)
+    assert e.value.status_code == 401 and "锁定" in e.value.detail
+    assert db.query(LoginLog).filter(LoginLog.fail_reason == "brute_lock").count() == 1
+
+
+def test_lockout_expires_after_window(db):
+    _user(db)
+    m.LOGIN_FAIL["admin"] = (m.LOGIN_FAIL_MAX, datetime.now() - timedelta(minutes=m.LOGIN_LOCK_MINUTES + 1))
+    resp = _login(db)  # 锁定期已过 → 正常登录
+    assert resp.access_token
+
+
+def test_success_clears_fail_counter(db):
+    _user(db)
+    for _ in range(m.LOGIN_FAIL_MAX - 1):
+        with pytest.raises(HTTPException):
+            _login(db, password="wrong-password")
+    _login(db)
+    assert "admin" not in m.LOGIN_FAIL
+    assert "10.0.0.9" not in m.LOGIN_FAIL_IP
+
+
+# ─── 登录防暴破：IP 维度（批次一修复的回归哨兵）─────────────
+
+
+def test_ip_lockout_returns_401_not_500(db):
+    _user(db)
+    m.LOGIN_FAIL_IP["10.0.0.9"] = [datetime.now()] * m.IP_FAIL_MAX
+    with pytest.raises(HTTPException) as e:
+        _login(db)
+    assert e.value.status_code == 401 and "频繁" in e.value.detail
+    assert db.query(LoginLog).filter(LoginLog.fail_reason == "ip_locked").count() == 1
+
+
+def test_ip_window_prunes_old_failures(db):
+    _user(db)
+    old = datetime.now() - timedelta(minutes=m.IP_WINDOW_MINUTES + 1)
+    m.LOGIN_FAIL_IP["10.0.0.9"] = [old] * m.IP_FAIL_MAX
+    resp = _login(db)  # 全部超窗 → 不锁定
+    assert resp.access_token
+
+
+def test_unknown_and_wrong_password_share_message(db):
+    _user(db)
+    with pytest.raises(HTTPException) as e1:
+        _login(db, username="no-such-user")
+    with pytest.raises(HTTPException) as e2:
+        _login(db, password="wrong-password")
+    assert e1.value.detail == e2.value.detail  # 不存在与错密同文案，防账号枚举
+    # 禁用账号是有意区分的文案（提示联系管理员），不泄露密码正确性
+    _user(db, username="ghost", active=False)
+    with pytest.raises(HTTPException) as e3:
+        _login(db, username="ghost")
+    assert e3.value.status_code == 401 and "管理员" in e3.value.detail
+
+
+# ─── JWT：过期 / 非法 / pv 失效 ───────────────────────────
+
+
+def test_expired_token_rejected(db):
+    _user(db)
+    expired = pyjwt.encode(
+        {"sub": "admin", "role": "admin", "pv": 0,
+         "exp": int((datetime.now() - timedelta(hours=1)).timestamp())},
+        settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(), _creds(expired), db))
+    assert e.value.status_code == 401 and "过期" in e.value.detail
+
+
+def test_tampered_token_rejected(db):
+    _user(db)
+    token = m.create_jwt("admin", "admin", 0)
+    tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(), _creds(tampered), db))
+    assert e.value.status_code == 401
+
+
+def test_password_version_mismatch_kicks_session(db):
+    _user(db, pv=3)
+    stale = m.create_jwt("admin", "admin", pv=2)  # 改密前签发的旧 token
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(), _creds(stale), db))
+    assert e.value.status_code == 401 and "重新登录" in e.value.detail
+    fresh = m.create_jwt("admin", "admin", pv=3)
+    payload = _run(m.get_current_user(_request(), _creds(fresh), db))
+    assert payload.sub == "admin"
+
+
+def test_disabled_user_token_rejected(db):
+    _user(db, active=False)
+    token = m.create_jwt("admin", "admin", 0)
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(), _creds(token), db))
+    assert e.value.status_code == 401 and "禁用" in e.value.detail
+
+
+def test_role_authority_from_db_not_token(db):
+    _user(db, role="viewer")  # 库已降权
+    token = m.create_jwt("admin", "admin", 0)  # token 仍声称 admin
+    payload = _run(m.get_current_user(_request(), _creds(token), db))
+    assert payload.role == "viewer"
+
+
+# ─── 强制首登改密白名单 ───────────────────────────────────
+
+
+def test_must_change_whitelist(db):
+    _user(db, must_change=True)
+    token = m.create_jwt("admin", "admin", 0)
+    for path in ("/api/v1/auth/users/me/password", "/api/v1/auth/verify", "/api/v1/auth/logout"):
+        payload = _run(m.get_current_user(_request(path=path), _creds(token), db))
+        assert payload.sub == "admin"
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(path="/api/v1/settings"), _creds(token), db))
+    assert e.value.status_code == 403 and "修改初始密码" in e.value.detail
+
+
+# ─── require_role 角色守卫 ────────────────────────────────
+
+
+@pytest.mark.parametrize("role,min_role,allowed", [
+    ("viewer", "operator", False),
+    ("viewer", "admin", False),
+    ("operator", "operator", True),
+    ("operator", "admin", False),
+    ("admin", "admin", True),
+    ("admin", "operator", True),
+])
+def test_require_role_matrix(role, min_role, allowed):
+    checker = m.require_role(min_role)
+    payload = m.TokenPayload(sub="u", role=role, pv=0,
+                             exp=int((datetime.now() + timedelta(hours=1)).timestamp()))
+    if allowed:
+        assert _run(checker(user=payload)) is payload
+    else:
+        with pytest.raises(HTTPException) as e:
+            _run(checker(user=payload))
+        assert e.value.status_code == 403
+
+
+def test_missing_credentials_rejected(db):
+    with pytest.raises(HTTPException) as e:
+        _run(m.get_current_user(_request(), None, db))
+    assert e.value.status_code == 401

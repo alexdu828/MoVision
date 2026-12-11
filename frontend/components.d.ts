@@ -8,6 +8,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AiSuggestionCard: typeof import('./src/components/AiSuggestionCard.vue')['default']
+    CategoryAnalysis: typeof import('./src/components/CategoryAnalysis.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAside: typeof import('element-plus/es')['ElAside']
     ElBadge: typeof import('element-plus/es')['ElBadge']

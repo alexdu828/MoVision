@@ -90,7 +90,6 @@
   --c-ok:        #22D3A5;  /* Success */
   --c-ok-soft:   #ECFDF5;  /* Success bg-light */
   --c-cyan:      #38BDF8;  /* Info */
-  --c-cyan-soft: #F0F9FF;  /* Info bg-light */
   --c-high:      #F97316;  /* High */
   --c-high-soft: #FFF7ED;  /* High bg-light */
   
@@ -105,9 +104,6 @@
   --c-scrollbar: #CBD5E1;  /* Neutral 300 */
   --c-scrollbar-hover:#94A3B8; /* Neutral 400 */
   
-  /* 图表 */
-  --c-chart-axis: #E2E8F0; /* Neutral 200 */
-  --c-chart-split:#F1F5F9; /* Neutral 100 */
   
   /* Zabbix 严重级别语义变量 */
   --sev-info-fg:#38BDF8;   /* Info */
@@ -132,8 +128,7 @@
 
   /* Figma Phase 2: 品牌渐变 / 激活态 / 玻璃顶栏 / 状态标签边框 */
   --gradient-brand:        linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
-  --gradient-brand-hover:  linear-gradient(135deg, #5E77F0 0%, #8A50F0 100%);
-  --gradient-brand-active: linear-gradient(135deg, #3B57E0 0%, #6D28D9 100%);
+  /* hover/active 渐变由下方按钮规则直接内联（EP 变量不支持渐变串），不再设变量 */
   --shadow-glow-primary:   0 4px 14px rgba(79,107,237,0.28);
   --c-header-bg:           rgba(255,255,255,0.88);
   --c-active-bg:           linear-gradient(135deg, rgba(79,107,237,0.10), rgba(124,58,237,0.06));
@@ -202,7 +197,6 @@
   --c-ok:        #6fcf6f;
   --c-ok-soft:   rgba(111,207,111,0.12);
   --c-cyan:      #7dd3fc;
-  --c-cyan-soft: rgba(125,211,252,0.12);
   --c-high:      #fb923c;
   --c-high-soft: rgba(251,146,60,0.12);
   
@@ -217,9 +211,6 @@
   --c-scrollbar: #3a3a3a;
   --c-scrollbar-hover:#5f5f5f;
   
-  /* 图表 */
-  --c-chart-axis: #262626;
-  --c-chart-split:#1b1b1b;
   
   /* Zabbix 严重级别语义变量 (深色) */
   --sev-info-fg:#7dd3fc;
@@ -244,8 +235,6 @@
 
   /* Omarchy dark: 渐变 / 光晕 / 激活态 */
   --gradient-brand:        linear-gradient(135deg, #f6862a 0%, #e55a00 100%);
-  --gradient-brand-hover:  linear-gradient(135deg, #ff9a43 0%, #f6862a 100%);
-  --gradient-brand-active: linear-gradient(135deg, #d94e00 0%, #c44400 100%);
   --shadow-glow-primary:   0 4px 14px rgba(246,134,42,0.28);
   --c-header-bg:           rgba(10,10,10,0.82);
   --c-active-bg:           linear-gradient(135deg, rgba(246,134,42,0.15), rgba(246,134,42,0.06));
@@ -288,12 +277,13 @@ a:hover { opacity: 0.85; }
   overflow: hidden;
 }
 
-[data-theme="dark"] .el-card {
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
 
+/* 卡片头部统一（对齐 Figma PanelHeader: 标题 15/600） */
 .el-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
   border-bottom: 1px solid var(--c-border) !important;
   padding: 14px 20px !important;
   font-weight: 600;
@@ -312,6 +302,9 @@ a:hover { opacity: 0.85; }
 }
 .el-table td.el-table__cell {
   font-size: 12px !important;
+  /* 行留白略增，配合 26px 操作按钮 */
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 .el-table tr { border-bottom: 1px solid var(--c-border) !important; }
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
@@ -352,17 +345,12 @@ a:hover { opacity: 0.85; }
 
 /* ─── 深色主题增强 ─── */
 
-[data-theme="dark"] {
-  --c-tag-ok-border:     rgba(111, 207, 111, 0.30);
-  --c-tag-danger-border: rgba(255, 107, 107, 0.30);
-  --c-tag-info-border:   rgba(246, 134, 42, 0.25);
-  --c-tag-warning-border:rgba(251, 191, 36, 0.30);
-}
-
 [data-theme="dark"] .el-card {
   background: var(--c-card) !important;
   border-color: var(--c-border) !important;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 [data-theme="dark"] .el-card:hover {
   border-color: #3a3a3a !important;
@@ -548,10 +536,6 @@ a:hover { opacity: 0.85; }
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
-@keyframes slide-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
 
 /* ─── 主按钮品牌渐变 ───
  * 亮色主题：蓝紫渐变（Sentinel 品牌色）
@@ -628,19 +612,13 @@ a:hover { opacity: 0.85; }
   padding: 5px 12px;
 }
 
-/* 表格行留白略增，配合 26px 操作按钮 */
-.el-table td.el-table__cell { padding-top: 10px; padding-bottom: 10px; }
 
 @media (max-width: 768px) {
   .cell-ops { flex-wrap: wrap; row-gap: 4px; }
 }
 
 /* ─── 页面标题（各视图顶部 <h2>） ─── */
-.page-title,
-.head-row > h2,
-.page-header h2,
-.page-container > h2,
-.toolbar > h2 {
+.page-title {
   font-family: 'Outfit', 'Inter', sans-serif;
   font-weight: 700;
   font-size: 20px;
@@ -657,13 +635,6 @@ a:hover { opacity: 0.85; }
   margin-left: 2px;
 }
 
-/* ─── 卡片头部统一（对齐 Figma PanelHeader: 标题 15/600） ─── */
-.el-card__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 52px;
-}
 .el-card__header > span {
   font-family: 'Outfit', 'Inter', sans-serif;
   font-size: 15px;

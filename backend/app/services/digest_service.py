@@ -19,11 +19,7 @@ import asyncio
 import html as html_mod
 import logging
 import re
-import smtplib
 from datetime import date, datetime, time, timedelta
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import formataddr
 from typing import List, Optional, Tuple
 
 from sqlalchemy import func as sa_func
@@ -37,7 +33,7 @@ from app.services import report_style as rst
 
 logger = logging.getLogger(__name__)
 
-PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+from app.services.report_style import PERIOD_LABEL
 
 
 def _setting(db, key: str, default: str = "") -> str:
@@ -131,11 +127,9 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
 
     # 内存按自然日分组：每模板保留窗口内最近一次（desc 序首见即最新）
     day_latest: dict = {}
-    day_task_ids: dict = {}
-    for task_id, template_id, score, finished_at in rows:
+    for _task_id, template_id, score, finished_at in rows:
         d = finished_at.date()
         day_latest.setdefault(d, {}).setdefault(template_id, score)
-        day_task_ids.setdefault(d, []).append(task_id)
 
     def _day_key(v):
         """聚合键归一：PG 的 date() 返回 date，SQLite 返回 'YYYY-MM-DD' 字符串。"""
@@ -228,10 +222,6 @@ def _fallback_trend_overview(ai_input: dict) -> str:
     )
 
 
-def _score_color(score) -> str:
-    return rst.score_color(score)
-
-
 def _delta_html(delta) -> str:
     return rst.delta_html(delta)
 
@@ -259,17 +249,8 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
            align: str = "left", width: str = "") -> str:
-        """渲染报告表格单格（内联样式 + 可选颜色/加粗/等宽/对齐/宽度）。"""
-        st = f"padding:7px 10px;border-bottom:1px solid {rst.LINE_SOFT};text-align:{align};"
-        if width:
-            st += f"width:{width};"
-        if color:
-            st += f"color:{color};"
-        if bold:
-            st += "font-weight:700;"
-        if mono:
-            st += f"font-family:{rst.MONO};font-size:11px;"
-        return f"<td style=\"{st}\">{text}</td>"
+        """报告表格单格：委托 rst.cell（统一内联样式真相源）。"""
+        return rst.cell(text, width=width, bold=bold, align=align, color=color, mono=mono)
 
     # v1.9.0：daily 分支仅存量兜底；新生成只有 weekly/monthly（首卡=统计天数）
     if digest.period_type == "daily":
@@ -364,16 +345,6 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
 # ─── 邮件发送 ────────────────────────────────────────────────────────
 
 
-def _render_email_html(report_html: str) -> str:
-    """内联 CSS，兼容网易/QQ 等邮箱。"""
-    try:
-        import premailer
-        return premailer.transform(report_html, keep_style_tags=False, strip_important=False)
-    except Exception as e:
-        logger.warning(f"[digest] premailer 内联 CSS 失败，使用原始 HTML: {e}")
-        return report_html
-
-
 def _send_digest_email(db, digest: DigestReport,
                        to_list: List[str]) -> List[str]:
     """发送全局综合报告邮件：正文=报告 HTML，无附件。返回实际收件人。"""
@@ -401,27 +372,12 @@ def _send_digest_email(db, digest: DigestReport,
     sys_title = _setting(db, "system_title", "Zabbix Patrol")
     subject = f"[{sys_title}] 综合巡检{label}（{window_str}）"
 
-    msg = MIMEMultipart("mixed")
-    msg["Subject"] = subject
-    msg["From"] = formataddr((sys_title, from_addr))
-    msg["To"] = ", ".join(to_list)
-    msg.attach(MIMEText(_render_email_html(digest.report_html or ""), "html", "utf-8"))
+    from app.services import mailer
     try:
-        # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（内网无 STARTTLS 网关）；
-        # 默认 required（与历史行为一致：465 SSL，其它端口强制 STARTTLS）
-        import ssl
-        ctx = ssl.create_default_context()   # 校验证书链+主机名，防 SMTP 凭据被 MITM 截获
-        if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=30, context=ctx)
-        else:
-            server = smtplib.SMTP(host, port, timeout=30)
-            if _setting(db, "smtp_tls_mode", "required").lower() != "off":
-                server.starttls(context=ctx)
-        try:
-            server.login(user, password)
-            server.sendmail(from_addr, to_list, msg.as_string())
-        finally:
-            server.quit()
+        mailer.deliver_html(subject, digest.report_html or "", to_list,
+                            host, port, from_addr, user, password,
+                            _setting(db, "smtp_tls_mode", "required").lower() == "off",
+                            from_name=sys_title)
         logger.info(f"[digest] 综合{label}邮件发送成功: {len(to_list)} 个收件人")
         return to_list
     except Exception as e:

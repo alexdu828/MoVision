@@ -12,7 +12,6 @@
   - 字体栈：Helvetica/Arial + 中文字体回退，数字/等宽用 monospace 栈
 """
 
-from datetime import datetime
 from html import escape
 
 # ─── 品牌与语义色（email 常量，勿用 CSS 变量） ───
@@ -43,6 +42,10 @@ FONT = ("-apple-system,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB',"
 MONO = "'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace"
 
 
+# 周期文案（digest / plan / 单次报告共用单一真相源）
+PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+
+
 def score_color(v) -> str:
     """评分 → 语义色（正常≥80 / 告警 60-79 / 严重 <60）"""
     if v is None or v == "" or v == "-":
@@ -52,28 +55,6 @@ def score_color(v) -> str:
     except (TypeError, ValueError):
         return MUTED
     return OK if n >= 80 else WARN if n >= 60 else DANGER
-
-
-def score_label(v) -> str:
-    """评分 → 文案标签（正常/告警/严重；空值返回 -）。"""
-    if v is None or v == "" or v == "-":
-        return "-"
-    try:
-        n = float(v)
-    except (TypeError, ValueError):
-        return "-"
-    return "正常" if n >= 80 else "告警" if n >= 60 else "严重"
-
-
-def delta_color(d) -> str:
-    """环比差值 → 语义色（升=正常，降=严重，平/无=灰）。"""
-    if d is None:
-        return MUTED
-    if d > 0:
-        return OK
-    if d < 0:
-        return DANGER
-    return MUTED
 
 
 def delta_html(d) -> str:
@@ -222,34 +203,15 @@ def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
 
 
 def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left",
-         bottom: bool = True, color: str = "") -> str:
-    """单元格 HTML（宽/加粗/对齐/下边框/颜色可选）。"""
+         bottom: bool = True, color: str = "", mono: bool = False, colspan: int = 0) -> str:
+    """单元格 HTML（宽/加粗/对齐/下边框/颜色/等宽/colspan 可选；加粗统一 700）。"""
     w = f'width:{width};' if width else ""
-    b = f'font-weight:600;' if bold else ""
+    b = 'font-weight:700;' if bold else ""
     c = f'color:{color};' if color else ""
+    m = f'font-family:{MONO};font-size:11px;' if mono else ""
     bb = f"border-bottom:1px solid {LINE_SOFT};" if bottom else ""
-    return (f'<td style="{w}{bb}{c}{b}text-align:{align};padding:7px 10px;">'
+    cs = f' colspan="{colspan}"' if colspan else ""
+    return (f'<td{cs} style="{bb}{w}{c}{b}{m}text-align:{align};padding:7px 10px;">'
             f"{text_html}</td>")
 
 
-def chip(text: str, color: str = BRAND, solid: bool = False) -> str:
-    """胶囊徽章：solid=实心白字，否则描边淡底。"""
-    if solid:
-        style = (f"display:inline-block;padding:1px 8px;border-radius:999px;"
-                 f"background:{color};color:#FFFFFF;font-size:10px;font-weight:700;")
-    else:
-        style = (f"display:inline-block;padding:1px 8px;border-radius:999px;"
-                 f"border:1px solid {color}55;background:{color}18;color:{color};"
-                 f"font-size:10px;font-weight:700;")
-    return f'<span style="{style}">{escape(text)}</span>'
-
-
-def gen_time() -> str:
-    """当前时间文本（YYYY-MM-DD HH:MM）。"""
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-
-# 兼容旧入口名
-def score_color_old(v) -> str:
-    """旧入口名兼容：等价于 score_color。"""
-    return score_color(v)

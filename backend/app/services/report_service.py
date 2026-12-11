@@ -10,6 +10,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 from app.models.models import InspectionTask, InspectionResult, Severity
+from app.services.report_style import PERIOD_LABEL
 
 from dataclasses import dataclass
 
@@ -113,11 +114,10 @@ class ReportService:
         sev_label = {"healthy": "健康", "warning": "告警", "error": "错误", "critical": "严重", "unknown": "未知"}
         sev_icon = {"healthy": "●", "warning": "▲", "error": "■", "critical": "■", "unknown": "○"}
 
-        PERIOD_LABELS = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
-        period_tag = PERIOD_LABELS.get(period or "", "")
+        period_tag = PERIOD_LABEL.get(period or "", "")
         # 清理 template_name 中的周期前缀（如 "📊 日报 -- xxx" → "xxx"）
         task_name = task.template_name or "巡检报告"
-        for _pl in PERIOD_LABELS.values():
+        for _pl in PERIOD_LABEL.values():
             if task_name.startswith(_pl + " -- "):
                 task_name = task_name[len(_pl + " -- "):]
                 break

@@ -16,14 +16,32 @@ export function useScoreColor() {
     return 'var(--c-danger)'
   }
 
-  /** 评分 → 健康等级文本 */
-  function scoreLevel(v: number | null | undefined): string {
-    if (v == null) return '暂无数据'
+  /** 评分 → 图表用十六进制色（与 scoreColor 同分级，Sentinel 色值） */
+  function scoreHex(v: number | null | undefined): string {
+    if (v == null || isNaN(Number(v))) return 'var(--c-text-muted)'
     const n = Number(v)
-    if (n >= 80) return '健康'
-    if (n >= 60) return '告警'
-    return '严重'
+    if (n >= 80) return '#22D3A5'
+    if (n >= 60) return '#F59E0B'
+    return '#F43F5E'
   }
 
-  return { scoreColor, scoreLevel }
+  /** 评分 → KPI 卡片语义 class（kpi-ok/kpi-warn/kpi-err/kpi-muted） */
+  function scoreCls(v: number | null | undefined): string {
+    if (v == null || isNaN(Number(v))) return 'kpi-muted'
+    const n = Number(v)
+    if (n >= 80) return 'kpi-ok'
+    if (n >= 60) return 'kpi-warn'
+    return 'kpi-err'
+  }
+
+  /** 评分 → 健康等级文本。labels 可覆盖各档文案（如 Dashboard KPI 用「正常/暂无」） */
+  function scoreLevel(v: number | null | undefined, labels?: { ok?: string; warn?: string; err?: string; none?: string }): string {
+    if (v == null) return labels?.none ?? '暂无数据'
+    const n = Number(v)
+    if (n >= 80) return labels?.ok ?? '健康'
+    if (n >= 60) return labels?.warn ?? '告警'
+    return labels?.err ?? '严重'
+  }
+
+  return { scoreColor, scoreLevel, scoreHex, scoreCls }
 }

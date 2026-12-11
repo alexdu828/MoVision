@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -113,23 +113,6 @@ class ZabbixClient:
         })
         return self._auth_token
 
-    async def logout(self):
-        """登出"""
-        if self._auth_token:
-            try:
-                await self.call("user.logout")
-            except Exception:
-                pass
-            self._auth_token = None
-
-    async def check_connection(self) -> bool:
-        """测试连接是否正常"""
-        try:
-            await self.call("apiinfo.version")
-            return True
-        except Exception:
-            return False
-
 
 # ─── 服务层封装 ─────────────────────────────────────────
 
@@ -187,15 +170,6 @@ class ItemService:
             params["searchByAny"] = True
         return await self._client.call("item.get", params)
 
-    async def get_by_key(self, host_id: int, item_key: str) -> dict | None:
-        """通过 key 获取监控项"""
-        items = await self._client.call("item.get", {
-            "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue"],
-            "hostids": [host_id],
-            "filter": {"key_": item_key},
-        })
-        return items[0] if items else None
-
     async def get_by_keys(self, host_id: int, item_keys: list[str]) -> list[dict]:
         """批量获取监控项"""
         if not item_keys:
@@ -234,18 +208,6 @@ class HistoryService:
 
     def __init__(self, client: ZabbixClient):
         self._client = client
-
-    async def get_last(self, item_ids: list[int]) -> list[dict]:
-        """获取最新值"""
-        if not item_ids:
-            return []
-        return await self._client.call("history.get", {
-            "output": "extend",
-            "itemids": item_ids,
-            "sortfield": "clock",
-            "sortorder": "DESC",
-            "limit": len(item_ids),
-        })
 
     async def get_history(
         self,
@@ -292,38 +254,12 @@ class TrendService:
             params["time_till"] = int(time_till.timestamp())
         return await self._client.call("trend.get", params)
 
-    async def get_weekly_trend(
-        self, item_ids: list[int], weeks: int = 4
-    ) -> list[dict]:
-        """获取周趋势数据"""
-        time_from = datetime.now() - timedelta(weeks=weeks)
-        return await self.get(item_ids, time_from=time_from)
-
 
 class EventService:
     """事件相关 API"""
 
     def __init__(self, client: ZabbixClient):
         self._client = client
-
-    async def get_recent(
-        self,
-        host_ids: list[int] = None,
-        severity: int = None,
-        limit: int = 50,
-    ) -> list[dict]:
-        """获取最近事件"""
-        params = {
-            "output": ["eventid", "source", "object", "objectid", "clock", "value", "severity", "name"],
-            "sortfield": "clock",
-            "sortorder": "DESC",
-            "limit": limit,
-        }
-        if host_ids:
-            params["hostids"] = host_ids
-        if severity is not None:
-            params["severities"] = [severity]
-        return await self._client.call("event.get", params)
 
     async def get_problems(
         self, host_ids: list[int] = None, limit: int = 100

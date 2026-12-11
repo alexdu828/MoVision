@@ -8,9 +8,6 @@ export const authAPI = {
 
   logout: () =>
     http.post('/auth/logout'),
-
-  verify: () =>
-    http.post('/auth/verify'),
 }
 
 /** 用户管理 API（本地账号） */

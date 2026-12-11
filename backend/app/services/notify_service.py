@@ -13,45 +13,13 @@ logger = logging.getLogger(__name__)
 def _smtp_deliver(subject: str, html_body: str, to_addr: str,
                   host: str, port: int, frm: str, user: str, pw: str,
                   tls_off: bool) -> bool:
-    """同步 SMTP 投递（线程池执行，避免阻塞事件循环）。返回是否发送成功。"""
-    import smtplib
-    from email.mime.text import MIMEText
-    from email.mime.multipart import MIMEMultipart
-
+    """同步 SMTP 投递（线程池执行，避免阻塞事件循环）。返回是否发送成功。
+    投递本体统一委托 services.mailer（四轨共用单一实现）。"""
+    from app.services import mailer
     try:
-        # 内联 CSS：163/Gmail 等 Webmail 会删 <style> 标签，需提前转为 inline style
-        try:
-            import premailer
-            import cssutils
-            cssutils.log.setLevel(cssutils.log.CRITICAL)
-            html_body = premailer.transform(html_body)
-        except Exception as e:
-            logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
-
-        msg = MIMEMultipart("alternative")
-        msg["Subject"] = subject
-        msg["From"] = frm
-        msg["To"] = to_addr
-        msg.attach(MIMEText(html_body, "html", "utf-8"))
-
-        import ssl
-        ctx = ssl.create_default_context()   # 校验证书链+主机名（默认不校验会泄 SMTP 凭据给 MITM）
-        if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=10, context=ctx)
-        else:
-            server = smtplib.SMTP(host, port, timeout=10)
-            if not tls_off:  # v1.9.1：smtp_tls_mode=off 允许内网明文网关
-                server.starttls(context=ctx)
-        try:
-            if user and pw:
-                server.login(user, pw)
-            # strip 收件人（"a@x, b@y" 带空格会被服务器拒收）；部分拒收视为失败
-            refused = server.sendmail(frm, [x.strip() for x in to_addr.split(",") if x.strip()], msg.as_string())
-            if refused:
-                logger.error("部分收件人被拒收: %s", list(refused))
-                return False
-        finally:
-            server.quit()
+        mailer.deliver_html(subject, html_body,
+                            [x.strip() for x in to_addr.split(",") if x.strip()],
+                            host, port, frm, user, pw, tls_off, timeout=10)
         return True
     except Exception as e:
         logger.error(f"邮件发送失败: {e}")

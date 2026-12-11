@@ -132,7 +132,7 @@
             <div style="margin-top:10px;text-align:right">
               <el-button size="small" link @click="aiVisible[row.name] = false">关闭</el-button>
               <el-button v-if="zabbixAiCache[row.name]" size="small" link type="primary"
-                :loading="aiLoading[row.name]" @click="runAi(row, { force: true })">
+                :loading="aiLoading[row.name]" @click="runAi(row)">
                 <el-icon><Refresh /></el-icon> 刷新</el-button>
               <el-button size="small" type="primary" plain :loading="aiLoading[row.name]"
                 @click="runAi(row)">{{ zabbixAiCache[row.name] ? '重新分析' : 'AI 分析' }}</el-button>
@@ -184,7 +184,7 @@
             <span style="font-size:13px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
             <span style="font-size:11px;color:var(--c-text-muted)">×{{ g.count }}</span>
             <el-button v-if="zabbixAiCache[g.name]" size="small" link type="primary"
-              :loading="aiLoading[g.name]" @click="runAi(g, { force: true })">
+              :loading="aiLoading[g.name]" @click="runAi(g)">
               <el-icon><Refresh /></el-icon> 刷新</el-button>
             <el-button v-else size="small" link type="primary" :loading="aiLoading[g.name]"
               @click="runAi(g)"><el-icon><MagicStick /></el-icon> AI 分析</el-button>
@@ -239,6 +239,9 @@ import { Refresh, Setting, MagicStick, Document } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
+import { useTimeFormat } from '@/composables/useTimeFormat'
+
+const { formatTs } = useTimeFormat()
 
 // ─── 数据 ───
 const problems = ref<any[]>([])
@@ -371,8 +374,7 @@ function toggleAi(row: any) {
   if (aiVisible.value[id] && !zabbixAiCache[id] && !aiLoading.value[id]) runAi(row)
 }
 
-async function runAi(row: any, opts?: { force?: boolean }) {
-  void opts
+async function runAi(row: any) {
   const id = row.name
   if (aiLoading.value[id]) return
   aiLoading.value[id] = true
@@ -433,13 +435,6 @@ function maybeAutoTrigger() {
 }
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
 watch(aiDrawerVisible, (v) => { if (v) maybeAutoTrigger() })
-
-function formatTs(ts?: number) {
-  if (!ts) return ''
-  const d = new Date(ts * 1000)
-  const p = (n: number) => n.toString().padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
 
 onMounted(() => { loadProblems(); loadNoiseRules(); loadProblemGroups() })
 </script>

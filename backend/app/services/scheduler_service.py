@@ -168,22 +168,6 @@ class SchedulerService:
         except Exception as e:
             logger.warning(f"移除调度任务失败: {e}")
 
-    async def load_all_jobs(self, db: Session):
-        """装载 DB 中全部启用的执行任务到调度器。"""
-        jobs = db.query(ScheduleJobModel).filter(ScheduleJobModel.enabled == True).all()
-        for job in jobs:
-            await self.add_job(job)
-
-    async def pause_job(self, job_id: int):
-        """暂停 job（下次不再触发，可恢复）。"""
-        try: self.scheduler.pause_job(str(job_id))
-        except Exception as e: logger.warning(f"暂停调度任务失败: {e}")
-
-    async def resume_job(self, job_id: int):
-        """恢复已暂停的 job。"""
-        try: self.scheduler.resume_job(str(job_id))
-        except Exception as e: logger.warning(f"恢复调度任务失败: {e}")
-
     def add_digest_jobs(self):
         """注册全局综合报告调度（v1.9.0 起仅周报/月报，全局日报已下线），触发时间可在
         系统设置配置：digest_weekly_day+time / digest_monthly_day+time，
@@ -227,10 +211,6 @@ class SchedulerService:
         finally:
             db.close()
 
-    async def get_jobs(self) -> list[dict]:
-        """调度器当前 job 快照（id/名称/下次触发时间/触发器）。"""
-        jobs = self.scheduler.get_jobs()
-        return [{"id": job.id, "name": job.name, "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None, "trigger": str(job.trigger),} for job in jobs]
 
 async def _notify_exec_failure(schedule_job_id: int, error: str) -> None:
     """执行失败一行提醒：仅当任务归属某个启用的汇总分析计划、且系统未关闭

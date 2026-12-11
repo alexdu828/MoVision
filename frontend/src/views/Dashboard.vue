@@ -202,6 +202,8 @@ import * as echarts from 'echarts'
 import { inspectionAPI, reportAPI } from '@/api'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
+import { useScoreColor } from '@/composables/useScoreColor'
+import { useTimeFormat } from '@/composables/useTimeFormat'
 import type { HealthScoreData } from '@/api/types'
 
 function openReport(row: any) {
@@ -212,6 +214,10 @@ function openReport(row: any) {
 
 const router = useRouter()
 const { isDark } = useTheme()
+const { scoreHex, scoreLevel, scoreCls } = useScoreColor()
+const { formatLocale: formatTime, formatDate } = useTimeFormat()
+// Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
+const KPI_LABELS = { ok: '正常', none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
 const recentTasks = ref<any[]>([])
@@ -222,36 +228,15 @@ const scoreData = ref<HealthScoreData>({
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
   total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null, trend: [],
 })
-// 最新巡检只取巡检任务，不取综合报告
+// 最新巡检只取巡检任务，不取综合报告（评分分级统一取自 useScoreColor）
 const latestTask = computed(() => recentTasks.value.find((t: any) => !t._isPeriodic) || null)
-
-/* ─── 评分 → Sentinel 语义（正常 ≥80 / 告警 ≥60 / 严重 <60） ─── */
-function scoreHex(v: any): string {
-  if (v == null || isNaN(Number(v))) return 'var(--c-text-muted)'
-  const n = Number(v)
-  if (n >= 80) return '#22D3A5'
-  if (n >= 60) return '#F59E0B'
-  return '#F43F5E'
-}
-function levelName(n: number | null): string {
-  if (n == null) return '暂无'
-  if (n >= 80) return '正常'
-  if (n >= 60) return '告警'
-  return '严重'
-}
-function levelCls(n: number | null): string {
-  if (n == null) return 'kpi-muted'
-  if (n >= 80) return 'kpi-ok'
-  if (n >= 60) return 'kpi-warn'
-  return 'kpi-err'
-}
 
 const issueTotal = computed(() => (scoreData.value.warning_count || 0) + (scoreData.value.error_count || 0) + (scoreData.value.critical_count || 0))
 const kpi1 = computed(() => ({
-  cls: levelCls(scoreData.value.overall_score),
+  cls: scoreCls(scoreData.value.overall_score),
   label: '综合健康度',
   text: scoreData.value.overall_score ?? '—',
-  badge: levelName(scoreData.value.overall_score),
+  badge: scoreLevel(scoreData.value.overall_score, KPI_LABELS),
   sub: '本次巡检综合评分',
 }))
 const kpi2 = computed(() => ({
@@ -278,18 +263,6 @@ const kpi4 = computed(() => ({
 
 function issueCountOf(row: any): number {
   return (row.warning_count || 0) + (row.error_count || 0) + (row.critical_count || 0) + (row.total_issues || 0) || 0
-}
-
-function formatTime(t?: string) {
-  if (!t) return '—'
-  return new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
-function formatDate(t?: string, dayOffset = 0) {
-  if (!t) return ''
-  const d = new Date(t)
-  d.setDate(d.getDate() + dayOffset)
-  return (d.getMonth() + 1).toString().padStart(2, '0') + '-' + d.getDate().toString().padStart(2, '0') + ' ' + d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0')
 }
 
 async function loadData() {

@@ -354,32 +354,13 @@ async def test_smtp(
 
         # 同步 SMTP 探测移入线程池：慢/黑洞 SMTP 不阻塞事件循环（页面其余请求）
         import asyncio
+        from app.services import mailer
 
-        def _probe():
-            import smtplib
-            from email.mime.text import MIMEText
-
-            msg = MIMEText("这是一封来自 Zabbix 智能巡检系统的测试邮件。\n\n如果您收到此邮件，说明 SMTP 配置正确。", "plain", "utf-8")
-            msg["Subject"] = "Zabbix 巡检系统 - 测试邮件"
-            msg["From"] = from_addr
-            msg["To"] = to_addr
-
-            import ssl
-            ctx = ssl.create_default_context()   # 校验证书链+主机名
-            if port == 465:
-                server = smtplib.SMTP_SSL(host, port, timeout=15, context=ctx)
-            else:
-                server = smtplib.SMTP(host, port, timeout=15)
-                if not tls_off:  # 与正式投递同口径：内网明文网关可置 smtp_tls_mode=off
-                    server.starttls(context=ctx)
-            try:
-                if login_user and password:
-                    server.login(login_user, password)
-                server.sendmail(from_addr, [to_addr], msg.as_string())
-            finally:
-                server.quit()
-
-        await asyncio.to_thread(_probe)
+        await asyncio.to_thread(
+            mailer.deliver_plain, "Zabbix 巡检系统 - 测试邮件",
+            "这是一封来自 Zabbix 智能巡检系统的测试邮件。\n\n如果您收到此邮件，说明 SMTP 配置正确。",
+            [to_addr], host, port, from_addr, login_user, password, tls_off, timeout=15,
+        )
         return {"success": True, "message": "测试邮件已发送"}
     except Exception as e:
         return {"success": False, "message": str(e)[:200]}

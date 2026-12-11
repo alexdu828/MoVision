@@ -36,14 +36,6 @@ def test_analyzer_runs_with_injected_provider():
         assert isinstance(text, str)
         assert text  # 降级/正常均应返回非空 HTML 字符串
 
-        # analyze_suggestions -> list
-        sug = await a.analyze_suggestions([
-            {"id": 1, "severity": "警告", "host_name": "h", "check_name": "c",
-             "current_value": "1", "unit": ""},
-        ])
-        assert isinstance(sug, list)
-        assert sug and "id" in sug[0]
-
         # last_status -> dict 含 "ok"
         status = a.last_status()
         assert isinstance(status, dict) and "ok" in status

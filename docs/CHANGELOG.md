@@ -88,6 +88,16 @@
 - 新增 `test_migration_smoke.py`（17 迁移 upgrade/downgrade PG 方言编译、0016/0017 语义断言、链线性；真 PG 往返 smoke 以 PATROL_TEST_PG_URL 门控）。
 - 后端单测 94 → 121 passed；前端类型错误 94 → 30（余量为存量 loose 代码）。
 
+#### CI/CD 自动部署（Gitea Actions，v1.9.2 发布后追加）
+
+- **流水线**：新增 `.gitea/workflows/deploy.yaml` —— push main 自动「pytest 121 用例 gate → pg_dump 备份（保留 10 份）→ deploy.sh 构建部署 → health/前端验证」，测试不过不部署；`workflow_dispatch` 手动通道（可 skip_tests 应急）。
+- **runner 架构**：act_runner 装在目标主机（host 模式，systemd 常驻），构建产物零传输、无需 SSH 打通、内网无外网可行；已在测试环境（10.10.30.12，裸机 Zabbix 8.0 + PG17）端到端验证（run 7/8 success）。
+- **内网适配**：原生 git clone 替代 actions/checkout（仓库 secret `GIT_CLONE_TOKEN`，Gitea 不注入 GITHUB_TOKEN 且部署密钥不接受 oauth2 用户名）；pip 走阿里云镜像；python3.12 venv 持久复用（依赖 hash 变化才重装）。
+- **主机级环境适配持久化**：`/opt/patrol-ci/host.env` 每次部署逐键回放到 repo/.env（裸机 PG 网关/端口冲突/API 地址等），git 更新不丢失，保留 deploy.sh 生成的 JWT/管理员密码。
+- **deploy.sh pipefail 修复**：全新 .env 无 JWT/管理员密码/REGISTRY 键时 grep rc=1 + pipefail 误杀脚本，三处取值管道补 `|| true`（CI 首次全新部署抓出的存量缺陷）。
+- **requirements-dev.txt**：pytest 从运行时依赖分离（生产镜像不装），CI gate 安装 dev 依赖。
+- **文档**：生产部署手册新增 3.5 节（接入 6 步/日常使用/安全回滚）+ 6 行 CI 实战故障排查 + runner 运维命令。
+
 ### 升级注意
 
 1. 迁移 0016/0017 随 entrypoint 自动执行。

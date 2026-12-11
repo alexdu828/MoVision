@@ -420,8 +420,10 @@ async def get_zabbix_problem_groups(
 
 
 def _load_ai_config(db: Session):
-    """从 SystemSetting 读取 AI 三件套（api_url/api_key/model）；未配置返回 None。"""
+    """从 SystemSetting 读取 AI 配置；总开关关闭或三件套不全返回 None（与报告层 _ai_ready 同口径）。"""
     rows = {r.key: r.value for r in db.query(SystemSetting).all()}
+    if (rows.get("ai_enabled") or "").strip().lower() != "true":
+        return None
     api_url = (rows.get("ai_api_url") or "").strip()
     api_key = (rows.get("ai_api_key") or "").strip()
     model = (rows.get("ai_model") or "").strip()
@@ -474,7 +476,7 @@ async def analyze_zabbix_problem(
     """
     cfg = _load_ai_config(db)
     if cfg is None:
-        raise HTTPException(status_code=400, detail="AI 未配置，请在「系统设置 → AI 分析」中配置模型后重试")
+        raise HTTPException(status_code=400, detail="AI 未启用或未配置，请在「系统设置 → AI 分析」中开启并配置模型后重试")
 
     # 归一为统一契约输入（面板态 → 规范字段）
     norm = normalize_suggestion_problem({

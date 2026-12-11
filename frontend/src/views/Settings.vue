@@ -31,14 +31,14 @@
               <span class="secret-status">{{ form.zabbix_password ? '●●●●●● (已设置)' : '未设置' }}</span>
               <el-button link size="small" @click="editingPass = true; form.zabbix_password = ''">{{ form.zabbix_password ? '修改' : '设置' }}</el-button>
             </template>
-            <el-input v-else v-model="form.zabbix_password" type="password" placeholder="Zabbix 登录密码" show-password @blur="editingPass = false" />
+            <el-input v-else v-model="form.zabbix_password" type="password" placeholder="Zabbix 登录密码" show-password @blur="editingPass = false; if (!form.zabbix_password) form.zabbix_password = savedSecrets.zabbix_password" />
           </el-form-item>
           <el-form-item label="API Token">
             <template v-if="!editingToken">
               <span class="secret-status">{{ form.zabbix_api_token ? '●●●●●● (已设置)' : '未设置' }}</span>
               <el-button link size="small" @click="editingToken = true; form.zabbix_api_token = ''">{{ form.zabbix_api_token ? '修改' : '设置' }}</el-button>
             </template>
-            <el-input v-else v-model="form.zabbix_api_token" type="password" placeholder="API Token" show-password @blur="editingToken = false" />
+            <el-input v-else v-model="form.zabbix_api_token" type="password" placeholder="API Token" show-password @blur="editingToken = false; if (!form.zabbix_api_token) form.zabbix_api_token = savedSecrets.zabbix_api_token" />
           </el-form-item>
           <el-form-item label=" ">
             <el-button size="small" @click="testConnection" :loading="testing" :type="testResult === 'success' ? 'success' : testResult === 'fail' ? 'danger' : undefined">{{ testResult === 'success' ? '✓ 连接成功 ' + testInfo : testResult === 'fail' ? '✗ 连接失败' : '测试连接' }}</el-button>
@@ -95,14 +95,14 @@
                 <span class="sched-desc">汇总上一完整自然月（1~28 号可选）</span>
               </div>
               <div class="sched-actions">
-                <el-button size="small" type="primary" :loading="savingSched" @click="saveSchedule">保存报告调度</el-button>
+                <el-button size="small" type="primary" :loading="savingSched" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveSchedule">保存报告调度</el-button>
                 <span class="sched-desc">保存后即时生效（自动重注册调度）；仅影响全局综合报告，计划报告时间在各计划里配置</span>
               </div>
             </div>
           </el-form-item>
 
           <el-divider />
-          <el-button type="primary" :loading="saving" @click="saveConfig">保存设置</el-button>
+          <el-button type="primary" :loading="saving" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveConfig">保存设置</el-button>
         </el-form>
       </el-tab-pane>
 
@@ -158,7 +158,7 @@
               <span class="secret-status">{{ notify.smtp_password ? '●●●●●● (已设置)' : '未设置' }}</span>
               <el-button link size="small" @click="editingSMTP = true; notify.smtp_password = ''">{{ notify.smtp_password ? '修改' : '设置' }}</el-button>
             </template>
-            <el-input v-else v-model="notify.smtp_password" type="password" placeholder="SMTP 密码或授权码" show-password @blur="editingSMTP = false" />
+            <el-input v-else v-model="notify.smtp_password" type="password" placeholder="SMTP 密码或授权码" show-password @blur="editingSMTP = false; if (!notify.smtp_password) notify.smtp_password = savedSecrets.smtp_password" />
           </el-form-item>
           <el-form-item label="接收测试邮件">
             <el-input v-model="notify.test_email" placeholder="test@example.com" />
@@ -170,7 +170,7 @@
           </el-form-item>
 
           <el-divider />
-          <el-button type="primary" @click="saveNotify">保存通知设置</el-button>
+          <el-button type="primary" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveNotify">保存通知设置</el-button>
         </el-form>
       </el-tab-pane>
 
@@ -200,7 +200,7 @@
               <span class="secret-status">{{ ai.ai_api_key ? '●●●●●● (已设置)' : '未设置' }}</span>
               <el-button link size="small" :disabled="ai.ai_enabled !== 'true'" @click="editingAIKey = true; ai.ai_api_key = ''">{{ ai.ai_api_key ? '修改' : '设置' }}</el-button>
             </template>
-            <el-input v-else v-model="ai.ai_api_key" type="password" placeholder="sk-..." show-password :disabled="ai.ai_enabled !== 'true'" @blur="editingAIKey = false" />
+            <el-input v-else v-model="ai.ai_api_key" type="password" placeholder="sk-..." show-password :disabled="ai.ai_enabled !== 'true'" @blur="editingAIKey = false; if (!ai.ai_api_key) ai.ai_api_key = savedSecrets.ai_api_key" />
           </el-form-item>
           <el-form-item label="模型名称">
             <el-input v-model="ai.ai_model" placeholder="deepseek-chat" :disabled="ai.ai_enabled !== 'true'" />
@@ -237,7 +237,7 @@
             <el-button size="small" @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
               {{ aiTestResult === 'ok' ? '✓ ' + aiTestMsg : aiTestResult === 'fail' ? '✗ ' + aiTestMsg : '测试 AI 连接' }}
             </el-button>
-            <el-button type="primary" :loading="savingAI" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
+            <el-button type="primary" :loading="savingAI" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -340,9 +340,8 @@ async function saveSchedule() {
   try {
     await http.put('/settings', { ...sched })
     ElMessage.success('报告调度已保存并重新注册')
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
-  } finally { savingSched.value = false }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { savingSched.value = false }
 }
 
 const ai = reactive({
@@ -364,37 +363,55 @@ function formatTime(t?: string) {
   return new Date(t).toLocaleString('zh-CN')
 }
 
-async function loadSettings() {
-  try {
-    const res: any = await http.get('/settings')
-    if (res.zabbix_api_url) form.zabbix_api_url = res.zabbix_api_url
-    if (res.zabbix_api_timeout) form.zabbix_api_timeout = Number(res.zabbix_api_timeout)
-    if (res.zabbix_verify_ssl) form.zabbix_verify_ssl = res.zabbix_verify_ssl
-    if (res.zabbix_username) form.zabbix_username = res.zabbix_username
-    if (res.zabbix_password) form.zabbix_password = res.zabbix_password
-    if (res.zabbix_api_token) form.zabbix_api_token = res.zabbix_api_token
-    if (res.system_title) form.system_title = res.system_title
-    if (res.logo_url) form.logo_url = res.logo_url
-    // 全局报告调度（GET /settings 已带默认值）
-    for (const k of Object.keys(sched)) if (res[k]) (sched as any)[k] = String(res[k])
-  } catch { /* ignore */ }
-}
+// 加载失败标记：禁用保存，避免用页面默认值全量覆盖库内配置
+const settingsLoadFailed = ref(false)
+// 服务端已存密钥掩码快照：编辑密钥时 blur 留空则恢复占位，避免状态区误显「未设置」
+const savedSecrets = reactive({ zabbix_password: '', zabbix_api_token: '', smtp_password: '', ai_api_key: '' })
 
-async function loadAI() {
+// 三块配置共用一次 GET /settings，按字段分发到各表单
+async function loadAllSettings() {
+  let res: any
   try {
-    const res: any = await http.get('/settings')
-    if (res.ai_enabled) ai.ai_enabled = res.ai_enabled
-    if (res.ai_api_url) ai.ai_api_url = res.ai_api_url
-    if (res.ai_api_key) ai.ai_api_key = res.ai_api_key
-    if (res.ai_model) ai.ai_model = res.ai_model
-    if (res.ai_provider_preset) ai.ai_provider_preset = res.ai_provider_preset
-    if (res.ai_temperature) ai.ai_temperature = Number(res.ai_temperature)
-    if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
-    if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
-    if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
-    if (res.ai_use_overview) ai.ai_use_overview = res.ai_use_overview
-    if (res.ai_use_suggestions) ai.ai_use_suggestions = res.ai_use_suggestions
-  } catch { /* ignore */ }
+    res = await http.get('/settings')
+    settingsLoadFailed.value = false
+  } catch {
+    settingsLoadFailed.value = true
+    ElMessage.error('设置加载失败，保存已禁用，请刷新页面重试')
+    return
+  }
+  if (res.zabbix_api_url) form.zabbix_api_url = res.zabbix_api_url
+  if (res.zabbix_api_timeout) form.zabbix_api_timeout = Number(res.zabbix_api_timeout)
+  if (res.zabbix_verify_ssl) form.zabbix_verify_ssl = res.zabbix_verify_ssl
+  if (res.zabbix_username) form.zabbix_username = res.zabbix_username
+  if (res.zabbix_password) form.zabbix_password = res.zabbix_password
+  if (res.zabbix_api_token) form.zabbix_api_token = res.zabbix_api_token
+  if (res.system_title) form.system_title = res.system_title
+  if (res.logo_url) form.logo_url = res.logo_url
+  // 全局报告调度（GET /settings 已带默认值）
+  for (const k of Object.keys(sched)) if (res[k]) (sched as any)[k] = String(res[k])
+  if (res.ai_enabled) ai.ai_enabled = res.ai_enabled
+  if (res.ai_api_url) ai.ai_api_url = res.ai_api_url
+  if (res.ai_api_key) ai.ai_api_key = res.ai_api_key
+  if (res.ai_model) ai.ai_model = res.ai_model
+  if (res.ai_provider_preset) ai.ai_provider_preset = res.ai_provider_preset
+  if (res.ai_temperature) ai.ai_temperature = Number(res.ai_temperature)
+  if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
+  if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
+  if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
+  if (res.ai_use_overview) ai.ai_use_overview = res.ai_use_overview
+  if (res.ai_use_suggestions) ai.ai_use_suggestions = res.ai_use_suggestions
+  notify.wechat = res.wechat_webhook || ''
+  notify.dingtalk = res.dingtalk_webhook || ''
+  notify.smtp_host = res.smtp_host || ''
+  notify.smtp_port = Number(res.smtp_port) || 587
+  notify.smtp_from = res.smtp_from || ''
+  notify.smtp_user = res.smtp_user || ''
+  notify.smtp_password = res.smtp_password || ''
+  notify.test_email = res.smtp_test_email || ''
+  savedSecrets.zabbix_password = form.zabbix_password
+  savedSecrets.zabbix_api_token = form.zabbix_api_token
+  savedSecrets.smtp_password = notify.smtp_password
+  savedSecrets.ai_api_key = ai.ai_api_key
 }
 
 async function loadLoginLogs() {
@@ -498,9 +515,8 @@ async function saveAI() {
       ai_use_suggestions: ai.ai_use_suggestions,
     })
     ElMessage.success('AI 设置已保存')
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
-  } finally { savingAI.value = false }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { savingAI.value = false }
 }
 
 async function testSMTP() {
@@ -535,22 +551,8 @@ async function saveNotify() {
       smtp_test_email: notify.test_email,
     })
     ElMessage.success('通知设置已保存')
-  } catch { ElMessage.error('保存失败') }
+  } catch { /* 拦截器已统一提示 */ }
   finally { saving.value = false }
-}
-
-async function loadNotify() {
-  try {
-    const res = await http.get('/settings')
-    notify.wechat = res.wechat_webhook || ''
-    notify.dingtalk = res.dingtalk_webhook || ''
-    notify.smtp_host = res.smtp_host || ''
-    notify.smtp_port = Number(res.smtp_port) || 587
-    notify.smtp_from = res.smtp_from || ''
-    notify.smtp_user = res.smtp_user || ''
-    notify.smtp_password = res.smtp_password || ''
-    notify.test_email = res.smtp_test_email || ''
-  } catch {}
 }
 
 watch(activeTab, (tab) => {
@@ -558,9 +560,7 @@ watch(activeTab, (tab) => {
 })
 
 onMounted(() => {
-  loadSettings()
-  loadNotify()
-  loadAI()
+  loadAllSettings()
 })
 </script>
 

@@ -198,7 +198,13 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+// echarts 按需引入（全量 import ~1MB → 仅折线图所需模块）
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import { graphic } from 'echarts/core'
+echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 import { inspectionAPI, reportAPI } from '@/api'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
@@ -378,7 +384,7 @@ function initTrendChart() {
       lineStyle: { width: 2.5, color: lineColor },
       itemStyle: { color: lineColor, borderColor: dark ? '#0a0a0a' : '#fff', borderWidth: 1.5 },
       areaStyle: {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        color: new graphic.LinearGradient(0, 0, 0, 1, [
           { offset: 0, color: areaTop },
           { offset: 1, color: dark ? 'rgba(246,134,42,0)' : 'rgba(79,107,237,0)' },
         ]),

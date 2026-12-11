@@ -55,28 +55,30 @@ async def lifespan(app: FastAPI):
         from app.models.models import ScheduleJob
         get_scheduler()
         db = SessionLocal()
-        jobs = db.query(ScheduleJob).filter(ScheduleJob.enabled == True).all()
-        if jobs:
-            svc = SchedulerService()
-            for job in jobs:
-                await svc.add_job(job)
-            logger.info(f"已加载 {len(jobs)} 个定时巡检计划")
-        else:
-            logger.warning("无启用的定时巡检计划")
-        # 注册全局综合报告调度（v1.9.0 起仅周报/月报；全局日报已下线，日报由计划轨承担）
         try:
-            svc = SchedulerService()
-            svc.add_digest_jobs()
-            logger.info("综合报告调度已加载")
-        except Exception as e:
-            logger.error(f"加载综合报告调度失败: {e}")
-        # 注册汇总分析计划的报告发送调度（v1.5.0，计划执行任务已含在上方 ScheduleJob 装载中）
-        try:
-            from app.services.plan_service import load_all_plan_jobs
-            load_all_plan_jobs(db)
-        except Exception as e:
-            logger.error(f"加载计划报告调度失败: {e}")
-        db.close()
+            jobs = db.query(ScheduleJob).filter(ScheduleJob.enabled == True).all()
+            if jobs:
+                svc = SchedulerService()
+                for job in jobs:
+                    await svc.add_job(job)
+                logger.info(f"已加载 {len(jobs)} 个定时巡检计划")
+            else:
+                logger.warning("无启用的定时巡检计划")
+            # 注册全局综合报告调度（v1.9.0 起仅周报/月报；全局日报已下线，日报由计划轨承担）
+            try:
+                svc = SchedulerService()
+                svc.add_digest_jobs()
+                logger.info("综合报告调度已加载")
+            except Exception as e:
+                logger.error(f"加载综合报告调度失败: {e}")
+            # 注册汇总分析计划的报告发送调度（v1.5.0，计划执行任务已含在上方 ScheduleJob 装载中）
+            try:
+                from app.services.plan_service import load_all_plan_jobs
+                load_all_plan_jobs(db)
+            except Exception as e:
+                logger.error(f"加载计划报告调度失败: {e}")
+        finally:
+            db.close()   # 异常路径同样归还连接（旧实现中途抛错会泄漏会话）
     except Exception as e:
         logger.error(f"加载定时任务失败: {e}")
     yield

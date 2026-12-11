@@ -1,0 +1,14 @@
+# 构建上下文为 ./backend；Dockerfile 仅 COPY app/ alembic.ini migrations/ entrypoint.sh requirements.txt，
+# 以下排除项均不影响上述 COPY。
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tests/
+.env
+.env.*
+.git/
+*.egg-info/
+.DS_Store

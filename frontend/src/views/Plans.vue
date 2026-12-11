@@ -264,13 +264,18 @@ const sharedMap = computed(() => {
 
 async function load() {
   loading.value = true
+  // 分段捕获：任一请求失败保留其余已加载数据，不再清空 plans（错误 toast 由拦截器统一弹）
   try {
     plans.value = await http.get('/report-plans') as any
     expandedKeys.value = (plans.value as any[]).map((p: any) => p.id)
+  } catch { /* 保留已加载数据 */ }
+  try {
     const tpls: any = await http.get('/templates')
     templates.value = Array.isArray(tpls) ? tpls : (tpls.items || [])
+  } catch { /* 保留已加载数据 */ }
+  try {
     jobs.value = await http.get('/scheduler') as any
-  } catch { plans.value = [] }
+  } catch { /* 保留已加载数据 */ }
   finally { loading.value = false }
 }
 
@@ -292,7 +297,7 @@ async function toggleJob(row: any, v: boolean) {
     await http.put(`/scheduler/${row.id}`, { enabled: v })
     row.enabled = v
     ElMessage.success(v ? '已启用' : '已暂停（下次保存计划时会按计划配置恢复）')
-  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '操作失败') }
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 async function runJob(row: any) {
@@ -302,9 +307,8 @@ async function runJob(row: any) {
     if (resp?.status === 'completed') ElMessage.success('执行完成')
     else ElMessage.warning(`执行结束：${resp?.status || '未知'}`)
     load()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '执行失败')
-  } finally { jobRunning.value = { ...jobRunning.value, [row.id]: false } }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { jobRunning.value = { ...jobRunning.value, [row.id]: false } }
 }
 
 async function removeJob(row: any) {
@@ -312,7 +316,7 @@ async function removeJob(row: any) {
     await http.delete(`/scheduler/${row.id}`)
     ElMessage.success('已删除（不影响计划：保存计划时会自动重建编排）')
     load()
-  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '删除失败') }
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 const histVisible = ref(false)
@@ -356,6 +360,13 @@ async function save() {
   if (method && !target && notifyChannels.value.includes('email')) {
     ElMessage.warning('邮件渠道需要填写收件地址'); return
   }
+  // 发送日判空须在 toDays 兑底之前对原始值按周期校验，避免清空选择被静默替换为默认值
+  if (f.period_type === 'weekly' && !(Array.isArray(f.day_of_week) && f.day_of_week.length)) {
+    ElMessage.warning('请至少选择一个发送日（每周）'); return
+  }
+  if (f.period_type === 'monthly' && !(Array.isArray(f.day_of_month) && f.day_of_month.length)) {
+    ElMessage.warning('请至少选择一个发送日（每月）'); return
+  }
   const body: any = {
     name: f.name.trim(), description: f.description || '', template_ids: f.template_ids,
     period_type: f.period_type, send_time: f.send_time,
@@ -363,8 +374,6 @@ async function save() {
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
     notify_method: method, notify_target: target, enabled: f.enabled,
   }
-  if (!body.day_of_week.length) { ElMessage.warning('请至少选择一个发送日'); return }
-  if (!body.day_of_month.length) { ElMessage.warning('请至少选择一个发送日'); return }
   saving.value = true
   try {
     if (f.id) await http.put(`/report-plans/${f.id}`, body)
@@ -372,9 +381,8 @@ async function save() {
     ElMessage.success(f.id ? '计划已更新，执行编排已同步' : '计划已创建，巡检执行已自动编排')
     drawer.value = false
     load()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
-  } finally { saving.value = false }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { saving.value = false }
 }
 
 async function toggle(row: any, v: boolean) {
@@ -382,7 +390,7 @@ async function toggle(row: any, v: boolean) {
     await http.put(`/report-plans/${row.id}`, { enabled: v })
     row.enabled = v
     ElMessage.success(v ? '已启用（执行任务同步恢复）' : '已停用（执行任务与报告发送一并暂停）')
-  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '操作失败') }
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 async function runNow(row: any) {
@@ -393,9 +401,8 @@ async function runNow(row: any) {
       ElMessage.success(`已生成并发送（收件 ${res.sent_to?.length || 0} 路）`)
       router.push(`/reports/digest/${res.digest_id}`)
     } else ElMessage.warning(res.message || '未生成报告')
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '生成失败')
-  } finally { runningId.value = null }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { runningId.value = null }
 }
 
 function viewReports(row: any) { router.push({ path: '/reports', query: { plan: row.id } }) }
@@ -404,10 +411,12 @@ async function remove(row: any) {
   try {
     await ElMessageBox.confirm(
       `删除计划「${row.name}」？其自动编排的执行任务将被禁用，已生成的报告保留。`, '删除计划', { type: 'warning' })
+  } catch { return /* 取消 */ }
+  try {
     await http.delete(`/report-plans/${row.id}`)
     ElMessage.success('已删除')
     load()
-  } catch { /* 取消 */ }
+  } catch { /* 删除失败由拦截器提示，不再被当作取消吞掉 */ }
 }
 
 onMounted(load)

@@ -121,7 +121,7 @@
           <el-popover placement="left" :width="340" trigger="manual" :visible="aiVisible[row.name]">
             <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
               <template v-if="zabbixAiCache[row.name]">
-                <span class="ai-badge" style="margin-right:6px">AI</span>
+                <span v-if="!zabbixAiCache[row.name].error" class="ai-badge" style="margin-right:6px">AI</span>
                 <AiSuggestionCard :suggestion="zabbixAiCache[row.name].suggestion"
                   :detail="zabbixAiCache[row.name].detail" variant="inline" />
                 <div v-if="!aiCacheConfig.autoTrigger && isStale(row.name)" class="ai-stale-hint">⏰ 已过期 · 点击刷新</div>
@@ -194,7 +194,7 @@
           </div>
           <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
             <template v-if="zabbixAiCache[g.name]">
-              <span class="ai-badge" style="margin-right:6px">AI</span>
+              <span v-if="!zabbixAiCache[g.name].error" class="ai-badge" style="margin-right:6px">AI</span>
               <AiSuggestionCard :suggestion="zabbixAiCache[g.name].suggestion"
                 :detail="zabbixAiCache[g.name].detail" variant="card" />
               <div v-if="!aiCacheConfig.autoTrigger && isStale(g.name)" class="ai-stale-hint">⏰ 已过期 · 点击刷新</div>
@@ -366,7 +366,7 @@ const aiAllLoading = ref(false)
 const aiAllDone = ref(0)
 const aiAllTotal = ref(0)
 const aiDrawerVisible = ref(false)
-const aiAnalyzedCount = computed(() => nonNoiseAggregated.value.filter((g) => zabbixAiCache[g.name]).length)
+const aiAnalyzedCount = computed(() => nonNoiseAggregated.value.filter((g) => zabbixAiCache[g.name] && !zabbixAiCache[g.name].error).length)
 
 function toggleAi(row: any) {
   const id = row.name
@@ -392,7 +392,7 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
   const todo = nonNoiseAggregated.value.filter((g) => {
     const id = g.name
     if (opts?.staleOnly) return isStale(id)
-    return !zabbixAiCache[id]
+    return !zabbixAiCache[id] || !!zabbixAiCache[id].error
   })
   if (!todo.length) {
     if (opts?.staleOnly) ElMessage.info('真实告警中无过期的分析结果')
@@ -401,6 +401,7 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
     return
   }
   aiAllLoading.value = true; aiAllTotal.value = todo.length; aiAllDone.value = 0
+  let failedCount = 0
   for (const g of todo) {
     const id = g.name; aiLoading.value[id] = true
     try {
@@ -408,12 +409,16 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
         name: g.name, severity_label: g.severity_label, hosts: g.hosts || [], count: g.count || 1,
       })
       cacheAiSuccess(id, r)
-    } catch (e: any) { cacheAiError(id, e) }
+    } catch (e: any) { cacheAiError(id, e); failedCount++ }
     finally { aiLoading.value[id] = false; aiAllDone.value++ }
   }
   aiAllLoading.value = false
-  const msg = `已完成 ${aiAllTotal.value} 组真实告警的 AI 分析`
-  ElMessage.success(skippedNoise ? `${msg}（已跳过 ${skippedNoise} 组噪音）` : msg)
+  const noiseSuffix = skippedNoise ? `（已跳过 ${skippedNoise} 组噪音）` : ''
+  if (failedCount) {
+    ElMessage.warning(`AI 分析完成：成功 ${aiAllTotal.value - failedCount} 组，失败 ${failedCount} 组${noiseSuffix}`)
+  } else {
+    ElMessage.success(`已完成 ${aiAllTotal.value} 组真实告警的 AI 分析${noiseSuffix}`)
+  }
   aiDrawerVisible.value = true
 }
 
@@ -422,7 +427,7 @@ function cacheAiSuccess(id: string, r: any) {
 }
 function cacheAiError(id: string, e: any) {
   const detail = e && e.response && e.response.data && e.response.data.detail
-  zabbixAiCache[id] = { suggestion: (typeof detail === 'string' && detail) ? detail : 'AI 分析失败，请检查系统设置中的 AI 模型配置', detail: null, ts: Date.now() }
+  zabbixAiCache[id] = { suggestion: (typeof detail === 'string' && detail) ? detail : 'AI 分析失败，请检查系统设置中的 AI 模型配置', detail: null, ts: Date.now(), error: true }
 }
 
 function maybeAutoTrigger() {

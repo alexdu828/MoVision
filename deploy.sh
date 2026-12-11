@@ -244,7 +244,17 @@ if [ "${BUNDLE:-0}" = "1" ]; then
   resolve_image_names
   tag=$(env_get PATROL_TAG); tag=${tag:-latest}
   OUT="patrol-images-${tag}.tar"
-  docker save -o "$OUT" "$BACKEND_IMG" "$FRONTEND_IMG"
+  # 镜像名一致性：PATROL_REGISTRY 非空时 compose 构建出的镜像带 registry 前缀，
+  # 而目标机 .env 通常无 registry（--offline 按无前缀名找镜像）。
+  # 导出前统一 tag 为无前缀名再 save，保证 load 后 --offline 直接可用。
+  reg=$(env_get PATROL_REGISTRY)
+  if [ -n "$reg" ]; then
+    docker tag "$BACKEND_IMG" "patrol-backend:${tag}"
+    docker tag "$FRONTEND_IMG" "patrol-frontend:${tag}"
+    docker save -o "$OUT" "patrol-backend:${tag}" "patrol-frontend:${tag}"
+  else
+    docker save -o "$OUT" "$BACKEND_IMG" "$FRONTEND_IMG"
+  fi
   echo "离线包已生成: ${OUT} ($(du -h "$OUT" 2>/dev/null | cut -f1))"
   echo "  传输到目标机: scp ${OUT} user@<目标机>:/path/"
   echo "  目标机加载:   docker load -i ${OUT}"

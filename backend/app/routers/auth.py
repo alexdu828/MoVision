@@ -249,7 +249,7 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
 async def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """使用巡检系统本地账号登录（记录登录日志，含轻量防暴破）"""
     client_ip = request.client.host if request.client else ""
-    user_agent = request.headers.get("user-agent", "")
+    user_agent = request.headers.get("user-agent", "")[:500]   # LoginLog.user_agent String(500)，超长截断防 DataError 500
     login_time = datetime.now()
 
     def _fail(reason: str, detail: str, record: bool = True):
@@ -277,9 +277,9 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     if not user_row:
         _fail("no_user", "账号不存在或密码错误")
     if not user_row.is_active:
-        _fail("disabled", "账号不可用，请联系管理员")   # 与不存在/错密同文案，防账号状态枚举
+        _fail("disabled", "账号不存在或密码错误")   # 与不存在/错密同文案，防账号状态枚举
     if user_row.password_hash == DISABLED_HASH or not user_row.password_hash:
-        _fail("need_reset", "账号不可用，请联系管理员")
+        _fail("need_reset", "账号不存在或密码错误")
     if not verify_password(req.password, user_row.password_hash):
         _fail("bad_password", "账号不存在或密码错误")
 

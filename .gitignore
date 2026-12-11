@@ -27,7 +27,7 @@ registry.auth
 # 离线部署镜像包（docker save 产物，体积大，不纳入仓库）
 *.tar.gz
 
-patrol-images-latest.tar
+patrol-images-*.tar
 
 # 本地虚拟环境（uv/pip 创建）
 .venv/

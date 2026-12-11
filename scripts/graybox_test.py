@@ -64,10 +64,14 @@ def pg_exec(sql):
     if not PGPWD:
         return False
     try:
-        subprocess.run(
+        out = subprocess.run(
             ["docker", "exec", "-e", f"PGPASSWORD={PGPWD}", PGCON,
              "psql", "-U", "zabbix", "-d", DBNAME, "-c", sql],
             capture_output=True, text=True, timeout=20)
+        if out.returncode != 0:
+            print(f"[pg_exec] SQL 执行失败(rc={out.returncode}): {sql} — {out.stderr.strip()[:200]}",
+                  file=sys.stderr)
+            return False
         return True
     except Exception:
         return False

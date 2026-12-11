@@ -71,7 +71,7 @@ def _run(fname: str, direction: str) -> str:
 
 def test_all_migrations_compile_pg_dialect():
     files = sorted(VERSIONS.glob("0*.py"))
-    assert len(files) >= 16
+    assert len(files) >= 17
     for f in files:
         stmts = _run(f.name, "upgrade")
         assert stmts.strip(), f"{f.name} upgrade 未产生任何 SQL"
@@ -96,7 +96,7 @@ def test_0016_downgrade_restores_cascade():
     assert "DROP INDEX" in stmts
 
 
-def test_chain_linear_head_0016():
+def test_chain_linear_head_0017():
     prev = None
     for f in sorted(VERSIONS.glob("0*.py")):
         spec = importlib.util.spec_from_file_location(f.stem, f)
@@ -104,7 +104,13 @@ def test_chain_linear_head_0016():
         spec.loader.exec_module(mod)
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0016"
+    assert prev == "0017"
+
+
+def test_0017_biz_date_not_null():
+    stmts = _run("0017_digest_biz_date_not_null.py", "upgrade")
+    assert "SET NOT NULL" in stmts
+    assert "biz_date IS NULL" in stmts  # 兜底回填
 
 
 @pytest.mark.skipif(not os.getenv("PATROL_TEST_PG_URL"),

@@ -64,6 +64,8 @@ DEFAULT_SETTINGS = {
     "digest_weekly_time": "00:30",
     "digest_monthly_day": "1",
     "digest_monthly_time": "00:30",
+    # -- 执行失败一行提醒开关（scheduler 读取；此前不在白名单导致文档宣称可配却永远写不进）--
+    "exec_fail_notify": "true",
 }
 
 DIGEST_SCHEDULE_KEYS = ("digest_weekly_day", "digest_weekly_time",

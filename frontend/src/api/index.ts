@@ -82,7 +82,8 @@ export const templateAPI = {
 /** 巡检执行 API */
 export const inspectionAPI = {
   run: (templateId: number) =>
-    http.post<any, any>(`/inspections/run/${templateId}`),
+    // 巡检执行为长任务，超时与 Plans.vue runJob 对齐（10 分钟），两处调用方同受益
+    http.post<any, any>(`/inspections/run/${templateId}`, null, { timeout: 600000 }),
 
   listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; trigger_type?: string; template_name?: string; start_date?: string; end_date?: string; limit?: number; offset?: number }) =>
     http.get<any, any>('/inspections/tasks', { params }).then((r: any) => r?.items ?? r ?? []),

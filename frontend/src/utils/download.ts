@@ -1,7 +1,17 @@
 // 带鉴权的文件预览/下载工具：token 通过 Authorization 头传递，不再暴露在 URL 中
 import { ElMessage } from 'element-plus'
 
-async function openByAuth(url: string, token: string, asDownload: boolean, filename: string, method = "GET", body: any = null): Promise<void> {
+async function openByAuth(url: string, token: string, asDownload: boolean, filename: string, method = "GET", body: unknown = null): Promise<void> {
+  // 预览需在点击的同步调用栈里先开占位窗口：await fetch 之后再 window.open
+  // 会被 Safari 等浏览器的弹窗拦截器拦掉
+  let win: Window | null = null
+  if (!asDownload) {
+    win = window.open('', '_blank')
+    if (!win) {
+      ElMessage.error('新窗口被浏览器拦截，请允许本站弹出窗口后重试')
+      return
+    }
+  }
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
   if (body !== null) headers["Content-Type"] = "application/json"
   let resp: Response
@@ -11,8 +21,9 @@ async function openByAuth(url: string, token: string, asDownload: boolean, filen
       headers,
       body: body !== null ? JSON.stringify(body) : undefined,
     })
-  } catch (e: any) {
+  } catch (e) {
     console.error("文件获取失败", e)
+    win?.close()
     ElMessage.error("文件获取失败，请检查网络或登录状态后重试")
     return
   }
@@ -27,6 +38,7 @@ async function openByAuth(url: string, token: string, asDownload: boolean, filen
         if (parsed?.detail) msg = String(parsed.detail)
       }
     } catch { /* 非 JSON 错误体则保留通用提示 */ }
+    win?.close()
     ElMessage.error(msg)
     return
   }
@@ -45,7 +57,7 @@ async function openByAuth(url: string, token: string, asDownload: boolean, filen
     a.click()
     document.body.removeChild(a)
   } else {
-    window.open(objUrl, "_blank")
+    win!.location.href = objUrl
   }
   setTimeout(() => URL.revokeObjectURL(objUrl), 60000)
 }
@@ -57,7 +69,7 @@ export async function previewWithAuth(path: string, token?: string | null): Prom
   await openByAuth(base + API_PREFIX + path, token || "", false, "")
 }
 
-export async function downloadWithAuth(path: string, token?: string | null, filename = "download", method = "GET", body: any = null): Promise<void> {
+export async function downloadWithAuth(path: string, token?: string | null, filename = "download", method = "GET", body: unknown = null): Promise<void> {
   const base = (import.meta.env.VITE_API_BASE as string) || ""
   await openByAuth(base + API_PREFIX + path, token || "", true, filename, method, body)
 }

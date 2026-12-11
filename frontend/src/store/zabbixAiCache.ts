@@ -15,6 +15,8 @@ export interface AiSuggestion {
   // 缓存写入时间戳（ms）。P5 新增：用于 TTL 过期判定；
   // 旧会话（P4 及之前）无此字段时 isStale 视为陈旧，触发重新分析，行为自洽。
   ts?: number
+  // AI 分析失败标记：失败条目视为陈旧（自动分析/全部分析会重试），且不展示 AI 成功徽标
+  error?: boolean
 }
 export const zabbixAiCache = reactive<Record<string, AiSuggestion>>({})
 
@@ -63,7 +65,7 @@ export const aiCacheConfig = reactive<AiCacheConfig>({
  */
 export function isStale(key: string): boolean {
   const e = zabbixAiCache[key]
-  if (!e || typeof e.ts !== 'number') return true
+  if (!e || e.error || typeof e.ts !== 'number') return true
   const ttl = (aiCacheConfig.ttlMinutes || 10) * 60_000
   return Date.now() - e.ts > ttl
 }

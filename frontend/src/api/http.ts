@@ -6,7 +6,7 @@ import router from '@/router'
 import { useAuthStore } from '@/store/auth'
 
 const http = axios.create({
-  baseURL: '/api/v1',
+  baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
   timeout: 30000,
   // 注意：不要在此设置实例级 Content-Type: application/json。
   // 否则 axios 会把 FormData（如 Logo 上传）误转为 JSON 字符串发送，
@@ -34,13 +34,15 @@ http.interceptors.response.use(
     const detail = error.response?.data?.detail || error.message
 
     if (status === 401) {
+      // 登录接口自身的 401（密码错误等）交由登录页展示，不走会话过期逻辑
+      if (error.config?.url?.includes('/auth/login')) return Promise.reject(error)
       // 仅清 localStorage 不够：路由守卫以 Pinia store 的 token 判断登录态，
       // 需同步清空 store，否则跳 /login 会被守卫以“已登录”弹回，无法重新登录
       useAuthStore().clearSession()
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
     } else if (status === 403) {
-      ElMessage.error('无权限执行此操作')
+      ElMessage.error(error.response?.data?.detail || '无权限执行此操作')
     } else if (status >= 500) {
       ElMessage.error('服务器错误，请稍后重试')
     } else {

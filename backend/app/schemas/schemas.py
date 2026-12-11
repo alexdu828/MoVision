@@ -359,7 +359,7 @@ class ReportPlanBase(BaseModel):
                                     description="monthly 发送日列表（1~28），可多选")
     exec_lead_minutes: int = Field(60, ge=5, le=720)
     notify_method: str = ""
-    notify_target: str = ""
+    notify_target: str = Field("", max_length=500)   # 对齐列 String(500)，超长 422 而非 DataError 500
 
     @field_validator("period_type")
     @classmethod
@@ -420,7 +420,7 @@ class ReportPlanUpdate(BaseModel):
     day_of_month: list[int] | int | None = None
     exec_lead_minutes: int | None = Field(None, ge=5, le=720)
     notify_method: str | None = None
-    notify_target: str | None = None
+    notify_target: str | None = Field(None, max_length=500)
     enabled: bool | None = None
 
     # 与 Create 同口径校验；None（未传）直接放行

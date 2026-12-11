@@ -139,11 +139,12 @@ def test_unknown_and_wrong_password_share_message(db):
     with pytest.raises(HTTPException) as e2:
         _login(db, password="wrong-password")
     assert e1.value.detail == e2.value.detail  # 不存在与错密同文案，防账号枚举
-    # 禁用账号是有意区分的文案（提示联系管理员），不泄露密码正确性
+    # 禁用/需重置账号与不存在/错密同文案（防账号状态枚举；内部原因记 LoginLog.fail_reason）
     _user(db, username="ghost", active=False)
     with pytest.raises(HTTPException) as e3:
         _login(db, username="ghost")
-    assert e3.value.status_code == 401 and "管理员" in e3.value.detail
+    assert e3.value.status_code == 401 and e3.value.detail == e1.value.detail
+    assert db.query(LoginLog).filter(LoginLog.fail_reason == "disabled").count() == 1
 
 
 # ─── JWT：过期 / 非法 / pv 失效 ───────────────────────────

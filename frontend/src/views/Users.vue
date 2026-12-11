@@ -32,7 +32,7 @@
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <div class="cell-ops">
-              <el-button link type="primary" @click="openRole(row)">改角色</el-button>
+              <el-button link type="primary" :disabled="row.username === authStore.username" :title="row.username === authStore.username ? '不能修改当前登录用户自己的角色' : undefined" @click="openRole(row)">改角色</el-button>
               <el-button link type="primary" @click="openReset(row)">重置密码</el-button>
               <el-button
                 v-if="row.is_active"
@@ -144,9 +144,8 @@ async function load() {
   loading.value = true
   try {
     users.value = await userAPI.list()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '加载失败')
-  } finally {
+  } catch { /* 拦截器已统一提示 */ }
+  finally {
     loading.value = false
   }
 }
@@ -178,9 +177,8 @@ async function submitCreate() {
     ElMessage.success('创建成功')
     createDialog.value = false
     load()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '创建失败')
-  } finally {
+  } catch { /* 拦截器已统一提示 */ }
+  finally {
     submitting.value = false
   }
 }
@@ -194,15 +192,19 @@ function openRole(row: PatrolUser) {
   roleDialog.value = true
 }
 async function submitRole() {
+  try {
+    await ElMessageBox.confirm(
+      `将用户「${roleForm.username}」的角色改为「${roleLabel(roleForm.role)}」？权限变更即时生效。`,
+      '修改角色', { type: 'warning' })
+  } catch { return }
   submitting.value = true
   try {
     await userAPI.updateRole(roleForm.username, roleForm.role)
     ElMessage.success('角色已更新')
     roleDialog.value = false
     load()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '更新失败')
-  } finally {
+  } catch { /* 拦截器已统一提示 */ }
+  finally {
     submitting.value = false
   }
 }
@@ -231,9 +233,8 @@ async function submitReset() {
     ElMessage.success('密码已重置')
     resetDialog.value = false
     load()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '重置失败')
-  } finally {
+  } catch { /* 拦截器已统一提示 */ }
+  finally {
     submitting.value = false
   }
 }
@@ -249,9 +250,7 @@ async function toggleActive(row: PatrolUser, enable: boolean) {
     enable ? await userAPI.enable(row.username) : await userAPI.disable(row.username)
     ElMessage.success(enable ? '已启用' : '已禁用')
     load()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '操作失败')
-  }
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 // 删除
@@ -265,9 +264,7 @@ async function remove(row: PatrolUser) {
     await userAPI.remove(row.username)
     ElMessage.success('已删除')
     load()
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '删除失败')
-  }
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 onMounted(load)

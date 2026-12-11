@@ -322,7 +322,7 @@ class DigestReport(Base):
     #   计划轨：一律 = 发送日（date_end.date()；v1.6.0 多发送日：同一周期内多个发送日各出一份累计报告）
     #   全局轨：weekly/monthly = 周期起始日（date_start.date()）；存量全局日报 = 触发日
     # 与 period_type、plan_id 组成 UNIQUE(period_type, biz_date, plan_id)，从库层面杜绝重复生成。
-    biz_date = Column(Date, index=True, comment="业务日期（判重键）：计划轨=发送日；全局周/月=周期起始日")
+    biz_date = Column(Date, index=True, nullable=False, comment="业务日期（判重键）：计划轨=发送日；全局周/月=周期起始日")
     child_ids = Column(JSON, default=list, comment="v1.9.0 前周/月报纳入的每日全局日报ID（历史钻取）；新行恒为空")
     total_reports = Column(Integer, default=0, comment="汇总计数（语义随类型：计划报告=覆盖模板数；全局周/月报=有数据天数）")
     total_hosts = Column(Integer, default=0, comment="主机数（计划=覆盖模板主机合计；全局周/月报=单日峰值）")

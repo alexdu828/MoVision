@@ -444,9 +444,14 @@ class ReportService:
                 )
 
             n_unresolved = sum(1 for g in patrol_groups.values() if g["unresolved_hosts"])
+            # 注：容器 Python 3.11 的 f-string 表达式部分不允许反斜杠（3.12 才放开），
+            # 含引号的 span 先拼好再插值
+            unresolved_note = (
+                f'，<span class="status-unresolved">{n_unresolved} 类未解决</span>'
+                if n_unresolved else "，全部已恢复"
+            )
             alert_html = (
-                f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类'
-                f'{f"，<span class=\"status-unresolved\">{n_unresolved} 类未解决</span>" if n_unresolved else "，全部已恢复"})</h3>'
+                f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类{unresolved_note})</h3>'
                 f'<div class="alert-table-wrap"><table class="alert-table">'
                 f'<thead><tr><th>检查项</th><th>级别</th><th>影响主机</th><th>状态</th><th>持续</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></div>'

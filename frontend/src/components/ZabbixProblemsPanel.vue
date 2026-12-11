@@ -211,7 +211,7 @@
     </el-drawer>
 
     <!-- 噪音规则弹窗 -->
-    <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" width="520px" append-to-body>
+    <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" :width="'min(520px, 94vw)'" append-to-body>
       <div style="font-size:12px;color:var(--c-text-muted);line-height:1.6;margin-bottom:12px">
         告警名称包含以下任意<strong>子串</strong>即判定为「噪音」。
       </div>

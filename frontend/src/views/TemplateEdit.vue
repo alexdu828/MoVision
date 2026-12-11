@@ -1,6 +1,6 @@
 <template>
   <div class="page-container" style="max-width: 1100px; margin: 0 auto">
-    <h2 class="card-margin">{{ isEdit ? '编辑模板' : '创建巡检模板' }}</h2>
+    <PageHeader :title="isEdit ? '编辑模板' : '创建巡检模板'" />
 
     <el-steps :active="step" simple style="margin-bottom: 20px">
       <el-step title="选择巡检目标" icon="Monitor" />
@@ -240,7 +240,7 @@
     </div>
 
     <!-- 预览匹配弹窗 -->
-    <el-dialog v-model="preview.visible" title="预览匹配" width="800px" @close="onPreviewClose">
+    <el-dialog v-model="preview.visible" title="预览匹配" :width="'min(800px, 94vw)'" @close="onPreviewClose">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
         <span style="font-size:13px;color:var(--c-text-sub);flex-shrink:0">样例主机</span>
         <el-select v-model="preview.hostId" filterable size="small" style="width:260px" @change="runPreview">

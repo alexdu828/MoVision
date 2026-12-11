@@ -1,0 +1,249 @@
+<!doctype html><html><head><meta charset="utf-8"/>
+<style>
+body{margin:0;padding:28px;font-family:'Inter',-apple-system,'PingFang SC',sans-serif;background:#0A0F1F;color:#8A93A6}
+h1{font-size:15px;font-weight:600;color:#C8D8F0;margin:0 0 18px;letter-spacing:.02em}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:1520px}
+.head{margin:6px 2px 10px;font-size:11px;color:#5A6A8A;letter-spacing:.08em;text-transform:uppercase}
+.panel-dk,.panel-lt{border-radius:16px;padding:22px 20px;display:flex;align-items:center;justify-content:center;gap:28px;flex-wrap:wrap;min-height:250px}
+.panel-dk{background:#0A0F1F;border:1px solid rgba(139,92,246,0.25)}
+.panel-lt{background:#F4F6FC;border:1px solid #DDE3F0}
+svg.lock{width:100%;max-width:760px;height:auto;display:block}
+svg.sq{width:160px;height:160px;display:block}
+svg.mid{width:220px;height:auto;display:block}
+</style></head><body>
+<h1>巡脉 PulseWalk · 浏览器实渲核对</h1>
+<div class="grid">
+  <div><div class="head">横排锁版 · 深色背景</div><div class="panel-dk"><svg class="lock" viewBox="0 0 820 176">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#A5B4FC"/>
+      <stop offset="1" stop-color="#C4B5FD"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 脉动图标 -->
+  <g transform="translate(18 24) scale(0.25)">
+    <path d="M 76 316
+             C 108 316 124 316 140 316
+             C 152 316 160 316 166 306
+             C 174 292 180 268 196 268
+             C 212 268 220 294 228 306
+             C 235 316 246 316 258 316
+             C 286 316 302 314 312 300
+             C 318 290 322 262 336 262
+             C 348 262 356 292 362 306
+             C 368 318 380 320 394 318
+             C 412 315 424 306 436 292"
+        fill="none" stroke="url(#brand)" stroke-width="130" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="452" cy="272" r="62" fill="#E8F0FC"/>
+  </g>
+
+  <!-- 中文字标：巡脉（楷/行书优先） -->
+  <text x="196" y="84" fill="#E8F0FC"
+        font-family="'Kaiti SC','STKaiti','KaiTi','楷体','LXGW WenKai','PingFang SC',serif"
+        font-size="82" font-weight="700" letter-spacing="0.06em">巡脉</text>
+
+  <!-- 拉丁字标 -->
+  <text x="199" y="140" fill="url(#brand)"
+        font-family="'Outfit','Inter','Avenir Next',sans-serif"
+        font-size="30" font-weight="600" letter-spacing="0.32em">PULSEWALK</text>
+</svg></div></div>
+  <div><div class="head">横排锁版 · 浅色背景</div><div class="panel-lt"><svg class="lock" viewBox="0 0 820 176">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4F6BED"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 脉动图标 -->
+  <g transform="translate(18 24) scale(0.25)">
+    <path d="M 76 316
+             C 108 316 124 316 140 316
+             C 152 316 160 316 166 306
+             C 174 292 180 268 196 268
+             C 212 268 220 294 228 306
+             C 235 316 246 316 258 316
+             C 286 316 302 314 312 300
+             C 318 290 322 262 336 262
+             C 348 262 356 292 362 306
+             C 368 318 380 320 394 318
+             C 412 315 424 306 436 292"
+        fill="none" stroke="url(#brand)" stroke-width="130" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="452" cy="272" r="62" fill="#0F172A"/>
+  </g>
+
+  <!-- 中文字标：巡脉（楷/行书优先） -->
+  <text x="196" y="84" fill="#0F172A"
+        font-family="'Kaiti SC','STKaiti','KaiTi','楷体','LXGW WenKai','PingFang SC',serif"
+        font-size="82" font-weight="700" letter-spacing="0.06em">巡脉</text>
+
+  <!-- 拉丁字标 -->
+  <text x="199" y="140" fill="url(#brand)"
+        font-family="'Outfit','Inter','Avenir Next',sans-serif"
+        font-size="30" font-weight="600" letter-spacing="0.32em">PULSEWALK</text>
+</svg></div></div>
+  <div><div class="head">图标 · 渐变底板 + 线形 · 深色</div><div class="panel-dk"><svg class="sq" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4F6BED"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="lineG" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#E4E9FF"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.16" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1E2A8A" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- 渐变圆角底板 -->
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#tile)" filter="url(#soft)"/>
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#sheen)"/>
+
+  <!-- 探脉涟漪：自“脉动峰”散开的两道回声波 -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M 246 118 A 86 86 0 0 1 340 164" stroke-width="12" opacity="0.6"/>
+    <path d="M 228 100 A 124 124 0 0 1 362 148" stroke-width="12" opacity="0.36"/>
+  </g>
+
+  <!-- 流动脉动波（巡·探脉）：整体略下移取得视觉居中 -->
+  <g transform="translate(0 12)">
+    <path d="M 92 316
+             C 120 316 132 316 148 316
+             C 160 316 166 316 172 308
+             C 180 296 186 272 200 272
+             C 214 272 220 296 228 308
+             C 234 317 244 316 256 316
+             C 282 316 296 316 306 304
+             C 312 296 316 268 330 268
+             C 342 268 348 296 354 310
+             C 358 320 368 322 380 322
+             C 396 322 408 314 420 300"
+        fill="none" stroke="url(#lineG)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- 末端“心脉点”：一次心跳的落点 -->
+    <circle cx="432" cy="284" r="20" fill="#ffffff"/>
+    <circle cx="432" cy="284" r="34" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="8" stroke-linecap="round">
+      <animate attributeName="r" values="32;56" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.55;0" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg><svg class="mid" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4F6BED"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 流动脉动波：一次完整的“心脉”起伏 -->
+  <path d="M 76 316
+           C 108 316 124 316 140 316
+           C 152 316 160 316 166 306
+           C 174 292 180 268 196 268
+           C 212 268 220 294 228 306
+           C 235 316 246 316 258 316
+           C 286 316 302 314 312 300
+           C 318 290 322 262 336 262
+             C 348 262 356 292 362 306
+             C 368 318 380 320 394 318
+             C 412 315 424 306 436 292"
+      fill="none" stroke="url(#brand)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 末端心脉点 + 涟漪（可感知） -->
+  <g>
+    <circle cx="452" cy="272" r="15" fill="url(#brand)"/>
+    <circle cx="452" cy="272" r="30" fill="none" stroke="url(#brand)" stroke-opacity="0.35" stroke-width="7" stroke-linecap="round">
+      <animate attributeName="r" values="30;60" dur="2.6s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.4;0" dur="2.6s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg></div></div>
+  <div><div class="head">图标 · 渐变底板 + 线形 · 浅色</div><div class="panel-lt"><svg class="sq" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4F6BED"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="lineG" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#E4E9FF"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.16" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1E2A8A" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- 渐变圆角底板 -->
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#tile)" filter="url(#soft)"/>
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#sheen)"/>
+
+  <!-- 探脉涟漪：自“脉动峰”散开的两道回声波 -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M 246 118 A 86 86 0 0 1 340 164" stroke-width="12" opacity="0.6"/>
+    <path d="M 228 100 A 124 124 0 0 1 362 148" stroke-width="12" opacity="0.36"/>
+  </g>
+
+  <!-- 流动脉动波（巡·探脉）：整体略下移取得视觉居中 -->
+  <g transform="translate(0 12)">
+    <path d="M 92 316
+             C 120 316 132 316 148 316
+             C 160 316 166 316 172 308
+             C 180 296 186 272 200 272
+             C 214 272 220 296 228 308
+             C 234 317 244 316 256 316
+             C 282 316 296 316 306 304
+             C 312 296 316 268 330 268
+             C 342 268 348 296 354 310
+             C 358 320 368 322 380 322
+             C 396 322 408 314 420 300"
+        fill="none" stroke="url(#lineG)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- 末端“心脉点”：一次心跳的落点 -->
+    <circle cx="432" cy="284" r="20" fill="#ffffff"/>
+    <circle cx="432" cy="284" r="34" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="8" stroke-linecap="round">
+      <animate attributeName="r" values="32;56" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.55;0" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg><svg class="mid" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4F6BED"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 流动脉动波：一次完整的“心脉”起伏 -->
+  <path d="M 76 316
+           C 108 316 124 316 140 316
+           C 152 316 160 316 166 306
+           C 174 292 180 268 196 268
+           C 212 268 220 294 228 306
+           C 235 316 246 316 258 316
+           C 286 316 302 314 312 300
+           C 318 290 322 262 336 262
+             C 348 262 356 292 362 306
+             C 368 318 380 320 394 318
+             C 412 315 424 306 436 292"
+      fill="none" stroke="url(#brand)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 末端心脉点 + 涟漪（可感知） -->
+  <g>
+    <circle cx="452" cy="272" r="15" fill="url(#brand)"/>
+    <circle cx="452" cy="272" r="30" fill="none" stroke="url(#brand)" stroke-opacity="0.35" stroke-width="7" stroke-linecap="round">
+      <animate attributeName="r" values="30;60" dur="2.6s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.4;0" dur="2.6s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+</svg></div></div>
+</div>
+</body></html>

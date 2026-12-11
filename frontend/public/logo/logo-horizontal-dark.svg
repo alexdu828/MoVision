@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 176">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#A5B4FC"/>
+      <stop offset="1" stop-color="#C4B5FD"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 脉动图标 -->
+  <g transform="translate(18 24) scale(0.25)">
+    <path d="M 76 316
+             C 108 316 124 316 140 316
+             C 152 316 160 316 166 306
+             C 174 292 180 268 196 268
+             C 212 268 220 294 228 306
+             C 235 316 246 316 258 316
+             C 286 316 302 314 312 300
+             C 318 290 322 262 336 262
+             C 348 262 356 292 362 306
+             C 368 318 380 320 394 318
+             C 412 315 424 306 436 292"
+        fill="none" stroke="url(#brand)" stroke-width="130" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="452" cy="272" r="62" fill="#E8F0FC"/>
+  </g>
+
+  <!-- 中文字标：巡脉（楷/行书优先） -->
+  <text x="196" y="84" fill="#E8F0FC"
+        font-family="'Kaiti SC','STKaiti','KaiTi','楷体','LXGW WenKai','PingFang SC',serif"
+        font-size="82" font-weight="700" letter-spacing="0.06em">巡脉</text>
+
+  <!-- 拉丁字标 -->
+  <text x="199" y="140" fill="url(#brand)"
+        font-family="'Outfit','Inter','Avenir Next',sans-serif"
+        font-size="30" font-weight="600" letter-spacing="0.32em">PULSEWALK</text>
+</svg>

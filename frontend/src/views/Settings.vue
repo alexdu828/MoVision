@@ -1,6 +1,6 @@
 <template>
   <div class="page-container">
-    <h2 class="card-margin">系统设置</h2>
+    <PageHeader title="系统设置" />
 
     <el-tabs v-model="activeTab" type="border-card">
       <!-- ⚙ 系统配置 -->

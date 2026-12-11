@@ -1,12 +1,10 @@
 <template>
   <div class="page">
-    <div class="page-header">
-      <div>
-        <h2 class="page-title">用户管理</h2>
-        <p class="page-desc">管理巡检系统本地账号、角色与密码</p>
-      </div>
-      <el-button type="primary" @click="openCreate">新增用户</el-button>
-    </div>
+    <PageHeader title="用户管理" desc="管理巡检系统本地账号、角色与密码">
+      <template #actions>
+        <el-button type="primary" @click="openCreate">新增用户</el-button>
+      </template>
+    </PageHeader>
 
     <el-card shadow="never" class="table-card">
       <el-table :data="users" v-loading="loading" style="width: 100%">
@@ -55,7 +53,7 @@
     </el-card>
 
     <!-- 新增用户 -->
-    <el-dialog v-model="createDialog" title="新增用户" width="440px">
+    <el-dialog v-model="createDialog" title="新增用户" :width="'min(440px, 94vw)'">
       <el-form ref="createRef" :model="createForm" :rules="createRules" label-width="90px">
         <el-form-item label="用户名" prop="username">
           <el-input v-model="createForm.username" autocomplete="off" />
@@ -80,7 +78,7 @@
     </el-dialog>
 
     <!-- 改角色 -->
-    <el-dialog v-model="roleDialog" title="修改角色" width="380px">
+    <el-dialog v-model="roleDialog" title="修改角色" :width="'min(380px, 94vw)'">
       <el-form label-width="80px">
         <el-form-item label="用户名">
           <span>{{ roleForm.username }}</span>
@@ -100,7 +98,7 @@
     </el-dialog>
 
     <!-- 重置密码 -->
-    <el-dialog v-model="resetDialog" title="重置密码" width="400px">
+    <el-dialog v-model="resetDialog" title="重置密码" :width="'min(400px, 94vw)'">
       <el-form ref="resetRef" :model="resetForm" :rules="resetRules" label-width="90px">
         <el-form-item label="用户名">
           <span>{{ resetForm.username }}</span>
@@ -277,13 +275,5 @@ onMounted(load)
 
 <style scoped>
 .page { padding: 20px; }
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-family: 'Outfit', 'Inter', sans-serif; color: var(--c-text); margin: 0; }
-.page-desc { font-size: 13px; color: var(--c-text-muted); margin: 4px 0 0; }
 .table-card { border: 1px solid var(--c-border); }
 </style>

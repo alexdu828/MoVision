@@ -108,7 +108,8 @@ class ReportService:
 
     def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, duration_results: list | None = None, period: str | None = None) -> str:
         """生成 HTML 巡检报告（含矩阵总览、TOP排名、告警列表、AI分析）"""
-        sev_color = {"healthy": "#1a1a1a", "warning": "#cc9900", "error": "#cc0000", "critical": "#000000", "unknown": "#999999"}
+        # 与站内/综合报告一致的语义色（文本级取深一档保证白底可读）
+        sev_color = {"healthy": "#475569", "warning": "#D97706", "error": "#DC2626", "critical": "#BE123C", "unknown": "#94A3B8"}
         sev_label = {"healthy": "健康", "warning": "告警", "error": "错误", "critical": "严重", "unknown": "未知"}
         sev_icon = {"healthy": "●", "warning": "▲", "error": "■", "critical": "■", "unknown": "○"}
 
@@ -302,7 +303,7 @@ class ReportService:
 
             matrix_rows += f"""<tr>
                 <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{escape(hname)}</span></td>
-                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=90 and "#000" or host_scores.get(hname,0)>=70 and "#cc9900" or "#cc0000"}">{int(host_scores.get(hname,0))}</span></td>
+                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=80 and "#059669" or host_scores.get(hname,0)>=60 and "#D97706" or "#E11D48"}">{int(host_scores.get(hname,0))}</span></td>
                 {cells}
             </tr>"""
 
@@ -346,21 +347,22 @@ class ReportService:
             )
             rows = ""
             for idx, (raw_val, hn, cn, cv, unit, sev) in enumerate(top_n, 1):
-                c = sev_color.get(sev, "#333")
+                rank_cls = "rank" + (f" top{idx}" if idx <= 3 else "")
+                c = sev_color.get(sev, "#475569")
                 bar_pct = min(raw_val / mx * 100, 100) if mx > 0 else 0
                 if is_pct_group:
                     if raw_val < 60:
-                        bar_clr = "#000"
+                        bar_clr = "#22D3A5"      # 低使用率=正常
                     elif raw_val < 85:
-                        bar_clr = "#cc9900"
+                        bar_clr = "#D97706"      # 中=告警
                     else:
-                        bar_clr = "#cc0000"
+                        bar_clr = "#E11D48"      # 高=严重
                 else:
-                    bar_clr = "#000"
+                    bar_clr = "#4F6BED"          # 非百分比指标用品牌蓝
                 # 实例标签缩略
                 label = cn.split(" · ", 1)[1] if " · " in cn else ""
                 rows += f"""<tr>
-                    <td class="rank">#{idx}</td>
+                    <td class="{rank_cls}">#{idx}</td>
                     <td class="top-host">{escape(hn)}<span class="top-inst">{escape(label)}</span></td>
                     <td class="top-bar-cell">
                         <span class="top-bar-val" style="color:{c}">{escape(cv)}<span class="top-raw"> {escape(unit)}</span></span>
@@ -502,466 +504,360 @@ class ReportService:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(task_name)} — 巡检报告</title>
 <style>
+/* ============================================================
+   Zabbix 智能巡检 · 完整报告统一皮肤
+   与站内 UI / 计划报告 / 综合报告同一套 Sentinel 设计语言：
+   页面 #F1F5FB · 卡片白 · 品牌 #4F6BED→#7C3AED · 语义色 ok/warn/danger
+   标题 Inter/Outfit · 数字 JetBrains Mono · 无黑色粗边框、无全大写 9px
+   ============================================================ */
 
-* {{ margin:0; padding:0; box-sizing:border-box; }}
+* {{ margin: 0; padding: 0; box-sizing: border-box; }}
+:root {{
+  --page: #F1F5FB; --card: #FFFFFF; --line: #E2E8F0; --line-soft: #F1F5F9;
+  --text: #0F172A; --sub: #475569; --muted: #64748B; --faint: #94A3B8;
+  --soft: #F8FAFC; --tag: #F1F5F9;
+  --blue: #4F6BED; --blue-deep: #3B57E0; --blue-soft: #EEF0FD; --violet: #7C3AED;
+  --ok: #22D3A5; --ok-deep: #059669; --ok-soft: #ECFDF5;
+  --warn: #F59E0B; --warn-deep: #D97706; --warn-soft: #FFFBEB;
+  --danger: #F43F5E; --danger-deep: #E11D48; --danger-soft: #FFF1F3;
+  --crit-deep: #BE123C;
+  --info: #38BDF8; --info-deep: #0EA5E9;
+}}
+html {{ -webkit-text-size-adjust: 100%; }}
 body {{
-    font-family: -apple-system, 'Helvetica Neue', 'PingFang SC', sans-serif;
-    background: #fff; color: #000; font-size: 13px; line-height: 1.5;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif;
+  background: var(--page); color: var(--text); font-size: 13px; line-height: 1.6;
 }}
-.report-container {{ max-width: 1180px; margin: 0 auto; background: #fff; min-height: 100vh; }}
 
-/* ---- Header (Sentinel brand) ---- */
+.report-container {{
+  max-width: 1180px; margin: 22px auto; background: var(--card);
+  border-radius: 16px; border: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+  overflow: hidden; min-height: calc(100vh - 44px);
+}}
+
+/* ─── 品牌头 ─────────────────────────────────────────── */
 .report-header {{
-    background: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
-    color: #fff; padding: 24px 36px 20px;
-    border-bottom: none;
+  background: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
+  color: #fff; padding: 26px 36px 22px;
 }}
-.header-top {{ display: flex; justify-content: space-between; align-items: center; }}
-.logo-area {{ display: flex; align-items: center; gap: 16px; }}
+.header-top {{ display: flex; justify-content: space-between; align-items: center; gap: 16px; }}
+.logo-area {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .logo-icon {{
-    font-size: 20px; font-weight: 900; width: 44px; height: 44px;
-    background: #fff; color: #4F6BED; display: flex; align-items: center; justify-content: center;
-    border-radius: 10px;
+  font-size: 20px; font-weight: 900; width: 46px; height: 46px; flex: 0 0 46px;
+  background: #fff; color: #4F6BED; display: flex; align-items: center; justify-content: center;
+  border-radius: 13px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
 }}
-.report-title {{ font-size: 22px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }}
-.report-subtitle {{ font-size: 11px; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }}
-.report-subtitle-label {{ opacity: .6; }}
+.report-title {{ font-size: 21px; font-weight: 800; letter-spacing: 0.01em; line-height: 1.3; }}
 .report-tag {{
-    font-size: 10px; font-weight: 700; color: #4F6BED; background: #fff;
-    padding: 1px 8px; border-radius: 3px; margin-left: 10px;
-    vertical-align: middle; letter-spacing: 0; text-transform: none;
+  font-size: 10px; font-weight: 700; color: #4F6BED; background: #fff;
+  padding: 2px 9px; border-radius: 999px; margin-left: 10px; vertical-align: 3px;
 }}
-.score-highlight {{ font-size: 20px; font-weight: 900; color: #fff; }}
-.header-actions {{ display: flex; gap: 12px; }}
+.report-subtitle {{ font-size: 12px; margin-top: 5px; color: rgba(255, 255, 255, 0.88); }}
+.report-subtitle-label {{ opacity: 0.78; margin-right: 2px; }}
+.score-highlight {{
+  font-size: 22px; font-weight: 900; color: #fff; vertical-align: -2px;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+}}
+.header-actions {{ display: flex; gap: 10px; flex: 0 0 auto; }}
 .export-btn {{
-    background: #fff; color: #4F6BED; padding: 6px 18px;
-    font-size: 10px; font-weight: 700; text-decoration: none;
-    border: 2px solid #fff; text-transform: uppercase; letter-spacing: 1px;
-    border-radius: 6px; transition: opacity 0.15s;
+  background: rgba(255, 255, 255, 0.14); color: #fff; padding: 7px 18px;
+  font-size: 11px; font-weight: 700; text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 999px;
+  transition: background 0.15s, opacity 0.15s; cursor: pointer; letter-spacing: 0.04em;
 }}
-.export-btn:hover {{ opacity: 0.7; }}
-.export-btn-pdf {{ background: transparent; color: #fff; border-color: #fff; }}
+.export-btn:hover {{ background: rgba(255, 255, 255, 0.26); }}
+.export-btn-pdf {{ background: #fff; color: #4F6BED; border-color: #fff; }}
+.export-btn-pdf:hover {{ background: #EEF0FD; }}
 
-/* ---- Info Bar ---- */
+/* ─── Meta 信息条 ────────────────────────────────────── */
 .info-bar {{
-    display: flex; background: #fff;
-    border-bottom: 1px solid #ccc;
+  display: flex; background: var(--soft);
+  border-bottom: 1px solid var(--line-soft);
+  padding: 0 36px;
 }}
 .info-item {{
-    flex: 1; padding: 14px 20px; border-right: 1px solid #e5e5e5;
-    text-align: left;
+  flex: 1; padding: 13px 16px 12px; text-align: left;
+  border-right: 1px solid var(--line-soft);
 }}
 .info-item:last-child {{ border-right: none; }}
+.info-item:first-child {{ padding-left: 0; }}
 .info-label {{
-    display: block; font-size: 8px; color: #999;
-    text-transform: uppercase; letter-spacing: 1.5px; font-weight: 700;
-    margin-bottom: 3px;
+  display: block; font-size: 9px; color: var(--faint);
+  letter-spacing: 0.09em; font-weight: 700; text-transform: uppercase;
+  margin-bottom: 2px;
 }}
-.info-value {{ font-size: 12px; font-weight: 700; color: #000; }}
+.info-value {{ font-size: 13px; font-weight: 700; color: var(--text); }}
 
-/* ---- Summary Cards ---- */
-.summary-cards {{ display: flex; gap: 12px; padding: 32px 36px 20px; }}
+/* ─── 摘要卡片 ───────────────────────────────────────── */
+.summary-cards {{ display: flex; gap: 12px; padding: 24px 36px 4px; }}
 .card {{
-    flex: 1; min-width: 100px; padding: 16px 16px 14px;
-    text-align: left; background: #fff;
-    border: 1px solid #e5e5e5; border-left: 5px solid #ccc;
-    font-weight: 500;
+  flex: 1; min-width: 0; padding: 15px 14px 13px; text-align: left;
+  background: var(--card); border: 1px solid var(--line);
+  border-left: 4px solid var(--line); border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }}
-.card-num {{ font-size: 32px; font-weight: 900; line-height: 1.1; font-family: 'JetBrains Mono', monospace; }}
-.card-lbl {{ font-size: 11px; color: #666; margin-top: 5px; font-weight: 600; }}
-.card-total {{ border-left-color: #6366f1; }}
-.card-total .card-num {{ color: #6366f1; }}
-.card-healthy {{ border-left-color: #16a34a; }}
-.card-healthy .card-num {{ color: #16a34a; }}
-.card-warning {{ border-left-color: #d97706; }}
-.card-warning .card-num {{ color: #d97706; }}
-.card-error {{ border-left-color: #dc2626; }}
-.card-error .card-num {{ color: #dc2626; }}
-.card-critical {{ border-left-color: #991b1b; }}
-.card-critical .card-num {{ color: #991b1b; }}
-.card-mttr {{ border-left-color: #2563eb; }}
-.card-mttr .card-num {{ color: #2563eb; }}
+.card-num {{
+  font-size: 26px; font-weight: 800; line-height: 1.15;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}}
+.card-lbl {{ font-size: 11px; color: var(--muted); margin-top: 4px; font-weight: 600; }}
+.card-total {{ border-left-color: var(--blue); }}
+.card-total .card-num {{ color: var(--blue); }}
+.card-healthy {{ border-left-color: var(--ok); }}
+.card-healthy .card-num {{ color: var(--ok-deep); }}
+.card-warning {{ border-left-color: var(--warn); }}
+.card-warning .card-num {{ color: var(--warn-deep); }}
+.card-error {{ border-left-color: var(--danger); }}
+.card-error .card-num {{ color: var(--danger-deep); }}
+.card-critical {{ border-left-color: var(--danger-deep); }}
+.card-critical .card-num {{ color: var(--crit-deep); }}
+.card-mttr {{ border-left-color: var(--info); }}
+.card-mttr .card-num {{ color: var(--info-deep); font-size: 22px; }}
 
-/* ---- Sections ---- */
-.section {{ padding: 28px 36px; border-top: 2px solid #000; }}
+/* ─── 分节 ───────────────────────────────────────────── */
+.section {{ padding: 22px 36px 28px; border-top: 1px solid var(--line-soft); }}
 .section h2 {{
-    font-size: 14px; font-weight: 900; color: #000;
-    margin-bottom: 16px; text-transform: uppercase; letter-spacing: 1.5px;
-    padding-bottom: 8px; border-bottom: 2px solid #000;
-    display: flex; align-items: center; gap: 10px;
+  font-size: 15px; font-weight: 800; color: var(--text);
+  margin-bottom: 14px; display: flex; align-items: center; gap: 9px;
+  letter-spacing: 0.01em;
+}}
+.section h2::before {{
+  content: ""; width: 4px; height: 15px; border-radius: 3px; flex: 0 0 4px;
+  background: linear-gradient(180deg, #4F6BED, #7C3AED);
+}}
+.sub-title {{
+  font-size: 13px; font-weight: 700; color: var(--sub);
+  margin: 6px 0 10px;
 }}
 
-/* ---- Matrix Table ---- */
+/* ─── 指标矩阵 ───────────────────────────────────────── */
+.matrix-top-layout {{ display: flex; gap: 20px; align-items: flex-start; }}
+.matrix-panel {{ flex: 1 1 62%; min-width: 0; }}
 .table-wrap {{
-    overflow-x: auto; border: 2px solid #000; max-height: 70vh;
+  overflow: auto; border: 1px solid var(--line); border-radius: 12px;
+  max-height: 68vh; background: var(--card);
 }}
-.matrix-table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+.matrix-table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.5px; }}
 .matrix-table thead th {{
-    background: #000; padding: 8px; text-align: center;
-    border-bottom: 2px solid #000; color: #fff; font-size: 9px;
-    font-weight: 700; white-space: nowrap; position: sticky; top: 0; z-index: 5;
+  background: var(--soft); padding: 9px 10px; text-align: center;
+  color: var(--muted); font-size: 10px; font-weight: 700;
+  white-space: nowrap; position: sticky; top: 0; z-index: 5;
+  border-bottom: 1px solid var(--line); letter-spacing: 0.02em;
 }}
-.group-header {{ text-transform: uppercase; letter-spacing: 1.5px; font-size: 9px !important; }}
-.group-cpu {{ background: #2563eb !important; color: #fff !important; }}
-.group-mem {{ background: #16a34a !important; color: #fff !important; }}
-.group-disk {{ background: #d97706 !important; color: #fff !important; }}
-.group-diskio {{ background: #7c3aed !important; color: #fff !important; }}
-.group-net {{ background: #0891b2 !important; color: #fff !important; }}
-.group-other {{ background: #6b7280 !important; color: #fff !important; }}
-.col-header {{
-    background: #f5f5f5 !important; color: #000 !important;
-    font-weight: 700 !important; font-size: 8px !important;
-    text-transform: uppercase; letter-spacing: 0.5px;
-}}
-/* Frozen columns */
-.sticky-col {{ position: sticky !important; z-index: 3 !important; background: #fff !important; }}
-.sticky-col.col-host {{ left: 0; min-width: 160px; max-width: 160px; border-right: 2px solid #000; }}
-.sticky-col.col-score {{ left: 160px; min-width: 50px; max-width: 50px; border-right: 1px solid #ccc; }}
-.matrix-table thead .sticky-col {{ z-index: 6 !important; background: #000 !important; color: #fff !important; }}
-.matrix-table tr:nth-child(even) .sticky-col {{ background: #fafafa !important; }}
-.matrix-table tr:hover .sticky-col {{ background: #f0f0f0 !important; }}
+.col-header {{ background: var(--soft) !important; font-weight: 700 !important; font-size: 10px !important; }}
 .matrix-table td {{
-    padding: 6px 8px; text-align: center; border-bottom: 1px solid #e5e5e5; font-size: 11px;
+  padding: 7px 9px; text-align: center;
+  border-bottom: 1px solid var(--line-soft); font-size: 11.5px;
 }}
+.matrix-table tbody tr:last-child td {{ border-bottom: none; }}
+.matrix-table tbody tr:hover td {{ background: #FAFBFF; }}
+.matrix-table tbody tr:nth-child(even) td {{ background: #FCFDFF; }}
+.matrix-table tbody tr:nth-child(even):hover td {{ background: #FAFBFF; }}
+
+/* 冻结列 */
+.sticky-col {{ position: sticky !important; z-index: 3 !important; background: var(--card) !important; }}
+.sticky-col.col-host {{
+  left: 0; min-width: 158px; max-width: 158px; text-align: left !important;
+  border-right: 1px solid var(--line);
+}}
+.sticky-col.col-score {{
+  left: 158px; min-width: 52px; max-width: 52px;
+  border-right: 1px solid var(--line-soft);
+}}
+.matrix-table thead .sticky-col {{ z-index: 6 !important; }}
+.matrix-table tbody tr:nth-child(even) .sticky-col {{ background: #FCFDFF !important; }}
+.matrix-table tbody tr:hover .sticky-col {{ background: #FAFBFF !important; }}
+
 .matrix-host {{
-    font-weight: 700; color: #000; font-size: 11px;
-    display: block; overflow: hidden; text-overflow: ellipsis; max-width: 140px;
+  font-weight: 600; color: var(--text); font-size: 11.5px;
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 140px;
 }}
-.matrix-score {{ font-weight: 900; font-family: 'JetBrains Mono', monospace; }}
-.badge {{
-    display: inline-block; padding: 2px 8px;
-    font-size: 9px; font-weight: 700; color: #fff; margin-left: 6px;
-    background: #000; text-transform: uppercase; letter-spacing: 0.5px;
+.matrix-score {{
+  font-weight: 800; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }}
-.value-na {{ color: #ccc; }}
+.value-na {{ color: #CBD5E1; }}
 
-/* ---- Multi-instance inline cells ---- */
-.multi-cell {{ text-align: left; padding: 6px 8px; line-height: 1.8; font-size: 10px; vertical-align: middle; }}
-.mii {{ display: inline-block; margin: 0 10px 0 0; white-space: nowrap; }}
-.mii-name {{ font-size: 9px; color: #888; font-weight: 400; margin-right: 2px; }}
-.mii-val {{ font-weight: 700; font-family: 'JetBrains Mono', monospace; font-size: 10px; }}
-.mii-unit {{ font-size: 7px; color: #aaa; font-weight: 400; margin-left: 1px; }}
-.inst-tag {{ font-size: 8px; color: #888; font-weight: 400; margin-right: 1px; }}
-
-/* ---- Matrix plain value cells (no bar) ---- */
+/* 值单元格 */
 .matrix-val {{ font-weight: 600; font-size: 12px; white-space: nowrap; }}
-.val-num {{ font-weight: 700; font-family: 'JetBrains Mono', monospace; font-size: 11px; }}
-.val-unit {{ font-size: 8px; color: #888; font-weight: 400; margin-left: 1px; }}
+.val-num {{
+  font-weight: 700; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-size: 11px; font-variant-numeric: tabular-nums;
+}}
+.val-unit {{ font-size: 8px; color: var(--faint); font-weight: 500; margin-left: 1px; }}
 
-/* ---- MiniBar ---- */
-.minibar {{ display: flex; align-items: center; gap: 5px; }}
-.minibar-track {{ flex: 1; height: 4px; background: #e5e5e5; overflow: hidden; }}
-.minibar-fill {{ height: 100%; }}
-.minibar-val {{ font-size: 10px; font-family: 'JetBrains Mono', monospace; width: 38px; text-align: right; color: #000; font-weight: 600; }}
-.mb-g {{ background: #000; }}
-.mb-a {{ background: #cc9900; }}
-.mb-r {{ background: #cc0000; }}
-.minibar-fill.mb-io {{ background: #000; }}
+/* 多实例单元格 */
+.multi-cell {{ text-align: left; padding: 7px 9px; line-height: 1.9; font-size: 10.5px; }}
+.mii {{ display: inline-block; margin: 0 10px 0 0; white-space: nowrap; }}
+.mii-name {{ font-size: 9px; color: var(--faint); font-weight: 500; margin-right: 2px; }}
+.mii-val {{ font-weight: 700; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10px; }}
+.mii-unit {{ font-size: 8px; color: var(--faint); font-weight: 500; margin-left: 1px; }}
+.inst-tag {{ font-size: 9px; color: var(--faint); font-weight: 500; margin-right: 2px; }}
 
-/* ---- Two-Column Layout ---- */
-.matrix-top-layout {{ display: flex; gap: 24px; align-items: flex-start; }}
-.matrix-panel {{ flex: 1 1 65%; min-width: 0; }}
-.top-panel {{
-    flex: 0 0 300px; max-width: 320px;
-    position: sticky; top: 12px;
-    max-height: calc(100vh - 24px); overflow-y: auto;
+/* ─── TOP 排名 ───────────────────────────────────────── */
+.matrix-top-layout .top-panel {{
+  flex: 0 0 300px; max-width: 320px;
+  position: sticky; top: 14px;
+  max-height: calc(100vh - 28px); overflow-y: auto;
 }}
-
-/* ---- Wide-mode (n_cols > 5) ---- */
-.matrix-wide-layout {{
-    display: block;
-}}
-.matrix-wide-layout .matrix-panel {{
-    width: 100%;
-    min-width: 0;
-}}
-.matrix-wide-layout .top-panel {{
-    width: 100%;
-    max-width: 100%;
-    position: static;
-    max-height: none;
-    overflow-y: visible;
-}}
-.matrix-wide-layout .top-list {{
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 8px;
-}}
-.matrix-wide-layout .top10-card {{
-    padding: 8px;
-    flex: 1 1 0;
-    min-width: 150px;
-}}
-.panel-title {{
-    font-size: 11px; font-weight: 900; color: #000;
-    text-transform: uppercase; letter-spacing: 1.5px;
-    margin-bottom: 12px; padding-bottom: 8px;
-    border-bottom: 2px solid #000;
-}}
-
-/* ---- TOP List ---- */
-.top-list {{ display: flex; flex-direction: column; gap: 12px; }}
+.panel-title {{ font-size: 13px; font-weight: 800; color: var(--text); margin-bottom: 12px; }}
+.top-list {{ display: flex; flex-direction: column; gap: 10px; }}
 .top10-card {{
-    background: #fff; border: 2px solid #000;
-    padding: 12px; transition: opacity 0.15s;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px 14px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }}
-.top10-card:hover {{ opacity: 0.8; }}
 .top10-title {{
-    font-size: 10px; font-weight: 900;
-    text-transform: uppercase; letter-spacing: 1.5px;
-    margin-bottom: 8px; padding-bottom: 6px;
-    border-bottom: 2px solid #000; color: #000;
-    display: inline-block;
+  font-size: 11px; font-weight: 800; color: var(--text);
+  margin-bottom: 8px; display: inline-flex; align-items: center; gap: 6px;
 }}
-.top10-table {{ width: 100%; border-collapse: collapse; font-size: 10px; }}
+.top10-title::before {{
+  content: ""; width: 3px; height: 11px; border-radius: 2px;
+  background: linear-gradient(180deg, #4F6BED, #7C3AED);
+}}
+.top10-table {{ width: 100%; border-collapse: collapse; font-size: 10.5px; }}
 .top10-table th {{
-    font-size: 8px; color: #999; font-weight: 700;
-    text-transform: uppercase; letter-spacing: 1px;
-    text-align: left; padding: 4px 4px;
-    border-bottom: 1px solid #ccc;
+  font-size: 9px; color: var(--faint); font-weight: 600;
+  text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line-soft);
 }}
-.top10-table td {{ padding: 4px 4px; border-bottom: 1px solid #e5e5e5; vertical-align: middle; }}
-.top10-table .rank {{ font-weight: 900; color: #000; font-size: 11px; width: 24px; }}
-.top10-table .top-host {{
-    font-weight: 700; color: #000; font-size: 10px;
-    max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4;
+.top10-table td {{ padding: 6px 4px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }}
+.top10-table tbody tr:last-child td {{ border-bottom: none; }}
+.top10-table .rank {{
+  font-weight: 800; color: var(--faint); font-size: 11px; width: 26px;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
 }}
-.top-inst {{ display: block; font-size: 8px; color: #999; font-weight: 400; text-transform: uppercase; }}
-.top-bar-cell {{ display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 2px; }}
-.top-bar-wrap {{
-    height: 5px; width: 100%; background: #e5e5e5; overflow: hidden;
+.top10-table .rank.top1 {{ color: var(--warn-deep); }}
+.top10-table .rank.top2 {{ color: var(--muted); }}
+.top10-table .rank.top3 {{ color: var(--warn-deep); opacity: 0.7; }}
+.top-host {{
+  font-weight: 600; color: var(--text); font-size: 10.5px;
+  max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }}
-.top-bar-fill {{ height: 100%; transition: width 0.15s ease; }}
+.top-inst {{ display: block; font-size: 8.5px; color: var(--faint); font-weight: 500; }}
+.top-bar-cell {{ display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }}
+.top-bar-wrap {{ height: 5px; width: 100%; background: var(--tag); border-radius: 999px; overflow: hidden; }}
+.top-bar-fill {{ height: 100%; border-radius: 999px; }}
 .top-bar-val {{
-    font-size: 10px; font-weight: 700; text-align: right;
-    white-space: nowrap;
+  font-size: 10.5px; font-weight: 700; text-align: right; white-space: nowrap;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }}
-.top-metric {{ font-weight: 700; }}
-.top-raw {{ color: #999; font-weight: 400; font-size: 9px; margin-left: 4px; }}
+.top-raw {{ color: var(--faint); font-weight: 500; font-size: 9px; margin-left: 3px; }}
 
-/* ---- Alerts ---- */
-.alert-list {{ display: flex; flex-direction: column; gap: 8px; }}
-.alert-item {{
-    padding: 12px 16px; font-size: 12px; font-weight: 500;
-    background: #fff; border: 2px solid #000;
-}}
-.alert-critical, .alert-error {{ border-left: 6px solid #cc0000; }}
-.alert-warning {{ border-left: 6px solid #cc9900; }}
-.dot-critical, .dot-error, .dot-warning {{
-    display: inline-block; width: 8px; height: 8px; margin-right: 8px;
-}}
-.dot-critical {{ background: #000; }}
-.dot-error {{ background: #cc0000; }}
-.dot-warning {{ background: #cc9900; }}
-.no-alert {{
-    text-align: center; padding: 28px;
-    background: #fafafa; border: 2px solid #000;
-    color: #999; font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px;
-}}
-.no-alert-icon {{ font-size: 32px; margin-bottom: 8px; }}
-
-/* Alert Table */
-.alert-table-wrap {{ overflow-x: auto; border: 2px solid #000; }}
-.alert-table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
-.alert-table th {{
-    background: #000; padding: 8px 12px; text-align: left;
-    border-bottom: 2px solid #000; color: #fff; font-size: 9px;
-    font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; white-space: nowrap;
-}}
-.alert-table td {{ padding: 8px 12px; border-bottom: 1px solid #e5e5e5; white-space: nowrap; }}
-.alert-table tr:nth-child(even) td {{ background: #fafafa; }}
-.alert-table tr:hover td {{ background: #f0f0f0; }}
-.sev-badge {{
-    display: inline-block; padding: 2px 8px;
-    font-size: 10px; font-weight: 700; color: #fff;
-    letter-spacing: 0.5px;
-}}
-.sev-healthy {{ background: #16a34a; }}
-.sev-warning {{ background: #d97706; }}
-.sev-error {{ background: #dc2626; }}
-.sev-critical {{ background: #991b1b; }}
-.sev-unknown {{ background: #94a3b8; }}
-.status-resolved {{ color: #000; font-weight: 700; }}
-.status-unresolved {{ color: #cc0000; font-weight: 700; }}
-.mono {{ font-family: 'JetBrains Mono', monospace; }}
-
-/* ---- AI Suggestions ---- */
-.ai-suggestion-row {{ background: #fafafa; }}
-.ai-suggestion-row:hover td {{ background: #f0f0f0; }}
-.ai-suggestion-cell {{ padding: 6px 10px !important; white-space: normal !important; }}
-.ai-badge {{
-    display: inline-block; margin-right: 6px; padding: 0 5px;
-    font-size: 8px; font-weight: 700; background: #000; color: #fff;
-    border: 1px solid #000; vertical-align: middle; text-transform: uppercase;
-}}
-.ai-suggestion-text {{ font-size: 11px; color: #333; }}
-.ai-badge-muted {{ background: #ccc; color: #666; border-color: #ccc; }}
-.ai-suggestion-muted {{ color: #999; }}
-
-.ai-structured {{ display:inline-block; vertical-align:top; max-width:92%; }}
-.ai-summary-label, .ai-sub-label {{
-    font-weight:700; color:#000; margin-right:4px; text-transform:uppercase; font-size:10px;
-}}
-.risk-badge {{
-    display:inline-block; padding:1px 8px; font-size:9px; font-weight:700; margin-left:6px;
-    vertical-align:middle; border:1px solid #000; text-transform:uppercase;
-}}
-.risk-low {{ background:#fff; color:#000; }}
-.risk-medium {{ background:#fff; color:#000; border-color:#cc9900; }}
-.risk-high {{ background:#fff; color:#cc0000; border-color:#cc0000; }}
-.risk-critical {{ background:#000; color:#fff; }}
-.ai-sub {{ margin-top:2px; font-size:11px; color:#333; }}
-.ai-sub-list {{ display:inline; margin:0; padding-left:14px; }}
-.ai-sub-list li {{ margin:0; }}
-.ai-freshness {{
-    display:inline-block; margin-left:10px; font-size:9px; color:#999;
-    vertical-align:bottom; text-transform:uppercase;
-}}
-
-/* ---- AI Analysis ---- */
-.ai-analysis {{
-    border: 2px solid #000; padding: 20px 24px; margin: 0;
-}}
-.ai-header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }}
-.ai-title {{
-    font-size: 14px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px;
-}}
-.ai-marker {{ flex: 1; height: 2px; background: #000; }}
-.ai-content {{
-    font-size: 12px; line-height: 1.7; color: #000;
-}}
-.ai-content h3 {{
-    color: #000; font-size: 11px; font-weight: 900; text-transform: uppercase;
-    letter-spacing: 1.5px; margin: 16px 0 8px; padding-bottom: 4px;
-    border-bottom: 2px solid #000;
-}}
-.ai-content h3:first-child {{ margin-top: 0; }}
-.ai-content p, .ai-content li {{ margin: 4px 0; }}
-.ai-content strong {{ font-weight: 900; }}
-.ai-content ul.ai-list {{ margin: 4px 0; padding-left: 0; list-style: none; }}
-.ai-content ul.ai-list li {{ margin: 2px 0 2px 10px; padding-left: 12px; position: relative; }}
-.ai-content ul.ai-list li::before {{ content: "\\2014"; position: absolute; left: 0; color: #000; }}
-
-/* ---- Footer ---- */
-.footer {{
-    background: #000; color: #fff; padding: 20px 36px;
-    font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
-    text-align: left; display: flex; justify-content: space-between;
-}}
-.footer strong {{ font-weight: 900; }}
-
-/* ---- Print ---- */
-@media print {{
-    body {{ background: #fff; font-size: 10px; }}
-    .report-container {{ max-width: 100%; }}
-    .report-header {{ padding: 16px 24px !important; }}
-    .section {{ padding: 14px 24px !important; break-inside: avoid; }}
-    .section h2 {{ font-size: 12px !important; margin-bottom: 10px !important; }}
-    .summary-cards {{ padding: 16px 24px !important; }}
-    .card {{ padding: 12px 8px !important; }}
-    .card-num {{ font-size: 22px !important; }}
-    .card-lbl {{ font-size: 8px !important; }}
-    .matrix-table {{ font-size: 9px !important; }}
-    .matrix-table th, .matrix-table td {{ padding: 4px 6px !important; }}
-    .info-bar {{ font-size: 9px; }}
-    .info-item {{ padding: 8px 12px; }}
-    .matrix-top-layout {{ flex-direction: column; }}
-    .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
-    .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
-    .top10-card {{ padding: 8px; flex: 1 1 45%; min-width: 150px; }}
-    /* Wide-mode PDF: hide TOP panel, shrink matrix to fit page width */
-    .matrix-wide-layout .top-panel {{ display: none !important; }}
-    .matrix-wide-layout .matrix-table {{
-        font-size: 8px !important;
-    }}
-    .matrix-wide-layout .matrix-table th,
-    .matrix-wide-layout .matrix-table td {{
-        padding: 2px 4px !important;
-    }}
-    .matrix-wide-layout .matrix-table .col-header {{
-        font-size: 6.5px !important;
-    }}
-    .matrix-wide-layout .matrix-host {{
-        font-size: 8px !important;
-        max-width: 100px !important;
-    }}
-    .matrix-wide-layout .sticky-col.col-host {{
-        min-width: 100px !important;
-        max-width: 100px !important;
-    }}
-    .matrix-wide-layout .sticky-col.col-score {{
-        min-width: 36px !important;
-        max-width: 36px !important;
-        left: 100px !important;
-    }}
-    .matrix-wide-layout .matrix-score {{
-        font-size: 9px !important;
-    }}
-    .matrix-wide-layout .multi-cell {{
-        padding: 2px 4px !important;
-        font-size: 7px !important;
-    }}
-    .matrix-wide-layout .mii {{
-        display: block;
-        margin: 1px 0;
-        white-space: normal;
-    }}
-    .matrix-wide-layout .mii-name {{
-        font-size: 6.5px !important;
-    }}
-    .matrix-wide-layout .mii-val {{
-        font-size: 8px !important;
-    }}
-    .matrix-wide-layout .mii-val, .matrix-wide-layout .mii-unit {{ font-size: 7px !important; }}
-    .matrix-wide-layout .matrix-val {{ font-size: 8px !important; }}
-    .matrix-wide-layout .val-num {{ font-size: 8px !important; }}
-    .matrix-wide-layout .badge {{ display: none; }}
-    /* Prevent row break inside matrix rows */
-    .matrix-wide-layout .matrix-table tr {{
-        break-inside: avoid;
-    }}
-}}
-@page {{ size: A4 landscape; margin: 0.6cm 0.8cm; }}
-
-/* ---- Web Wide-Mode Font Scaling ---- */
+/* ─── 宽矩阵模式（列多时 TOP 横排） ───────────────────── */
+.matrix-wide-layout {{ display: block; }}
+.matrix-wide-layout .matrix-panel {{ width: 100%; }}
+.matrix-wide-layout .top-panel {{ width: 100%; max-width: 100%; position: static; max-height: none; overflow: visible; margin-top: 14px; }}
+.matrix-wide-layout .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 10px; }}
+.matrix-wide-layout .top10-card {{ flex: 1 1 0; min-width: 180px; }}
 .matrix-wide-layout .matrix-table {{ font-size: 10px; }}
-.matrix-wide-layout .col-header {{ font-size: 7.5px !important; }}
-.matrix-wide-layout .sticky-col.col-host {{ min-width: 120px; max-width: 120px; }}
-.matrix-wide-layout .sticky-col.col-score {{ min-width: 44px; max-width: 44px; left: 120px !important; }}
-.matrix-wide-layout .matrix-table .multi-cell {{ font-size: 9px; }}
-.matrix-wide-layout .mii-name {{ font-size: 8px; }}
-.matrix-wide-layout .mii-val {{ font-size: 9px; }}
-.matrix-wide-layout .val-num {{ font-size: 10px; }}
+.matrix-wide-layout .sticky-col.col-host {{ min-width: 130px; max-width: 130px; }}
+.matrix-wide-layout .sticky-col.col-score {{ min-width: 46px; max-width: 46px; left: 130px !important; }}
 
-/* ---- Mobile ---- */
+/* ─── 告警区 ─────────────────────────────────────────── */
+.alert-table-wrap {{ overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }}
+.alert-table {{ width: 100%; border-collapse: collapse; font-size: 11.5px; }}
+.alert-table th {{
+  background: var(--soft); padding: 9px 12px; text-align: left;
+  color: var(--muted); font-size: 10px; font-weight: 700;
+  border-bottom: 1px solid var(--line); white-space: nowrap;
+}}
+.alert-table td {{ padding: 8px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }}
+.alert-table tbody tr:last-child td {{ border-bottom: none; }}
+.alert-table tbody tr:nth-child(even) td {{ background: #FCFDFF; }}
+.alert-table tbody tr:hover td {{ background: #FAFBFF; }}
+.sev-badge {{
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; color: #fff; white-space: nowrap;
+}}
+.sev-healthy {{ background: var(--ok-deep); }}
+.sev-warning {{ background: var(--warn-deep); }}
+.sev-error {{ background: var(--danger-deep); }}
+.sev-critical {{ background: var(--crit-deep); }}
+.sev-info {{ background: var(--info-deep); }}
+.sev-unknown {{ background: #94A3B8; }}
+.status-resolved {{ color: var(--ok-deep); font-weight: 700; }}
+.status-unresolved {{ color: var(--danger-deep); font-weight: 700; }}
+.mono {{ font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace; }}
+
+/* 空状态 */
+.no-alert {{
+  text-align: center; padding: 30px 20px; background: var(--soft);
+  border: 1px dashed var(--line); border-radius: 12px;
+  color: var(--faint); font-size: 12px;
+}}
+.no-alert-icon {{ font-size: 30px; margin-bottom: 6px; opacity: 0.7; }}
+
+/* ─── 页脚 ───────────────────────────────────────────── */
+.footer {{
+  background: var(--soft); color: var(--muted); padding: 14px 36px;
+  font-size: 11px; display: flex; justify-content: space-between; gap: 12px;
+  border-top: 1px solid var(--line-soft);
+}}
+
+/* ─── 打印 / PDF ─────────────────────────────────────── */
+@media print {{
+  body {{ background: #fff; font-size: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+  .report-container {{ margin: 0; box-shadow: none; max-width: 100%; border-radius: 0; min-height: 0; }}
+  .report-header {{ padding: 18px 26px 14px; -webkit-print-color-adjust: exact; }}
+  .info-bar {{ padding: 0 26px; }}
+  .summary-cards {{ padding: 18px 26px 2px; }}
+  .card {{ padding: 10px 8px; }}
+  .card-num {{ font-size: 20px; }}
+  .section {{ padding: 14px 26px 18px; break-inside: avoid-page; }}
+  .section h2 {{ font-size: 12px; }}
+  .matrix-top-layout {{ flex-direction: column; }}
+  .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
+  .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
+  .top10-card {{ padding: 8px 10px; flex: 1 1 42%; min-width: 160px; }}
+  .table-wrap {{ max-height: none; }}
+  .matrix-table thead th, .alert-table th {{ position: static; }}
+  .matrix-wide-layout .top-panel {{ display: none !important; }}
+  .matrix-wide-layout .matrix-table {{ font-size: 8px !important; }}
+  .matrix-wide-layout .matrix-table th, .matrix-wide-layout .matrix-table td {{ padding: 3px 5px !important; }}
+  .matrix-wide-layout .sticky-col.col-host {{ min-width: 92px !important; max-width: 92px !important; }}
+  .matrix-wide-layout .sticky-col.col-score {{ min-width: 34px !important; max-width: 34px !important; left: 92px !important; }}
+  .matrix-wide-layout .matrix-host {{ font-size: 8px !important; max-width: 84px !important; }}
+  .matrix-wide-layout .mii {{ display: block; margin: 1px 0; white-space: normal; }}
+  .matrix-wide-layout .mii-name {{ font-size: 7px !important; }}
+  .matrix-wide-layout .multi-cell {{ padding: 2px 4px !important; }}
+  .matrix-wide-layout .matrix-table tr {{ break-inside: avoid; }}
+}}
+@page {{ size: A4 landscape; margin: 0.7cm 0.9cm; }}
+
+/* ─── 移动端 ─────────────────────────────────────────── */
 @media (max-width: 768px) {{
-    body {{ font-size: 14px; }}
-    .summary-cards {{ flex-direction: column; }}
-    .card {{ border-right: 2px solid #000; border-bottom: none; }}
-    .card:last-child {{ border-bottom: 2px solid #000; }}
-    .card-num {{ font-size: 24px; }}
-    .info-value {{ font-size: 13px; }}
-    .report-header {{ padding: 18px 20px 14px; }}
-    .report-title {{ font-size: 17px; }}
-    .section {{ padding: 20px; }}
-    .info-bar {{ flex-wrap: wrap; }}
-    .info-item {{ flex: 1 1 33%; }}
-    .matrix-top-layout {{ flex-direction: column; }}
-    .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
-    .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 6px; }}
-    .top10-card {{ padding: 8px; flex: 1 1 45%; min-width: 150px; }}
-    .sticky-col.col-host {{ min-width: 100px; max-width: 100px; }}
-    .sticky-col.col-score {{ min-width: 40px; max-width: 40px; left: 100px; }}
-    .matrix-host {{ font-size: 10px; max-width: 90px; }}
-    .alert-table-wrap {{ border: none; }}
-    .alert-table thead {{ display: none; }}
-    .alert-table, .alert-table tbody, .alert-table tr, .alert-table td {{ display: block; width: 100%; }}
-    .alert-table tr {{ margin-bottom: 10px; border: 2px solid #000; padding: 2px 10px; }}
-    .alert-table tr:hover td {{ background: transparent; }}
-    .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; }}
-    .alert-table td::before {{ content: attr(data-label); font-weight: 700; color: #000; margin-right: 12px; text-transform: uppercase; font-size: 10px; }}
-    .alert-table td.mono {{ font-size: 13px; }}
+  .report-container {{ margin: 0; border-radius: 0; border: none; box-shadow: none; min-height: 100vh; }}
+  body {{ font-size: 13px; }}
+  .report-header {{ padding: 18px 20px 14px; }}
+  .report-title {{ font-size: 16px; }}
+  .logo-icon {{ width: 38px; height: 38px; flex-basis: 38px; font-size: 17px; }}
+  .summary-cards {{ flex-wrap: wrap; padding: 18px 20px 0; }}
+  .card {{ flex: 1 1 42%; }}
+  .section {{ padding: 18px 20px 22px; }}
+  .info-bar {{ flex-wrap: wrap; padding: 0 20px; }}
+  .info-item {{ flex: 1 1 33%; padding: 10px 12px; }}
+  .info-item:first-child {{ padding-left: 12px; }}
+  .matrix-top-layout {{ flex-direction: column; }}
+  .matrix-top-layout .top-panel {{ flex: 0 0 auto; width: 100%; max-width: 100%; position: static; max-height: none; }}
+  .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
+  .top10-card {{ flex: 1 1 45%; min-width: 150px; }}
+  .sticky-col.col-host {{ min-width: 104px; max-width: 104px; }}
+  .sticky-col.col-score {{ min-width: 42px; max-width: 42px; left: 104px; }}
+  .matrix-host {{ font-size: 10px; max-width: 92px; }}
+  .footer {{ padding: 12px 20px; flex-direction: column; gap: 4px; }}
+  /* 告警表移动端转卡片 */
+  .alert-table-wrap {{ border: none; border-radius: 0; }}
+  .alert-table, .alert-table tbody, .alert-table tr, .alert-table td {{ display: block; width: 100%; }}
+  .alert-table thead {{ display: none; }}
+  .alert-table tr {{ margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 2px 12px; background: var(--card); }}
+  .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; }}
+  .alert-table td::before {{ content: attr(data-label); font-weight: 700; color: var(--muted); margin-right: 12px; font-size: 10px; flex: 0 0 auto; }}
+  .alert-table td.mono {{ font-size: 12px; }}
+  .alert-table tbody tr:nth-child(even) td {{ background: transparent; }}
 }}
 
 </style>
@@ -1005,7 +901,7 @@ body {{
 
     <!-- Metric Matrix + TOP Rankings -->
     <div class="section">
-        <h2>指标矩阵 <span style="font-size:11px;color:#999;font-weight:400;text-transform:none;letter-spacing:0">&amp; TOP 排名</span></h2>
+        <h2>指标矩阵 <span style="font-size:11px;color:#94A3B8;font-weight:500">&amp; TOP 排名</span></h2>
         <div class="matrix-top-layout{' matrix-wide-layout' if matrix_wide else ''}">
             <div class="matrix-panel">
                 <div class="table-wrap">
@@ -1030,7 +926,7 @@ body {{
 
     <!-- Alerts -->
     <div class="section">
-        <h2>异常告警 <span style="font-size:11px;color:#999;font-weight:400;text-transform:none;letter-spacing:0">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
+        <h2>异常告警 <span style="font-size:11px;color:#94A3B8;font-weight:500">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
         {alert_html}
     </div>
 

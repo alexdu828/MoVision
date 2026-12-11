@@ -52,7 +52,7 @@
         <div class="panel-body">
           <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
           <div class="trend-legend" v-if="scoreData.trend?.length">
-            <span class="lg"><i class="lg-line" style="background:#4F6BED" />实际评分</span>
+            <span class="lg"><i class="lg-line" style="background:#f6862a" />实际评分</span>
             <span class="lg"><i class="lg-line" style="background:#22D3A5" />健康线 ≥80</span>
             <span class="lg"><i class="lg-line" style="background:#F59E0B" />告警线 ≥60</span>
           </div>
@@ -342,30 +342,30 @@ function initTrendChart() {
   if (!scoreData.value.trend.length) return
   trendChart = echarts.init(trendChartRef.value)
   const dark = isDark.value
-  // Figma 图表配色：主序列 #4F6BED；参考线 80 绿 / 60 琥珀
-  const axisColor = dark ? '#4D5E80' : '#94A3B8'
-  const gridColor = dark ? 'rgba(139,92,246,0.08)' : 'rgba(15,23,42,0.06)'
-  const lineColor = '#4F6BED'
-  const areaTop = dark ? 'rgba(79,107,237,0.38)' : 'rgba(79,107,237,0.18)'
+  // Omarchy 图表配色：主序列 #f6862a；参考线 80 绿 / 60 琥珀
+  const axisColor = dark ? '#5f5f5f' : '#94A3B8'
+  const gridColor = dark ? '#262626' : 'rgba(15,23,42,0.06)'
+  const lineColor = '#f6862a'
+  const areaTop = dark ? 'rgba(246,134,42,0.30)' : 'rgba(79,107,237,0.18)'
   const scores = scoreData.value.trend.map((t: any) => t.score)
   trendChart.setOption({
     tooltip: {
       trigger: 'axis',
-      backgroundColor: dark ? 'rgba(10,14,28,0.95)' : 'rgba(255,255,255,0.97)',
-      borderColor: dark ? 'rgba(139,92,246,0.35)' : '#E2E8F0',
+      backgroundColor: dark ? 'rgba(20,20,20,0.95)' : 'rgba(255,255,255,0.97)',
+      borderColor: dark ? '#3a3a3a' : '#E2E8F0',
       borderWidth: 1,
       padding: [10, 14],
-      textStyle: { color: dark ? '#E8F0FC' : '#0F172A', fontSize: 12 },
+      textStyle: { color: dark ? '#f5f5f5' : '#0F172A', fontSize: 12 },
       extraCssText: 'border-radius:12px;box-shadow:0 4px 16px rgba(15,23,42,0.12);backdrop-filter:blur(12px);',
       formatter: (ps: any) => {
         const p = ps[0]
         if (!p) return ''
         const v: number = p.value
-        const c = v >= 80 ? '#22D3A5' : v >= 60 ? '#F59E0B' : '#F43F5E'
+        const c = v >= 80 ? '#6fcf6f' : v >= 60 ? '#F59E0B' : '#ff6b6b'
         const lv = v >= 80 ? '正常' : v >= 60 ? '告警' : '严重'
-        const color = dark ? '#7A8AA0' : '#475569'
+        const color = dark ? '#8a8a8a' : '#475569'
         return `<div style="font-size:11px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
-          `<div style="font-size:13px;font-weight:600;color:${dark ? '#E8F0FC' : '#0F172A'}">健康度 ` +
+          `<div style="font-size:13px;font-weight:600;color:${dark ? '#f5f5f5' : '#0F172A'}">健康度 ` +
           `<b style="color:${c};font-family:'Outfit',sans-serif;font-weight:700">${v} 分</b> · ${lv}</div>`
       },
     },
@@ -403,11 +403,11 @@ function initTrendChart() {
       symbolSize: 5,
       data: scores,
       lineStyle: { width: 2.5, color: lineColor },
-      itemStyle: { color: lineColor, borderColor: dark ? '#080C18' : '#fff', borderWidth: 1.5 },
+      itemStyle: { color: lineColor, borderColor: dark ? '#0a0a0a' : '#fff', borderWidth: 1.5 },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
           { offset: 0, color: areaTop },
-          { offset: 1, color: 'rgba(79,107,237,0)' },
+          { offset: 1, color: dark ? 'rgba(246,134,42,0)' : 'rgba(79,107,237,0)' },
         ]),
       },
       markLine: {
@@ -415,8 +415,8 @@ function initTrendChart() {
         symbol: 'none',
         lineStyle: { type: 'dashed', width: 1 },
         data: [
-          { yAxis: 80, label: { formatter: '正常 ≥80', position: 'insideEndTop', color: '#22D3A5', fontSize: 11 }, lineStyle: { color: '#22D3A5', opacity: 0.65 } },
-          { yAxis: 60, label: { formatter: '告警 ≥60', position: 'insideEndTop', color: '#F59E0B', fontSize: 11 }, lineStyle: { color: '#F59E0B', opacity: 0.55 } },
+          { yAxis: 80, label: { formatter: '正常 ≥80', position: 'insideEndTop', color: dark ? '#6fcf6f' : '#22D3A5', fontSize: 11 }, lineStyle: { color: dark ? '#6fcf6f' : '#22D3A5', opacity: 0.65 } },
+          { yAxis: 60, label: { formatter: '告警 ≥60', position: 'insideEndTop', color: dark ? '#fbbf24' : '#F59E0B', fontSize: 11 }, lineStyle: { color: dark ? '#fbbf24' : '#F59E0B', opacity: 0.55 } },
         ],
       },
     }],
@@ -639,7 +639,7 @@ onUnmounted(() => {
   color: var(--c-blue);
   transition: all 0.15s;
 }
-.ghost-btn:hover { box-shadow: 0 0 12px rgba(129,140,248,0.25); }
+.ghost-btn:hover { box-shadow: 0 0 12px rgba(246,134,42,0.25); }
 
 /* 今日报告 */
 .mini-stats {
@@ -717,7 +717,7 @@ onUnmounted(() => {
   border: 1px solid var(--c-blue-mid);
   color: var(--c-blue);
 }
-.src-manual { background: var(--c-purple-soft); border-color: var(--c-tag-info-border, rgba(139,92,246,0.25)); color: var(--c-purple); }
+.src-manual { background: var(--c-purple-soft); border-color: var(--c-tag-info-border); color: var(--c-purple); }
 
 /* 健康评分胶囊（Figma ScorePill） */
 .score-pill {

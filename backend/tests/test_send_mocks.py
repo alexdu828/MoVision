@@ -146,7 +146,8 @@ def test_plan_email_success_path(db, monkeypatch):
     db.commit()
     db.refresh(plan)
     digest = _digest_row(db, plan_id=plan.id)
-    ok = _send_plan_email(db, plan, digest, "日报")
+    # _send_plan_email 为 async（SMTP 投递走 to_thread），同步测试用 asyncio.run 驱动
+    ok = asyncio.run(_send_plan_email(db, plan, digest, "日报"))
     assert ok is True
     _frm, _to, msg = _FakeSMTP.instances[0].sent[0]
     subject, to_hdr, html_body = _parse_mail(msg)

@@ -1,17 +1,16 @@
 <!-- 汇总分析计划（v1.5.0）：模板组 × 汇总周期/发送时刻 × 收件人；保存后自动编排巡检执行 -->
 <template>
   <div class="page-container">
-    <div class="head-row">
-      <h2 class="page-title">巡检计划</h2>
-      <div style="display:flex;gap:8px">
+    <PageHeader title="巡检计划">
+      <template #actions>
         <el-badge v-if="orphanJobs.length" :value="orphanJobs.length" type="warning">
           <el-button size="small" plain @click="openTasks()">独立任务</el-button>
         </el-badge>
         <el-button type="primary" size="small" @click="openCreate">
           <el-icon><Plus /></el-icon> 新建计划
         </el-button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
       title="一个计划 = 一组巡检模板 + 汇总周期 + 发送时刻 + 收件人。保存后系统自动为每个模板编排巡检执行（发送前约 N 分钟、逐个错峰），到点汇总当天数据生成一份精简计划报告并做一次 AI 整体分析。" />
 
@@ -94,7 +93,7 @@
     <el-empty v-if="!loading && !plans.length" description="还没有计划，点击右上角「新建计划」开始" />
 
     <!-- 编辑抽屉 -->
-    <el-drawer v-model="drawer" :title="form.id ? '编辑计划' : '新建计划'" size="520px" direction="rtl">
+    <el-drawer v-model="drawer" :title="form.id ? '编辑计划' : '新建计划'" :size="'min(520px, 96vw)'" direction="rtl">
       <el-form label-width="96px" label-position="left">
         <el-form-item label="计划名称" required>
           <el-input v-model="form.name" maxlength="200" placeholder="如：核心交易系统日报" />
@@ -165,7 +164,7 @@
     </el-drawer>
 
     <!-- 独立任务抽屉（手工/存量兜底；计划关联任务已改为行内展开 v1.6.2） -->
-    <el-drawer v-model="tasksVisible" title="独立执行任务（手工/存量）" size="720px" direction="rtl">
+    <el-drawer v-model="tasksVisible" title="独立执行任务（手工/存量）" :size="'min(720px, 96vw)'" direction="rtl">
       <div class="tasks-tip">未归属任何计划的手工/存量执行任务。建议尽快迁移到「巡检计划」管理：新建计划关联对应模板后，删除这里的旧任务。</div>
       <PlanTasksTable :jobs="orphanJobs" :running="jobRunning"
         @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
@@ -173,7 +172,7 @@
     </el-drawer>
 
     <!-- 执行历史弹窗（抽屉内二级） -->
-    <el-dialog v-model="histVisible" :title="'执行历史 · ' + histName" width="640px" append-to-body>
+    <el-dialog v-model="histVisible" :title="'执行历史 · ' + histName" :width="'min(640px, 94vw)'" append-to-body>
       <el-table :data="histTasks" v-loading="histLoading" size="small" style="width:100%">
         <el-table-column label="时间" width="110">
           <template #default="{ row }"><span class="mono">{{ fmtShort(row.started_at || row.finished_at) }}</span></template>
@@ -415,8 +414,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.head-row { display:flex;justify-content:space-between;align-items:center;margin-bottom:10px }
-.page-title { font-weight:700;font-size:20px;margin:0;letter-spacing:-0.02em;font-family:'Outfit','Inter',sans-serif }
 .mono { font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }

@@ -14,6 +14,7 @@
 设计文档：docs/汇总分析计划改造方案.md §4.2
 """
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from html import escape
@@ -328,7 +329,7 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
     sent: List[str] = []
     if "email" in channels:
         to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
-        if to_list and _send_plan_email(db, plan, digest, label):
+        if to_list and await _send_plan_email(db, plan, digest, label):
             sent += [f"email:{x}" for x in to_list]
     im_text = (f"> **计划**: {plan.name}\n\n"
                f"> **平均得分**: {t['avg_score'] if t['avg_score'] is not None else '—'}/100\n\n"
@@ -352,11 +353,43 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
     return sent
 
 
-def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label: str) -> bool:
+def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,
+                        port: int, from_addr: str, user: str, password: str,
+                        to_list: List[str], tls_off: bool) -> None:
+    """计划报告邮件的 CSS 内联 + SMTP 投递（纯网络/CPU 工作，线程池执行）。
+    异常向上抛给 async 调用方统一记日志返回 False，不影响报告落库。"""
     import smtplib
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
     from email.utils import formataddr
+
+    try:
+        from premailer import transform
+        body = transform(body)      # CSS 内联，同 v1.2.1 Webmail 兼容修复
+    except Exception:
+        pass
+
+    msg = MIMEMultipart()
+    msg["Subject"] = subject
+    msg["From"] = formataddr((sys_title, from_addr))
+    msg["To"] = ", ".join(to_list)
+    msg.attach(MIMEText(body, "html", "utf-8"))
+
+    server = smtplib.SMTP_SSL(host, port, timeout=30) if port == 465 else smtplib.SMTP(host, port, timeout=30)
+    # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（默认 required=强制 STARTTLS）
+    if port != 465 and not tls_off:
+        server.starttls()
+    try:
+        server.login(user, password)
+        server.sendmail(from_addr, to_list, msg.as_string())
+    finally:
+        server.quit()
+
+
+async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label: str) -> bool:
+    """发送计划报告邮件。配置读取在主协程内完成（毫秒级）；CSS 内联与 SMTP
+    投递在 asyncio.to_thread 中执行——SMTP 黑洞/慢链路时不再阻塞单 worker
+    事件循环（其余页面请求保持响应）。"""
     from app.models.models import SystemSetting
 
     def sget(key, default=""):
@@ -372,28 +405,13 @@ def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label:
     from_addr = sget("smtp_from") or user
     to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
     sys_title = sget("system_title", "Zabbix Patrol")
-    msg = MIMEMultipart()
-    msg["Subject"] = f"[{sys_title}] {plan.name} · 计划{label}（{digest.date_end:%Y-%m-%d}）"
-    msg["From"] = formataddr((sys_title, from_addr))
-    msg["To"] = ", ".join(to_list)
-    body = digest.report_html or ""
+    tls_off = sget("smtp_tls_mode", "required").strip().lower() == "off"
+    subject = f"[{sys_title}] {plan.name} · 计划{label}（{digest.date_end:%Y-%m-%d}）"
     try:
-        from premailer import transform
-        body = transform(body)      # CSS 内联，同 v1.2.1 Webmail 兼容修复
-    except Exception:
-        pass
-    msg.attach(MIMEText(body, "html", "utf-8"))
-    try:
-        server = smtplib.SMTP_SSL(host, port, timeout=30) if port == 465 else smtplib.SMTP(host, port, timeout=30)
-        # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（默认 required=强制 STARTTLS）
-        if port != 465:
-            from app.models.models import SystemSetting
-            _row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_tls_mode").first()
-            if not (_row and (_row.value or "").strip().lower() == "off"):
-                server.starttls()
-        server.login(user, password)
-        server.sendmail(from_addr, to_list, msg.as_string())
-        server.quit()
+        await asyncio.to_thread(
+            _deliver_plan_email, subject, digest.report_html or "", sys_title,
+            host, port, from_addr, user, password, to_list, tls_off,
+        )
         logger.info(f"[plan] 计划报告邮件已发送: {plan.name} -> {len(to_list)} 人")
         return True
     except Exception as e:

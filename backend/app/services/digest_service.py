@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import html as html_mod
 import logging
 import re
@@ -537,7 +538,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
 
     # 后发送：邮件失败不影响报告已落库的事实（notify_snapshot 留空可作后续补发依据）
     to_list = _collect_recipients(db)
-    sent_to = _send_digest_email(db, digest, to_list)
+    # 同步 SMTP 投递移入线程池：SMTP 黑洞/慢链路时不再阻塞单 worker 事件循环
+    sent_to = await asyncio.to_thread(_send_digest_email, db, digest, to_list)
     digest.notify_snapshot = sent_to
     db.commit()
     logger.info(

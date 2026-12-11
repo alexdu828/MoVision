@@ -1,12 +1,12 @@
 <template>
   <div class="page-container">
-    <!-- 工具栏 -->
-    <div class="toolbar card-margin" style="display: flex; justify-content: space-between">
-      <h2>巡检模板</h2>
-      <el-button type="primary" @click="$router.push('/templates/create')">
-        <el-icon><Plus /></el-icon>新建模板
-      </el-button>
-    </div>
+    <PageHeader title="巡检模板">
+      <template #actions>
+        <el-button type="primary" @click="$router.push('/templates/create')">
+          <el-icon><Plus /></el-icon>新建模板
+        </el-button>
+      </template>
+    </PageHeader>
 
     <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
       <el-table-column prop="name" label="模板名称" min-width="180" />

@@ -1,5 +1,6 @@
 """通知推送服务 - 企业微信 / 钉钉 / 邮件"""
 
+import asyncio
 import logging
 
 import httpx
@@ -7,6 +8,46 @@ import httpx
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _smtp_deliver(subject: str, html_body: str, to_addr: str,
+                  host: str, port: int, frm: str, user: str, pw: str,
+                  tls_off: bool) -> bool:
+    """同步 SMTP 投递（线程池执行，避免阻塞事件循环）。返回是否发送成功。"""
+    import smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    try:
+        # 内联 CSS：163/Gmail 等 Webmail 会删 <style> 标签，需提前转为 inline style
+        try:
+            import premailer
+            import cssutils
+            cssutils.log.setLevel(cssutils.log.CRITICAL)
+            html_body = premailer.transform(html_body)
+        except Exception as e:
+            logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = subject
+        msg["From"] = frm
+        msg["To"] = to_addr
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, timeout=10)
+        else:
+            server = smtplib.SMTP(host, port, timeout=10)
+            if not tls_off:  # v1.9.1：smtp_tls_mode=off 允许内网明文网关
+                server.starttls()
+        if user and pw:
+            server.login(user, pw)
+        server.sendmail(frm, to_addr.split(","), msg.as_string())
+        server.quit()
+        return True
+    except Exception as e:
+        logger.error(f"邮件发送失败: {e}")
+        return False
 
 
 class NotifyService:
@@ -89,16 +130,15 @@ class NotifyService:
             return False
 
     async def send_mail(self, subject: str, html_body: str, to_addr: str) -> bool:
-        """发送邮件：SMTP 配置优先读 DB(SystemSetting 单一配置源)，env 兜底。"""
-        import smtplib
-        from email.mime.text import MIMEText
-        from email.mime.multipart import MIMEMultipart
+        """发送邮件：SMTP 配置优先读 DB(SystemSetting 单一配置源)，env 兜底。
+        投递本体在 _smtp_deliver（asyncio.to_thread），避免同步 SMTP 阻塞事件循环。"""
 
         if not to_addr:
             logger.warning("邮件收件人为空，跳过")
             return False
 
         host = port = frm = user = pw = ""
+        rows: dict = {}
         try:
             from app.database import SessionLocal
             from app.models.models import SystemSetting
@@ -135,33 +175,11 @@ class NotifyService:
             return False
 
         try:
-            # 内联 CSS：163/Gmail 等 Webmail 会删 <style> 标签，需提前转为 inline style
-            try:
-                import premailer
-                import cssutils
-                cssutils.log.setLevel(cssutils.log.CRITICAL)
-                html_body = premailer.transform(html_body)
-            except Exception as e:
-                logger.debug("CSS 内联失败（降级发送原始 HTML）: %s", e)
-
-            msg = MIMEMultipart("alternative")
-            msg["Subject"] = subject
-            msg["From"] = frm
-            msg["To"] = to_addr
-            msg.attach(MIMEText(html_body, "html", "utf-8"))
-
-            tls_off = (rows.get("smtp_tls_mode") or "").strip().lower() == "off"
-            if port == 465:
-                server = smtplib.SMTP_SSL(host, port, timeout=10)
-            else:
-                server = smtplib.SMTP(host, port, timeout=10)
-                if not tls_off:  # v1.9.1：smtp_tls_mode=off 允许内网明文网关
-                    server.starttls()
-            if user and pw:
-                server.login(user, pw)
-            server.sendmail(frm, to_addr.split(","), msg.as_string())
-            server.quit()
-            return True
+            return await asyncio.to_thread(
+                _smtp_deliver, subject, html_body, to_addr,
+                host, port, frm, user, pw,
+                (rows.get("smtp_tls_mode") or "").strip().lower() == "off",
+            )
         except Exception as e:
             logger.error(f"邮件发送失败: {e}")
             return False

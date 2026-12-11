@@ -1,6 +1,6 @@
 <template>
   <div class="layout">
-    <el-container style="height: 100vh">
+    <el-container style="height: 100dvh">
       <!-- 侧边栏 -->
       <el-aside :width="isCollapsed ? '64px' : '220px'" class="sidebar">
         <!-- Logo -->
@@ -74,7 +74,7 @@
         <!-- 底部: 版本 + 折叠 -->
         <div class="sidebar-footer">
           <div v-if="!isCollapsed" class="version-tag">v1.9.1</div>
-          <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'">
+          <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'" :aria-label="isCollapsed ? '展开' : '折叠'">
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
               <path d="M9.5 11.5L5.5 7.5l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
@@ -108,7 +108,7 @@
           </div>
           <div class="header-right">
             <span class="header-clock" v-if="clock">{{ clock }}</span>
-            <button class="icon-btn theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'">
+            <button class="icon-btn theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
               <el-icon><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
             </button>
             <el-dropdown @command="handleCommand">
@@ -129,13 +129,24 @@
           </div>
         </el-header>
         <el-main class="main-content">
+          <!-- P1：深层页面面包屑（概览 / 当前页），提升深钻定位 -->
+          <div v-if="!isDashboard" class="crumb">
+            <router-link class="crumb-home" to="/dashboard">巡检概览</router-link>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-cur">{{ routeTitle }}</span>
+          </div>
+          <!-- P1：viewer 只读提示条（后端守卫已生效，前端明示体验） -->
+          <el-alert
+            v-if="authStore.userRole === 'viewer'"
+            type="info" :closable="false" show-icon class="readonly-banner"
+            title="当前为只读视图：可查看巡检与报告，操作类功能请由 operator / admin 账号处理" />
           <router-view />
         </el-main>
       </el-container>
     </el-container>
 
     <!-- 自助修改密码 -->
-    <el-dialog v-model="pwdDialog" title="修改密码" width="420px">
+    <el-dialog v-model="pwdDialog" title="修改密码" :width="'min(420px, 94vw)'">
       <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="90px">
         <el-form-item label="旧密码" prop="old_password">
           <el-input v-model="pwdForm.old_password" type="password" show-password autocomplete="off" />
@@ -171,6 +182,8 @@ const { isDark, toggleTheme } = useTheme()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const isDashboard = computed(() => route.path === '/dashboard')
+const routeTitle = computed(() => String(route.meta.title || ''))
 const isCollapsed = ref(false)
 const clock = ref('')
 const zabbixInfo = ref<any>(null)
@@ -193,6 +206,12 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
 }
 const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
 let clockTimer: any = null
+let narrowMq: MediaQueryList | null = null
+
+// P2-lite：≤900px 视口自动折叠侧栏（保留用户手动展开/折叠的后续控制）
+function applyNarrowCollapse() {
+  if (narrowMq && narrowMq.matches) isCollapsed.value = true
+}
 
 function updateClock() {
   const now = new Date()
@@ -222,10 +241,14 @@ onMounted(() => {
   clockTimer = setInterval(updateClock, 1000)
   fetchSettings()
   fetchZabbixInfo()
+  narrowMq = window.matchMedia('(max-width: 900px)')
+  applyNarrowCollapse()
+  narrowMq.addEventListener?.('change', applyNarrowCollapse)
 })
 
 onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
+  narrowMq?.removeEventListener?.('change', applyNarrowCollapse)
 })
 
 // ─── 自助改密 ───────────────────────────────────────────
@@ -286,7 +309,7 @@ async function handleCommand(command: string) {
 .sidebar {
   background: var(--c-sidebar);
   border-right: 1px solid var(--c-border);
-  transition: width 0.3s ease;
+  transition: width 0.2s ease;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -324,7 +347,7 @@ async function handleCommand(command: string) {
 }
 .logo-sub {
   font-size: 9.5px;
-  color: var(--c-active-color, #818CF8);
+  color: var(--c-active-color, #f6862a);
   letter-spacing: 0.1em;
   margin-top: 2px;
   white-space: nowrap;
@@ -421,7 +444,7 @@ async function handleCommand(command: string) {
   transition: all 0.15s;
 }
 .collapse-btn:hover { background: var(--c-blue-soft); color: var(--c-blue); }
-.collapse-btn svg { transition: transform 0.3s ease; }
+.collapse-btn svg { transition: transform 0.2s ease; }
 
 /* 顶栏 */
 .header {
@@ -543,4 +566,35 @@ async function handleCommand(command: string) {
   padding: 0;
   overflow-y: auto;
 }
+
+/* ─── P0 响应式：窄屏顶栏降密度 ─── */
+@media (max-width: 1180px) {
+  .header-left .h-meta { display: none; }
+  .header-left .h-meta.ai-off { display: inline-flex; } /* 保留「AI 未启用」状态 */
+}
+@media (max-width: 900px) {
+  .header-clock { display: none; }
+}
+@media (max-width: 720px) {
+  .header { padding: 0 12px; }
+  .user-name, .user-caret { display: none; }
+  .header-left { gap: 6px; }
+}
+@media (max-width: 640px) {
+  .sidebar-header .logo-text { display: none; }
+}
+
+
+/* P1 面包屑 */
+.crumb {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--c-text-muted);
+  margin-bottom: 10px;
+}
+.crumb-home { color: var(--c-blue); text-decoration: none; }
+.crumb-home:hover { text-decoration: underline; }
+.crumb-cur { color: var(--c-text-sub); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readonly-banner { margin-bottom: 12px; }
+.readonly-banner :deep(.el-alert__title) { font-size: 12px; }
+
 </style>

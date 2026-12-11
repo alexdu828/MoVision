@@ -323,25 +323,31 @@ async def test_smtp(
         if not to_addr or not to_addr.strip():
             return {"success": False, "message": "收件地址不能为空"}
 
-        import smtplib
-        from email.mime.text import MIMEText
+        # 同步 SMTP 探测移入线程池：慢/黑洞 SMTP 不阻塞事件循环（页面其余请求）
+        import asyncio
 
-        msg = MIMEText("这是一封来自 Zabbix 智能巡检系统的测试邮件。\n\n如果您收到此邮件，说明 SMTP 配置正确。", "plain", "utf-8")
-        msg["Subject"] = "Zabbix 巡检系统 - 测试邮件"
-        msg["From"] = from_addr
-        msg["To"] = to_addr
+        def _probe():
+            import smtplib
+            from email.mime.text import MIMEText
 
-        if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=15)
-        else:
-            server = smtplib.SMTP(host, port, timeout=15)
-            server.starttls()
-        try:
-            if login_user and password:
-                server.login(login_user, password)
-            server.sendmail(from_addr, [to_addr], msg.as_string())
-        finally:
-            server.quit()
+            msg = MIMEText("这是一封来自 Zabbix 智能巡检系统的测试邮件。\n\n如果您收到此邮件，说明 SMTP 配置正确。", "plain", "utf-8")
+            msg["Subject"] = "Zabbix 巡检系统 - 测试邮件"
+            msg["From"] = from_addr
+            msg["To"] = to_addr
+
+            if port == 465:
+                server = smtplib.SMTP_SSL(host, port, timeout=15)
+            else:
+                server = smtplib.SMTP(host, port, timeout=15)
+                server.starttls()
+            try:
+                if login_user and password:
+                    server.login(login_user, password)
+                server.sendmail(from_addr, [to_addr], msg.as_string())
+            finally:
+                server.quit()
+
+        await asyncio.to_thread(_probe)
         return {"success": True, "message": "测试邮件已发送"}
     except Exception as e:
         return {"success": False, "message": str(e)[:200]}

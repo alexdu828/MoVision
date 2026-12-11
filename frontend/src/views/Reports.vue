@@ -1,6 +1,6 @@
 <template>
   <div class="page-container">
-    <h2 class="card-margin">巡检报告</h2>
+    <PageHeader title="巡检报告" />
 
     <!-- ─── 巡检记录列表（单次巡检，可勾选批量导出/删除；v1.3.0 重构时误删，自 v1.2.1 恢复） ─── -->
     <el-card class="task-card" style="margin-bottom:16px">
@@ -33,7 +33,7 @@
       </template>
       <el-table :data="pagedTasks" v-loading="tasksLoading" style="width:100%" @selection-change="(rows:any[]) => taskSelected = rows">
         <el-table-column type="selection" width="42" />
-        <el-table-column label="任务名称" min-width="160">
+        <el-table-column label="任务名称" min-width="200">
           <template #default="{ row }"><span style="font-weight:500">{{ row.template_name }}</span></template>
         </el-table-column>
         <el-table-column label="类型" width="80" align="center">
@@ -43,7 +43,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="巡检时间" width="170">
+        <el-table-column label="巡检时间" min-width="150">
           <template #default="{ row }">
             <span class="mono">{{ formatShort(row.started_at) }}</span>
           </template>
@@ -89,7 +89,7 @@
               </el-dropdown>
               <el-popconfirm title="确定删除此报告？" @confirm="deleteTask(row)">
                 <template #reference>
-                  <el-button size="small" type="danger"><el-icon><Delete /></el-icon></el-button>
+                  <el-button size="small" type="danger" aria-label="删除此报告"><el-icon><Delete /></el-icon></el-button>
                 </template>
               </el-popconfirm>
             </div>
@@ -112,7 +112,7 @@
     </div>
     <el-table :data="planRuns" v-loading="planLoading" size="small" stripe style="width:100%;margin-bottom:18px"
       highlight-current-row @row-click="(row: any) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
-      <el-table-column label="计划" min-width="140">
+      <el-table-column label="计划" min-width="180">
         <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row.plan_id) }}</span></template>
       </el-table-column>
       <el-table-column label="类型" width="70" align="center">
@@ -120,7 +120,7 @@
           <span :class="'type-tag type-' + row.period_type">{{ { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="统计周期" min-width="150">
+      <el-table-column label="统计周期" min-width="180">
         <template #default="{ row }"><span class="mono">{{ formatRange(row) }}</span></template>
       </el-table-column>
       <el-table-column label="覆盖模板" width="90" align="center">
@@ -229,8 +229,16 @@
     </el-table>
     <div v-if="digestTruncated" class="list-trunc">仅显示最近 {{ digests.length }} 条，请缩小日期范围或按类型筛选查看更早记录</div>
 
+    <!-- baseline-ui：空态给出明确下一步动作 -->
+    <el-empty v-if="!loading && !digests.length" :image-size="72" description="暂无符合条件的全局综合报告（周报/月报）">
+      <div style="display:flex;justify-content:center;gap:8px;margin-top:12px">
+        <el-button size="small" @click="onReset">重置筛选</el-button>
+        <el-button size="small" type="primary" plain @click="router.push('/plans')">前往巡检计划</el-button>
+      </div>
+    </el-empty>
+
     <!-- ─── 子报告抽屉 ─── -->
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="540px" direction="rtl" :destroy-on-close="false">
+    <el-drawer v-model="drawerVisible" :title="drawerTitle" :size="'min(540px, 96vw)'" direction="rtl" :destroy-on-close="false">
       <template v-if="drawerLoading">
         <div style="text-align:center;padding:40px">
           <el-icon class="is-loading" :size="24"><Loading /></el-icon>
@@ -275,15 +283,63 @@
         <!-- ─── 分类分析卡片（Phase 2：category_json 存在时渲染）─── -->
         <div v-if="drawerData.category_json" style="margin-top:16px">
           <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">分类分析</div>
-          <div v-for="(cat, key) in activeCategories" :key="key" class="cat-row" @click.stop="openCategoryDrawer(String(key), cat)">
-            <span class="cat-icon">{{ catIcons[String(key)] || '📊' }}</span>
-            <span class="cat-name">{{ cat.label }}</span>
-            <span class="cat-score" :style="{ color: scoreColor(cat.score) }">{{ cat.score }}分</span>
-            <span class="cat-status" :class="statusClass(cat.score)">{{ statusText(cat.score) }}</span>
-            <div class="cat-bar"><div class="cat-bar-fill" :style="{ width: cat.score + '%', background: scoreColor(cat.score) }" /></div>
-            <span class="cat-stats">{{ cat.healthy }}健/{{ cat.warning }}告/{{ cat.error }}错/{{ cat.critical }}严</span>
-            <span class="cat-arrow">▸</span>
+          <div v-for="(cat, key) in activeCategories" :key="key" class="cat-row"
+            :class="{ 'is-open': expandedCatKey === String(key) }"
+            :aria-expanded="expandedCatKey === String(key) ? 'true' : 'false'"
+            @click="toggleCat(String(key))">
+            <div class="cr-top">
+              <span class="cat-icon">{{ catIcons[String(key)] || '📊' }}</span>
+              <span class="cat-name">{{ cat.label }}</span>
+              <span class="cr-spacer"></span>
+              <span class="cat-score" :style="{ color: scoreColor(cat.score) }">{{ cat.score }}<em>分</em></span>
+              <span class="cat-status" :class="statusClass(cat.score)">{{ statusText(cat.score) }}</span>
+              <span class="cat-arrow">▸</span>
+            </div>
+            <div class="cr-bar" v-if="(cat.healthy + cat.warning + cat.error + cat.critical) > 0">
+              <div class="cr-bar-seg seg-ok" :style="{ flexGrow: cat.healthy || 0 }"></div>
+              <div class="cr-bar-seg seg-warn" :style="{ flexGrow: cat.warning || 0 }"></div>
+              <div class="cr-bar-seg seg-err" :style="{ flexGrow: cat.error || 0 }"></div>
+              <div class="cr-bar-seg seg-crit" :style="{ flexGrow: cat.critical || 0 }"></div>
+            </div>
+            <div class="cr-counts">
+              <span class="cr-count"><i class="cr-dot c-ok"></i>{{ cat.healthy }} 健康</span>
+              <span class="cr-count"><i class="cr-dot c-warn"></i>{{ cat.warning }} 告警</span>
+              <span class="cr-count"><i class="cr-dot c-err"></i>{{ cat.error }} 错误</span>
+              <span class="cr-count"><i class="cr-dot c-crit"></i>{{ cat.critical }} 严重</span>
+            </div>
           </div>
+          <!-- v1.9.2：分类详情改为行内下方展开（不再弹右侧抽屉） -->
+          <div v-if="catDetail" class="cat-detail">
+            <div class="ds-head">
+              <span class="ds-score" :style="{ color: scoreColor(catDetail.score) }">{{ catDetail.score }}<em>分</em></span>
+              <span class="ds-label">{{ catDetail.label }}</span>
+              <span class="ds-spacer"></span>
+              <span class="ds-pill p-ok">{{ catDetail.healthy }} 健康</span>
+              <span class="ds-pill p-warn">{{ catDetail.warning }} 告警</span>
+              <span class="ds-pill p-err">{{ catDetail.error }} 错误</span>
+              <span class="ds-pill p-crit">{{ catDetail.critical }} 严重</span>
+            </div>
+            <div v-if="catDetail.host_stats?.length" style="margin-top:14px">
+              <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">关注主机</h4>
+              <div v-for="h in catDetail.host_stats" :key="h.host" class="drawer-host-row">
+                <span style="font-weight:600;font-size:12px">{{ h.host }}</span>
+                <span :style="{ color: scoreColor(h.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', marginLeft: 'auto' }">{{ h.score }}</span>
+                <div v-if="h.issues?.length" style="font-size:11px;color:var(--c-text-sub);margin-top:2px">
+                  <span v-for="(iss, i) in h.issues.slice(0, 3)" :key="i" style="display:block">{{ iss }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="catDetail.top_issues?.length" style="margin-top:14px">
+              <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">突出问题</h4>
+              <div v-for="iss in catDetail.top_issues" :key="iss.host + iss.check" class="drawer-issue-row">
+                <span :class="'di-sev di-' + iss.severity" />
+                <span style="font-weight:500">{{ iss.host }}</span>
+                <span style="color:var(--c-text-sub)">{{ iss.check }}</span>
+                <span style="font-family:'JetBrains Mono',monospace;margin-left:auto">{{ iss.value }}{{ iss.unit }}</span>
+              </div>
+            </div>
+          </div>
+
         </div>
 
         <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
@@ -348,46 +404,13 @@
       <el-empty v-else description="暂无报告数据" />
     </el-drawer>
 
-    <!-- ─── 分类详情抽屉（Phase 2）─── -->
-    <el-drawer v-model="catDrawerVisible" :title="catDrawerTitle" size="480px" direction="rtl" append-to-body>
-      <template v-if="catDrawerData">
-        <div class="drawer-summary">
-          <div class="drawer-score" :style="{ color: scoreColor(catDrawerData.score) }">{{ catDrawerData.score }}</div>
-          <div class="drawer-label">{{ catDrawerData.label }}</div>
-          <div class="drawer-sev-bar">
-            <span style="color:var(--c-ok)">{{ catDrawerData.healthy }} 健康</span>
-            <span style="color:var(--c-warning)">{{ catDrawerData.warning }} 告警</span>
-            <span style="color:var(--c-danger)">{{ catDrawerData.error }} 错误</span>
-            <span style="color:var(--c-danger)">{{ catDrawerData.critical }} 严重</span>
-          </div>
-        </div>
-        <div v-if="catDrawerData.host_stats?.length" style="margin-top:16px">
-          <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">关注主机</h4>
-          <div v-for="h in catDrawerData.host_stats" :key="h.host" class="drawer-host-row">
-            <span style="font-weight:600;font-size:12px">{{ h.host }}</span>
-            <span :style="{ color: scoreColor(h.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', marginLeft: 'auto' }">{{ h.score }}</span>
-            <div v-if="h.issues?.length" style="font-size:11px;color:var(--c-text-sub);margin-top:2px">
-              <span v-for="(iss, i) in h.issues.slice(0, 3)" :key="i" style="display:block">{{ iss }}</span>
-            </div>
-          </div>
-        </div>
-        <div v-if="catDrawerData.top_issues?.length" style="margin-top:16px">
-          <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">突出问题</h4>
-          <div v-for="iss in catDrawerData.top_issues" :key="iss.host + iss.check" class="drawer-issue-row">
-            <span :class="'di-sev di-' + iss.severity" />
-            <span style="font-weight:500">{{ iss.host }}</span>
-            <span style="color:var(--c-text-sub)">{{ iss.check }}</span>
-            <span style="font-family:'JetBrains Mono',monospace;margin-left:auto">{{ iss.value }}{{ iss.unit }}</span>
-          </div>
-        </div>
-      </template>
-    </el-drawer>
+    
 
     <!-- ─── Zabbix 当前问题面板 ─── -->
     <ZabbixProblemsPanel />
 
     <!-- ─── 原始巡检记录钻取抽屉（v1.6.1 方案A：报告↔记录双向贯通） ─── -->
-    <el-drawer v-model="recVisible" :title="recTitle" size="620px" direction="rtl" append-to-body>
+    <el-drawer v-model="recVisible" :title="recTitle" :size="'min(620px, 96vw)'" direction="rtl" append-to-body>
       <div class="rec-tip">
         <template v-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」；点击行可直达该次单次报告。</template>
         <template v-else>统计窗口内全部已完成巡检（含同模板多次）；点击行直达单次报告。</template>
@@ -581,6 +604,7 @@ async function openDrawer(row: any) {
   const label = { daily: '日报', weekly: '周报', monthly: '月报' }[row.period_type] || ''
   drawerTitle.value = `综合巡检${label} · ${formatRange(row)}`
   drawerVisible.value = true; drawerLoading.value = true; drawerData.value = null; aiExpanded.value = false
+  expandedCatKey.value = null
   try { drawerData.value = await http.get(`/digests/${row.id}`) }
   catch { ElMessage.error('加载子报告失败') }
   finally { drawerLoading.value = false }
@@ -608,14 +632,16 @@ const activeCategories = computed(() => {
 function statusClass(s: number) { return s >= 80 ? 'st-ok' : s >= 60 ? 'st-warn' : 'st-crit' }
 function statusText(s: number) { return s >= 80 ? '健康' : s >= 60 ? '告警' : '严重' }
 
-// ─── 分类详情抽屉（Phase 2）───
-const catDrawerVisible = ref(false)
-const catDrawerTitle = ref('')
-const catDrawerData = ref<any>(null)
-function openCategoryDrawer(key: string, cat: any) {
-  catDrawerTitle.value = `${catIcons[key] || '📊'} ${cat.label} · 分类详情`
-  catDrawerData.value = cat; catDrawerVisible.value = true
+// v1.9.2：分类详情行内展开（单开手风琴，替代原右侧抽屉）
+const expandedCatKey = ref<string | null>(null)
+function toggleCat(key: string) {
+  expandedCatKey.value = expandedCatKey.value === key ? null : key
 }
+const catDetail = computed(() =>
+  expandedCatKey.value && activeCategories.value[expandedCatKey.value]
+    ? activeCategories.value[expandedCatKey.value]
+    : null)
+
 
 // ─── 巡检记录（单次巡检报告列表 · 批量导出/删除）───
 const tasks = ref<any[]>([])
@@ -769,4 +795,45 @@ onMounted(() => {
 .di-critical { background:var(--c-danger) }
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }
+
+/* v1.9.2 分类行内展开 */
+.cat-detail { margin:-2px 0 10px; padding:14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
+.cat-row.is-open, .category-row.is-open { border-color:var(--c-blue); background:var(--c-blue-soft) }
+.cat-row .cat-arrow, .category-row .cat-arrow { transition:transform 0.15s ease; display:inline-block }
+.cat-row.is-open .cat-arrow, .category-row.is-open .cat-arrow { transform:rotate(90deg) }
+
+
+/* 分类分析：两段式行排版 + 行式详情头，杜绝单行拥挤 */
+.category-row, .cat-row { display:block; gap:0; padding:11px 14px; }
+.cat-name { min-width:0; font-size:13.5px; color:var(--c-heading); white-space:nowrap; }
+.cat-score { min-width:0; font-size:16px; font-weight:800; }
+.cat-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); margin-left:1px; }
+.cr-top { display:flex; align-items:center; gap:10px; }
+.cr-spacer { flex:1; }
+.cat-status { flex-shrink:0; }
+.cat-arrow { flex-shrink:0; }
+.cr-bar { display:flex; gap:2px; height:6px; border-radius:3px; overflow:hidden; background:var(--c-tag-bg); margin:10px 0 7px; }
+.cr-bar-seg { height:100%; min-width:0; }
+.seg-ok { background:var(--c-ok); } .seg-warn { background:var(--c-warning); }
+.seg-err { background:var(--c-danger); } .seg-crit { background:var(--c-danger); }
+.cr-counts { display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--c-text-sub); font-family:'JetBrains Mono',monospace; }
+.cr-count { display:inline-flex; align-items:center; gap:5px; }
+.cr-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
+.c-ok{background:var(--c-ok)} .c-warn{background:var(--c-warning)} .c-err{background:var(--c-danger)} .c-crit{background:var(--c-danger)}
+.ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
+.ds-score { font-size:24px; font-weight:900; font-family:'JetBrains Mono',monospace; line-height:1.1; }
+.ds-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); }
+.ds-label { font-size:13px; font-weight:600; color:var(--c-text-sub); }
+.ds-spacer { flex:1; }
+.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; border:1px solid transparent; white-space:nowrap; font-family:'JetBrains Mono',monospace; }
+.p-ok{color:var(--c-ok);background:var(--c-ok-soft)} .p-warn{color:var(--c-warning);background:var(--c-warn-soft)}
+.p-err{color:var(--c-danger);background:var(--c-danger-soft)} .p-crit{color:var(--c-danger);background:var(--c-danger-soft)}
+.cat-detail .drawer-host-row { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:9px 2px; }
+.cat-detail .drawer-host-row > div { flex-basis:100%; }
+.cat-detail .drawer-issue-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:7px 0; }
+.cat-detail .drawer-issue-row > span:nth-child(2) { white-space:nowrap; }
+.cat-detail .drawer-issue-row > span:nth-child(3) { flex:1; min-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cat-detail .drawer-issue-row > span:last-child { white-space:nowrap; }
+@media (max-width:640px){ .cr-counts { gap:10px; } }
+
 </style>

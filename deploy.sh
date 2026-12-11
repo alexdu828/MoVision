@@ -288,7 +288,7 @@ fi
 # 生成强随机 PATROL_JWT_SECRET（缺失/为空/公开示例弱值/过短时强制重写，
 # 防止 .env.example 历史弱值或手工误填的短密钥被静默沿用）
 _JWT_WEAK="zabbix-patrol-secret-key|zabbix-patrol-secret-key-change-in-production|change-me|changeme|^secret$|please-change-me"
-_JWT_EXISTING=$(grep -E '^PATROL_JWT_SECRET=' .env 2>/dev/null | cut -d= -f2-)
+_JWT_EXISTING=$(grep -E '^PATROL_JWT_SECRET=' .env 2>/dev/null | cut -d= -f2- || true)   # 键不存在时 grep rc=1，pipefail 下会误杀
 if [ -z "$_JWT_EXISTING" ] || [ "${#_JWT_EXISTING}" -lt 16 ] || echo "$_JWT_EXISTING" | grep -qE "$_JWT_WEAK"; then
   JWT_SECRET=$(openssl rand -hex 32 2>/dev/null || head -c 64 /dev/urandom | xxd -p | tr -d '\n')
   env_set PATROL_JWT_SECRET "$JWT_SECRET"
@@ -301,7 +301,7 @@ fi
 # 首次部署若未设置初始管理员密码，则生成随机强密码并打印，
 # 避免仓库种子逻辑（仅在 patrol_users 为空时创建管理员）建出一个空密码、无法登录的账号。
 if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
-   [ -z "$(grep -E '^PATROL_ADMIN_PASSWORD=' .env | cut -d= -f2-)" ]; then
+   [ -z "$(grep -E '^PATROL_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)" ]; then
   ADMIN_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
   [ -z "$ADMIN_PASS" ] && ADMIN_PASS=$(head -c 12 /dev/urandom | xxd -p | tr -d '\n')
   ADMIN_PASS_GENERATED="$ADMIN_PASS"
@@ -378,7 +378,7 @@ echo "==> [6/7] 构建 / 拉取 / 离线启动服务"
 FINAL_MODE="$BUILD_MODE"
 if [ "$FINAL_MODE" = "auto" ]; then
   if grep -qE '^PATROL_REGISTRY=' .env 2>/dev/null; then
-    REG=$(grep -E '^PATROL_REGISTRY=' .env | cut -d= -f2-)
+    REG=$(grep -E '^PATROL_REGISTRY=' .env | cut -d= -f2- || true)
     [ -n "$REG" ] && FINAL_MODE="pull"
   fi
   [ "$FINAL_MODE" = "auto" ] && FINAL_MODE="build"

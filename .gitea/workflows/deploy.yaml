@@ -91,6 +91,26 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PATROL_WORKDIR/repo"
+          # 主机级环境适配（裸机 PG/端口冲突等）持久保存在工作目录，
+          # 每次部署覆盖到 repo/.env——git checkout 不会带走未跟踪文件，
+          # 但 deploy.sh 首次会从 .env.example 重建，故在此显式回放。
+          if [ -f "$PATROL_WORKDIR/host.env" ]; then
+            if [ -f .env ]; then
+              # 逐键覆盖（host.env 优先），保留 deploy.sh 生成的 JWT/管理员密码
+              while IFS='=' read -r k v; do
+                [ -z "$k" ] && continue
+                case "$k" in \#*) continue;; esac
+                if grep -qE "^${k}=" .env; then
+                  awk -v k="$k" -v v="$v" 'index($0, k "=")==1{if(!done){print k "=" v; done=1}; next} {print}' .env > .env.tmp && mv .env.tmp .env
+                else
+                  printf '%s=%s\n' "$k" "$v" >> .env
+                fi
+              done < "$PATROL_WORKDIR/host.env"
+            else
+              cp .env.example .env
+              cat "$PATROL_WORKDIR/host.env" >> .env
+            fi
+          fi
           bash deploy.sh --build
 
       - name: 部署后验证

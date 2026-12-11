@@ -73,7 +73,7 @@
 
         <!-- 底部: 版本 + 折叠 -->
         <div class="sidebar-footer">
-          <div v-if="!isCollapsed" class="version-tag">v1.9.1</div>
+          <div v-if="!isCollapsed" class="version-tag">v1.9.2</div>
           <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'" :aria-label="isCollapsed ? '展开' : '折叠'">
             <svg width="15" height="15" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
               <path d="M9.5 11.5L5.5 7.5l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>

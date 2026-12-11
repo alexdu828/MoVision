@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     # 应用基础配置
     APP_NAME: str = "Zabbix 智能巡检系统"
-    APP_VERSION: str = "1.9.1"
+    APP_VERSION: str = "1.9.2"
     DEBUG: bool = False
 
     # 数据库配置（复用 Zabbix PostgreSQL）

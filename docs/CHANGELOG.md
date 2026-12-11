@@ -3,6 +3,98 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/) (SemVer)：`主版本.次版本.修订号`。
 新增功能 → 次版本号 +1；仅修复 → 修订号 +1；不兼容变更 → 主版本号 +1。
 
+
+## v1.9.2 (2026-12-11)
+
+### 整体代码评审修复（六批，评审基线 a7fcdb3 → 5e25818）
+
+#### 阻断路径修复
+
+- **登录 IP 限流 500**：`_fail` 在定义前被调用（UnboundLocalError），锁定路径恢复 401 并落 LoginLog。
+- **首次部署死锁**：路由守卫改为强制改密优先于配置向导（与后端改密白名单对齐），改密后按 needsSetup 跳向导。
+- **Zabbix URL 双后缀**：新增幂等 `normalize_api_url`，DB/env 存全路径或裸 base 均可；健康校验/测试连接/版本探测统一归一化。
+- **删模板后历史任务 500**：`InspectionTaskOut.template_id` 可空（对齐迁移 0016 SET NULL），前端类型同步。
+- **综合报告自愈双删**：自愈/手动覆盖收敛为一次 delete，消除二次 DELETE 与误导日志。
+- **TemplateEdit 阈值白屏**：关闭态 `?.` 安全求值；保存清理覆盖开关关闭态。
+- **regression.sh 用错解释器**：直接用 venv python（activate 无可执行位），修空串参数。
+- **测试依赖未跟踪 .env**：conftest 注入测试 JWT 密钥，新克隆/CI 可跑。
+
+#### 安全加固
+
+- **SMTP TLS 证书校验**：四处投递统一 `ssl.create_default_context()`（证书链+主机名），防凭据被 MITM 截获。
+  ⚠️ 自签证书的内网邮件网关需置 `smtp_tls_mode=off`。
+- **反代后真实客户端 IP**：uvicorn 开 `--proxy-headers`，登录限流/LoginLog 取 X-Forwarded-For（此前全站共享 nginx IP 一个限流桶）。
+- **凭据测试掩码回查**：test-zabbix/test-smtp 掩码或空凭据回查库中真实值（与 test-ai 同规则）；测试路径尊重 `smtp_tls_mode=off`。
+- **部署密钥卫生**：`env_set`（awk 字面量替换）取代 `sed -i.bak`（密码含特殊字符不损坏）；DB 密码不再明文回显；`.env.bak`/`.env.*.tmp` 入 gitignore。
+- **内部设计稿移出 public**：logo preview.html 迁至 docs/design-assets（不再随部署公开）。
+- **账号状态防枚举**：禁用/需重置账号与不存在/错密同文案（内部原因记 LoginLog.fail_reason）。
+- **输入边界**：LoginLog.user_agent 截断 500（超长 UA 不再 500）；notify_target 限长 500（422 替代 DataError 500）。
+
+#### 契约对齐
+
+- **向导测试假成功**：testSmtp/testAi 检查 `res.success`（后端失败返回 200+success:false）。
+- **纯 IM 渠道计划可保存**：`_validate_notify` 仅 email 要求收件人（企微/钉钉走全局 webhook）。
+- **SSL 开关语义统一 + 真正生效**：标签统一「启用 SSL 校验」；`zabbix_verify_ssl` 从 DB 贯通健康校验/测试/手动与定时巡检。
+  ⚠️ 存量部署若曾开旧「跳过 SSL 验证」开关，升级后语义反转，需在设置页确认。
+- **巡检引擎连接参数**：InspectionEngine 接收 url/timeout/verify（此前裸建 zabbixClient 忽略 DB 配置，UI 改地址不生效）。
+- **cronText 多选发送日**：`每月1、15日` / `每周三、五`（此前显示 NaN/英文）。
+- **exec_fail_notify 开关可达**：入 DEFAULT_SETTINGS 白名单（此前文档宣称可配却永远写不进）。
+- **面板 AI 尊重总开关**：`_load_ai_config` 检查 `ai_enabled`（与报告层 `_ai_ready` 同口径）。
+
+#### 性能
+
+- **凭据解析统一 + async**：`get_zabbix_client` 改 async httpx（慢 Zabbix 不再冻结事件循环）；调度器复用唯一入口，删除 issue_service 死副本（净 -100 行分叉逻辑）。
+- **趋势批量**：每主机一次 trend.get 预取（N 项 N 次串行 RTT → 1 次）。
+- **host.get 合并**：hostids+groupids AND 语义单次调用（省一次全组拉取）。
+- **recent-issues 单 IN 查询**：替代逐任务 N+1，聚合口径不变。
+- **PDF 线程池**：weasyprint 渲染移入 asyncio.to_thread（单份/批量导出期间服务保持响应）。
+- **echarts 按需引入**：Dashboard chunk ~1MB → 494KB；删死依赖 vue-echarts/dayjs。
+
+#### 重复债偿还
+
+- **统一 mailer**：新建 `services/mailer.py`，notify/plan/digest/test-smtp 四套 SMTP 实现收敛为委托（TLS/strip/部分拒收/quit-in-finally 单点维护）。
+- **报告 helper 收敛**：rst.cell 扩展 mono/colspan，plan/digest td() 委托；PERIOD_LABEL 收敛到 report_style 单一来源。
+- **前端真相源**：评分/时间改引用 composables（UI 文案逐字保持）；分类分析卡片抽 `CategoryAnalysis.vue`；删 verify/markFresh/force/initTheme 重复等死代码。
+- **死代码清扫**：后端 scheduler 4 方法、ai/tasks load_ai_config、ai_analyzer analyze_suggestions 链、zabbix client 6 方法、report_style 5 helper；CSS 死变量/死 keyframes/失配选择器删除，暗色重复块合并。
+- **修复收敛中抓出的真缺陷**：0014 downgrade 列类型 `sa.text`→SA 类型（此前任何 downgrade 必炸）；`cssutils.log.CRITICAL` 不存在→`logging.CRITICAL`（CSS 内联此前静默降级）。
+
+#### 前端 UX
+
+- **错误提示单一归属**：拦截器统一弹 toast（403 弹后端 detail）；登录 401 特判不再误报「登录已过期」；16 处视图重复 toast 删除。
+- **预览弹窗拦截修复**：download.ts 点击同步开占位窗 → fetch → 失败关窗+提示（Safari 必现拦截修复）。
+- **Settings**：密钥 blur 空值恢复掩码快照；三次 GET /settings 合并一次；加载失败禁保存（不再静默用默认值覆盖库内配置）。
+- **Plans**：发送日判空前置于兜底（清空不再被静默替换）；load 分段 catch 保留已加载数据；删除确认与失败分离。
+- **Users**：改角色二次确认（提示即时生效）+ 自己行禁用改角色。
+- **Templates 巡检超时**：与 Plans 对齐 600s（长巡检不再客户端误报失败）。
+- **AI 失败缓存标记**：失败条目视为 stale 重试、批量按成功/失败分别提示、不显成功徽标。
+
+#### 部署与文档
+
+- **nginx**：nosniff / X-Frame-Options DENY 安全头；index.html no-cache（SPA 更新不再服务旧 index）。
+- **Docker**：前端 `npm ci`（可复现构建）；backend `.dockerignore` 新建（构建上下文不再含 venv/.env）；后端非 root 运行（appuser uid 1001）。
+- **VITE_API_BASE 贯通**：http.ts baseURL 读构建期变量（前后端分离部署真正可用）；frontend/.env.example 新建。
+- **deploy.sh 离线 bundle**：registry 非空时 tag 无前缀名再 save（目标机无 registry 时 --offline 可找到镜像）。
+- **graybox pg_exec**：检查 returncode（teardown 失败不再静默遗留 wizard 状态）。
+- **文档对齐**：部署手册 restart→up -d（restart 不重读 .env）；用户手册 §6/§8 按现行「巡检计划/计划报告」UI 改写。
+
+#### 数据与迁移
+
+- **迁移 0017**：`patrol_digest_reports.biz_date` NOT NULL（判重键不再可空；NULL 不参与 UNIQUE 的静默失效面关闭），兜底回填存量 NULL 行；迁移链头 0017。
+- **lifespan 会话归还**：启动装载异常路径 db.close() 入 finally（不再泄漏连接）。
+
+#### 测试
+
+- 新增 `test_auth_security.py`（19 用例：账号/IP 锁定与过期、pv 失效、过期/篡改 token、禁用账号、角色矩阵、改密白名单、DB 角色权威）。
+- 新增 `test_migration_smoke.py`（17 迁移 upgrade/downgrade PG 方言编译、0016/0017 语义断言、链线性；真 PG 往返 smoke 以 PATROL_TEST_PG_URL 门控）。
+- 后端单测 94 → 121 passed；前端类型错误 94 → 30（余量为存量 loose 代码）。
+
+### 升级注意
+
+1. 迁移 0016/0017 随 entrypoint 自动执行。
+2. SMTP 现校验证书：自签证书内网网关置 `smtp_tls_mode=off`。
+3. 后端容器非 root（uid 1001）：当前代码无写盘路径，如有自定义挂载卷需对应调整权限。
+4. 旧「跳过 SSL 验证」开关语义反转（见契约对齐节）。
+
 ## v1.9.1 (2026-09-09)
 
 ### 安全加固（代码评审修复批次）

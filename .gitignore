@@ -3,6 +3,8 @@ dist/
 __pycache__/
 *.pyc
 .env
+.env.bak
+.env.*.tmp
 volumes/
 venv/
 .workbuddy/

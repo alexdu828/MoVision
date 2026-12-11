@@ -61,8 +61,8 @@ class _FakeSMTP:
 
     instances = []
 
-    def __init__(self, host, port, timeout=30, *, ssl=False):
-        self.host, self.port, self.ssl = host, port, ssl
+    def __init__(self, host, port, timeout=30, context=None, *, ssl=False):
+        self.host, self.port, self.ssl, self.context = host, port, ssl, context
         self.sent = []
         _FakeSMTP.instances.append(self)
 
@@ -70,14 +70,16 @@ class _FakeSMTP:
     def _reset(cls):
         cls.instances = []
 
-    def starttls(self):
+    def starttls(self, context=None):
         self.tls = True
+        self.context = context
 
     def login(self, user, password):
         self.login_args = (user, password)
 
     def sendmail(self, frm, to_list, msg):
         self.sent.append((frm, to_list, msg))
+        return {}
 
     def quit(self):
         pass

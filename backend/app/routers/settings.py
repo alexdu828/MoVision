@@ -271,12 +271,26 @@ async def get_zabbix_info(
 async def test_zabbix_connection(
     config: dict,
     user: TokenPayload = Depends(get_current_user),
+    db: Session = Depends(get_db),
     _r: TokenPayload = Depends(require_role("admin")),
 ):
     """测试 Zabbix API 连接（仅 admin；可对内网目标发起探测）"""
     try:
         api_url = config.get("api_url", ""); api_token = config.get("api_token", "")
         username = config.get("username", ""); password = config.get("password", "")
+        # 掩码/空凭据回查库中已存真实值（与 test-ai 同规则）：
+        # GET /settings 脱敏为 ******，未重新输入直接测试时不能拿掩码去鉴权
+        def _stored(key: str) -> str:
+            row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+            return row.value if row and row.value else ""
+        if not api_token or (set(api_token) <= set("*•") and len(api_token) >= 3):
+            api_token = _stored("zabbix_api_token")
+        if not password or (set(password) <= set("*•") and len(password) >= 3):
+            password = _stored("zabbix_password")
+        if not api_url:
+            api_url = _stored("zabbix_api_url") or settings.ZABBIX_API_URL
+        if not username:
+            username = _stored("zabbix_username")
         import httpx
         from app.zabbix.client import normalize_api_url
         url = normalize_api_url(api_url)
@@ -310,6 +324,7 @@ async def test_zabbix_connection(
 async def test_smtp(
     config: dict,
     user: TokenPayload = Depends(get_current_user),
+    db: Session = Depends(get_db),
     _r: TokenPayload = Depends(require_role("admin")),
 ):
     """发送测试邮件（仅 admin；SMTP 可被当作外发/探测通道）"""
@@ -320,10 +335,17 @@ async def test_smtp(
         login_user = config.get("user", "") or from_addr
         password = config.get("password", "")
         to_addr = config.get("to_addr", "")
+        # 掩码/空密码回查库中已存真实值（与 test-ai 同规则），否则已保存配置下测试必失败
+        if not password or (set(password) <= set("*•") and len(password) >= 3):
+            row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_password").first()
+            if row and row.value:
+                password = row.value
+        tls_off = str(config.get("tls_mode", "")).strip().lower() == "off"
+        if not tls_off:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_tls_mode").first()
+            tls_off = bool(row and (row.value or "").strip().lower() == "off")
         if not host or not from_addr or not to_addr:
             return {"success": False, "message": "SMTP 服务器 / 发件人 / 收件地址 不能为空"}
-        if not to_addr or not to_addr.strip():
-            return {"success": False, "message": "收件地址不能为空"}
 
         # 同步 SMTP 探测移入线程池：慢/黑洞 SMTP 不阻塞事件循环（页面其余请求）
         import asyncio
@@ -337,11 +359,14 @@ async def test_smtp(
             msg["From"] = from_addr
             msg["To"] = to_addr
 
+            import ssl
+            ctx = ssl.create_default_context()   # 校验证书链+主机名
             if port == 465:
-                server = smtplib.SMTP_SSL(host, port, timeout=15)
+                server = smtplib.SMTP_SSL(host, port, timeout=15, context=ctx)
             else:
                 server = smtplib.SMTP(host, port, timeout=15)
-                server.starttls()
+                if not tls_off:  # 与正式投递同口径：内网明文网关可置 smtp_tls_mode=off
+                    server.starttls(context=ctx)
             try:
                 if login_user and password:
                     server.login(login_user, password)

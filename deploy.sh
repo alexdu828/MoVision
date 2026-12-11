@@ -70,6 +70,17 @@ env_get() {
   sed -n "s/^$1=//p" .env 2>/dev/null | head -1
 }
 
+# env_set KEY VALUE：整行替换/追加 .env 键值。awk 字面量写入（值含 & | \ 等
+# sed 特殊字符不损坏）；临时文件 .env.*.tmp 已被 gitignore，中断不残留可提交密钥。
+env_set() {
+  local key="$1" val="$2"
+  if [ -f .env ] && grep -qE "^${key}=" .env; then
+    awk -v k="$key" -v v="$val" 'index($0, k "=")==1{if(!done){print k "=" v; done=1}; next} {print}' .env > .env.$$.tmp && mv .env.$$.tmp .env
+  else
+    printf '%s=%s\n' "$key" "$val" >> .env
+  fi
+}
+
 # 从加密文件解密出 user/password，写入全局 REG_USER / REG_PASS；不回显、不落盘。
 # 返回 0 表示成功取到凭据，1 表示无加密凭据可用。
 decrypt_registry_creds() {
@@ -270,11 +281,7 @@ _JWT_WEAK="zabbix-patrol-secret-key|zabbix-patrol-secret-key-change-in-productio
 _JWT_EXISTING=$(grep -E '^PATROL_JWT_SECRET=' .env 2>/dev/null | cut -d= -f2-)
 if [ -z "$_JWT_EXISTING" ] || [ "${#_JWT_EXISTING}" -lt 16 ] || echo "$_JWT_EXISTING" | grep -qE "$_JWT_WEAK"; then
   JWT_SECRET=$(openssl rand -hex 32 2>/dev/null || head -c 64 /dev/urandom | xxd -p | tr -d '\n')
-  if grep -qE '^PATROL_JWT_SECRET=' .env; then
-    sed -i.bak -E "s|^PATROL_JWT_SECRET=.*|PATROL_JWT_SECRET=${JWT_SECRET}|" .env && rm -f .env.bak
-  else
-    printf 'PATROL_JWT_SECRET=%s\n' "$JWT_SECRET" >> .env
-  fi
+  env_set PATROL_JWT_SECRET "$JWT_SECRET"
   if [ -n "$_JWT_EXISTING" ]; then
     echo "     检测到过弱/示例 PATROL_JWT_SECRET，已强制替换为随机密钥（现有会话将失效，需重新登录）。"
   else
@@ -288,11 +295,7 @@ if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
   ADMIN_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
   [ -z "$ADMIN_PASS" ] && ADMIN_PASS=$(head -c 12 /dev/urandom | xxd -p | tr -d '\n')
   ADMIN_PASS_GENERATED="$ADMIN_PASS"
-  if grep -qE '^PATROL_ADMIN_PASSWORD=' .env; then
-    sed -i.bak -E "s|^PATROL_ADMIN_PASSWORD=.*|PATROL_ADMIN_PASSWORD=${ADMIN_PASS}|" .env && rm -f .env.bak
-  else
-    printf 'PATROL_ADMIN_PASSWORD=%s\n' "$ADMIN_PASS" >> .env
-  fi
+  env_set PATROL_ADMIN_PASSWORD "$ADMIN_PASS"
   echo "     已生成随机初始管理员密码（请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
 fi
 # POSTGRES_PASSWORD：决定后端连接 Zabbix 库的密码。
@@ -324,17 +327,15 @@ if [ -z "$_pw_existing" ] || [ "$_pw_existing" = "zabbix" ]; then
       echo "     未检测到 Zabbix 库密码，暂用默认 'zabbix'（如不符请下方手动输入）。"
     fi
   fi
-  # 交互终端：提示确认/输入（回车复用候选值；非 TTY 场景自动复用候选值）
+  # 交互终端：提示确认/输入（回车复用候选值；非 TTY 场景自动复用候选值）。
+  # 不回显候选密码明文（部署日志/终端留痕风险），输入亦不回显。
   if [ -t 0 ]; then
-    printf '     请输入 Zabbix 数据库(zabbix 用户)密码 [回车复用: %s]: ' "$ZPW" >/dev/tty
-    read -r _pw_input </dev/tty || _pw_input=""
+    printf '     请输入 Zabbix 数据库(zabbix 用户)密码 [回车复用已有候选值，输入不回显]: ' >/dev/tty
+    read -rs _pw_input </dev/tty || _pw_input=""
+    printf '\n' >/dev/tty
     [ -n "$_pw_input" ] && ZPW="$_pw_input"
   fi
-  if grep -qE '^POSTGRES_PASSWORD=' .env; then
-    sed -i.bak -E "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${ZPW}|" .env && rm -f .env.bak
-  else
-    printf 'POSTGRES_PASSWORD=%s\n' "$ZPW" >> .env
-  fi
+  env_set POSTGRES_PASSWORD "$ZPW"
   echo "     POSTGRES_PASSWORD 已写入 .env。"
 else
   ZPW="$_pw_existing"

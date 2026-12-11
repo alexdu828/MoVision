@@ -409,15 +409,19 @@ def _send_digest_email(db, digest: DigestReport,
     try:
         # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（内网无 STARTTLS 网关）；
         # 默认 required（与历史行为一致：465 SSL，其它端口强制 STARTTLS）
+        import ssl
+        ctx = ssl.create_default_context()   # 校验证书链+主机名，防 SMTP 凭据被 MITM 截获
         if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=30)
+            server = smtplib.SMTP_SSL(host, port, timeout=30, context=ctx)
         else:
             server = smtplib.SMTP(host, port, timeout=30)
             if _setting(db, "smtp_tls_mode", "required").lower() != "off":
-                server.starttls()
-        server.login(user, password)
-        server.sendmail(from_addr, to_list, msg.as_string())
-        server.quit()
+                server.starttls(context=ctx)
+        try:
+            server.login(user, password)
+            server.sendmail(from_addr, to_list, msg.as_string())
+        finally:
+            server.quit()
         logger.info(f"[digest] 综合{label}邮件发送成功: {len(to_list)} 个收件人")
         return to_list
     except Exception as e:

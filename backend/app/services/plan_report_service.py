@@ -375,10 +375,12 @@ def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,
     msg["To"] = ", ".join(to_list)
     msg.attach(MIMEText(body, "html", "utf-8"))
 
-    server = smtplib.SMTP_SSL(host, port, timeout=30) if port == 465 else smtplib.SMTP(host, port, timeout=30)
+    import ssl
+    ctx = ssl.create_default_context()   # 校验证书链+主机名，防 SMTP 凭据被 MITM 截获
+    server = smtplib.SMTP_SSL(host, port, timeout=30, context=ctx) if port == 465 else smtplib.SMTP(host, port, timeout=30)
     # v1.9.1：smtp_tls_mode=off 时允许非 465 端口明文（默认 required=强制 STARTTLS）
     if port != 465 and not tls_off:
-        server.starttls()
+        server.starttls(context=ctx)
     try:
         server.login(user, password)
         server.sendmail(from_addr, to_list, msg.as_string())

@@ -34,16 +34,24 @@ def _smtp_deliver(subject: str, html_body: str, to_addr: str,
         msg["To"] = to_addr
         msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+        import ssl
+        ctx = ssl.create_default_context()   # 校验证书链+主机名（默认不校验会泄 SMTP 凭据给 MITM）
         if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=10)
+            server = smtplib.SMTP_SSL(host, port, timeout=10, context=ctx)
         else:
             server = smtplib.SMTP(host, port, timeout=10)
             if not tls_off:  # v1.9.1：smtp_tls_mode=off 允许内网明文网关
-                server.starttls()
-        if user and pw:
-            server.login(user, pw)
-        server.sendmail(frm, to_addr.split(","), msg.as_string())
-        server.quit()
+                server.starttls(context=ctx)
+        try:
+            if user and pw:
+                server.login(user, pw)
+            # strip 收件人（"a@x, b@y" 带空格会被服务器拒收）；部分拒收视为失败
+            refused = server.sendmail(frm, [x.strip() for x in to_addr.split(",") if x.strip()], msg.as_string())
+            if refused:
+                logger.error("部分收件人被拒收: %s", list(refused))
+                return False
+        finally:
+            server.quit()
         return True
     except Exception as e:
         logger.error(f"邮件发送失败: {e}")

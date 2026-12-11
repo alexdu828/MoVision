@@ -36,4 +36,6 @@ echo "[entrypoint] 执行数据库迁移 (alembic upgrade head)..."
 alembic upgrade head
 
 echo "[entrypoint] 启动 uvicorn..."
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+# --proxy-headers：经 nginx 反代时取 X-Forwarded-For 真实客户端 IP（登录限流/LoginLog 依赖）；
+# 后端不映射宿主机端口，仅受信 docker 网络可达，转发头可信
+exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'

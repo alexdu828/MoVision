@@ -98,6 +98,7 @@
 - **requirements-dev.txt**：pytest 从运行时依赖分离（生产镜像不装），CI gate 安装 dev 依赖。
 - **文档**：生产部署手册新增 3.5 节（接入 6 步/日常使用/安全回滚）+ 6 行 CI 实战故障排查 + runner 运维命令。
 - **首登路由死循环修复（页面验证抓出，run 10 自动部署验证）**：`must_change_password` 与 `needs_setup` 同真（全新部署首登必然态）时，守卫 setup 分支未排除改密态，`change-password ↔ setup-wizard` 互踢无限递归；vue-router 环检测仅 dev 构建生效，生产构建同步递归卡死渲染进程（真实浏览器首登同样会卡）。修复：setup 分支加 `!mustChangePassword` 前置。登录后跳转/根路径/各入口全路径复验通过。
+- **明暗双模式对比度全面修复（WCAG AA，用户反馈暗色用户管理按钮看不清抓出，run 18 部署验证）**：① 暗色 link 按钮原统一染橙致改角色/禁用/删除同色无法区分，恢复语义色（primary 橙/warning 琥珀/danger 红/success 绿/info 灰），disabled 降透明度 0.45 与可用态区分；② 暗色 muted 文字 #5f5f5f→#9a9a9a（对比度 2.89→6.55，93 处变量引用 + step/empty/对话框关闭/switch/descriptions/date-th 7 处硬编码受益）；③ 亮色 primary 实心渐变覆盖误伤 is-link/is-text 致 link 白字白底对比度 1.00 完全不可见，亮/暗实心渐变均排除 link/text；④ 亮色 link 语义色取深一档保 AA（EP 默认 warning/danger 白底仅 2.19/2.90 → 5.02/4.83，success 5.48/info 4.83）。探针实测 23 项暗色组合 + 双模式 7 类按钮全部 AA≥4.5，实心按钮渐变保留。
 
 ### 升级注意
 

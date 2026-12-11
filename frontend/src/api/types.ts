@@ -83,7 +83,7 @@ export interface ScheduleJob {
 
 export interface InspectionTask {
   id: number
-  template_id: number
+  template_id: number | null
   template_name: string
   status: string
   trigger_type: string

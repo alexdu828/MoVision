@@ -187,8 +187,9 @@ def get_zabbix_client(user=None) -> ZabbixClient:
         if db:
             db.close()
 
-    base = (api_url or "").rstrip("/")
-    url = base + "/api_jsonrpc.php" if base else ""
+    # 统一走 normalize_api_url：DB/env 存全路径或裸 base 均可，避免二次拼接双后缀
+    from app.zabbix.client import normalize_api_url
+    url = normalize_api_url(api_url)
 
     def _token_valid(tok: str) -> bool:
         """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
@@ -250,10 +251,6 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
     user_agent = request.headers.get("user-agent", "")
     login_time = datetime.now()
 
-    # IP 维度限流先于账号维度检查：防止攻击者用同一 IP 对多个账号循环试错
-    if client_ip and _is_ip_locked(client_ip):
-        _fail("ip_locked", "尝试过于频繁，请稍后再试", record=False)
-
     def _fail(reason: str, detail: str, record: bool = True):
         if record:
             _record_fail(req.username)
@@ -266,6 +263,10 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
         ))
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+
+    # IP 维度限流先于账号维度检查：防止攻击者用同一 IP 对多个账号循环试错
+    if client_ip and _is_ip_locked(client_ip):
+        _fail("ip_locked", "尝试过于频繁，请稍后再试", record=False)
 
     # 防暴破锁定
     if _is_locked(req.username):

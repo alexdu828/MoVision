@@ -32,13 +32,13 @@ echo "================================================================"
 
 cd "$BACKEND"
 
-# 存在 venv 则优先启用（常见约定：backend/.venv）
-if [ -x "$BACKEND/.venv/bin/activate" ]; then
-  # shellcheck disable=SC1091
-  source "$BACKEND/.venv/bin/activate"
+# 存在 venv 则直接用其解释器（activate 无可执行位，-x 判断会漏；避免空串参数传给 pytest）
+PY=python3
+if [ -x "$BACKEND/.venv/bin/python" ]; then
+  PY="$BACKEND/.venv/bin/python"
 fi
 
-python3 -m pytest "${EXTRA[@]:-}"
+"$PY" -m pytest ${EXTRA[@]+"${EXTRA[@]}"}
 
 # 汇总提示
 echo

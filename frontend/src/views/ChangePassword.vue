@@ -66,7 +66,7 @@ async function submit() {
     const res = await userAPI.changeMyPassword(form.old_password, form.new_password)
     authStore.updateToken(res.access_token)
     ElMessage.success('密码修改成功')
-    router.push('/dashboard')
+    router.push(authStore.needsSetup ? '/setup-wizard' : '/dashboard')
   } catch (err: any) {
     ElMessage.error(err.response?.data?.detail || '修改失败')
   } finally {

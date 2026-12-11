@@ -252,7 +252,7 @@ class ScheduleOut(BaseModel):
 class InspectionTaskOut(BaseModel):
     """巡检任务记录输出"""
     id: int
-    template_id: int
+    template_id: int | None = None   # 0016 起删模板置 NULL，历史任务保留
     template_name: str
     status: str
     trigger_type: str

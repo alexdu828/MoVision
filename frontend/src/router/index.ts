@@ -113,27 +113,26 @@ router.beforeEach((to, _from, next) => {
   }
   if (to.path === '/login' && authStore.isLoggedIn) {
     next(
-      authStore.needsSetup
-        ? '/setup-wizard'
-        : authStore.mustChangePassword
-          ? '/change-password'
+      authStore.mustChangePassword
+        ? '/change-password'
+        : authStore.needsSetup
+          ? '/setup-wizard'
           : '/dashboard',
     )
     return
   }
-  // 首次配置向导优先于改密：未完成向导前强制留在向导页
-  if (authStore.isLoggedIn && authStore.needsSetup && to.path !== '/setup-wizard') {
-    next('/setup-wizard')
-    return
-  }
-  // 强制改密：未改密前只允许停留在改密页（向导已完成的前提下）
+  // 强制改密优先于配置向导：后端改密白名单只放行改密接口，向导 API 会被 403
   if (
     authStore.isLoggedIn &&
     authStore.mustChangePassword &&
-    !authStore.needsSetup &&
     to.path !== '/change-password'
   ) {
     next('/change-password')
+    return
+  }
+  // 改密完成后，未完成向导前强制留在向导页
+  if (authStore.isLoggedIn && authStore.needsSetup && to.path !== '/setup-wizard') {
+    next('/setup-wizard')
     return
   }
   const roles = to.meta.roles as string[] | undefined

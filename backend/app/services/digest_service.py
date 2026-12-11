@@ -479,13 +479,12 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
             if not existing.notify_snapshot and _smtp_ready(db) and _collect_recipients(db):
                 logger.warning("[digest] 综合%s上一份邮件未送达（id=%s），自动重建重发",
                                label, existing.id)
-                db.delete(existing)
-                db.commit()
             else:
                 logger.info("[digest] 综合%s已存在，跳过重复生成", label)
                 return existing
-        # 手动覆盖：此时已确认窗口有数据，才删除旧行重建
-        logger.info("[digest] 手动覆盖重建综合%s（旧行 id=%s）", label, existing.id)
+        else:
+            logger.info("[digest] 手动覆盖重建综合%s（旧行 id=%s）", label, existing.id)
+        # 自愈/手动覆盖共用一次删除（旧实现自愈后落入手动分支二次 delete → SAWarning）
         db.delete(existing)
         db.commit()
 

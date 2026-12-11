@@ -238,8 +238,8 @@ async def get_zabbix_info(
         # 版本号：apiinfo.version 为公开方法，不带鉴权裸调最稳（与 test-zabbix 一致）
         try:
             import httpx
-            base = (client.url or "").rstrip("/")
-            url = base + "/api_jsonrpc.php" if base else ""
+            from app.zabbix.client import normalize_api_url
+            url = normalize_api_url(client.url)
             if url:
                 async with httpx.AsyncClient(timeout=client.timeout, verify=settings.ZABBIX_VERIFY_SSL) as hc:
                     r = await hc.post(
@@ -277,7 +277,9 @@ async def test_zabbix_connection(
     try:
         api_url = config.get("api_url", ""); api_token = config.get("api_token", "")
         username = config.get("username", ""); password = config.get("password", "")
-        import httpx; base = api_url.rstrip("/"); url = base + "/api_jsonrpc.php" if base else ""
+        import httpx
+        from app.zabbix.client import normalize_api_url
+        url = normalize_api_url(api_url)
         if not url: return {"success": False, "message": "API 地址为空"}
         h = {"Content-Type": "application/json-rpc"}
         async with httpx.AsyncClient(timeout=10, verify=settings.ZABBIX_VERIFY_SSL) as client:

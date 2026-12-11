@@ -21,6 +21,20 @@ class ZabbixAPIError(Exception):
         super().__init__(f"[{code}] {message}")
 
 
+def normalize_api_url(url: str | None) -> str:
+    """归一化 Zabbix API 端点：兼容裸 base 与全路径两种存储约定，幂等。
+
+    DB 系统设置与 env 默认值存全路径（…/api_jsonrpc.php），历史上部分调用方
+    再拼一次后缀导致双后缀 404。所有消费方统一经此函数取执行 URL。
+    """
+    base = (url or "").rstrip("/")
+    if not base:
+        return ""
+    if base.endswith("/api_jsonrpc.php"):
+        return base
+    return base + "/api_jsonrpc.php"
+
+
 class ZabbixClient:
     """Zabbix JSON-RPC 客户端
 
@@ -31,7 +45,7 @@ class ZabbixClient:
     """
 
     def __init__(self, url: str = None, timeout: int = None):
-        self.url = url or settings.ZABBIX_API_URL
+        self.url = normalize_api_url(url or settings.ZABBIX_API_URL)
         self.timeout = timeout or settings.ZABBIX_API_TIMEOUT
         self._auth_token: str | None = None
         self._client: httpx.AsyncClient | None = None

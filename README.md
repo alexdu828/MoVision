@@ -17,10 +17,11 @@
 │   │   ├── routers/          # API 路由
 │   │   ├── services/         # 业务逻辑
 │   │   └── zabbix/           # Zabbix API 客户端
-│   ├── migrations/           # Alembic 数据库迁移
-│   └── Dockerfile
+│   ├── migrations/           # Alembic 数据库迁移（链头 0017）
+│   └── entrypoint.sh         # 容器入口：等库 → alembic upgrade head → uvicorn
 ├── frontend/         # Vue3 + Element Plus 前端
-│   └── Dockerfile
+├── docker/           # backend.Dockerfile / frontend.Dockerfile / nginx.conf
+├── docs/             # CHANGELOG / 生产部署手册 / 用户操作手册
 └── docker-compose.yml        # Docker Compose（集成 Zabbix 栈）
 ```
 
@@ -68,7 +69,7 @@ bash deploy.sh            # 从仓库拉取镜像，不再本地构建
 # 如需强制本地构建：bash deploy.sh --build
 ```
 
-> 已推送版本：`baimoinfo_docker_repo/patrol-backend:latest`、`baimoinfo_docker_repo/patrol-frontend:latest`（北京 ACR）。`deploy.sh` 支持 `--build` / `--no-build`（=`--pull`）/`--no-cache` 参数覆盖默认行为。
+> 已推送版本：`baimoinfo_docker_repo/patrol-backend:latest`、`baimoinfo_docker_repo/patrol-frontend:latest`（北京 ACR）。`deploy.sh` 支持 `--build` / `--no-build`（强制拉取）/ `--no-cache` / `--offline` / `bundle` 参数覆盖默认行为。
 
 ### 数据库迁移
 
@@ -81,33 +82,43 @@ bash deploy.sh            # 从仓库拉取镜像，不再本地构建
 > **v1.3.0 综合报告重构（含不兼容变更）**：迁移 `0010_add_digest_reports` 新建 `patrol_digest_reports` 综合报告表，并**删除废弃的 `patrol_periodic_reports` 配置表**（旧配置数据随表移除，升级前务必先备份 `patrol_*` 表）。迁移 `0011_add_digest_biz_date` 为综合报告新增 `biz_date` 业务日期列并加 `UNIQUE(period_type, biz_date)` 唯一约束；升级时会自动回填历史数据并去重（同一业务日期仅保留 id 最大的一条），无需手工清理。迁移 `0012_add_category_json` 为综合报告新增 `category_json` 分类分析数据列（纯增量，无数据风险）。
 >
 > **v1.5.0 汇总分析计划改造（含破坏性变更，无存量兼容）**：迁移 `0013_add_report_plans` 新建 `patrol_report_plans` 并为报告表加 `plan_id` 双轨列（纯新增）。迁移 `0014_drop_periodic_reports` **DROP `patrol_periodic_report_tasks` 表、`patrol_schedule_jobs` 的通知/报告 5 列、`patrol_inspection_tasks.ai_overview` 列**——旧定时任务上的收件配置不自动搬迁，升级后请在「巡检计划」页重新建立计划；升级到建好首个计划之前周期报告完全静默（巡检照常执行），请在工作日窗口内完成配置。**升级前必须备份 `patrol_*` 表。**
+>
+> **v1.9.1/v1.9.2 评审修复批次**：迁移 `0016_review_hardening` 将 `patrol_inspection_tasks.template_id` 放开 NOT NULL 并改外键 ON DELETE SET NULL（删模板保留全部历史任务）、新增 (status, finished_at) 复合索引、清理下线设置键；迁移 `0017_digest_biz_date_not_null` 将综合报告判重键 `biz_date` 收紧为 NOT NULL（兜底回填存量 NULL 行）。两者随 entrypoint 自动应用，升级前照常备份。
+>
+> **v1.9.2 升级注意**：① SMTP 投递现校验服务器证书，自签证书内网网关请在「系统设置 → 通知配置 → TLS 模式」选「关闭」；② 旧「跳过 SSL 验证」开关语义反转为「启用 SSL 校验」，存量部署升级后请核对该开关；③ 后端容器改非 root（uid 1001）运行。
 
 ### 本地开发
 
 ```bash
-# 后端
+# 后端（Python 3.12+；weasyprint 需系统库 pango/cairo，macOS: brew install pango cairo gdk-pixbuf libffi）
 cd backend
 cp .env.example .env
+# .env 必须手工填强随机 PATROL_JWT_SECRET（openssl rand -hex 32）——config fail-fast，缺失/弱值拒绝启动
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 
 # 前端
 cd frontend
-npm install
+npm ci
 npm run dev
+
+# 测试（后端单测 + 迁移 smoke，无需外部服务；e2e 需 node/playwright）
+cd backend && python -m pytest -m "not e2e and not manual"
+# 或一键回归：bash scripts/regression.sh
 ```
 
 ## 功能模块
 
 | 模块 | 功能 |
 |------|------|
-| **巡检概览** | 健康度评分总览、趋势图、快速执行巡检 |
+| **巡检概览** | 健康度 KPI、趋势图（点击数据点下钻任务详情）、最近报告；临时巡检入口在「巡检模板」行内「巡检」按钮（v1.8.1 起） |
 | **巡检模板** | 定义检查项、目标主机组、阈值、评分权重 |
 | **巡检记录** | 查看历史巡检结果、导出 HTML/PDF/JSON 报告、勾选批量导出 zip / 批量删除 |
 | **巡检计划** | 汇总分析计划：一组模板 × 周期(日/周/月) × 发送时刻 × 收件人；保存后自动编排巡检执行（v1.5.0） |
 | **执行任务** | 巡检计划页行内抽屉查看：计划自动编排任务的启停/手动执行/历史（v1.5.1 起不再是独立页） |
 | **巡检报告** | 三段式：巡检记录 · 计划报告（团队轨）· 全局综合报告（管理层轨）+ Zabbix 当前问题；报告行内「记录」可钻取原始巡检记录（v1.6.1） |
-| **系统设置** | 通知渠道配置（企业微信/钉钉/邮件） |
+| **用户管理** | 本地账号增删、角色（admin/operator/viewer）、禁用/重置密码（仅 admin） |
+| **系统设置** | Zabbix 连接凭据、系统名称/Logo、通知渠道（企业微信/钉钉/邮件）、AI 分析、全局报告调度、登录日志 |
 
 ### 报告机制（v1.5.0 双轨）
 
@@ -121,7 +132,7 @@ npm run dev
 | 月报 | 每月 1 日 00:30 | 上一完整自然月的逐日直聚序列 |
 
 - **逐日口径**：均分 = 当日每模板最近一次巡检得分平均；问题数 = 当日全部任务的问题结果计数；主机数 = 当日结果集去重主机数；序列只含当天有巡检数据的天（与 v1.8.x「每日日报 → 周/月报」口径一致，升级前后趋势可比）。
-- **收件人**：所有启用计划 email 收件人并集去重 + 系统设置 `global_digest_recipients`（管理层补充地址，可选）。
+- **收件人**：所有启用计划 email 收件人并集去重 + 系统设置「通知配置 → 全局报告补充收件人」（`global_digest_recipients`，管理层补充地址，可选）。
 - **AI 降级**：AI 未启用或调用失败时自动回退静态汇总，报告生成与邮件发送不受影响。
 - **历史数据**：v1.9.0 前落库的全局日报行保留（可在详情/附件接口按 ID 钻取），但默认列表不再展示；v1.9.0 前周/月报的逐日子报告（child_ids）仅作历史钻取保留。
 - **判重依据**：按业务日期 `biz_date`（周/月报 = 周期起始日），库层面有 `UNIQUE(period_type, biz_date, plan_id)` 兜底（全局与计划报告同表不同轨，互不干扰）。

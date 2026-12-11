@@ -160,8 +160,18 @@
             </template>
             <el-input v-else v-model="notify.smtp_password" type="password" placeholder="SMTP 密码或授权码" show-password @blur="editingSMTP = false; if (!notify.smtp_password) notify.smtp_password = savedSecrets.smtp_password" />
           </el-form-item>
+          <el-form-item label="TLS 模式">
+            <el-select v-model="notify.smtp_tls_mode" style="width:220px">
+              <el-option label="强制 TLS（推荐）" value="required" />
+              <el-option label="关闭（内网明文网关）" value="off" />
+            </el-select>
+            <div style="font-size:11px;color:var(--c-text-muted);margin-top:2px">465 恒为 SSL；其它端口默认强制 STARTTLS 并校验证书。自签证书内网网关可选「关闭」。</div>
+          </el-form-item>
           <el-form-item label="接收测试邮件">
             <el-input v-model="notify.test_email" placeholder="test@example.com" />
+          </el-form-item>
+          <el-form-item label="全局报告补充收件人">
+            <el-input v-model="notify.global_recipients" placeholder="管理层邮箱，逗号分隔；与启用计划的邮件收件人并集发送全局周/月报" />
           </el-form-item>
           <el-form-item label=" ">
             <el-button size="small" @click="testSMTP" :loading="testingSMTP" :type="smtpResult === 'ok' ? 'success' : smtpResult === 'fail' ? 'danger' : undefined">
@@ -324,6 +334,8 @@ const notify = reactive({
   smtp_user: '',
   smtp_password: '',
   test_email: '',
+  global_recipients: '',
+  smtp_tls_mode: 'required',
 })
 
 // 全局报告调度（v1.7.0；v1.9.0 全局日报下线，仅周/月报，存 SystemSetting，保存后后端即时重注册 job）
@@ -408,6 +420,8 @@ async function loadAllSettings() {
   notify.smtp_user = res.smtp_user || ''
   notify.smtp_password = res.smtp_password || ''
   notify.test_email = res.smtp_test_email || ''
+  notify.global_recipients = res.global_digest_recipients || ''
+  notify.smtp_tls_mode = res.smtp_tls_mode === 'off' ? 'off' : 'required'
   savedSecrets.zabbix_password = form.zabbix_password
   savedSecrets.zabbix_api_token = form.zabbix_api_token
   savedSecrets.smtp_password = notify.smtp_password
@@ -549,6 +563,8 @@ async function saveNotify() {
       smtp_user: notify.smtp_user,
       smtp_password: notify.smtp_password,
       smtp_test_email: notify.test_email,
+      global_digest_recipients: notify.global_recipients,
+      smtp_tls_mode: notify.smtp_tls_mode,
     })
     ElMessage.success('通知设置已保存')
   } catch { /* 拦截器已统一提示 */ }

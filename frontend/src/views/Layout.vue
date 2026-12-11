@@ -338,7 +338,7 @@ async function handleCommand(command: string) {
 
 .logo-text { min-width: 0; }
 .logo-name {
-  font-family: 'Outfit', 'Inter', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-weight: 700;
   font-size: 15px;
   color: var(--c-text);
@@ -547,7 +547,7 @@ async function handleCommand(command: string) {
   border-radius: 8px;
   background: var(--gradient-brand);
   color: #fff;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-weight: 700;
   font-size: 12px;
   display: flex;

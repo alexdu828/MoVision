@@ -189,7 +189,7 @@ onMounted(async () => {
 .detail-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px }
 .detail-head-main { min-width:0 }
 .detail-head-line { display:flex;align-items:center;gap:12px }
-.detail-title { margin:0;font-family:'Outfit','Inter',sans-serif;font-size:19px;font-weight:700;letter-spacing:-0.01em;color:var(--c-heading) }
+.detail-title { margin:0;font-family:'Google Sans Flex','MiSans',sans-serif;font-size:19px;font-weight:700;letter-spacing:-0.01em;color:var(--c-heading) }
 .detail-meta { margin:6px 0 0;font-size:12px;color:var(--c-text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap }
 .meta-sep { color:var(--c-border); }
 .detail-grid { display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start }

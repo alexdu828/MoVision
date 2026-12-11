@@ -221,7 +221,7 @@ async function handleLogin() {
   box-shadow: var(--shadow-glow-primary, 0 0 20px rgba(79,107,237,0.35)), inset 0 1px 0 rgba(255,255,255,0.28);
 }
 .login-header h1 {
-  font-family: 'Outfit', 'PingFang SC', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;

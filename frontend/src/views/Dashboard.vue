@@ -8,7 +8,7 @@
       </div>
     </div>
 
-    <!-- KPI 指标卡（Figma: 语义色光晕卡片 + Outfit 大数字 + 状态徽章） -->
+    <!-- KPI 指标卡（Figma: 语义色光晕卡片 + Google Sans Flex 大数字 + 状态徽章） -->
     <div class="kpi-grid">
       <div class="kpi" :class="kpi1.cls">
         <span class="kpi-glow" />
@@ -345,7 +345,7 @@ function initTrendChart() {
         const color = dark ? '#8a8a8a' : '#475569'
         return `<div style="font-size:11px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
           `<div style="font-size:13px;font-weight:600;color:${dark ? '#f5f5f5' : '#0F172A'}">健康度 ` +
-          `<b style="color:${c};font-family:'Outfit',sans-serif;font-weight:700">${v} 分</b> · ${lv}</div>`
+          `<b style="color:${c};font-family:'Google Sans Flex','MiSans',sans-serif;font-weight:700">${v} 分</b> · ${lv}</div>`
       },
     },
     grid: { left: 8, right: 16, bottom: 40, top: 16, containLabel: true },
@@ -438,7 +438,7 @@ onUnmounted(() => {
   margin-bottom: 18px;
 }
 .page-title {
-  font-family: 'Outfit', 'Inter', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -493,7 +493,7 @@ onUnmounted(() => {
   margin-bottom: 10px;
 }
 .kpi-value {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 46px;
   font-weight: 800;
   line-height: 1;
@@ -565,7 +565,7 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--c-border);
 }
 .panel-title {
-  font-family: 'Outfit', 'Inter', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 15px;
   font-weight: 600;
   color: var(--c-heading);
@@ -610,7 +610,7 @@ onUnmounted(() => {
   padding: 9px 0;
   border-radius: 10px;
   cursor: pointer;
-  font-family: 'Outfit', 'Inter', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;
   background: var(--c-blue-soft);
@@ -636,7 +636,7 @@ onUnmounted(() => {
 }
 .mini-stat b {
   display: block;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 20px;
   font-weight: 700;
   color: var(--c-blue);
@@ -721,7 +721,7 @@ onUnmounted(() => {
   transition: width 0.3s ease;
 }
 .sp-num {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-weight: 700;
   font-size: 13px;
   min-width: 22px;
@@ -731,7 +731,7 @@ onUnmounted(() => {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 8px;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 700;
   color: var(--c-danger);
@@ -747,7 +747,7 @@ onUnmounted(() => {
   border: none;
   border-radius: 10px;
   cursor: pointer;
-  font-family: 'Outfit', 'Inter', sans-serif;
+  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;
   color: #fff;

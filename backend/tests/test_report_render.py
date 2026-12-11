@@ -128,6 +128,46 @@ def test_single_report_empty_results():
     assert "--" in html  # 无评分占位
 
 
+def test_single_report_unresolved_first():
+    """告警区未解决优先：未解决组排在已恢复组前，状态/持续列可见。"""
+    rs = ReportService()
+    t0 = datetime(2026, 9, 14, 8, 0)
+    # CPU：web-01 先异常后恢复（已解决）；磁盘：db-01 持续异常（未解决）
+    results = [
+        _result(id=1, host_name="web-01", check_name="CPU 使用率", check_type="cpu_usage",
+                current_value="85", severity=Severity.WARNING, checked_at=t0),
+        _result(id=2, host_name="web-01", check_name="CPU 使用率", check_type="cpu_usage",
+                current_value="40", severity=Severity.HEALTHY, checked_at=t0 + timedelta(hours=1)),
+        _result(id=3, host_name="db-01", check_name="磁盘使用率", check_type="disk_usage",
+                current_value="91", severity=Severity.ERROR, checked_at=t0),
+    ]
+    html = rs.generate_html(_task(), results, duration_results=results)
+    assert "未解决" in html and "已恢复" in html
+    # 磁盘（未解决）行在 CPU（已恢复）行之前
+    assert html.index("磁盘使用率") < html.index("CPU 使用率")
+    assert "状态" in html and "持续" in html
+
+
+def test_single_report_all_resolved():
+    rs = ReportService()
+    t0 = datetime(2026, 9, 14, 8, 0)
+    results = [
+        _result(id=1, current_value="85", severity=Severity.WARNING, checked_at=t0),
+        _result(id=2, current_value="40", severity=Severity.HEALTHY, checked_at=t0 + timedelta(hours=1)),
+    ]
+    html = rs.generate_html(_task(), results, duration_results=results)
+    assert "全部已恢复" in html
+    assert "1.0h" in html  # MTTR = 1h
+
+
+def test_single_report_print_thead_repeat():
+    """打印样式：表头跨页重复 + 长 section 允许跨页。"""
+    rs = ReportService()
+    html = rs.generate_html(_task(), [_result()])
+    assert "table-header-group" in html
+    assert "break-inside: auto" in html
+    assert "break-after: avoid-page" in html
+
 # ─── 计划报告 ─────────────────────────────────────────────
 
 

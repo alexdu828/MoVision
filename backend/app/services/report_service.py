@@ -381,10 +381,11 @@ class ReportService:
         za = zabbix_alerts or []
         sev_rank = {"critical": 0, "error": 1, "warning": 2}
 
-        # ---- 巡检发现 (按 check_name 聚合) ----
+        # ---- 巡检发现 (按 check_name 聚合；未解决优先分组，运维行动导向) ----
         if alert_entries:
             patrol_groups: dict[str, dict] = defaultdict(lambda: {
-                "hosts": set(), "severities": set(), "result_ids": set()
+                "hosts": set(), "severities": set(), "result_ids": set(),
+                "unresolved_hosts": set(), "max_duration": 0.0,
             })
             for e in alert_entries:
                 g = patrol_groups[e.check_name]
@@ -392,6 +393,9 @@ class ReportService:
                 g["severities"].add(e.severity)
                 if e.result_id:
                     g["result_ids"].add(e.result_id)
+                if not e.is_resolved:
+                    g["unresolved_hosts"].add(e.host_name)
+                    g["max_duration"] = max(g["max_duration"], e.duration_hours or 0)
 
             # 计算每组的最严重级别
             for _name, g in patrol_groups.items():
@@ -401,30 +405,50 @@ class ReportService:
                         worst = s
                 g["worst_sev"] = worst
 
-            sorted_groups = sorted(patrol_groups.items(),
-                                   key=lambda x: (sev_rank.get(x[1]["worst_sev"], 99), x[0]))
+            # 未解决组优先（行动导向），组内按严重级→持续时长降序
+            sorted_groups = sorted(
+                patrol_groups.items(),
+                key=lambda x: (0 if x[1]["unresolved_hosts"] else 1,
+                               sev_rank.get(x[1]["worst_sev"], 99),
+                               -x[1]["max_duration"], x[0]))
 
             rows = ""
             for check_name, g in sorted_groups:
                 worst_sev = g["worst_sev"]
-                host_list = sorted(g["hosts"])
-                host_str = ", ".join(host_list[:5])
-                if len(host_list) > 5:
-                    host_str += f" …等{len(host_list)}台"
+                # 影响主机：未解决主机排前并标注，已解决主机淡化
+                unres = sorted(g["unresolved_hosts"])
+                res_only = sorted(g["hosts"] - g["unresolved_hosts"])
+                parts = [escape(h) for h in unres[:5]]
+                if len(unres) > 5:
+                    parts.append(f"…等{len(unres)}台")
+                host_str = ", ".join(parts)
+                if res_only:
+                    tail = ", ".join(escape(h) for h in res_only[:2])
+                    more = f" 等{len(res_only)}台" if len(res_only) > 2 else ""
+                    host_str += f' <span class="resolved-hosts">（已恢复：{tail}{more}）</span>'
                 sev_badge_name = sev_label.get(worst_sev, worst_sev)
+                if g["unresolved_hosts"]:
+                    status = f'<span class="status-unresolved">未解决 {len(g["unresolved_hosts"])}台</span>'
+                    dur = f'{g["max_duration"]}h' if g["max_duration"] else "—"
+                else:
+                    status = '<span class="status-resolved">已恢复</span>'
+                    dur = "—"
                 rows += (
                     f'<tr>'
                     f'<td data-label="检查项">{escape(check_name)}</td>'
                     f'<td data-label="级别"><span class="sev-badge sev-{worst_sev}">{sev_badge_name}</span></td>'
-                    f'<td data-label="影响主机">{escape(host_str)}</td>'
-                    f'<td data-label="数量">{len(host_list)}</td>'
+                    f'<td data-label="影响主机">{host_str}</td>'
+                    f'<td data-label="状态">{status}</td>'
+                    f'<td data-label="持续">{dur}</td>'
                     f'</tr>'
                 )
 
+            n_unresolved = sum(1 for g in patrol_groups.values() if g["unresolved_hosts"])
             alert_html = (
-                f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类)</h3>'
+                f'<h3 class="sub-title">巡检发现 ({len(alert_entries)}条 → {len(patrol_groups)}类'
+                f'{f"，<span class=\"status-unresolved\">{n_unresolved} 类未解决</span>" if n_unresolved else "，全部已恢复"})</h3>'
                 f'<div class="alert-table-wrap"><table class="alert-table">'
-                f'<thead><tr><th>检查项</th><th>级别</th><th>影响主机</th><th>数量</th></tr></thead>'
+                f'<thead><tr><th>检查项</th><th>级别</th><th>影响主机</th><th>状态</th><th>持续</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></div>'
             )
 
@@ -781,6 +805,7 @@ body {{
 .sev-unknown {{ background: #94A3B8; }}
 .status-resolved {{ color: var(--ok-deep); font-weight: 700; }}
 .status-unresolved {{ color: var(--danger-deep); font-weight: 700; }}
+.resolved-hosts {{ color: var(--muted); font-size: 10px; }}
 .mono {{ font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace; }}
 
 /* 空状态 */
@@ -807,14 +832,18 @@ body {{
   .summary-cards {{ padding: 18px 26px 2px; }}
   .card {{ padding: 10px 8px; }}
   .card-num {{ font-size: 20px; }}
-  .section {{ padding: 14px 26px 18px; break-inside: avoid-page; }}
-  .section h2 {{ font-size: 12px; }}
+  /* 长 section（矩阵/告警）允许跨页，仅标题与首行绑定；短 section 整体避免切断 */
+  .section {{ padding: 14px 26px 18px; break-inside: auto; }}
+  .section h2 {{ font-size: 12px; break-after: avoid-page; }}
   .matrix-top-layout {{ flex-direction: column; }}
   .top-panel {{ flex: 0 0 auto; max-width: 100%; position: static; max-height: none; }}
   .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
   .top10-card {{ padding: 8px 10px; flex: 1 1 42%; min-width: 160px; }}
   .table-wrap {{ max-height: none; }}
   .matrix-table thead th, .alert-table th {{ position: static; }}
+  /* 表头跨页重复（长矩阵/告警表分页后每页可读） */
+  .matrix-table thead, .alert-table thead {{ display: table-header-group; }}
+  .matrix-table tr, .alert-table tr {{ break-inside: avoid; }}
   .matrix-wide-layout .top-panel {{ display: none !important; }}
   .matrix-wide-layout .matrix-table {{ font-size: 8px !important; }}
   .matrix-wide-layout .matrix-table th, .matrix-wide-layout .matrix-table td {{ padding: 3px 5px !important; }}
@@ -825,6 +854,10 @@ body {{
   .matrix-wide-layout .mii-name {{ font-size: 7px !important; }}
   .matrix-wide-layout .multi-cell {{ padding: 2px 4px !important; }}
   .matrix-wide-layout .matrix-table tr {{ break-inside: avoid; }}
+  /* 告警状态/已恢复主机打印可读 */
+  .status-unresolved {{ color: #DC2626 !important; font-weight: 700; }}
+  .status-resolved {{ color: #059669 !important; font-weight: 700; }}
+  .resolved-hosts {{ color: #94A3B8 !important; font-size: 9px; }}
 }}
 @page {{ size: A4 landscape; margin: 0.7cm 0.9cm; }}
 

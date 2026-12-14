@@ -507,3 +507,101 @@ def test_host_items_viewer_rejected(db):
     with pytest.raises(HTTPException) as ei:
         _call(guard.dependency, user=VIEWER)
     assert ei.value.status_code == 403
+
+# ─── 应用节点 Zabbix 实时信号（巡检未覆盖项的信号源）─────────
+
+
+def test_live_app_signals_trigger_problem(db, monkeypatch):
+    """应用节点监控项无巡检覆盖时，取 Zabbix 触发器当前问题状态。"""
+    import app.routers.business as biz
+    from app.models.models import BizChain, BizNode
+
+    chain = BizChain(name="支付", root_node_ids=[])
+    db.add(chain); db.flush()
+    app_node = BizNode(chain_id=chain.id, name="支付应用", node_type="application",
+                       host_id=101, host_name="app-01",
+                       app_items=[{"itemid": "5001", "key_": "net.tcp.listen[8080]", "name": "端口"}])
+    db.add(app_node); db.commit()
+
+    class FakeClient:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def call(self, method, params):
+            if method == "trigger.get":
+                return [{"triggerid": "9001", "value": "1", "priority": "4",
+                         "items": [{"itemid": "5001"}]}]
+            if method == "problem.get":
+                return [{"objectid": "9001", "severity": 4}]
+            return []
+    async def fake_get_client(user=None): return FakeClient()
+    monkeypatch.setattr(biz, "get_zabbix_client", fake_get_client)
+
+    import asyncio
+    live = asyncio.run(biz._live_app_signals([app_node]))
+    assert live[101]["net.tcp.listen[8080]"] == "critical"
+
+    # 信号合并：无巡检结果，仅实时信号 → 节点 critical
+    signals = biz._build_signals([app_node], {}, [], live)
+    assert signals[app_node.id]["severity"] == "critical"
+    assert signals[app_node.id]["items"]["net.tcp.listen[8080]"] == "critical"
+
+
+def test_live_app_signals_no_problem_healthy(db, monkeypatch):
+    """触发器无活跃问题 → healthy（非 unknown）。"""
+    import app.routers.business as biz
+    from app.models.models import BizChain, BizNode
+    chain = BizChain(name="c", root_node_ids=[]); db.add(chain); db.flush()
+    n = BizNode(chain_id=chain.id, name="app", node_type="application", host_id=102,
+                app_items=[{"itemid": "5002", "key_": "proc.num[nginx]", "name": "进程"}])
+    db.add(n); db.commit()
+    class FakeClient:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def call(self, method, params):
+            if method == "trigger.get":
+                return [{"triggerid": "9002", "value": "0", "items": [{"itemid": "5002"}]}]
+            return []
+    async def fake_get_client(user=None): return FakeClient()
+    monkeypatch.setattr(biz, "get_zabbix_client", fake_get_client)
+    import asyncio
+    live = asyncio.run(biz._live_app_signals([n]))
+    assert live[102]["proc.num[nginx]"] == "healthy"
+
+
+def test_live_signals_zabbix_unreachable_degrades(db, monkeypatch):
+    """Zabbix 不可达 → 静默降级空，状态回退 unknown 不阻断。"""
+    import app.routers.business as biz
+    from app.models.models import BizChain, BizNode
+    chain = BizChain(name="c", root_node_ids=[]); db.add(chain); db.flush()
+    n = BizNode(chain_id=chain.id, name="app", node_type="application", host_id=103,
+                app_items=[{"itemid": "5003", "key_": "k", "name": "n"}])
+    db.add(n); db.commit()
+    async def boom(user=None): raise RuntimeError("zabbix down")
+    monkeypatch.setattr(biz, "get_zabbix_client", boom)
+    import asyncio
+    live = asyncio.run(biz._live_app_signals([n]))
+    assert live == {}
+    signals = biz._build_signals([n], {}, [], live)
+    assert signals[n.id]["severity"] == "unknown"
+
+
+def test_live_and_inspection_take_worst(db, monkeypatch):
+    """巡检结果与实时信号双源取最严重。"""
+    import app.routers.business as biz
+    from app.models.models import BizChain, BizNode, InspectionResult, InspectionTask, TaskStatus, Severity
+    from datetime import datetime
+    chain = BizChain(name="c", root_node_ids=[]); db.add(chain); db.flush()
+    n = BizNode(chain_id=chain.id, name="app", node_type="application", host_id=104,
+                app_items=[{"itemid": "5004", "key_": "svc.key", "name": "svc"}])
+    db.add(n); db.commit()
+    task = InspectionTask(template_id=1, template_name="t", status=TaskStatus.COMPLETED,
+                          trigger_type="manual", finished_at=datetime.now())
+    db.add(task); db.flush()
+    db.add(InspectionResult(task_id=task.id, host_id=104, host_name="h", check_type="custom_item",
+                            check_name="svc", item_key="svc.key", severity=Severity.WARNING,
+                            current_value="1", checked_at=datetime.now()))
+    db.commit()
+    host_results = biz._latest_results_by_host(db, {104})
+    live = {104: {"svc.key": "critical"}}
+    signals = biz._build_signals([n], host_results, [], live)
+    assert signals[n.id]["severity"] == "critical"  # max(warning, critical)

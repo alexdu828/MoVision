@@ -96,9 +96,77 @@ def _latest_app_results(db: Session) -> list[InspectionResult]:
     return db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
 
 
+# Zabbix trigger severity → 本系统 severity（0未分类/1信息→healthy，2警告→warning，
+# 3一般→error，4严重/5灾难→critical）
+_ZBX_SEV_MAP = {0: "healthy", 1: "healthy", 2: "warning", 3: "error", 4: "critical", 5: "critical"}
+
+
+async def _live_app_signals(nodes: list[BizNode]) -> dict[int, dict[str, str]]:
+    """应用节点监控项的 Zabbix 实时状态（巡检未覆盖时的信号源）。
+
+    按 app_items 的 itemid 查关联触发器的当前问题：有活跃 problem 取最严重 severity，
+    无 problem = healthy（触发器未告警）。返回 {host_id: {item_key: severity}}。
+    Zabbix 不可达静默降级为空（状态回退巡检结果/unknown，不阻断页面）。
+    """
+    app_nodes = [n for n in nodes if n.node_type == "application" and n.host_id and n.app_items]
+    if not app_nodes:
+        return {}
+    itemids: set[str] = set()
+    key_by_itemid: dict[str, str] = {}
+    host_by_itemid: dict[str, int] = {}
+    for n in app_nodes:
+        for it in n.app_items:
+            iid = str(it.get("itemid", ""))
+            key = it.get("key_", "")
+            if iid and key:
+                itemids.add(iid)
+                key_by_itemid[iid] = key
+                host_by_itemid[iid] = n.host_id
+    if not itemids:
+        return {}
+    try:
+        async with await get_zabbix_client() as client:
+            triggers = await client.call("trigger.get", {
+                "output": ["triggerid", "priority", "value"],
+                "itemids": sorted(itemids),
+                "selectItems": ["itemid"],
+                "active": True,
+            })
+            problem_tids = [t["triggerid"] for t in triggers if str(t.get("value")) == "1"]
+            sev_by_tid: dict[str, int] = {}
+            if problem_tids:
+                problems = await client.call("problem.get", {
+                    "output": ["objectid", "severity"],
+                    "objectids": problem_tids,
+                    "recent": False,
+                    "limit": 1000,
+                })
+                for p in problems:
+                    tid = str(p.get("objectid", ""))
+                    sev = int(p.get("severity", 0))
+                    sev_by_tid[tid] = max(sev_by_tid.get(tid, 0), sev)
+            out: dict[int, dict[str, str]] = {}
+            # 有触发器覆盖的项初始化为 healthy（触发器存在但未告警=正常）；
+            # 无触发器覆盖的项不置位（保持 unknown，无监控≠正常）
+            for t in triggers:
+                tid = str(t.get("triggerid", ""))
+                sev = _ZBX_SEV_MAP.get(sev_by_tid[tid], "healthy") if tid in sev_by_tid else "healthy"
+                for it in t.get("items") or []:
+                    iid = str(it.get("itemid", ""))
+                    key = key_by_itemid.get(iid)
+                    hid = host_by_itemid.get(iid)
+                    if key and hid is not None:
+                        cur = out.setdefault(hid, {}).get(key)
+                        if cur is None or SEV_RANK.get(sev, -1) > SEV_RANK.get(cur, -1):
+                            out[hid][key] = sev
+            return out
+    except Exception:
+        return {}
+
 def _build_signals(nodes: list[BizNode],
                    host_results: dict[int, list[InspectionResult]],
-                   app_results: list[InspectionResult]) -> dict[int, dict]:
+                   app_results: list[InspectionResult],
+                   live_signals: dict[int, dict[str, str]] | None = None) -> dict[int, dict]:
     """节点 → 传播引擎信号 {severity, score, items}（items 为逐监控项 severity）。"""
     app_index: dict[tuple[str, str], list[str]] = {}
     for r in app_results:
@@ -115,20 +183,24 @@ def _build_signals(nodes: list[BizNode],
             else:
                 signals[n.id] = {"severity": "unknown", "score": None, "items": {}}
         elif n.host_id is not None and n.app_items:
-            # 应用节点绑定主机：按 app_items key_ 匹配该主机最近结果，逐监控项取最严重
+            # 应用节点绑定主机：信号双源——巡检结果（模板覆盖的项）+ Zabbix 实时触发器状态
+            # （巡检未覆盖的项）。逐监控项取两源最严重；无任一源 = unknown。
             rs = host_results.get(n.host_id) or []
             by_key: dict[str, list[str]] = {}
             for r in rs:
                 if r.item_key:
                     by_key.setdefault(r.item_key, []).append(_sev_str(r.severity))
+            live = (live_signals or {}).get(n.host_id, {})
             items: dict[str, str] = {}
             for it in n.app_items:
                 key = it.get("key_", "")
                 if not key:
                     continue
-                sevs = by_key.get(key)
-                if sevs:
-                    items[key] = max(sevs, key=lambda s: SEV_RANK.get(s, -1))
+                cands = list(by_key.get(key) or [])
+                if key in live:
+                    cands.append(live[key])
+                if cands:
+                    items[key] = max(cands, key=lambda s: SEV_RANK.get(s, -1))
             worst = max(items.values(), key=lambda s: SEV_RANK.get(s, -1), default="unknown")
             signals[n.id] = {"severity": worst, "score": None, "items": items}
         else:
@@ -144,9 +216,10 @@ def _build_signals(nodes: list[BizNode],
 
 def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
                    host_results: dict[int, list[InspectionResult]],
-                   app_results: list[InspectionResult]) -> tuple[dict, dict[int, dict]]:
+                   app_results: list[InspectionResult],
+                   live_signals: dict[int, dict[str, str]] | None = None) -> tuple[dict, dict[int, dict]]:
     """返回 (链状态, 每节点状态 dict)。"""
-    signals = _build_signals(nodes, host_results, app_results)
+    signals = _build_signals(nodes, host_results, app_results, live_signals)
     node_dicts = [{"id": n.id, "node_type": n.node_type} for n in nodes]
     edge_dicts = [{"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
                    "item_links": e.item_links or []}
@@ -207,10 +280,11 @@ async def list_chains(
         nodes_by_chain.setdefault(n.chain_id, []).append(n)
     host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
+    live = await _live_app_signals(nodes)
     out = []
     for c in chains:
         cnodes = nodes_by_chain.get(c.id, [])
-        status, _ = _compute_chain(db, c, cnodes, host_results, app_results)
+        status, _ = _compute_chain(db, c, cnodes, host_results, app_results, live)
         out.append(_chain_out(c, len(cnodes), status))
     return out
 
@@ -242,7 +316,8 @@ async def get_chain(
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
     host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results)
+    live = await _live_app_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -349,7 +424,8 @@ async def save_chain(
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
     host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results)
+    live = await _live_app_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -380,7 +456,8 @@ async def get_chain_status(
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).all()
     host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results)
+    live = await _live_app_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
     return {**status, "nodes": node_states}
 
 

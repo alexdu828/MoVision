@@ -108,6 +108,7 @@
 - **单次巡检报告告警区行动导向重构**：未解决组优先排序（严重级→持续时长降序），新增状态/持续列，已恢复主机淡化标注，标题显示未解决类数；打印表头跨页重复（table-header-group），长 section 允许跨页+标题绑定首行。
 - **Python 版本对齐 + 前端类型清零**：容器镜像 python:3.11→3.12-slim（与本地 venv/CI 对齐，根除 f-string 反斜杠类「本地过容器崩」）；CI gate 从 Dockerfile 读容器版本，venv 不一致自动重建；前端 vue-tsc 30→0（AxiosResponse 解包泛型/索引签名/Map 中间态/无效 tsconfig 选项）。
 - **报告渲染测试**：新增 test_report_render.py 18 用例（骨架/转义/空态锁定 + 分类段/SVG/判定条/AI 上移/未解决优先/打印表头断言），全量后端单测 139 passed。
+- **容量预测（磁盘/内存耗尽倒计时，run 21 部署验证）**：trend 小时点→日均→最小二乘线性回归外推，保守置信门槛（斜率>0、R²≥0.6、≥4 天样本、≤90 天 horizon，不满足不报）；inspector 对 disk_usage/memory_usage 无论是否开趋势分析都批量取数预测，落 detail.capacity_forecast（pfree 已归一为使用率%）；单次/计划/全局三种报告新增「容量风险预警」段（主机/检查项/当前/增速/预计耗尽天数/耗尽日期/级别：≤7天红·紧急 / ≤30天琥珀·关注 / ≤90天蓝·提示），把巡检从「解释现状」推进到「预告风险」。新增 test_capacity_forecast.py 14 用例，全量 153 passed。
 
 ### 升级注意
 

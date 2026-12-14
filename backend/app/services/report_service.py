@@ -234,6 +234,11 @@ class ReportService:
         _mttr_source = duration_results if duration_results is not None else results
         alert_entries, mttr = compute_report_alerts(_mttr_source, datetime.now())
 
+        # 容量风险预警（磁盘/内存耗尽倒计时，数据来自 inspector 落库的 detail.capacity_forecast）
+        from app.services.capacity_forecast import forecast_from_results
+        from app.services import report_style as _rst
+        capacity_html = _rst.capacity_section(forecast_from_results(results))
+
 
         # 设备评分
         host_scores: dict[str, float] = {}
@@ -967,6 +972,9 @@ body {{
         <h2>异常告警 <span style="font-size:11px;color:#94A3B8;font-weight:500">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
         {alert_html}
     </div>
+
+    <!-- Capacity Forecast -->
+    {capacity_html}
 
 
     <!-- Footer -->

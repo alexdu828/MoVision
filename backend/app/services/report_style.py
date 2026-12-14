@@ -365,3 +365,39 @@ def trend_svg(trend: list, width: int = 620, height: int = 180) -> str:
         f'<text x="{pad_l}" y="{height - 8}" font-size="9" fill="{FAINT}">均分折线 · 浅红柱=问题数</text>'
         '</svg>'
     )
+
+
+def capacity_section(forecasts: list) -> str:
+    """容量风险预警段：耗尽倒计时表（最紧迫在前），无预测项返回空串。
+
+    forecasts: capacity_forecast.forecast_from_results 输出
+    [{host, check, instance, current, days_left, exhaust_date, slope, level}]。
+    level: critical ≤7天（红）/ warning ≤30天（琥珀）/ notice ≤90天（蓝）。
+    """
+    if not forecasts:
+        return ""
+    level_color = {"critical": DANGER, "warning": WARN, "notice": INFO}
+    level_label = {"critical": "紧急", "warning": "关注", "notice": "提示"}
+    rows = ""
+    for f in forecasts:
+        clr = level_color.get(f.get("level", "notice"), INFO)
+        lbl = level_label.get(f.get("level", "notice"), "提示")
+        name = f.get("check", "")
+        if f.get("instance"):
+            name += f' · {f["instance"]}'
+        days = f.get("days_left")
+        days_txt = "已满" if days == 0 else f"{days} 天"
+        rows += "<tr>" + (
+            cell(escape(str(f.get("host", ""))), bold=True)
+            + cell(escape(name))
+            + cell(f'{f.get("current", "—")}%', align="right", mono=True)
+            + cell(f'+{f.get("slope", "—")}%/天', align="right", mono=True, color=MUTED)
+            + cell(f'<b style="color:{clr}">{days_txt}</b>', align="right")
+            + cell(escape(str(f.get("exhaust_date", "—"))), mono=True, color=MUTED)
+            + cell(f'<span style="color:{clr};font-weight:700;">{lbl}</span>')
+        ) + "</tr>"
+    note = ('<div style="font-size:11px;color:#94A3B8;margin-top:6px;">'
+            '按近 7 日日均增速线性外推；仅展示拟合可信（R²≥0.6）且 90 天内耗尽的项。'
+            '预测供容量规划参考，实际增速受业务变化影响。</div>')
+    return section("容量风险预警", data_table(
+        ["主机", "检查项", "当前", "增速", "预计耗尽", "耗尽日期", "级别"], rows) + note)

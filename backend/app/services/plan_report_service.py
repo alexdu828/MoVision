@@ -210,7 +210,7 @@ def _fallback_plan_overview(ai_input: dict) -> str:
 # ─── 渲染（精简骨架：概览卡 + 模板表 + 异常明细 + AI，无附件）───
 
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
-                      top_issues: List[dict]) -> str:
+                      top_issues: List[dict], capacity_forecasts: List[dict] | None = None) -> str:
     """渲染统一风格计划报告 HTML（邮件正文）。
 
     结构与配色与「全局综合报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
@@ -292,6 +292,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     pieces += rst.section("AI 整体分析", ai_body)
     pieces += rst.kpi_row(kpis)
     pieces += rst.category_section(digest.category_json or {})
+    pieces += rst.capacity_section(capacity_forecasts or [])
     pieces += rst.section("模板得分", rst.data_table(
         ["模板", "最近执行", "得分", "环比", "主机数", "告警/错误/严重"], rows_html))
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
@@ -445,7 +446,12 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         status="success",
         category_json=categories or None,
     )
-    digest.report_html = _render_plan_html(plan, digest, snap, top_issues)
+    # 容量预测：从窗口内任务的结果提取（inspector 已落 detail.capacity_forecast）
+    from app.services.capacity_forecast import forecast_from_results
+    _cap_results = db.query(InspectionResult).filter(
+        InspectionResult.task_id.in_(snap["task_ids"] or [-1])).all() if snap["task_ids"] else []
+    digest.report_html = _render_plan_html(plan, digest, snap, top_issues,
+                                           forecast_from_results(_cap_results))
     # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
     from sqlalchemy.exc import IntegrityError
     db.add(digest)

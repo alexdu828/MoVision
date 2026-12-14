@@ -235,7 +235,8 @@ def _window_str(digest: DigestReport) -> str:
     )
 
 
-def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict]) -> str:
+def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict],
+                        capacity_forecasts: List[dict] | None = None) -> str:
     """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
 
     结构与配色与「计划报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
@@ -334,6 +335,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     pieces += rst.section("AI 综合分析", ai_body)
     pieces += rst.kpi_row(cards)
     pieces += rst.category_section(digest.category_json or {})
+    pieces += rst.capacity_section(capacity_forecasts or [])
     svg = rst.trend_svg(digest.trend_json or []) if digest.period_type != "daily" else ""
     trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
     pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
@@ -485,7 +487,15 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         status="success",
         category_json=categories or None,
     )
-    digest.report_html = _render_digest_html(digest, ai_input, [])
+    # 容量预测：窗口内已完成任务的结果（inspector 已落 detail.capacity_forecast）
+    from app.services.capacity_forecast import forecast_from_results
+    _cap_task_ids = [t.id for t in db.query(InspectionTask.id).filter(
+        InspectionTask.status == TaskStatus.COMPLETED,
+        InspectionTask.finished_at >= win_start,
+        InspectionTask.finished_at < win_end).all()]
+    _cap_results = db.query(InspectionResult).filter(
+        InspectionResult.task_id.in_(_cap_task_ids or [-1])).all() if _cap_task_ids else []
+    digest.report_html = _render_digest_html(digest, ai_input, [], forecast_from_results(_cap_results))
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

@@ -241,13 +241,15 @@ class InspectionEngine:
                         all_keys.append(k)
             items = await item_svc.get_by_keys(host_id, all_keys) if all_keys else []
 
-        # 趋势数据预取：本主机全部开启趋势分析的匹配项一次 trend.get（替代逐项串行 RTT）
+        # 趋势/容量数据预取：本主机趋势分析项 + 容量预测项一次 trend.get（替代逐项串行 RTT）
+        from app.services.capacity_forecast import CAPACITY_TYPES
         trend_map: dict[int, list[dict]] = {}
         trend_item_ids: list[int] = []
         for check in host_checks:
-            if not check.get("trend_analysis", False):
-                continue
             ctype = check.get("type", "")
+            # 容量类（磁盘/内存使用率）无论是否开趋势分析都取数做耗尽预测
+            if not check.get("trend_analysis", False) and ctype not in CAPACITY_TYPES:
+                continue
             eff_key = self._effective_item_key(check)
             default_keys = self._default_item_keys(check) if not eff_key else []
             _, ms = resolve_matches(ctype, eff_key, items, default_keys)
@@ -346,6 +348,19 @@ class InspectionEngine:
                                 result.anomaly_detail = trend_result.get("detail")
                         except Exception as e:
                             logger.warning(f"趋势分析失败 host={host_id} item={item_key}: {e}")
+
+                    # 容量预测（磁盘/内存使用率）：按近期日均增速外推耗尽倒计时，
+                    # 不满足置信门槛（下降/波动大/样本少/超 90 天）则不输出
+                    if ctype in CAPACITY_TYPES and raw_value is not None:
+                        try:
+                            from app.services.capacity_forecast import forecast_capacity
+                            fc = forecast_capacity(
+                                trend_map.get(int(item["itemid"]), []), raw_value
+                            )
+                            if fc is not None:
+                                result.detail = {"capacity_forecast": fc.to_dict()}
+                        except Exception as e:
+                            logger.warning(f"容量预测失败 host={host_id} item={item_key}: {e}")
 
                     results.append(result)
                 except Exception as e:

@@ -1,0 +1,766 @@
+<!-- 业务视图（P1）：业务链列表 + SVG 依赖画布 + Dify 式侧弹配置面板
+  链 = 节点（设备/应用）+ 有向依赖边；状态由后端传播引擎现算，画布按 state.final 着色。
+  保存为整体 PUT：新建节点用负数临时 id，边引用同批负 id，后端映射真实 id。 -->
+<template>
+  <div class="page-container">
+    <!-- ========== 链列表视图 ========== -->
+    <template v-if="mode === 'list'">
+      <PageHeader title="业务视图" desc="以依赖图定义业务服务：设备节点绑定主机与模板，应用节点绑定检查项；故障沿依赖边传播，定位业务短板。">
+        <template #actions>
+          <el-button type="primary" size="small" @click="openCreate">
+            <el-icon><Plus /></el-icon> 新建链
+          </el-button>
+        </template>
+      </PageHeader>
+
+      <div v-loading="listLoading" class="chain-grid">
+        <el-card v-for="c in chains" :key="c.id" shadow="hover" class="chain-card" @click="openCanvas(c.id)">
+          <div class="chain-card-head">
+            <span class="chain-name">{{ c.name }}</span>
+            <el-tag v-if="c.critical" size="small" type="danger" effect="dark">核心</el-tag>
+          </div>
+          <div class="chain-desc">{{ c.description || '暂无描述' }}</div>
+          <div class="chain-meta">
+            <span class="status-chip">
+              <span class="status-dot" :style="{ background: sevColor(c.status.status) }"></span>
+              {{ sevText(c.status.status) }}
+              <template v-if="c.status.score != null"> · {{ Math.round(c.status.score) }} 分</template>
+            </span>
+            <span class="chain-nodes">{{ c.node_count }} 个节点</span>
+          </div>
+          <div class="chain-blame" v-if="c.status.blame_node_id != null">
+            短板节点：{{ blameName(c) }}
+          </div>
+          <div class="chain-card-ops" @click.stop>
+            <el-button link type="danger" size="small" @click="removeChain(c)">删除</el-button>
+          </div>
+        </el-card>
+      </div>
+      <el-empty v-if="!listLoading && !chains.length" description="还没有业务链，点击右上角「新建链」开始定义业务依赖图" />
+    </template>
+
+    <!-- ========== 画布视图 ========== -->
+    <template v-else>
+      <PageHeader :title="detail?.name || '业务链'" :desc="detail?.description || undefined">
+        <template #actions>
+          <span class="status-chip canvas-status">
+            <span class="status-dot" :style="{ background: sevColor(chainStatus.status) }"></span>
+            {{ sevText(chainStatus.status) }}
+            <template v-if="chainStatus.score != null"> · {{ Math.round(chainStatus.score) }} 分</template>
+            <template v-if="blameNodeName"> · 短板：{{ blameNodeName }}</template>
+          </span>
+          <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
+          <el-button size="small" @click="addNode('device')">+ 设备节点</el-button>
+          <el-button size="small" @click="addNode('application')">+ 应用节点</el-button>
+          <el-button size="small" @click="selection = { kind: 'chain', id: chainId! }">链设置</el-button>
+          <el-button size="small" :loading="statusLoading" @click="refreshStatus">刷新状态</el-button>
+          <el-button size="small" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</el-button>
+          <el-button size="small" @click="backToList">返回</el-button>
+        </template>
+      </PageHeader>
+
+      <div class="canvas-tip">
+        拖动节点调整布局；从节点右侧圆点拖到另一节点建立依赖（source 依赖 target）；点节点/边在右侧配置，点空白收起面板。
+      </div>
+
+      <div v-loading="canvasLoading" class="canvas-wrap">
+        <svg v-if="detail" ref="svgEl" :width="canvasW" :height="canvasH" class="biz-canvas">
+          <defs>
+            <marker id="biz-arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="arrow-head" />
+            </marker>
+            <marker id="biz-arrow-weak" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="arrow-weak" />
+            </marker>
+            <marker id="biz-arrow-active" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="arrow-active" />
+            </marker>
+          </defs>
+          <!-- 空白背景：点击收起面板 -->
+          <rect :width="canvasW" :height="canvasH" fill="transparent" @click="selection = null" />
+
+          <!-- 依赖边 -->
+          <g v-for="e in edges" :key="'e' + e.id">
+            <template v-if="edgeEndpoints(e)">
+              <line
+                :x1="edgeEndpoints(e)!.x1" :y1="edgeEndpoints(e)!.y1"
+                :x2="edgeEndpoints(e)!.x2" :y2="edgeEndpoints(e)!.y2"
+                class="biz-edge" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
+                :marker-end="`url(#${isEdgeSelected(e) ? 'biz-arrow-active' : e.strength === 'weak' ? 'biz-arrow-weak' : 'biz-arrow'})`"
+              />
+              <line
+                :x1="edgeEndpoints(e)!.x1" :y1="edgeEndpoints(e)!.y1"
+                :x2="edgeEndpoints(e)!.x2" :y2="edgeEndpoints(e)!.y2"
+                stroke="transparent" stroke-width="14" class="edge-hit"
+                @click.stop="selectEdge(e)"
+              />
+            </template>
+          </g>
+
+          <!-- 连线中的临时线 -->
+          <line v-if="linking" :x1="linking.x1" :y1="linking.y1" :x2="linking.x2" :y2="linking.y2"
+            class="biz-edge linking" marker-end="url(#biz-arrow-active)" />
+
+          <!-- 节点 -->
+          <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
+            class="biz-node" :class="{ selected: isNodeSelected(n) }"
+            @pointerdown="onNodePointerDown(n, $event)">
+            <rect :width="NODE_W" :height="NODE_H" rx="10" class="node-box"
+              :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
+            <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
+            <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
+            <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
+              :style="{ fill: sevColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
+            <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
+            <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
+            <!-- 连线手柄 -->
+            <circle :cx="NODE_W" :cy="NODE_H / 2" r="6" class="link-handle"
+              @pointerdown.stop="startLink(n, $event)">
+              <title>拖到另一节点建立依赖</title>
+            </circle>
+          </g>
+        </svg>
+        <el-empty v-if="detail && !nodes.length" :image-size="60" description="空画布：点上方「+ 设备节点 / + 应用节点」添加节点" class="canvas-empty" />
+      </div>
+    </template>
+
+    <!-- ========== Dify 式侧弹配置面板（画布保留可见，点选即切换内容） ========== -->
+    <el-drawer v-model="drawerOpen" :title="drawerTitle" direction="rtl" :size="'min(420px, 94vw)'" :modal="false" class="biz-drawer">
+      <!-- 节点配置 -->
+      <template v-if="selectedNode">
+        <el-form label-width="90px" label-position="left">
+          <el-form-item label="节点类型">
+            <el-tag size="small" :type="selectedNode.node_type === 'device' ? 'primary' : 'success'">
+              {{ selectedNode.node_type === 'device' ? '设备节点' : '应用节点' }}
+            </el-tag>
+            <span class="drawer-tip">状态：{{ sevText(selectedNode.state.final) }}<template v-if="selectedNode.state.score != null">（{{ Math.round(selectedNode.state.score) }} 分）</template></span>
+          </el-form-item>
+          <el-form-item label="名称" required>
+            <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
+          </el-form-item>
+
+          <!-- 设备节点：主机 + 模板 + 检查项预览 -->
+          <template v-if="selectedNode.node_type === 'device'">
+            <el-form-item label="主机">
+              <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
+                @change="(v: number | null) => onHostChange(selectedNode!, v)">
+                <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="关联模板">
+              <el-select v-model="selectedNode.template_ids" multiple filterable placeholder="业务巡检按此执行" style="width:100%" @change="dirty = true">
+                <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
+                  <span>{{ t.name }}</span>
+                  <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:11px">已禁用</span>
+                </el-option>
+              </el-select>
+            </el-form-item>
+            <el-form-item label="检查项预览">
+              <div class="check-preview">
+                <template v-if="boundTemplates.length">
+                  <div v-for="t in boundTemplates" :key="t.id" class="pv-group">
+                    <div class="pv-title">{{ t.name }}</div>
+                    <div v-for="(ck, i) in t.checks || []" :key="i" class="pv-row">
+                      <el-tag size="small" type="info">{{ typeLabel(ck.type) }}</el-tag>
+                      <span class="pv-name">{{ ck.name }}</span>
+                      <span v-if="ck.item_key" class="pv-key mono">{{ ck.item_key }}</span>
+                    </div>
+                    <div v-if="!(t.checks || []).length" class="pv-empty">该模板暂无检查项</div>
+                  </div>
+                </template>
+                <div v-else class="pv-empty">未关联模板</div>
+              </div>
+            </el-form-item>
+          </template>
+
+          <!-- 应用节点：检查项列表编辑 -->
+          <template v-else>
+            <el-form-item label="检查项">
+              <div class="app-checks">
+                <div v-for="(ck, i) in selectedNode.checks" :key="i" class="app-check-row">
+                  <el-select v-model="ck.type" placeholder="类型" style="width:100%" @change="dirty = true">
+                    <el-option v-for="(label, val) in CHECK_TYPES" :key="val" :label="label" :value="val" />
+                  </el-select>
+                  <el-input v-model="ck.item_key" placeholder="监控项 Key" @input="dirty = true" />
+                  <el-input v-model="ck.name" placeholder="显示名称" @input="dirty = true" />
+                  <el-button link type="danger" @click="selectedNode!.checks.splice(i, 1); dirty = true">删除</el-button>
+                </div>
+                <el-button size="small" style="width:100%" @click="selectedNode!.checks.push({ type: 'custom_item', item_key: '', name: '' }); dirty = true">
+                  + 添加检查项
+                </el-button>
+              </div>
+            </el-form-item>
+          </template>
+
+          <el-form-item label="根节点">
+            <el-switch :model-value="rootIds.includes(selectedNode.id)"
+              @change="(v: boolean) => toggleRoot(selectedNode!.id, v)" />
+            <span class="drawer-tip">服务状态取根节点的最严重者</span>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="danger" plain size="small" @click="removeNode(selectedNode!)">删除节点</el-button>
+          </el-form-item>
+        </el-form>
+      </template>
+
+      <!-- 边配置 -->
+      <template v-else-if="selectedEdge">
+        <el-form label-width="90px" label-position="left">
+          <el-form-item label="依赖关系">
+            <div class="edge-rel">
+              <span class="edge-node">{{ nodeName(selectedEdge.source_id) }}</span>
+              <span class="edge-arrow">→ 依赖 →</span>
+              <span class="edge-node">{{ nodeName(selectedEdge.target_id) }}</span>
+            </div>
+            <div class="drawer-tip">被依赖方故障沿边向依赖方传播</div>
+          </el-form-item>
+          <el-form-item label="依赖强度">
+            <el-radio-group v-model="selectedEdge.strength" @change="dirty = true">
+              <el-radio value="strong">强依赖（故障必传播）</el-radio>
+              <el-radio value="weak">弱依赖（故障降级为告警）</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="danger" plain size="small" @click="removeEdge(selectedEdge!)">删除边</el-button>
+          </el-form-item>
+        </el-form>
+      </template>
+
+      <!-- 链设置 -->
+      <template v-else-if="selection?.kind === 'chain' && detail">
+        <el-form label-width="90px" label-position="left">
+          <el-form-item label="链名称" required>
+            <el-input v-model="detail.name" maxlength="200" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item label="描述">
+            <el-input v-model="detail.description" type="textarea" :rows="2" maxlength="500" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item label="核心业务">
+            <el-switch v-model="detail.critical" @change="dirty = true" />
+            <span class="drawer-tip">报告红标、排序优先</span>
+          </el-form-item>
+          <el-form-item label="展示顺序">
+            <el-input-number v-model="detail.sort_order" :min="0" :max="9999" @change="dirty = true" />
+          </el-form-item>
+          <el-form-item label="根节点">
+            <el-select v-model="rootIds" multiple filterable placeholder="服务入口节点（可多选）" style="width:100%" @change="dirty = true">
+              <el-option v-for="n in nodes" :key="n.id" :label="n.name" :value="n.id" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </template>
+    </el-drawer>
+
+    <!-- 新建链弹窗 -->
+    <el-dialog v-model="createVisible" title="新建业务链" :width="'min(420px, 94vw)'">
+      <el-form label-width="90px" label-position="left">
+        <el-form-item label="链名称" required>
+          <el-input v-model="createForm.name" maxlength="200" placeholder="如：支付服务" />
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="createForm.description" type="textarea" :rows="2" maxlength="500" />
+        </el-form-item>
+        <el-form-item label="核心业务">
+          <el-switch v-model="createForm.critical" />
+        </el-form-item>
+        <el-form-item label="展示顺序">
+          <el-input-number v-model="createForm.sort_order" :min="0" :max="9999" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="createChain">创建并编辑</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
+import { bizAPI, hostAPI, templateAPI } from '@/api'
+import type {
+  BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge,
+  BizSeverity, BizChainSavePayload,
+} from '@/api/types'
+
+const NODE_W = 160
+const NODE_H = 64
+
+const CHECK_TYPES: Record<string, string> = {
+  cpu_usage: 'CPU 使用率', cpu_load: 'CPU 负载', memory_usage: '内存使用率',
+  disk_usage: '磁盘使用率', disk_io: '磁盘 IO', network_in: '网络入流量',
+  network_out: '网络出流量', ping_loss: 'PING 丢包率', system_uptime: '系统运行时间',
+  custom_item: '自定义监控项',
+}
+const SEV_TEXT: Record<BizSeverity, string> = {
+  healthy: '健康', warning: '告警', error: '错误', critical: '严重', unknown: '未知',
+}
+
+function sevText(s: BizSeverity) { return SEV_TEXT[s] || s }
+function sevColor(s: BizSeverity) {
+  if (s === 'healthy') return 'var(--c-ok)'
+  if (s === 'warning') return 'var(--c-warning)'
+  if (s === 'error' || s === 'critical') return 'var(--c-danger)'
+  return 'var(--c-text-muted)'
+}
+function typeLabel(t: string) { return CHECK_TYPES[t] || t }
+function trunc(s: string, n: number) { return s.length > n ? s.slice(0, n) + '…' : s }
+
+// ==================== 链列表 ====================
+const mode = ref<'list' | 'canvas'>('list')
+const chains = ref<BizChainListItem[]>([])
+const listLoading = ref(false)
+const blameNames = ref<Record<number, string>>({})
+
+async function loadChains() {
+  listLoading.value = true
+  try {
+    chains.value = await bizAPI.list()
+    // 列表契约只带 blame_node_id，短板节点名按链并发取详情解析（链数量少）
+    const entries = await Promise.all(chains.value
+      .filter(c => c.status.blame_node_id != null)
+      .map(async c => {
+        try {
+          const d = await bizAPI.get(c.id)
+          const n = d.nodes.find(x => x.id === c.status.blame_node_id)
+          return [c.id, n?.name || `#${c.status.blame_node_id}`] as const
+        } catch { return [c.id, `#${c.status.blame_node_id}`] as const }
+      }))
+    blameNames.value = Object.fromEntries(entries)
+  } catch { /* 拦截器已提示 */ }
+  finally { listLoading.value = false }
+}
+
+function blameName(c: BizChainListItem) {
+  return blameNames.value[c.id] || `#${c.status.blame_node_id}`
+}
+
+const createVisible = ref(false)
+const creating = ref(false)
+const createForm = ref({ name: '', description: '', critical: false, sort_order: 0 })
+
+function openCreate() {
+  createForm.value = { name: '', description: '', critical: false, sort_order: 0 }
+  createVisible.value = true
+}
+
+async function createChain() {
+  if (!createForm.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
+  creating.value = true
+  try {
+    const created = await bizAPI.create({ ...createForm.value, name: createForm.value.name.trim() })
+    createVisible.value = false
+    ElMessage.success('已创建，开始编辑依赖图')
+    await openCanvas(created.id)
+  } catch { /* 拦截器已提示 */ }
+  finally { creating.value = false }
+}
+
+async function removeChain(c: BizChainListItem) {
+  try {
+    await ElMessageBox.confirm(`删除业务链「${c.name}」？其节点与依赖边将一并删除，不影响设备巡检任务。`, '删除业务链', { type: 'warning' })
+  } catch { return /* 取消 */ }
+  try {
+    await bizAPI.delete(c.id)
+    ElMessage.success('已删除')
+    loadChains()
+  } catch { /* 拦截器已提示 */ }
+}
+
+// ==================== 画布 ====================
+const chainId = ref<number | null>(null)
+const detail = ref<BizChainDetail | null>(null)
+const nodes = ref<BizNode[]>([])
+const edges = ref<BizEdge[]>([])
+const rootIds = ref<number[]>([])
+const chainStatus = ref<BizChainStatus>({ status: 'unknown', score: null, blame_node_id: null, blame_path: [] })
+const canvasLoading = ref(false)
+const statusLoading = ref(false)
+const saving = ref(false)
+const dirty = ref(false)
+let tempId = -1
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+const hosts = ref<any[]>([])
+const templates = ref<any[]>([])
+let refDataLoaded = false
+
+async function loadRefData() {
+  if (refDataLoaded) return
+  try {
+    const [hs, ts] = await Promise.all([hostAPI.getHosts(), templateAPI.list()])
+    hosts.value = hs || []
+    templates.value = ts || []
+    refDataLoaded = true
+  } catch { /* 拦截器已提示 */ }
+}
+
+function cloneCanvas(d: BizChainDetail) {
+  detail.value = d
+  nodes.value = d.nodes.map(n => ({ ...n, template_ids: [...(n.template_ids || [])], checks: (n.checks || []).map(c => ({ ...c })), state: { ...n.state, blame_path: [...(n.state.blame_path || [])] } }))
+  edges.value = d.edges.map(e => ({ ...e }))
+  rootIds.value = [...(d.root_node_ids || [])]
+  chainStatus.value = d.status
+  tempId = -1
+  dirty.value = false
+  selection.value = null
+}
+
+async function openCanvas(id: number) {
+  chainId.value = id
+  mode.value = 'canvas'
+  canvasLoading.value = true
+  loadRefData()
+  try {
+    cloneCanvas(await bizAPI.get(id))
+  } catch { /* 拦截器已提示 */ }
+  finally { canvasLoading.value = false }
+  stopPoll()
+  pollTimer = setInterval(() => { if (mode.value === 'canvas' && !saving.value) refreshStatus(true) }, 30000)
+}
+
+function stopPoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+}
+
+async function backToList() {
+  if (dirty.value) {
+    try {
+      await ElMessageBox.confirm('有未保存的修改，离开将丢弃。确定返回？', '未保存', { type: 'warning' })
+    } catch { return }
+  }
+  stopPoll()
+  mode.value = 'list'
+  chainId.value = null
+  detail.value = null
+  loadChains()
+}
+
+const canvasW = computed(() => Math.max(1000, ...nodes.value.map(n => n.pos_x + NODE_W + 120)))
+const canvasH = computed(() => Math.max(520, ...nodes.value.map(n => n.pos_y + NODE_H + 120)))
+
+const blameNodeName = computed(() => {
+  if (chainStatus.value.blame_node_id == null) return ''
+  return nodes.value.find(n => n.id === chainStatus.value.blame_node_id)?.name || ''
+})
+
+function nodeSub(n: BizNode) {
+  if (n.node_type === 'device') return trunc(n.host_name || (n.host_id != null ? `主机 #${n.host_id}` : '未绑定主机'), 11)
+  return `${(n.checks || []).length} 项检查`
+}
+
+function nodeName(id: number) {
+  return nodes.value.find(n => n.id === id)?.name || `#${id}`
+}
+
+// ==================== 选择与抽屉 ====================
+const selection = ref<{ kind: 'node' | 'edge' | 'chain'; id: number } | null>(null)
+const drawerOpen = computed({
+  get: () => selection.value !== null,
+  set: (v: boolean) => { if (!v) selection.value = null },
+})
+const selectedNode = computed(() => selection.value?.kind === 'node' ? nodes.value.find(n => n.id === selection.value!.id) || null : null)
+const selectedEdge = computed(() => selection.value?.kind === 'edge' ? edges.value.find(e => e.id === selection.value!.id) || null : null)
+const drawerTitle = computed(() => {
+  if (selection.value?.kind === 'node') return selectedNode.value?.node_type === 'device' ? '设备节点配置' : '应用节点配置'
+  if (selection.value?.kind === 'edge') return '依赖边配置'
+  return '链设置'
+})
+function isNodeSelected(n: BizNode) { return selection.value?.kind === 'node' && selection.value.id === n.id }
+function isEdgeSelected(e: BizEdge) { return selection.value?.kind === 'edge' && selection.value.id === e.id }
+function selectEdge(e: BizEdge) { selection.value = { kind: 'edge', id: e.id } }
+
+const boundTemplates = computed(() => {
+  const n = selectedNode.value
+  if (!n || n.node_type !== 'device') return []
+  return templates.value.filter(t => (n.template_ids || []).includes(t.id))
+})
+
+function onHostChange(n: BizNode, hostId: number | null) {
+  const h = hosts.value.find(x => Number(x.hostid) === hostId)
+  n.host_name = h ? (h.name || h.host) : ''
+  dirty.value = true
+}
+
+function toggleRoot(id: number, on: boolean) {
+  if (on && !rootIds.value.includes(id)) rootIds.value.push(id)
+  if (!on) rootIds.value = rootIds.value.filter(x => x !== id)
+  dirty.value = true
+}
+
+// ==================== 节点/边增删 ====================
+function addNode(type: 'device' | 'application') {
+  const idx = nodes.value.length
+  const id = tempId--
+  nodes.value.push({
+    id, chain_id: chainId.value!, name: type === 'device' ? `设备节点 ${idx + 1}` : `应用节点 ${idx + 1}`,
+    node_type: type, host_id: null, host_name: '', template_ids: [], checks: [],
+    pos_x: 60 + (idx % 5) * 200, pos_y: 60 + Math.floor(idx / 5) * 120,
+    state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
+  })
+  dirty.value = true
+  selection.value = { kind: 'node', id }
+}
+
+function removeNode(n: BizNode) {
+  nodes.value = nodes.value.filter(x => x.id !== n.id)
+  edges.value = edges.value.filter(e => e.source_id !== n.id && e.target_id !== n.id)
+  rootIds.value = rootIds.value.filter(x => x !== n.id)
+  selection.value = null
+  dirty.value = true
+}
+
+function removeEdge(e: BizEdge) {
+  edges.value = edges.value.filter(x => x.id !== e.id)
+  selection.value = null
+  dirty.value = true
+}
+
+/** Kahn 拓扑环检测（与后端 detect_cycle 同口径）：返回是否有环 */
+function hasCycle(extra?: { source_id: number; target_id: number }): boolean {
+  const ids = nodes.value.map(n => n.id)
+  const indeg = new Map<number, number>(ids.map(i => [i, 0]))
+  const adj = new Map<number, number[]>(ids.map(i => [i, []]))
+  const all = extra ? [...edges.value, extra] : edges.value
+  for (const e of all) {
+    if (!indeg.has(e.source_id) || !indeg.has(e.target_id)) continue
+    adj.get(e.target_id)!.push(e.source_id)
+    indeg.set(e.source_id, indeg.get(e.source_id)! + 1)
+  }
+  const queue = ids.filter(i => indeg.get(i) === 0)
+  let seen = 0
+  while (queue.length) {
+    const cur = queue.pop()!
+    seen++
+    for (const nxt of adj.get(cur)!) {
+      indeg.set(nxt, indeg.get(nxt)! - 1)
+      if (indeg.get(nxt) === 0) queue.push(nxt)
+    }
+  }
+  return seen !== ids.length
+}
+
+function tryAddEdge(sourceId: number, targetId: number) {
+  if (sourceId === targetId) return
+  if (edges.value.some(e => e.source_id === sourceId && e.target_id === targetId)) {
+    ElMessage.info('该依赖边已存在')
+    return
+  }
+  if (hasCycle({ source_id: sourceId, target_id: targetId })) {
+    ElMessage.warning('该连线会形成循环依赖，已阻止')
+    return
+  }
+  const e: BizEdge = { id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId, strength: 'strong' }
+  edges.value.push(e)
+  dirty.value = true
+  selectEdge(e)
+}
+
+// ==================== 画布交互：拖拽 / 连线 ====================
+const svgEl = ref<SVGSVGElement | null>(null)
+const dragging = ref<{ id: number; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null)
+const linking = ref<{ sourceId: number; x1: number; y1: number; x2: number; y2: number } | null>(null)
+
+function svgPoint(ev: PointerEvent) {
+  const el = svgEl.value
+  if (!el) return { x: 0, y: 0 }
+  const r = el.getBoundingClientRect()
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top }
+}
+
+function onNodePointerDown(n: BizNode, ev: PointerEvent) {
+  if (ev.button !== 0) return
+  ev.preventDefault()
+  dragging.value = { id: n.id, startX: ev.clientX, startY: ev.clientY, origX: n.pos_x, origY: n.pos_y, moved: false }
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', onDragUp)
+}
+
+function onDragMove(ev: PointerEvent) {
+  const d = dragging.value
+  if (!d) return
+  const dx = ev.clientX - d.startX
+  const dy = ev.clientY - d.startY
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) d.moved = true
+  if (!d.moved) return
+  const n = nodes.value.find(x => x.id === d.id)
+  if (!n) return
+  n.pos_x = Math.max(0, Math.round(d.origX + dx))
+  n.pos_y = Math.max(0, Math.round(d.origY + dy))
+  dirty.value = true
+}
+
+function onDragUp() {
+  const d = dragging.value
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragUp)
+  dragging.value = null
+  if (d && !d.moved) selection.value = { kind: 'node', id: d.id }
+}
+
+function startLink(n: BizNode, ev: PointerEvent) {
+  if (ev.button !== 0) return
+  ev.preventDefault()
+  const p = svgPoint(ev)
+  linking.value = { sourceId: n.id, x1: n.pos_x + NODE_W, y1: n.pos_y + NODE_H / 2, x2: p.x, y2: p.y }
+  window.addEventListener('pointermove', onLinkMove)
+  window.addEventListener('pointerup', onLinkUp)
+}
+
+function onLinkMove(ev: PointerEvent) {
+  if (!linking.value) return
+  const p = svgPoint(ev)
+  linking.value.x2 = p.x
+  linking.value.y2 = p.y
+}
+
+function onLinkUp(ev: PointerEvent) {
+  window.removeEventListener('pointermove', onLinkMove)
+  window.removeEventListener('pointerup', onLinkUp)
+  const l = linking.value
+  linking.value = null
+  if (!l) return
+  const p = svgPoint(ev)
+  const target = nodes.value.find(n => n.id !== l.sourceId
+    && p.x >= n.pos_x && p.x <= n.pos_x + NODE_W && p.y >= n.pos_y && p.y <= n.pos_y + NODE_H)
+  if (target) tryAddEdge(l.sourceId, target.id)
+}
+
+/** 边端点：两节点中心连线裁剪到各自矩形边界，箭头落在 target 边框上 */
+function edgeEndpoints(e: BizEdge) {
+  const s = nodes.value.find(n => n.id === e.source_id)
+  const t = nodes.value.find(n => n.id === e.target_id)
+  if (!s || !t) return null
+  const cs = { x: s.pos_x + NODE_W / 2, y: s.pos_y + NODE_H / 2 }
+  const ct = { x: t.pos_x + NODE_W / 2, y: t.pos_y + NODE_H / 2 }
+  const exit = (c: { x: number; y: number }, toward: { x: number; y: number }) => {
+    const dx = toward.x - c.x
+    const dy = toward.y - c.y
+    if (!dx && !dy) return c
+    const sx = dx ? (NODE_W / 2 + 4) / Math.abs(dx) : Infinity
+    const sy = dy ? (NODE_H / 2 + 4) / Math.abs(dy) : Infinity
+    const k = Math.min(sx, sy)
+    return { x: c.x + dx * k, y: c.y + dy * k }
+  }
+  const p1 = exit(cs, ct)
+  const p2 = exit(ct, cs)
+  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }
+}
+
+// ==================== 保存与状态刷新 ====================
+async function save() {
+  if (!detail.value || chainId.value == null) return
+  if (!detail.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
+  if (hasCycle()) { ElMessage.error('依赖关系存在环，请调整连线后再保存'); return }
+  const payload: BizChainSavePayload = {
+    name: detail.value.name.trim(),
+    description: detail.value.description,
+    critical: detail.value.critical,
+    sort_order: detail.value.sort_order,
+    root_node_ids: rootIds.value,
+    nodes: nodes.value.map(n => ({
+      id: n.id,
+      name: n.name,
+      node_type: n.node_type,
+      host_id: n.node_type === 'device' ? n.host_id : null,
+      host_name: n.node_type === 'device' ? n.host_name : '',
+      template_ids: n.node_type === 'device' ? n.template_ids : [],
+      checks: n.node_type === 'application' ? n.checks : [],
+      pos_x: n.pos_x,
+      pos_y: n.pos_y,
+    })),
+    edges: edges.value.map(e => ({ id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength })),
+  }
+  saving.value = true
+  try {
+    const res = await bizAPI.save(chainId.value, payload)
+    cloneCanvas(res)
+    ElMessage.success('已保存')
+  } catch { /* 400 环错误等由拦截器展示 detail */ }
+  finally { saving.value = false }
+}
+
+async function refreshStatus(silent = false) {
+  if (chainId.value == null) return
+  if (!silent) statusLoading.value = true
+  try {
+    const res = await bizAPI.status(chainId.value)
+    chainStatus.value = { status: res.status, score: res.score, blame_node_id: res.blame_node_id, blame_path: res.blame_path }
+    for (const n of nodes.value) {
+      const st = res.nodes[n.id]
+      if (st) n.state = { ...st, blame_path: [...(st.blame_path || [])] }
+    }
+  } catch { /* 拦截器已提示 */ }
+  finally { if (!silent) statusLoading.value = false }
+}
+
+onMounted(loadChains)
+onBeforeUnmount(() => {
+  stopPoll()
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragUp)
+  window.removeEventListener('pointermove', onLinkMove)
+  window.removeEventListener('pointerup', onLinkUp)
+})
+</script>
+
+<style scoped>
+/* ===== 链列表 ===== */
+.chain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; min-height: 60px; }
+.chain-card { cursor: pointer; border: 1px solid var(--c-border); border-radius: 10px; position: relative; transition: border-color .15s; }
+.chain-card:hover { border-color: var(--c-blue); }
+.chain-card-head { display: flex; align-items: center; gap: 8px; }
+.chain-name { font-weight: 700; font-size: 15px; color: var(--c-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-desc { font-size: 12px; color: var(--c-text-muted); margin: 6px 0 10px; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-meta { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--c-text-sub); }
+.chain-nodes { color: var(--c-text-muted); }
+.chain-blame { font-size: 12px; color: var(--c-danger); margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-card-ops { position: absolute; top: 10px; right: 10px; opacity: 0; transition: opacity .15s; }
+.chain-card:hover .chain-card-ops { opacity: 1; }
+.status-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.canvas-status { margin-right: 4px; }
+
+/* ===== 画布 ===== */
+.canvas-tip { font-size: 12px; color: var(--c-text-muted); margin-bottom: 10px; }
+.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
+.biz-canvas { display: block; }
+.canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.biz-node { cursor: grab; }
+.biz-node:active { cursor: grabbing; }
+.node-box { fill: var(--c-card); stroke-width: 1.6; }
+.biz-node.selected .node-box { stroke-width: 2.4; }
+.node-name { font-size: 13px; font-weight: 600; fill: var(--c-text); }
+.node-sub { font-size: 11px; fill: var(--c-text-muted); }
+.node-score { font-size: 12px; font-weight: 700; }
+.node-root { font-size: 11px; font-weight: 700; fill: var(--c-blue); }
+.link-handle { fill: var(--c-blue-soft); stroke: var(--c-blue); stroke-width: 1.4; cursor: crosshair; }
+.link-handle:hover { fill: var(--c-blue-mid); }
+.biz-edge { stroke: var(--c-text-sub); stroke-width: 1.6; }
+.biz-edge.weak { stroke: var(--c-text-muted); stroke-dasharray: 5 4; }
+.biz-edge.active { stroke: var(--c-blue); stroke-width: 2.2; }
+.biz-edge.linking { stroke: var(--c-blue); stroke-dasharray: 4 3; pointer-events: none; }
+.edge-hit { cursor: pointer; }
+.arrow-head { fill: var(--c-text-sub); }
+.arrow-weak { fill: var(--c-text-muted); }
+.arrow-active { fill: var(--c-blue); }
+
+/* ===== 抽屉面板 ===== */
+.drawer-tip { font-size: 12px; color: var(--c-text-muted); margin-left: 8px; }
+.check-preview { width: 100%; max-height: 260px; overflow: auto; background: var(--c-soft-bg); border: 1px dashed var(--c-border); border-radius: 8px; padding: 8px 10px; }
+.pv-group + .pv-group { margin-top: 10px; }
+.pv-title { font-size: 12px; font-weight: 700; color: var(--c-heading); margin-bottom: 4px; }
+.pv-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; }
+.pv-name { color: var(--c-text-sub); }
+.pv-key { color: var(--c-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-empty { font-size: 12px; color: var(--c-text-muted); }
+.mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; }
+.app-checks { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-soft-bg); }
+.edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 6px; padding: 3px 8px; font-size: 13px; }
+.edge-arrow { font-size: 12px; color: var(--c-text-muted); }
+/* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互 */
+</style>

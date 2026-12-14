@@ -170,3 +170,100 @@ export interface TypeSummary {
   error: number
   critical: number
 }
+
+/** 业务链（P1 业务视图） */
+export type BizSeverity = 'healthy' | 'warning' | 'error' | 'critical' | 'unknown'
+
+export interface BizChainStatus {
+  status: BizSeverity
+  score: number | null
+  blame_node_id: number | null
+  blame_path: number[]
+}
+
+export interface BizChainListItem {
+  id: number
+  name: string
+  description: string
+  critical: boolean
+  sort_order: number
+  root_node_ids: number[]
+  node_count: number
+  status: BizChainStatus
+}
+
+/** 应用节点检查项（现有 check 结构简化版：type + item_key + name） */
+export interface BizAppCheck {
+  type: string
+  item_key: string
+  name: string
+}
+
+export interface BizNodeState {
+  base: BizSeverity
+  final: BizSeverity
+  blame_path: number[]
+  score: number | null
+}
+
+export interface BizNode {
+  id: number
+  chain_id: number
+  name: string
+  node_type: 'device' | 'application'
+  host_id: number | null
+  host_name: string
+  template_ids: number[]
+  checks: BizAppCheck[]
+  pos_x: number
+  pos_y: number
+  state: BizNodeState
+}
+
+export interface BizEdge {
+  id: number
+  chain_id: number
+  source_id: number
+  target_id: number
+  strength: 'strong' | 'weak'
+}
+
+export interface BizChainDetail extends BizChainListItem {
+  nodes: BizNode[]
+  edges: BizEdge[]
+}
+
+/** PUT 整体保存载荷：新建节点用负数临时 id，边引用同批负 id，后端映射真实 id */
+export interface BizNodeSave {
+  id?: number
+  name: string
+  node_type: 'device' | 'application'
+  host_id?: number | null
+  host_name?: string
+  template_ids?: number[]
+  checks?: BizAppCheck[]
+  pos_x: number
+  pos_y: number
+}
+
+export interface BizEdgeSave {
+  id?: number
+  source_id: number
+  target_id: number
+  strength: 'strong' | 'weak'
+}
+
+export interface BizChainSavePayload {
+  name?: string
+  description?: string
+  critical?: boolean
+  sort_order?: number
+  root_node_ids?: number[]
+  nodes: BizNodeSave[]
+  edges: BizEdgeSave[]
+}
+
+/** GET /business/chains/{id}/status 轻量刷新（画布轮询用） */
+export interface BizChainStatusOut extends BizChainStatus {
+  nodes: Record<number, BizNodeState>
+}

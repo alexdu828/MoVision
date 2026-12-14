@@ -1,6 +1,6 @@
 /** 认证 API */
 import http from './http'
-import type { LoginRequest, LoginResponse, PatrolUser } from './types'
+import type { LoginRequest, LoginResponse, PatrolUser, BizChainListItem, BizChainDetail, BizChainSavePayload, BizChainStatusOut } from './types'
 
 export const authAPI = {
   login: (data: LoginRequest) =>
@@ -144,4 +144,25 @@ export const noiseRuleAPI = {
     http.get<any, any>('/settings/noise-rules'),
   put: (rules: string[]) =>
     http.put<any, any>('/settings/noise-rules', { rules }),
+}
+
+/** 业务链 API（P1 业务视图：链列表 + 画布整体保存 + 状态轻量刷新） */
+export const bizAPI = {
+  list: () =>
+    http.get<any, BizChainListItem[]>('/business/chains'),
+
+  create: (data: { name: string; description?: string; critical?: boolean; sort_order?: number }) =>
+    http.post<any, BizChainDetail>('/business/chains', data),
+
+  get: (id: number) =>
+    http.get<any, BizChainDetail>(`/business/chains/${id}`),
+
+  save: (id: number, data: BizChainSavePayload) =>
+    http.put<any, BizChainDetail>(`/business/chains/${id}`, data),
+
+  delete: (id: number) =>
+    http.delete<any, { ok: boolean }>(`/business/chains/${id}`),
+
+  status: (id: number) =>
+    http.get<any, BizChainStatusOut>(`/business/chains/${id}/status`),
 }

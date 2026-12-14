@@ -1,0 +1,150 @@
+"""业务链状态传播引擎单元测试（规则先于 UI 锁死）。
+
+覆盖：强/弱依赖传播、unknown 不染红、多级传导、根因路径、
+服务短板计分、DAG 环检测、主机分判级口径。
+"""
+
+from app.services.biz_propagation import (
+    propagate, chain_status, detect_cycle, score_to_severity,
+)
+
+
+def _nodes(*ids):
+    return [{"id": i, "node_type": "device"} for i in ids]
+
+
+def _edge(s, t, strength="strong"):
+    return {"source_id": s, "target_id": t, "strength": strength}
+
+
+def _sig(sev, score=None):
+    return {"severity": sev, "score": score}
+
+
+# ─── 主机分判级（全站 80/60 口径）─────────────────────────
+
+
+def test_score_to_severity():
+    assert score_to_severity(90) == "healthy"
+    assert score_to_severity(80) == "healthy"
+    assert score_to_severity(79) == "warning"
+    assert score_to_severity(60) == "warning"
+    assert score_to_severity(59) == "critical"
+    assert score_to_severity(None) == "unknown"
+
+
+# ─── 强依赖传播 ───────────────────────────────────────────
+
+
+def test_strong_critical_propagates():
+    # 1(应用) 依赖 2(数据库)；数据库 critical → 应用 critical
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {2: _sig("critical", 30)})
+    assert states[2].final == "critical"
+    assert states[1].final == "critical"
+    assert states[1].blame_path == [1, 2]
+
+
+def test_strong_error_propagates_as_critical():
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {2: _sig("error")})
+    assert states[1].final == "critical"  # 强依赖 error 也致命
+
+
+def test_strong_warning_propagates_warning():
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {2: _sig("warning")})
+    assert states[1].final == "warning"
+
+
+def test_multi_level_propagation():
+    # 1 ← 2 ← 3（1 依赖 2，2 依赖 3）；3 critical → 全链 critical
+    states = propagate(_nodes(1, 2, 3), [_edge(1, 2), _edge(2, 3)], {3: _sig("critical", 20)})
+    assert states[1].final == "critical"
+    assert states[1].blame_path == [1, 2, 3]
+
+
+def test_healthy_dependency_no_effect():
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {2: _sig("healthy", 95)})
+    assert states[1].final == "unknown"  # 自身无信号，下游健康不染色
+
+
+# ─── 弱依赖传播 ───────────────────────────────────────────
+
+
+def test_weak_critical_degrades_to_warning():
+    states = propagate(_nodes(1, 2), [_edge(1, 2, "weak")], {2: _sig("critical")})
+    assert states[1].final == "warning"  # 弱依赖致命故障降级不致命
+
+
+def test_weak_warning_not_propagated():
+    states = propagate(_nodes(1, 2), [_edge(1, 2, "weak")], {2: _sig("warning")})
+    assert states[1].final == "unknown"  # 弱依赖告警可容忍
+
+
+# ─── unknown 不染红 ───────────────────────────────────────
+
+
+def test_unknown_dependency_not_propagated():
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {})  # 2 无数据
+    assert states[1].final == "unknown"
+    assert states[2].final == "unknown"
+
+
+# ─── 自身状态与传播取最严重 ───────────────────────────────
+
+
+def test_self_worse_than_propagated():
+    # 自身 critical，下游 warning → 仍 critical，根因是自身
+    states = propagate(_nodes(1, 2), [_edge(1, 2)], {1: _sig("critical"), 2: _sig("warning")})
+    assert states[1].final == "critical"
+    assert states[1].blame_path == [1]
+
+
+def test_multiple_deps_worst_wins():
+    # 1 依赖 2(warning) 和 3(critical) → critical，根因 3
+    states = propagate(_nodes(1, 2, 3), [_edge(1, 2), _edge(1, 3)],
+                       {2: _sig("warning"), 3: _sig("critical")})
+    assert states[1].final == "critical"
+    assert states[1].blame_path == [1, 3]
+
+
+# ─── 服务状态与短板计分 ───────────────────────────────────
+
+
+def test_chain_status_worst_root():
+    states = propagate(_nodes(1, 2, 3), [_edge(1, 3)], {3: _sig("critical", 30)})
+    states[2].base = states[2].final = "healthy"
+    states[2].score = 95
+    st = chain_status(states, [1, 2])
+    assert st["status"] == "critical"
+    assert st["score"] == 30  # 短板：根节点主机分 min（1 无分，2=95，但 1 传导 critical 无分）
+    assert st["blame_node_id"] == 3
+
+
+def test_chain_status_score_min():
+    states = propagate(_nodes(1, 2), [], {1: _sig("healthy", 90), 2: _sig("healthy", 85)})
+    st = chain_status(states, [1, 2])
+    assert st["status"] == "healthy"
+    assert st["score"] == 85  # min(90, 85)
+
+
+def test_chain_status_empty_roots():
+    st = chain_status({}, [])
+    assert st["status"] == "unknown"
+    assert st["score"] is None
+
+
+# ─── DAG 环检测 ───────────────────────────────────────────
+
+
+def test_detect_cycle_none_for_dag():
+    assert detect_cycle(_nodes(1, 2, 3), [_edge(1, 2), _edge(2, 3)]) is None
+
+
+def test_detect_cycle_finds_loop():
+    cyc = detect_cycle(_nodes(1, 2, 3), [_edge(1, 2), _edge(2, 3), _edge(3, 1)])
+    assert cyc is not None
+    assert set(cyc) == {1, 2, 3}
+
+
+def test_self_loop_detected():
+    cyc = detect_cycle(_nodes(1), [_edge(1, 1)])
+    assert cyc == [1]

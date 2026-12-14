@@ -485,3 +485,103 @@ class ReportPlanOut(ReportPlanBase):
     shared_templates: list[dict] = []  # [{template_id, template_name, other_plans:[名]}]
 
     model_config = {"from_attributes": True}
+
+
+# ─── 业务链（业务视图 P1）─────────────────────────────────
+
+class BizChainCreate(BaseModel):
+    """创建业务链（空图；节点/边经整体保存写入）"""
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str = Field(default="", max_length=500)
+    critical: bool = False
+    sort_order: int = 0
+
+
+class BizNodeIn(BaseModel):
+    """整体保存的节点入参：id 缺省/负数 = 新建（负数为前端临时 id，后端映射真实 id）"""
+    id: int | None = None
+    name: str = Field(..., min_length=1, max_length=200)
+    node_type: str = Field(default="device", pattern="^(device|application)$")
+    host_id: int | None = None
+    host_name: str = ""
+    template_ids: list[int] = Field(default_factory=list)
+    checks: list[dict] = Field(default_factory=list)
+    pos_x: float = 0.0
+    pos_y: float = 0.0
+
+
+class BizEdgeIn(BaseModel):
+    """整体保存的边入参：source 依赖 target；source/target 可为同批负数临时 id"""
+    id: int | None = None
+    source_id: int
+    target_id: int
+    strength: str = Field(default="strong", pattern="^(strong|weak)$")
+
+
+class BizChainSave(BaseModel):
+    """整体保存：未提供的链级字段保留；nodes/edges 全量 diff（未出现的旧节点/边删除）"""
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=500)
+    critical: bool | None = None
+    sort_order: int | None = None
+    root_node_ids: list[int] | None = None
+    nodes: list[BizNodeIn] = Field(default_factory=list)
+    edges: list[BizEdgeIn] = Field(default_factory=list)
+
+
+class BizNodeStateOut(BaseModel):
+    """节点现算状态（传播引擎输出）"""
+    base: str = "unknown"
+    final: str = "unknown"
+    blame_path: list[int] = Field(default_factory=list)
+    score: float | None = None
+
+
+class BizChainStatusOut(BaseModel):
+    """链现算状态（服务状态 = 根节点最严重者）"""
+    status: str = "unknown"
+    score: float | None = None
+    blame_node_id: int | None = None
+    blame_path: list[int] = Field(default_factory=list)
+
+
+class BizNodeOut(BaseModel):
+    """节点出参：定义 + 现算状态"""
+    id: int
+    chain_id: int
+    name: str
+    node_type: str
+    host_id: int | None = None
+    host_name: str = ""
+    template_ids: list[int] = Field(default_factory=list)
+    checks: list[dict] = Field(default_factory=list)
+    pos_x: float = 0.0
+    pos_y: float = 0.0
+    state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
+
+
+class BizEdgeOut(BaseModel):
+    """依赖边出参"""
+    id: int
+    chain_id: int
+    source_id: int
+    target_id: int
+    strength: str
+
+
+class BizChainOut(BaseModel):
+    """链列表出参：定义 + 节点数 + 现算状态"""
+    id: int
+    name: str
+    description: str = ""
+    critical: bool = False
+    sort_order: int = 0
+    root_node_ids: list[int] = Field(default_factory=list)
+    node_count: int = 0
+    status: BizChainStatusOut = Field(default_factory=BizChainStatusOut)
+
+
+class BizChainDetail(BizChainOut):
+    """链详情出参：列表字段 + 节点/边全量"""
+    nodes: list[BizNodeOut] = Field(default_factory=list)
+    edges: list[BizEdgeOut] = Field(default_factory=list)

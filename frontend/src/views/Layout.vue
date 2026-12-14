@@ -55,6 +55,15 @@
             </svg>
             <template #title>巡检计划</template>
           </el-menu-item>
+          <el-menu-item v-if="canManageInspection" index="/business">
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
+              <circle cx="3.5" cy="13.5" r="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <circle cx="8.5" cy="3.5" r="2" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>
+              <circle cx="13.5" cy="13.5" r="2" stroke="currentColor" stroke-width="1.4" opacity="0.5"/>
+              <path d="M4.5 11.7L7.5 5.3M9.5 5.3l3 6.4M5.5 13.5h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+            </svg>
+            <template #title>业务视图</template>
+          </el-menu-item>
           <el-menu-item v-if="authStore.isAdmin" index="/users">
             <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
               <circle cx="8.5" cy="5.5" r="3" stroke="currentColor" stroke-width="1.4" opacity="0.8"/>

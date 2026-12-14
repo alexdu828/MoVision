@@ -382,3 +382,56 @@ class AuditLog(Base):
     target = Column(String(100), default="", comment="目标用户")
     detail = Column(String(500), default="", comment="补充说明")
     created_at = Column(DateTime, default=datetime.now, comment="操作时间")
+
+
+# ─── 业务链（业务视图 P1）─────────────────────────────────
+
+class BizChain(Base):
+    """业务链 = 业务服务的可自定义依赖图（节点 + 有向依赖边）。
+
+    链是纯定义层，不影响设备巡检执行；业务巡检（P2）按链编排检查并沿边传播状态。
+    """
+    __tablename__ = "patrol_biz_chains"
+    __table_args__ = {"schema": "public", "comment": "业务链定义"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(200), nullable=False, comment="业务服务名（如 支付服务）")
+    description = Column(String(500), default="", comment="业务描述")
+    critical = Column(Boolean, default=False, comment="核心业务标记（报告红标/排序优先）")
+    root_node_ids = Column(JSON, default=list, comment="根节点 id 列表（服务状态取根）")
+    sort_order = Column(Integer, default=0, comment="展示顺序")
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class BizNode(Base):
+    """业务链节点：设备节点（绑定 Zabbix 主机 + 多选模板）或应用节点（绑定检查项）。"""
+    __tablename__ = "patrol_biz_nodes"
+    __table_args__ = {"schema": "public", "comment": "业务链节点"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="CASCADE"),
+                      nullable=False, comment="所属业务链")
+    name = Column(String(200), nullable=False, comment="节点名")
+    node_type = Column(String(20), nullable=False, default="device", comment="device/application")
+    host_id = Column(Integer, nullable=True, comment="设备节点绑定的 Zabbix 主机 ID")
+    host_name = Column(String(200), default="", comment="主机名快照（展示用）")
+    template_ids = Column(JSON, default=list, comment="设备节点关联模板（多选，业务巡检按此执行）")
+    checks = Column(JSON, default=list, comment="应用节点检查项列表（现有 check 结构）")
+    pos_x = Column(Float, default=0, comment="画布坐标 X")
+    pos_y = Column(Float, default=0, comment="画布坐标 Y")
+
+
+class BizEdge(Base):
+    """依赖边：source 依赖 target（source 的运行依赖 target）。强依赖故障必传播，弱依赖降级。"""
+    __tablename__ = "patrol_biz_edges"
+    __table_args__ = {"schema": "public", "comment": "业务链依赖边"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="CASCADE"),
+                      nullable=False, comment="所属业务链")
+    source_id = Column(Integer, ForeignKey("public.patrol_biz_nodes.id", ondelete="CASCADE"),
+                       nullable=False, comment="依赖方节点")
+    target_id = Column(Integer, ForeignKey("public.patrol_biz_nodes.id", ondelete="CASCADE"),
+                       nullable=False, comment="被依赖方节点")
+    strength = Column(String(10), nullable=False, default="strong", comment="strong/weak")

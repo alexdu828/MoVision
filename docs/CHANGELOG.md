@@ -116,11 +116,26 @@
 - **状态传播引擎**（biz_propagation）：强依赖故障必传导（error/critical→critical）、弱依赖致命故障降级 warning、unknown 无数据不染红；根因路径追溯、服务状态取根节点最严重者、服务分沿根因路径短板计分（min）；DAG 环检测。17 单测锁死规则。
 - **业务链 API**（/api/v1/business）：6 端点，整体保存支持负数临时 id 映射 + 事务内 diff 增删改 + 环校验 400 回滚；状态现算（设备主机分取最近 completed 任务口径、应用 checks 匹配），列表无 N+1；读 viewer 可、写 operator+。17 API 测试。
 - **前端业务视图页**：链卡片列表（状态色/分数/短板节点名）+ SVG 画布（节点拖拽布局/连线手柄/状态着色/根标记）+ Dify 式侧弹编辑器（modal=false 画布保留可见，点节点/边/链设置即切换配置面板）；设备节点主机选择+模板多选+检查项预览，应用节点检查项行编辑；色彩全 var(--c-*) 暗色自适配，与现有 UI 规范统一。
-- **验证**：浏览器实测链卡片/画布节点边/侧弹配置/暗色模式全过；vue-tsc 0 错误；全量后端单测 185 passed。P2（业务巡检执行+业务报告）待做。
+- **验证**：浏览器实测链卡片/画布节点边/侧弹配置/暗色模式全过；vue-tsc 0 错误；全量后端单测 185 passed。
+
+#### 业务视图模型修正：应用节点锚定 Zabbix 监控项 + 监控项级关联（run 25/26 部署验证）
+
+- **应用节点模型修正（迁移 0019）**：应用节点不再是自由逻辑实体，而是 Zabbix 主机上的应用相关监控项选择（app_items [{itemid,key_,name}]，host_id 语义扩展至应用节点）；前端主机必选+监控项多选器（远程清单缓存），旧手填检查项收进高级折叠区兼容。
+- **监控项级关联**：BizEdge.item_links [{source_key,target_key}]——target 指定项故障才传导至 source 指定项，未关联项故障不传导（精确因果）；空=节点级整体关联兼容。传播引擎区分自身原始信号与传导做根因归属。
+- **应用节点实时信号源（run 26）**：应用监控项若未被巡检模板覆盖，原恒 unknown；补 Zabbix 实时触发器信号（trigger.get+problem.get，有活跃问题取最严重、触发器覆盖未告警=healthy、无触发器保持 unknown），与巡检结果双源逐项取最严重；Zabbix 不可达静默降级。
+- **验证**：传播 21 + API 26 测试全绿（含未关联不传导/弱依赖降级/双源取最严重/不可达降级），全量 202 passed。
+
+#### 业务视图 P2：业务巡检计划 + 业务巡检执行 + 业务报告（run 27 部署验证）
+
+- **巡检计划双轨对象（迁移 0020）**：ReportPlan.target_type（templates/chain）+chain_id；InspectionTask.scope+chain_id、InspectionResult.node_id（外键 SET NULL 保留历史）。巡检计划页新建/编辑先选「巡检对象」：设备模板组（原有）或业务链（新增链选择器）。
+- **业务巡检执行引擎**（biz_inspection_service）：按链编排——设备节点复用 InspectionEngine 逐模板检查（阈值/趋势/容量全复用，结果补 node_id），应用节点按 app_items 取 Zabbix 实时触发器状态；单节点/模板/主机失败隔离不拖垮整链；无数据 overall_score=None 与设备巡检同语义。
+- **业务报告**：generate_plan_report chain 分支——发送 job 到点先执行业务巡检再出报告（手动重跑/调度复用窗口任务）；propagate 算链状态/根因，报告含链状态判定条+节点明细+根因路径+影响面（共享主机的其他业务链）+AI 分析；落 DigestReport(plan_id, trend_json=节点状态快照)。
+- **API/前端**：chain 校验（链存在/对象切换清空对侧字段）、_plan_out 补 target_type/chain_id/chain_name；chain 计划 template_ids 空自然不建 per-template job；Plans.vue 巡检对象 radio+链选择器+列表双轨显示+执行预览文案。
+- **验证**：业务巡检 20 + chain 计划 7 用例，全量 226 passed；vue-tsc 0；容器确认 0020 列与引擎就绪。业务视角闭环：定义链→监控项级关联→实时状态→业务巡检计划。
 
 ### 升级注意
 
-1. 迁移 0016/0017/0018 随 entrypoint 自动执行（0018 新建业务链三表，纯增量无数据风险）。
+1. 迁移 0016–0020 随 entrypoint 自动执行（0018 业务链三表 / 0019 监控项级字段 / 0020 计划双轨对象，均纯增量无数据风险）。
 2. SMTP 现校验证书：自签证书内网网关置 `smtp_tls_mode=off`。
 3. 后端容器非 root（uid 1001）：当前代码无写盘路径，如有自定义挂载卷需对应调整权限。
 4. 旧「跳过 SSL 验证」开关语义反转（见契约对齐节）。

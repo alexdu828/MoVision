@@ -199,6 +199,28 @@ export interface BizAppCheck {
   name: string
 }
 
+/** 应用节点监控项（从主机监控项清单选择：itemid + key_ + name） */
+export interface BizAppItem {
+  itemid: number
+  key_: string
+  name: string
+}
+
+/** 边监控项级关联：source 节点监控项 key → target 节点监控项 key */
+export interface BizItemLink {
+  source_key: string
+  target_key: string
+}
+
+/** GET /business/host-items 主机监控项清单条目 */
+export interface BizHostItem {
+  itemid: number
+  key_: string
+  name: string
+  units: string
+  lastvalue: string
+}
+
 export interface BizNodeState {
   base: BizSeverity
   final: BizSeverity
@@ -215,6 +237,7 @@ export interface BizNode {
   host_name: string
   template_ids: number[]
   checks: BizAppCheck[]
+  app_items: BizAppItem[]
   pos_x: number
   pos_y: number
   state: BizNodeState
@@ -226,6 +249,7 @@ export interface BizEdge {
   source_id: number
   target_id: number
   strength: 'strong' | 'weak'
+  item_links: BizItemLink[]
 }
 
 export interface BizChainDetail extends BizChainListItem {
@@ -242,6 +266,7 @@ export interface BizNodeSave {
   host_name?: string
   template_ids?: number[]
   checks?: BizAppCheck[]
+  app_items?: BizAppItem[]
   pos_x: number
   pos_y: number
 }
@@ -251,6 +276,7 @@ export interface BizEdgeSave {
   source_id: number
   target_id: number
   strength: 'strong' | 'weak'
+  item_links?: BizItemLink[]
 }
 
 export interface BizChainSavePayload {

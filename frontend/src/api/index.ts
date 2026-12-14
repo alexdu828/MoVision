@@ -1,6 +1,6 @@
 /** 认证 API */
 import http from './http'
-import type { LoginRequest, LoginResponse, PatrolUser, BizChainListItem, BizChainDetail, BizChainSavePayload, BizChainStatusOut } from './types'
+import type { LoginRequest, LoginResponse, PatrolUser, BizChainListItem, BizChainDetail, BizChainSavePayload, BizChainStatusOut, BizHostItem } from './types'
 
 export const authAPI = {
   login: (data: LoginRequest) =>
@@ -165,4 +165,7 @@ export const bizAPI = {
 
   status: (id: number) =>
     http.get<any, BizChainStatusOut>(`/business/chains/${id}/status`),
+
+  hostItems: (hostId: number) =>
+    http.get<any, BizHostItem[]>('/business/host-items', { params: { host_id: hostId } }),
 }

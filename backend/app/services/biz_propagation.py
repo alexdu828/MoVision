@@ -75,27 +75,33 @@ def detect_cycle(nodes: list[dict], edges: list[dict]) -> Optional[list[int]]:
 
 def propagate(nodes: list[dict], edges: list[dict],
               signals: dict[int, dict]) -> dict[int, NodeState]:
-    """计算每节点最终状态与根因路径。
+    """计算每节点最终状态与根因路径（支持监控项级关联）。
 
     nodes: [{id, node_type, ...}]
-    edges: [{source_id, target_id, strength}]
-    signals: {node_id: {"severity": str, "score": float|None}}
-             设备节点传主机分判级后的 severity + score；应用节点传检查项最严重 severity。
+    edges: [{source_id, target_id, strength, item_links?}]
+           item_links=[{source_key,target_key}] 非空时为监控项级关联：
+           仅当 target 的指定项故障时传导至 source 的指定项；空=节点级整体关联。
+    signals: {node_id: {"severity": str, "score": float|None, "items": {key: sev}?}}
+             设备节点传主机分判级 severity + score；应用节点传监控项最严重 severity；
+             items 为逐监控项 severity（监控项级关联判定用）。
     """
     states: dict[int, NodeState] = {}
+    item_sevs: dict[int, dict[str, str]] = {}   # 每节点逐监控项最终状态
     for n in nodes:
         sig = signals.get(n["id"], {})
         base = sig.get("severity", "unknown")
         if base not in SEV_RANK:
             base = "unknown"
         states[n["id"]] = NodeState(node_id=n["id"], base=base, score=sig.get("score"))
+        item_sevs[n["id"]] = {k: v for k, v in (sig.get("items") or {}).items()
+                              if v in SEV_RANK}
 
-    # 依赖索引：source 的全部下游 (target, strength)
-    deps: dict[int, list[tuple[int, str]]] = {n["id"]: [] for n in nodes}
+    # 依赖索引：source 的全部下游 (target, strength, item_links)
+    deps: dict[int, list[tuple[int, str, list]]] = {n["id"]: [] for n in nodes}
     for e in edges:
         s, t = e["source_id"], e["target_id"]
         if s in deps and t in states:
-            deps[s].append((t, e.get("strength", "strong")))
+            deps[s].append((t, e.get("strength", "strong"), e.get("item_links") or []))
 
     # 拓扑序自底向上（先算被依赖方）：按传播方向 target→source 的逆序
     # 用 DFS 后序保证依赖先算；DAG 由 detect_cycle 前置保证
@@ -106,47 +112,73 @@ def propagate(nodes: list[dict], edges: list[dict],
         if i in visited:
             return
         visited.add(i)
-        for t, _ in deps[i]:
+        for t, _, _ in deps[i]:
             dfs(t)
         order.append(i)
 
     for n in nodes:
         dfs(n["id"])
 
+    def _impact(trank: int, strength: str) -> int:
+        """强依赖：error/critical→critical(3)，warning→warning(1)；弱依赖：致命→warning(1)。"""
+        if strength == "strong":
+            return 3 if trank >= 2 else (1 if trank == 1 else -1)
+        return 1 if trank >= 2 else -1
+
     for nid in order:
         st = states[nid]
+        orig_base_rank = SEV_RANK.get(st.base, -1)  # 自身原始信号（不含传导）
         worst_rank = -1
         blame: list[int] = []
-        for t, strength in deps[nid]:
+        my_items = item_sevs[nid]
+        for t, strength, links in deps[nid]:
             tst = states[t]
-            if tst.final == "unknown":
-                continue  # 无数据不传播
-            trank = SEV_RANK[tst.final]
-            if strength == "strong":
-                # 强依赖：error/critical 一律视为致命传导到 critical；warning 传 warning
-                impact = 3 if trank >= 2 else (1 if trank == 1 else -1)
+            t_items = item_sevs[t]
+            if links:
+                # 监控项级关联：仅指定 target 项故障时传导至对应 source 项
+                for lk in links:
+                    tk, sk = lk.get("target_key", ""), lk.get("source_key", "")
+                    tsev = t_items.get(tk, "unknown")
+                    if tsev == "unknown":
+                        continue
+                    impact = _impact(SEV_RANK[tsev], strength)
+                    if impact < 0:
+                        continue
+                    # source 项状态取 max(自身, 传导)
+                    cur = my_items.get(sk, "unknown")
+                    if impact > SEV_RANK.get(cur, -1):
+                        my_items[sk] = RANK_SEV[impact]
+                    if impact > worst_rank:
+                        worst_rank = impact
+                        blame = list(tst.blame_path) if tst.blame_path else [t]
             else:
-                # 弱依赖：致命故障降一档为 warning；warning 不传播
-                impact = 1 if trank >= 2 else -1
-            if impact > worst_rank:
-                worst_rank = impact
-                # tst.blame_path 已含 t 自身，避免重复拼接
-                blame = list(tst.blame_path) if tst.blame_path else [t]
+                # 节点级整体关联（P1 兼容）
+                if tst.final == "unknown":
+                    continue
+                impact = _impact(SEV_RANK[tst.final], strength)
+                if impact > worst_rank:
+                    worst_rank = impact
+                    blame = list(tst.blame_path) if tst.blame_path else [t]
+        # 监控项级传导后，节点状态取逐监控项最严重（自身信号与传导合并）
+        item_worst = max((SEV_RANK.get(v, -1) for v in my_items.values()), default=-1)
         if worst_rank >= 0:
             st.propagated = RANK_SEV[worst_rank]
-        # final = max(base, propagated)；根因路径跟随最终状态的来源：
-        # 自身更严重 → 根因是自身；传播更严重 → 根因沿下游路径
-        brank = SEV_RANK.get(st.base, -1)
+        # final = max(自身原始信号, 监控项合并, 节点级传导)；
+        # 根因归属：自身原始信号最严重 → 根因自身；否则沿传导路径
         prank = SEV_RANK.get(st.propagated, -1)
-        if max(brank, prank) < 0:
+        eff_rank = max(orig_base_rank, item_worst, prank)
+        if eff_rank < 0:
             st.final = "unknown"
             st.blame_path = [nid]
-        elif brank >= prank:
-            st.final = st.base
+        elif orig_base_rank >= max(item_worst, prank):
+            st.final = RANK_SEV[orig_base_rank]
             st.blame_path = [nid]
         else:
-            st.final = st.propagated
-            st.blame_path = [nid] + blame
+            st.final = RANK_SEV[eff_rank]
+            st.blame_path = [nid] + blame if blame else [nid]
+        # base 展示为合并后状态（含监控项传导），供前端逐节点着色
+        if item_worst > SEV_RANK.get(st.base, -1):
+            st.base = RANK_SEV[item_worst]
     return states
 
 

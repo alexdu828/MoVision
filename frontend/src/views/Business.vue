@@ -5,7 +5,7 @@
   <div class="page-container">
     <!-- ========== 链列表视图 ========== -->
     <template v-if="mode === 'list'">
-      <PageHeader title="业务视图" desc="以依赖图定义业务服务：设备节点绑定主机与模板，应用节点绑定检查项；故障沿依赖边传播，定位业务短板。">
+      <PageHeader title="业务视图" desc="以依赖图定义业务服务：设备节点绑定主机与模板，应用节点绑定主机监控项；支持监控项级依赖关联，故障沿依赖边传播，定位业务短板。">
         <template #actions>
           <el-button type="primary" size="small" @click="openCreate">
             <el-icon><Plus /></el-icon> 新建链
@@ -173,23 +173,43 @@
             </el-form-item>
           </template>
 
-          <!-- 应用节点：检查项列表编辑 -->
+          <!-- 应用节点：主机 + 监控项多选；旧手填检查项保留为高级兼容区 -->
           <template v-else>
-            <el-form-item label="检查项">
-              <div class="app-checks">
-                <div v-for="(ck, i) in selectedNode.checks" :key="i" class="app-check-row">
-                  <el-select v-model="ck.type" placeholder="类型" style="width:100%" @change="dirty = true">
-                    <el-option v-for="(label, val) in CHECK_TYPES" :key="val" :label="label" :value="val" />
-                  </el-select>
-                  <el-input v-model="ck.item_key" placeholder="监控项 Key" @input="dirty = true" />
-                  <el-input v-model="ck.name" placeholder="显示名称" @input="dirty = true" />
-                  <el-button link type="danger" @click="selectedNode!.checks.splice(i, 1); dirty = true">删除</el-button>
-                </div>
-                <el-button size="small" style="width:100%" @click="selectedNode!.checks.push({ type: 'custom_item', item_key: '', name: '' }); dirty = true">
-                  + 添加检查项
-                </el-button>
-              </div>
+            <el-form-item label="主机" required>
+              <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
+                @change="(v: number | null) => onAppHostChange(selectedNode!, v)">
+                <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+              </el-select>
             </el-form-item>
+            <el-form-item label="监控项">
+              <el-select :model-value="selectedNode.app_items.map(i => i.key_)" multiple filterable
+                :loading="appItemsLoading" :disabled="selectedNode.host_id == null"
+                :placeholder="selectedNode.host_id == null ? '请先选择主机' : '从主机监控项清单多选'"
+                style="width:100%" @change="(keys: string[]) => onAppItemsChange(selectedNode!, keys)">
+                <el-option v-for="it in hostItemList(selectedNode.host_id)" :key="it.itemid" :label="`${it.name} (${it.key_})`" :value="it.key_">
+                  <span>{{ it.name }}</span>
+                  <span class="item-opt-key mono">{{ it.key_ }}</span>
+                </el-option>
+              </el-select>
+            </el-form-item>
+            <el-collapse class="advanced-checks">
+              <el-collapse-item :title="`高级：手填检查项（兼容旧定义，${(selectedNode.checks || []).length} 项）`">
+                <div class="drawer-tip item-links-tip">仅在未选择监控项时按手填检查项判定节点状态</div>
+                <div class="app-checks">
+                  <div v-for="(ck, i) in selectedNode.checks" :key="i" class="app-check-row">
+                    <el-select v-model="ck.type" placeholder="类型" style="width:100%" @change="dirty = true">
+                      <el-option v-for="(label, val) in CHECK_TYPES" :key="val" :label="label" :value="val" />
+                    </el-select>
+                    <el-input v-model="ck.item_key" placeholder="监控项 Key" @input="dirty = true" />
+                    <el-input v-model="ck.name" placeholder="显示名称" @input="dirty = true" />
+                    <el-button link type="danger" @click="selectedNode!.checks.splice(i, 1); dirty = true">删除</el-button>
+                  </div>
+                  <el-button size="small" style="width:100%" @click="selectedNode!.checks.push({ type: 'custom_item', item_key: '', name: '' }); dirty = true">
+                    + 添加检查项
+                  </el-button>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
           </template>
 
           <el-form-item label="根节点">
@@ -219,6 +239,27 @@
               <el-radio value="strong">强依赖（故障必传播）</el-radio>
               <el-radio value="weak">弱依赖（故障降级为告警）</el-radio>
             </el-radio-group>
+          </el-form-item>
+          <el-form-item label="监控项级关联">
+            <div class="item-links">
+              <div v-for="(lk, i) in selectedEdge.item_links" :key="i" class="item-link-row">
+                <el-select v-model="lk.source_key" filterable allow-create default-first-option placeholder="source 监控项"
+                  style="width:100%" @change="dirty = true">
+                  <el-option v-for="k in nodeItemKeys(selectedEdge.source_id)" :key="k.key" :label="k.label" :value="k.key" />
+                </el-select>
+                <span class="edge-arrow">→</span>
+                <el-select v-model="lk.target_key" filterable allow-create default-first-option placeholder="target 监控项"
+                  style="width:100%" @change="dirty = true">
+                  <el-option v-for="k in nodeItemKeys(selectedEdge.target_id)" :key="k.key" :label="k.label" :value="k.key" />
+                </el-select>
+                <el-button link type="danger" @click="selectedEdge!.item_links.splice(i, 1); dirty = true">删除</el-button>
+              </div>
+              <el-button size="small" style="width:100%"
+                @click="selectedEdge!.item_links.push({ source_key: '', target_key: '' }); dirty = true">
+                + 添加关联
+              </el-button>
+              <div class="drawer-tip item-links-tip">{{ selectedEdge.item_links.length ? '仅关联的监控项之间传播故障；两端 key 需与节点监控项匹配' : '未配置：按节点级整体关联，任一监控项故障即沿边传播' }}</div>
+            </div>
           </el-form-item>
           <el-form-item>
             <el-button type="danger" plain size="small" @click="removeEdge(selectedEdge!)">删除边</el-button>
@@ -276,13 +317,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI, templateAPI } from '@/api'
 import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge,
-  BizSeverity, BizChainSavePayload,
+  BizSeverity, BizChainSavePayload, BizHostItem,
 } from '@/api/types'
 
 const NODE_W = 160
@@ -399,8 +440,8 @@ async function loadRefData() {
 
 function cloneCanvas(d: BizChainDetail) {
   detail.value = d
-  nodes.value = d.nodes.map(n => ({ ...n, template_ids: [...(n.template_ids || [])], checks: (n.checks || []).map(c => ({ ...c })), state: { ...n.state, blame_path: [...(n.state.blame_path || [])] } }))
-  edges.value = d.edges.map(e => ({ ...e }))
+  nodes.value = d.nodes.map(n => ({ ...n, template_ids: [...(n.template_ids || [])], checks: (n.checks || []).map(c => ({ ...c })), app_items: (n.app_items || []).map(i => ({ ...i })), state: { ...n.state, blame_path: [...(n.state.blame_path || [])] } }))
+  edges.value = d.edges.map(e => ({ ...e, item_links: (e.item_links || []).map(l => ({ ...l })) }))
   rootIds.value = [...(d.root_node_ids || [])]
   chainStatus.value = d.status
   tempId = -1
@@ -448,7 +489,8 @@ const blameNodeName = computed(() => {
 
 function nodeSub(n: BizNode) {
   if (n.node_type === 'device') return trunc(n.host_name || (n.host_id != null ? `主机 #${n.host_id}` : '未绑定主机'), 11)
-  return `${(n.checks || []).length} 项检查`
+  const items = (n.app_items || []).length
+  return items ? `${items} 项监控` : `${(n.checks || []).length} 项检查`
 }
 
 function nodeName(id: number) {
@@ -484,6 +526,81 @@ function onHostChange(n: BizNode, hostId: number | null) {
   dirty.value = true
 }
 
+// ==================== 监控项清单与监控项级关联 ====================
+/** 主机监控项清单缓存（应用节点选择器与边关联下拉共用） */
+const hostItemsCache = ref<Record<number, BizHostItem[]>>({})
+const hostItemsLoading = ref<Record<number, boolean>>({})
+const appItemsLoading = computed(() => {
+  const n = selectedNode.value
+  return n?.node_type === 'application' && n.host_id != null && !!hostItemsLoading.value[n.host_id]
+})
+
+async function loadHostItems(hostId: number | null) {
+  if (hostId == null || hostItemsCache.value[hostId] || hostItemsLoading.value[hostId]) return
+  hostItemsLoading.value[hostId] = true
+  try {
+    hostItemsCache.value[hostId] = (await bizAPI.hostItems(hostId)) || []
+  } catch { /* 拦截器已提示 */ }
+  finally { hostItemsLoading.value[hostId] = false }
+}
+
+function hostItemList(hostId: number | null): BizHostItem[] {
+  return hostId != null ? (hostItemsCache.value[hostId] || []) : []
+}
+
+function onAppHostChange(n: BizNode, hostId: number | null) {
+  onHostChange(n, hostId)
+  n.app_items = []
+  loadHostItems(hostId)
+}
+
+function onAppItemsChange(n: BizNode, keys: string[]) {
+  const list = hostItemList(n.host_id)
+  n.app_items = keys.map(k => {
+    const it = list.find(x => x.key_ === k)
+    return it ? { itemid: it.itemid, key_: it.key_, name: it.name } : (n.app_items.find(x => x.key_ === k) || { itemid: 0, key_: k, name: k })
+  })
+  dirty.value = true
+}
+
+/** 节点可选监控项：应用节点取 app_items（回退旧 checks）；设备节点取绑定模板检查项 key */
+function nodeItemKeys(id: number): { key: string; label: string }[] {
+  const n = nodes.value.find(x => x.id === id)
+  if (!n) return []
+  const out: { key: string; label: string }[] = []
+  const push = (key: string, name: string) => {
+    if (key && !out.some(o => o.key === key)) out.push({ key, label: name && name !== key ? `${name} (${key})` : key })
+  }
+  if (n.node_type === 'application') {
+    if ((n.app_items || []).length) {
+      for (const it of n.app_items) push(it.key_, it.name)
+    } else {
+      for (const c of n.checks || []) push(c.item_key, c.name)
+    }
+  } else {
+    for (const t of templates.value.filter(t => (n.template_ids || []).includes(t.id))) {
+      for (const c of t.checks || []) push(c.item_key, c.name)
+    }
+  }
+  return out
+}
+
+/** 打开抽屉时按需拉取监控项清单：应用节点自身主机 + 边两端设备节点主机 */
+watch(() => selection.value, sel => {
+  if (!sel) return
+  if (sel.kind === 'node') {
+    const n = nodes.value.find(x => x.id === sel.id)
+    if (n?.node_type === 'application') loadHostItems(n.host_id)
+  } else if (sel.kind === 'edge') {
+    const e = edges.value.find(x => x.id === sel.id)
+    if (!e) return
+    for (const nid of [e.source_id, e.target_id]) {
+      const n = nodes.value.find(x => x.id === nid)
+      if (n?.node_type === 'device') loadHostItems(n.host_id)
+    }
+  }
+}, { immediate: true })
+
 function toggleRoot(id: number, on: boolean) {
   if (on && !rootIds.value.includes(id)) rootIds.value.push(id)
   if (!on) rootIds.value = rootIds.value.filter(x => x !== id)
@@ -496,7 +613,7 @@ function addNode(type: 'device' | 'application') {
   const id = tempId--
   nodes.value.push({
     id, chain_id: chainId.value!, name: type === 'device' ? `设备节点 ${idx + 1}` : `应用节点 ${idx + 1}`,
-    node_type: type, host_id: null, host_name: '', template_ids: [], checks: [],
+    node_type: type, host_id: null, host_name: '', template_ids: [], checks: [], app_items: [],
     pos_x: 60 + (idx % 5) * 200, pos_y: 60 + Math.floor(idx / 5) * 120,
     state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
   })
@@ -552,7 +669,7 @@ function tryAddEdge(sourceId: number, targetId: number) {
     ElMessage.warning('该连线会形成循环依赖，已阻止')
     return
   }
-  const e: BizEdge = { id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId, strength: 'strong' }
+  const e: BizEdge = { id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId, strength: 'strong', item_links: [] }
   edges.value.push(e)
   dirty.value = true
   selectEdge(e)
@@ -654,6 +771,16 @@ async function save() {
   if (!detail.value || chainId.value == null) return
   if (!detail.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
   if (hasCycle()) { ElMessage.error('依赖关系存在环，请调整连线后再保存'); return }
+  for (const n of nodes.value) {
+    if (n.node_type === 'application' && n.host_id == null) {
+      ElMessage.warning(`应用节点「${n.name}」未选择主机`); return
+    }
+  }
+  for (const e of edges.value) {
+    if ((e.item_links || []).some(l => !l.source_key || !l.target_key)) {
+      ElMessage.warning('监控项级关联存在未填写的行，请补全或删除'); return
+    }
+  }
   const payload: BizChainSavePayload = {
     name: detail.value.name.trim(),
     description: detail.value.description,
@@ -664,14 +791,15 @@ async function save() {
       id: n.id,
       name: n.name,
       node_type: n.node_type,
-      host_id: n.node_type === 'device' ? n.host_id : null,
-      host_name: n.node_type === 'device' ? n.host_name : '',
+      host_id: n.host_id,
+      host_name: n.host_name,
       template_ids: n.node_type === 'device' ? n.template_ids : [],
       checks: n.node_type === 'application' ? n.checks : [],
+      app_items: n.node_type === 'application' ? n.app_items : [],
       pos_x: n.pos_x,
       pos_y: n.pos_y,
     })),
-    edges: edges.value.map(e => ({ id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength })),
+    edges: edges.value.map(e => ({ id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength, item_links: e.item_links || [] })),
   }
   saving.value = true
   try {
@@ -762,5 +890,10 @@ onBeforeUnmount(() => {
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 6px; padding: 3px 8px; font-size: 13px; }
 .edge-arrow { font-size: 12px; color: var(--c-text-muted); }
+.item-opt-key { float: right; color: var(--c-text-muted); font-size: 11px; margin-left: 8px; }
+.advanced-checks { width: 100%; margin-top: 4px; border-top: none; }
+.item-links { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.item-link-row { display: flex; align-items: center; gap: 6px; }
+.item-links-tip { margin-left: 0; }
 /* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互 */
 </style>

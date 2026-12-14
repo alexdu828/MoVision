@@ -329,3 +329,181 @@ def test_viewer_write_rejected(db):
     assert _call(biz.list_chains, db=db, user=VIEWER)
     assert _call(biz.get_chain, c["id"], db=db, user=VIEWER)
     assert _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+
+
+# ─── 监控项级模型（0019）：app_items / item_links ─────────
+
+def test_app_node_host_bound_items_match(db):
+    """应用节点绑定主机：按 app_items key_ 匹配该主机结果；未选中项不影响。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "支付应用", "application", host_id=7, app_items=[
+            {"itemid": "101", "key_": "svc.port", "name": "服务端口"},
+            {"itemid": "102", "key_": "missing.key", "name": "无结果项"},
+        ])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    app_id = detail["nodes"][0]["id"]
+    assert detail["nodes"][0]["app_items"][0]["key_"] == "svc.port"
+    _task(db, 1)
+    _result(db, 1, 7, Severity.WARNING, check_type="app", item_key="svc.port")
+    _result(db, 1, 7, Severity.CRITICAL, check_type="disk_usage", item_key="vfs.fs.size")
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    # 未选中的 vfs.fs.size critical 不抬高应用节点；missing.key 无结果不计
+    assert st["nodes"][app_id]["base"] == "warning"
+    assert st["nodes"][app_id]["final"] == "warning"
+
+
+def test_app_node_host_bound_no_match_unknown(db):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "应用", "application", host_id=7,
+                        app_items=[{"itemid": "1", "key_": "svc.port", "name": "端口"}])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    _task(db, 1)
+    _result(db, 1, 7, Severity.CRITICAL, item_key="other.key")
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][detail["nodes"][0]["id"]]["final"] == "unknown"
+
+
+def _item_level_chain(db, target_key):
+    """应用(host 8, svc.port healthy) 依赖 设备(host 7)；边关联 target_key → svc.port。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "支付应用", "application", host_id=8,
+                        app_items=[{"itemid": "1", "key_": "svc.port", "name": "端口"}]),
+                  _node(-2, "数据库主机", host_id=7)],
+        "edges": [dict(_edge(-1, -2), item_links=[
+            {"source_key": "svc.port", "target_key": target_key}])],
+        "root_node_ids": [-1],
+    })
+    _task(db, 1)
+    _result(db, 1, 7, Severity.CRITICAL, check_type="disk_usage", item_key="vfs.fs.size")
+    _result(db, 1, 7, Severity.HEALTHY)  # system.cpu.util
+    _result(db, 1, 8, Severity.HEALTHY, check_type="app", item_key="svc.port")
+    return c["id"], detail["nodes"][0]["id"], detail["nodes"][1]["id"]
+
+
+def test_item_level_link_propagates_disk_to_app(db):
+    """device disk 项 critical → 经 item_links 传导至 app svc 项（cpu healthy 不相关）。"""
+    cid, app_id, dev_id = _item_level_chain(db, "vfs.fs.size")
+    st = _call(biz.get_chain_status, cid, db=db, user=VIEWER)
+    assert st["nodes"][dev_id]["final"] == "critical"
+    assert st["nodes"][app_id]["final"] == "critical"
+    assert st["nodes"][app_id]["blame_path"] == [app_id, dev_id]
+    assert st["status"] == "critical"
+
+
+def test_item_level_unlinked_fault_not_propagated(db):
+    """边只关联 cpu 项（healthy）：disk critical 不传导，应用保持 healthy。"""
+    cid, app_id, _ = _item_level_chain(db, "system.cpu.util")
+    st = _call(biz.get_chain_status, cid, db=db, user=VIEWER)
+    assert st["nodes"][app_id]["final"] == "healthy"
+    assert st["status"] == "healthy"
+
+
+def test_item_links_and_app_items_save_roundtrip(db):
+    c = _create_chain(db)
+    links = [{"source_key": "svc.port", "target_key": "vfs.fs.size"}]
+    items = [{"itemid": "1", "key_": "svc.port", "name": "端口"}]
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "应用", "application", host_id=8, app_items=items),
+                  _node(-2, "主机", host_id=7)],
+        "edges": [dict(_edge(-1, -2), item_links=links)],
+        "root_node_ids": [-1],
+    })
+    assert detail["edges"][0]["item_links"] == links
+    assert detail["nodes"][0]["app_items"] == items
+    # 更新既有节点/边：新值覆盖回读
+    nid, did, eid = detail["nodes"][0]["id"], detail["nodes"][1]["id"], detail["edges"][0]["id"]
+    links2 = [{"source_key": "svc.port", "target_key": "system.cpu.util"}]
+    items2 = [{"itemid": "2", "key_": "svc.http", "name": "HTTP"}]
+    out = _save(db, c["id"], {
+        "nodes": [_node(nid, "应用", "application", host_id=8, app_items=items2),
+                  _node(did, "主机", host_id=7)],
+        "edges": [dict(_edge(nid, did, eid=eid), item_links=links2)],
+        "root_node_ids": [nid],
+    })
+    assert out["edges"][0]["item_links"] == links2
+    assert out["nodes"][0]["app_items"] == items2
+    got = _call(biz.get_chain, c["id"], db=db, user=VIEWER)
+    assert got["edges"][0]["item_links"] == links2
+
+
+def test_legacy_checks_fallback_when_host_bound_but_items_empty(db):
+    """app_items 空（即使有 host_id）回退旧 checks 全局匹配。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "应用", "application", host_id=7, checks=[
+            {"type": "cpu_usage", "item_key": "system.cpu.util"}])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    _task(db, 1)
+    _result(db, 1, 8, Severity.WARNING)  # 其他主机结果，旧逻辑全局匹配
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][detail["nodes"][0]["id"]]["final"] == "warning"
+
+
+# ─── host-items 端点（mock get_zabbix_client）─────────────
+
+class _FakeZabbixClient:
+    def __init__(self, items=None, error=None):
+        self.items = items or []
+        self.error = error
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def call(self, method, params=None):
+        self.calls.append((method, params))
+        if self.error:
+            raise self.error
+        return self.items
+
+
+def _patch_client(monkeypatch, client):
+    async def _factory(user=None):
+        return client
+    monkeypatch.setattr(biz, "get_zabbix_client", _factory)
+
+
+def test_host_items_returns_selector_fields(db, monkeypatch):
+    from app.zabbix.client import ZabbixAPIError
+
+    client = _FakeZabbixClient(items=[
+        {"itemid": "101", "hostid": "7", "key_": "svc.port", "name": "服务端口",
+         "units": "", "lastvalue": "1", "prevvalue": "0", "value_type": "3"},
+    ])
+    _patch_client(monkeypatch, client)
+    out = _call(biz.host_items, 7, user=ADMIN, _r=ADMIN)
+    assert out == [{"itemid": "101", "key_": "svc.port", "name": "服务端口",
+                    "units": "", "lastvalue": "1"}]
+    assert client.calls[0][0] == "item.get"
+    assert client.calls[0][1]["hostids"] == [7]
+    # Zabbix 不可达 → 502（不是 401）
+    _patch_client(monkeypatch, _FakeZabbixClient(error=ZabbixAPIError(0, "连接超时")))
+    with pytest.raises(HTTPException) as ei:
+        _call(biz.host_items, 7, user=ADMIN, _r=ADMIN)
+    assert ei.value.status_code == 502
+
+
+def test_host_items_credential_502_passthrough(db, monkeypatch):
+    async def _factory(user=None):
+        raise HTTPException(status_code=502, detail="Zabbix 凭据不可用")
+    monkeypatch.setattr(biz, "get_zabbix_client", _factory)
+    with pytest.raises(HTTPException) as ei:
+        _call(biz.host_items, 7, user=ADMIN, _r=ADMIN)
+    assert ei.value.status_code == 502
+
+
+def test_host_items_viewer_rejected(db):
+    import inspect
+    guard = inspect.signature(biz.host_items).parameters["_r"].default
+    with pytest.raises(HTTPException) as ei:
+        _call(guard.dependency, user=VIEWER)
+    assert ei.value.status_code == 403

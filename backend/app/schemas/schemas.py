@@ -506,6 +506,7 @@ class BizNodeIn(BaseModel):
     host_name: str = ""
     template_ids: list[int] = Field(default_factory=list)
     checks: list[dict] = Field(default_factory=list)
+    app_items: list[dict] = Field(default_factory=list)  # [{itemid,key_,name}]（0019 监控项选择）
     pos_x: float = 0.0
     pos_y: float = 0.0
 
@@ -516,6 +517,7 @@ class BizEdgeIn(BaseModel):
     source_id: int
     target_id: int
     strength: str = Field(default="strong", pattern="^(strong|weak)$")
+    item_links: list[dict] = Field(default_factory=list)  # [{source_key,target_key}]；空=节点级关联
 
 
 class BizChainSave(BaseModel):
@@ -555,6 +557,7 @@ class BizNodeOut(BaseModel):
     host_name: str = ""
     template_ids: list[int] = Field(default_factory=list)
     checks: list[dict] = Field(default_factory=list)
+    app_items: list[dict] = Field(default_factory=list)
     pos_x: float = 0.0
     pos_y: float = 0.0
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
@@ -567,6 +570,7 @@ class BizEdgeOut(BaseModel):
     source_id: int
     target_id: int
     strength: str
+    item_links: list[dict] = Field(default_factory=list)
 
 
 class BizChainOut(BaseModel):

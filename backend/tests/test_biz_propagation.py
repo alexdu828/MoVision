@@ -148,3 +148,54 @@ def test_detect_cycle_finds_loop():
 def test_self_loop_detected():
     cyc = detect_cycle(_nodes(1), [_edge(1, 1)])
     assert cyc == [1]
+
+# ─── 监控项级关联（0019 模型修正）──────────────────────────
+
+
+def test_item_level_link_propagates_only_linked_item():
+    # 1(应用) 依赖 2(设备)；边关联 2 的 disk 项 → 1 的 svc 项
+    # 2 的 cpu 项 healthy、disk 项 critical；1 的 svc 项自身 healthy
+    nodes = [{"id": 1, "node_type": "application"}, {"id": 2, "node_type": "device"}]
+    edges = [{"source_id": 1, "target_id": 2, "strength": "strong",
+              "item_links": [{"source_key": "svc.port", "target_key": "vfs.fs.size"}]}]
+    signals = {
+        1: {"severity": "healthy", "items": {"svc.port": "healthy"}},
+        2: {"severity": "warning", "items": {"vfs.fs.size": "critical", "cpu.util": "healthy"}},
+    }
+    states = propagate(nodes, edges, signals)
+    assert states[1].final == "critical"  # disk 故障传导到 svc
+    assert states[1].blame_path == [1, 2]
+
+
+def test_item_level_unlinked_item_fault_not_propagated():
+    # 2 的 cpu 项 critical 但边只关联 disk 项 → 不传导
+    nodes = [{"id": 1, "node_type": "application"}, {"id": 2, "node_type": "device"}]
+    edges = [{"source_id": 1, "target_id": 2, "strength": "strong",
+              "item_links": [{"source_key": "svc.port", "target_key": "vfs.fs.size"}]}]
+    signals = {
+        1: {"severity": "healthy", "items": {"svc.port": "healthy"}},
+        2: {"severity": "critical", "items": {"cpu.util": "critical", "vfs.fs.size": "healthy"}},
+    }
+    states = propagate(nodes, edges, signals)
+    assert states[1].final == "healthy"  # 未关联的 cpu 故障不传导
+
+
+def test_item_level_weak_degrades():
+    nodes = [{"id": 1, "node_type": "application"}, {"id": 2, "node_type": "device"}]
+    edges = [{"source_id": 1, "target_id": 2, "strength": "weak",
+              "item_links": [{"source_key": "svc.port", "target_key": "vfs.fs.size"}]}]
+    signals = {
+        1: {"severity": "healthy", "items": {"svc.port": "healthy"}},
+        2: {"severity": "critical", "items": {"vfs.fs.size": "critical"}},
+    }
+    states = propagate(nodes, edges, signals)
+    assert states[1].final == "warning"  # 弱依赖降级
+
+
+def test_item_level_empty_links_falls_back_to_node():
+    # item_links 空 → 节点级整体关联（P1 兼容）
+    nodes = [{"id": 1, "node_type": "application"}, {"id": 2, "node_type": "device"}]
+    edges = [{"source_id": 1, "target_id": 2, "strength": "strong", "item_links": []}]
+    signals = {2: {"severity": "critical"}}
+    states = propagate(nodes, edges, signals)
+    assert states[1].final == "critical"

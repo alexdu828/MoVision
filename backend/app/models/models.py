@@ -405,7 +405,7 @@ class BizChain(Base):
 
 
 class BizNode(Base):
-    """业务链节点：设备节点（绑定 Zabbix 主机 + 多选模板）或应用节点（绑定检查项）。"""
+    """业务链节点：设备节点（主机+多选模板）或应用节点（主机+应用相关监控项选择）。"""
     __tablename__ = "patrol_biz_nodes"
     __table_args__ = {"schema": "public", "comment": "业务链节点"}
 
@@ -414,16 +414,21 @@ class BizNode(Base):
                       nullable=False, comment="所属业务链")
     name = Column(String(200), nullable=False, comment="节点名")
     node_type = Column(String(20), nullable=False, default="device", comment="device/application")
-    host_id = Column(Integer, nullable=True, comment="设备节点绑定的 Zabbix 主机 ID")
+    host_id = Column(Integer, nullable=True, comment="绑定 Zabbix 主机 ID（设备/应用节点均锚定真实主机）")
     host_name = Column(String(200), default="", comment="主机名快照（展示用）")
     template_ids = Column(JSON, default=list, comment="设备节点关联模板（多选，业务巡检按此执行）")
-    checks = Column(JSON, default=list, comment="应用节点检查项列表（现有 check 结构）")
+    checks = Column(JSON, default=list, comment="应用节点旧版手填检查项（兼容保留，新定义用 app_items）")
+    app_items = Column(JSON, default=list, comment="应用节点监控项选择 [{itemid,key_,name}]（Zabbix 应用相关项）")
     pos_x = Column(Float, default=0, comment="画布坐标 X")
     pos_y = Column(Float, default=0, comment="画布坐标 Y")
 
 
 class BizEdge(Base):
-    """依赖边：source 依赖 target（source 的运行依赖 target）。强依赖故障必传播，弱依赖降级。"""
+    """依赖边：source 依赖 target。强依赖故障必传播，弱依赖降级。
+
+    item_links 非空时为监控项级关联：target 的指定项故障传导至 source 的指定项；
+    空为节点级整体关联（粗粒度兜底）。
+    """
     __tablename__ = "patrol_biz_edges"
     __table_args__ = {"schema": "public", "comment": "业务链依赖边"}
 
@@ -435,3 +440,5 @@ class BizEdge(Base):
     target_id = Column(Integer, ForeignKey("public.patrol_biz_nodes.id", ondelete="CASCADE"),
                        nullable=False, comment="被依赖方节点")
     strength = Column(String(10), nullable=False, default="strong", comment="strong/weak")
+    item_links = Column(JSON, default=list,
+                        comment="监控项级关联 [{source_key,target_key}]；空=节点级整体关联")

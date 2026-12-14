@@ -12,7 +12,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="一个计划 = 一组巡检模板 + 汇总周期 + 发送时刻 + 收件人。保存后系统自动为每个模板编排巡检执行（发送前约 N 分钟、逐个错峰），到点汇总当天数据生成一份精简计划报告并做一次 AI 整体分析。" />
+      title="一个计划 = 巡检对象（设备模板组或业务链）+ 汇总周期/发送时刻 + 收件人。模板组计划保存后自动为每个模板编排巡检执行（发送前约 N 分钟、逐个错峰）；业务链计划在发送前 N 分钟执行业务巡检（链状态传播 + 根因分析）。到点汇总生成一份精简计划报告并做一次 AI 整体分析。" />
 
     <el-table ref="tableRef" :data="plans" v-loading="loading" stripe style="width:100%" row-key="id"
       :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
@@ -20,13 +20,24 @@
         <template #default="{ row }">
           <div class="expand-wrap">
             <div class="tasks-tip">
-              <span v-if="tasksOf(row.id).length">
-                本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）；
-                临时停用后，下次保存计划会按计划配置恢复。
-              </span>
-              <span v-else style="color:var(--c-warning)">
-                ⚠ 计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
-              </span>
+              <template v-if="row.target_type === 'chain'">
+                <span v-if="tasksOf(row.id).length">
+                  本计划发送任务将在 {{ row.send_time }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析），随后汇总生成业务报告并发送；
+                  临时停用后，下次保存计划会按计划配置恢复。
+                </span>
+                <span v-else style="color:var(--c-warning)">
+                  ⚠ 计划尚未编排到发送任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
+                </span>
+              </template>
+              <template v-else>
+                <span v-if="tasksOf(row.id).length">
+                  本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）；
+                  临时停用后，下次保存计划会按计划配置恢复。
+                </span>
+                <span v-else style="color:var(--c-warning)">
+                  ⚠ 计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
+                </span>
+              </template>
             </div>
             <PlanTasksTable :jobs="tasksOf(row.id)" :running="jobRunning"
               @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
@@ -39,20 +50,26 @@
           <el-tag v-if="!row.enabled" size="small" type="info" style="margin-left:6px">停用</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="关联模板" min-width="220">
+      <el-table-column label="巡检对象" min-width="220">
         <template #default="{ row }">
-          <el-tag v-for="n in row.template_names.slice(0, 3)" :key="n" size="small" style="margin-right:4px">{{ n }}</el-tag>
-          <el-tooltip v-if="row.template_names.length > 3" :content="row.template_names.slice(3).join('、')" placement="top">
-            <el-tag size="small" type="info">+{{ row.template_names.length - 3 }}</el-tag>
-          </el-tooltip>
-          <el-tooltip v-if="row.shared_templates?.length" placement="top">
-            <template #content>
-              <div v-for="s in row.shared_templates" :key="s.template_id">
-                {{ s.template_name }} 也被「{{ s.other_plans.join('」「') }}」引用
-              </div>
-            </template>
-            <el-icon color="var(--c-warning)" style="margin-left:4px"><WarningFilled /></el-icon>
-          </el-tooltip>
+          <template v-if="row.target_type === 'chain'">
+            <el-tag size="small" type="warning" style="margin-right:4px">业务链</el-tag>
+            <el-tag size="small">{{ row.chain_name || ('链 #' + row.chain_id) }}</el-tag>
+          </template>
+          <template v-else>
+            <el-tag v-for="n in row.template_names.slice(0, 3)" :key="n" size="small" style="margin-right:4px">{{ n }}</el-tag>
+            <el-tooltip v-if="row.template_names.length > 3" :content="row.template_names.slice(3).join('、')" placement="top">
+              <el-tag size="small" type="info">+{{ row.template_names.length - 3 }}</el-tag>
+            </el-tooltip>
+            <el-tooltip v-if="row.shared_templates?.length" placement="top">
+              <template #content>
+                <div v-for="s in row.shared_templates" :key="s.template_id">
+                  {{ s.template_name }} 也被「{{ s.other_plans.join('」「') }}」引用
+                </div>
+              </template>
+              <el-icon color="var(--c-warning)" style="margin-left:4px"><WarningFilled /></el-icon>
+            </el-tooltip>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="周期" width="110" align="center">
@@ -62,7 +79,10 @@
         <template #default="{ row }"><span class="mono">{{ row.send_time }}</span></template>
       </el-table-column>
       <el-table-column label="自动巡检时刻" width="150">
-        <template #default="{ row }"><span class="mono" style="font-size:11px">{{ execTimes(row) }}</span></template>
+        <template #default="{ row }">
+          <span v-if="row.target_type === 'chain'" class="mono" style="font-size:11px">发送前 {{ row.exec_lead_minutes }} 分钟</span>
+          <span v-else class="mono" style="font-size:11px">{{ execTimes(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="通知" min-width="160">
         <template #default="{ row }">
@@ -101,7 +121,23 @@
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="1" maxlength="500" />
         </el-form-item>
-        <el-form-item label="关联模板" required>
+        <el-form-item label="巡检对象" required>
+          <el-radio-group v-model="form.target_type">
+            <el-radio value="templates">设备模板组</el-radio>
+            <el-radio value="chain">业务链</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.target_type === 'chain'" label="业务链" required>
+          <el-select v-model="form.chain_id" filterable clearable style="width:100%" placeholder="选择本计划要巡检的业务链" :loading="chainsLoading">
+            <el-option v-for="c in chains" :key="c.id" :label="c.name" :value="c.id">
+              <span>{{ c.name }}</span>
+              <el-tag v-if="c.critical" size="small" type="danger" style="float:right;margin-top:4px">核心</el-tag>
+              <span style="float:right;color:var(--c-text-muted);font-size:11px;margin-right:6px">{{ c.node_count }} 节点</span>
+            </el-option>
+          </el-select>
+          <div v-if="!chainsLoading && !chains.length" class="tip" style="margin-left:0;margin-top:4px">暂无业务链，请先在「业务视图」创建</div>
+        </el-form-item>
+        <el-form-item v-else label="关联模板" required>
           <el-select v-model="form.template_ids" multiple filterable style="width:100%" placeholder="选择本计划要汇总的巡检模板">
             <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
               <span>{{ t.name }}</span>
@@ -149,7 +185,13 @@
 
         <div class="preview">
           <div class="pv-title">⚙ 保存后自动编排</div>
-          <div v-if="form.template_ids.length" class="pv-body">
+          <div v-if="form.target_type === 'chain'" class="pv-body">
+            <template v-if="form.chain_id">
+              {{ periodPreview }}发送前 {{ form.exec_lead_minutes }} 分钟执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无逐模板错峰），{{ form.send_time }} 汇总生成业务报告并发送。
+            </template>
+            <span v-else style="color:var(--c-text-muted)">尚未选择业务链</span>
+          </div>
+          <div v-else-if="form.template_ids.length" class="pv-body">
             {{ periodPreview }}将巡检 {{ form.template_ids.length }} 个模板：
             <span class="mono">{{ execTimes({ send_time: form.send_time, exec_lead_minutes: form.exec_lead_minutes, period_type: form.period_type, day_of_week: form.day_of_week, day_of_month: form.day_of_month, template_ids: form.template_ids }) }}</span>
             起依次执行（间隔 2 分钟错峰），{{ form.send_time }} 汇总生成计划报告并发送。
@@ -204,7 +246,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled } from '@element-plus/icons-vue'
 import http from '@/api/http'
-import { inspectionAPI } from '@/api'
+import { inspectionAPI, bizAPI } from '@/api'
+import type { BizChainListItem, ReportPlanForm, PlanTargetType } from '@/api/types'
 import PlanTasksTable from '@/components/PlanTasksTable.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -219,10 +262,21 @@ const drawer = ref(false)
 
 const emptyForm = () => ({
   id: 0, name: '', description: '', template_ids: [] as number[],
+  target_type: 'templates' as PlanTargetType, chain_id: null as number | null,
   period_type: 'daily', send_time: '18:30', day_of_week: [0] as number[], day_of_month: [1] as number[],
   exec_lead_minutes: 60, notify_method: 'email', notify_target: '', enabled: true,
 })
 const form = ref(emptyForm())
+
+// 业务链列表（chain 计划选择器；与 load 同口径分段捕获）
+const chains = ref<BizChainListItem[]>([])
+const chainsLoading = ref(false)
+async function loadChains() {
+  chainsLoading.value = true
+  try { chains.value = await bizAPI.list() } catch { /* 拦截器已统一提示 */ }
+  finally { chainsLoading.value = false }
+}
+const selectedChainName = computed(() => chains.value.find(c => c.id === form.value.chain_id)?.name || '')
 const notifyChannels = ref<string[]>(['email'])
 const emailTargets = ref('')
 
@@ -273,6 +327,7 @@ async function load() {
     const tpls: any = await http.get('/templates')
     templates.value = Array.isArray(tpls) ? tpls : (tpls.items || [])
   } catch { /* 保留已加载数据 */ }
+  loadChains()
   try {
     jobs.value = await http.get('/scheduler') as any
   } catch { /* 保留已加载数据 */ }
@@ -343,6 +398,8 @@ function openCreate() {
 function openEdit(row: any) {
   form.value = {
     ...emptyForm(), ...row,
+    target_type: row.target_type === 'chain' ? 'chain' : 'templates',
+    chain_id: row.chain_id ?? null,
     day_of_week: toDays(row.day_of_week, [0]),
     day_of_month: toDays(row.day_of_month, [1]),
   }
@@ -354,7 +411,9 @@ function openEdit(row: any) {
 async function save() {
   const f = form.value
   if (!f.name.trim()) { ElMessage.warning('请填写计划名称'); return }
-  if (!f.template_ids.length) { ElMessage.warning('请至少选择一个巡检模板'); return }
+  if (f.target_type === 'chain') {
+    if (!f.chain_id) { ElMessage.warning('请选择业务链'); return }
+  } else if (!f.template_ids.length) { ElMessage.warning('请至少选择一个巡检模板'); return }
   const method = notifyChannels.value.join(',')
   const target = notifyChannels.value.includes('email') ? emailTargets.value.trim() : ''
   if (method && !target && notifyChannels.value.includes('email')) {
@@ -367,8 +426,11 @@ async function save() {
   if (f.period_type === 'monthly' && !(Array.isArray(f.day_of_month) && f.day_of_month.length)) {
     ElMessage.warning('请至少选择一个发送日（每月）'); return
   }
-  const body: any = {
-    name: f.name.trim(), description: f.description || '', template_ids: f.template_ids,
+  const body: ReportPlanForm = {
+    name: f.name.trim(), description: f.description || '',
+    target_type: f.target_type,
+    template_ids: f.target_type === 'chain' ? [] : f.template_ids,
+    chain_id: f.target_type === 'chain' ? f.chain_id : null,
     period_type: f.period_type, send_time: f.send_time,
     day_of_week: toDays(f.day_of_week, [0]), day_of_month: toDays(f.day_of_month, [1]),
     exec_lead_minutes: f.exec_lead_minutes ?? 60,

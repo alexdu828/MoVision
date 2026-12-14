@@ -1,7 +1,7 @@
 """Pydantic 请求/响应 Schema 定义"""
 
 from datetime import datetime
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ─── 认证 ───────────────────────────────────────────────
@@ -350,7 +350,9 @@ class ReportPlanBase(BaseModel):
     """计划基础字段模型：模板组 + 周期/发送时刻 + 多发送日 + 通知配置；含各字段归一化与范围校验。"""
     name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
-    template_ids: list[int] = Field(..., min_length=1, description="关联模板ID，至少 1 个")
+    template_ids: list[int] = Field(default_factory=list, description="关联模板ID（target_type=templates 时至少 1 个）")
+    target_type: str = Field(default="templates", pattern="^(templates|chain)$", description="巡检对象：templates=设备模板组 / chain=业务链")
+    chain_id: int | None = Field(default=None, gt=0, description="业务链ID（target_type=chain 时必填）")
     period_type: str = "daily"
     send_time: str = "18:30"
     day_of_week: list[int] = Field(default_factory=lambda: [0],
@@ -394,6 +396,15 @@ class ReportPlanBase(BaseModel):
         # 去重保序，避免前端重复勾选落库
         return sorted(set(v))
 
+    @model_validator(mode="after")
+    def _check_target(self):
+        if self.target_type == "chain":
+            if not self.chain_id:
+                raise ValueError("target_type=chain 时 chain_id 必填")
+        elif not self.template_ids:
+            raise ValueError("target_type=templates 时 template_ids 至少 1 个")
+        return self
+
     @field_validator("notify_method")
     @classmethod
     def _check_notify(cls, v: str) -> str:
@@ -413,7 +424,9 @@ class ReportPlanUpdate(BaseModel):
     """部分字段更新；template_ids 变更时后端同步重排执行任务。"""
     name: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = None
-    template_ids: list[int] | None = Field(None, min_length=1)
+    template_ids: list[int] | None = None
+    target_type: str | None = Field(default=None, pattern="^(templates|chain)$")
+    chain_id: int | None = Field(default=None, gt=0)
     period_type: str | None = None
     send_time: str | None = None
     day_of_week: list[int] | int | None = None
@@ -483,6 +496,7 @@ class ReportPlanOut(ReportPlanBase):
     # 附加信息（路由层计算）：模板名列表与跨计划引用提醒（同模板允许多计划引用，仅提示）
     template_names: list[str] = []
     shared_templates: list[dict] = []  # [{template_id, template_name, other_plans:[名]}]
+    chain_name: str = ""  # target_type=chain 时的业务链名（路由层附带）
 
     model_config = {"from_attributes": True}
 

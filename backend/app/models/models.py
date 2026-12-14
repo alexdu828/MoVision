@@ -158,6 +158,9 @@ class InspectionTask(Base):
         nullable=True, comment="关联模板ID（模板删除后置 NULL，历史保留）",
     )
     template_name = Column(String(200), nullable=False, comment="模板名称（冗余，便于查询）")
+    scope = Column(String(20), nullable=False, default="device", comment="巡检范围：device=设备模板 / business=业务链")
+    chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="SET NULL"),
+                      nullable=True, comment="业务链ID（scope=business）")
     schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发此任务的调度ID")
     status = Column(SAEnum(TaskStatus, native_enum=False), default=TaskStatus.PENDING, comment="执行状态")
     trigger_type = Column(String(20), default="manual", comment="触发方式: manual / scheduled")
@@ -190,6 +193,8 @@ class InspectionResult(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     task_id = Column(Integer, ForeignKey("public.patrol_inspection_tasks.id"), nullable=False, comment="关联任务ID")
+    node_id = Column(Integer, ForeignKey("public.patrol_biz_nodes.id", ondelete="SET NULL"),
+                     nullable=True, comment="业务链节点ID（业务巡检结果归属）")
     host_id = Column(Integer, nullable=False, comment="Zabbix 主机ID")
     host_name = Column(String(200), nullable=False, comment="主机名称")
     host_ip = Column(String(50), default="", comment="主机IP")
@@ -282,7 +287,10 @@ class ReportPlan(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(200), nullable=False, comment="计划名称")
     description = Column(Text, default="", comment="描述")
-    template_ids = Column(JSON, nullable=False, default=list, comment="关联巡检模板ID列表")
+    template_ids = Column(JSON, nullable=False, default=list, comment="关联巡检模板ID列表（target_type=templates 时有效）")
+    target_type = Column(String(20), nullable=False, default="templates", comment="巡检对象类型：templates=设备模板组 / chain=业务链")
+    chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="SET NULL"),
+                      nullable=True, comment="业务链ID（target_type=chain 时有效）")
     enabled = Column(Boolean, default=True, comment="是否启用")
     # 汇总与发送：daily 每天 send_time；weekly=day_of_week 多选日子各发一次；
     # monthly=day_of_month 多选日子各发一次（同一周期内多日发送为周期累计口径，

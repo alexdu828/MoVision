@@ -410,6 +410,9 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         db.delete(existing)
         db.flush()
 
+    if getattr(plan, "target_type", "templates") == "chain":
+        return await _generate_chain_plan_report(db, plan, now, start, end, biz, manual)
+
     snap = _collect(db, plan, start, end)
     task_ids = snap["task_ids"]
     if not task_ids:
@@ -476,3 +479,398 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     logger.info(f"[plan] 计划报告完成: {plan.name} {biz} score={digest.overall_avg_score} "
                 f"covered={digest.total_reports}/{len(plan.template_ids or [])} sent={len(digest.notify_snapshot)}")
     return digest
+
+
+# ─── 业务链计划报告（P2）─────────────────────────────────
+
+_STATUS_LABEL = {"healthy": "正常", "warning": "告警", "error": "错误",
+                 "critical": "严重", "unknown": "未知"}
+_STATUS_COLOR = {"healthy": rst.OK, "warning": rst.WARN, "error": rst.DANGER,
+                 "critical": rst.DANGER, "unknown": rst.FAINT}
+
+# 状态 → 展示分兜底（与 health_scorer.SEVERITY_SCORE 同口径）
+SEVERITY_SCORE_BY_STATUS = {"healthy": 100, "warning": 60, "error": 30, "critical": 0}
+
+
+def _sev_str(s) -> str:
+    return s.value if isinstance(s, Severity) else str(s)
+
+
+def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
+    """链信号 → 传播引擎现算：链状态 + 每节点状态 + 影响面（共享主机的其他链）。"""
+    from app.models.models import BizChain, BizNode, BizEdge
+    from app.services.biz_propagation import (
+        SEV_RANK, propagate, chain_status, score_to_severity,
+    )
+    from app.services.health_scorer import SEVERITY_SCORE
+
+    nodes = db.query(BizNode).filter(BizNode.chain_id == chain.id).order_by(BizNode.id).all()
+    edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).all()
+    results = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
+    by_node: dict[int, list] = {}
+    for r in results:
+        if r.node_id is not None:
+            by_node.setdefault(r.node_id, []).append(r)
+
+    signals: dict[int, dict] = {}
+    for n in nodes:
+        rs = by_node.get(n.id, [])
+        if n.node_type == "device":
+            if rs:
+                score = sum(SEVERITY_SCORE.get(r.severity, 50) for r in rs) / len(rs)
+                signals[n.id] = {"severity": score_to_severity(score), "score": score,
+                                 "items": {r.item_key: _sev_str(r.severity)
+                                           for r in rs if r.item_key}}
+            else:
+                signals[n.id] = {"severity": "unknown", "score": None, "items": {}}
+        else:
+            items = {r.item_key: _sev_str(r.severity) for r in rs if r.item_key}
+            worst = max(items.values(), key=lambda s: SEV_RANK.get(s, -1), default="unknown")
+            signals[n.id] = {"severity": worst, "score": None, "items": items}
+
+    node_dicts = [{"id": n.id, "node_type": n.node_type} for n in nodes]
+    edge_dicts = [{"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
+                   "item_links": e.item_links or []} for e in edges]
+    states = propagate(node_dicts, edge_dicts, signals)
+    status = chain_status(states, chain.root_node_ids or [])
+    # 服务分兜底：链状态有信号但路径上无设备主机分（如应用根节点健康链）时，
+    # 按状态映射展示分（healthy100/warning60/error30/critical0），与判定条同口径
+    if status.get("score") is None and status.get("status") in SEVERITY_SCORE_BY_STATUS:
+        status["score"] = SEVERITY_SCORE_BY_STATUS[status["status"]]
+
+    # 影响面：绑定相同主机的其他业务链（同主机故障会波及这些链）
+    host_ids = {n.host_id for n in nodes if n.host_id is not None}
+    impact = []
+    if host_ids:
+        other_nodes = (db.query(BizNode)
+                       .filter(BizNode.host_id.in_(host_ids), BizNode.chain_id != chain.id)
+                       .all())
+        if other_nodes:
+            chain_names = {c.id: c.name for c in db.query(BizChain).filter(
+                BizChain.id.in_({n.chain_id for n in other_nodes})).all()}
+            agg: dict[int, set] = {}
+            for n in other_nodes:
+                agg.setdefault(n.chain_id, set()).add(n.host_id)
+            impact = [{"chain_id": cid, "chain_name": chain_names.get(cid, f"#{cid}"),
+                       "host_ids": sorted(hids)} for cid, hids in agg.items()]
+
+    node_rows = []
+    for n in nodes:
+        st = states[n.id]
+        rs = by_node.get(n.id, [])
+        issues = sum(1 for r in rs if r.severity in
+                     (Severity.WARNING, Severity.ERROR, Severity.CRITICAL))
+        node_rows.append({
+            "node_id": n.id, "name": n.name, "node_type": n.node_type,
+            "host_id": n.host_id, "host_name": n.host_name or "",
+            "status": st.final, "base": st.base, "score": st.score,
+            "checks": len(rs), "issues": issues, "blame_path": list(st.blame_path),
+        })
+    top_issues = []
+    bad = [r for r in results if r.severity in
+           (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)]
+    bad.sort(key=lambda r: _SEV_ORDER.get(r.severity, 9))
+    for r in bad[:15]:
+        top_issues.append({
+            "host": r.host_name,
+            "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
+            "value": f"{r.current_value}{r.unit or ''}",
+            "severity": _sev_str(r.severity),
+        })
+    return {
+        "chain": chain, "task": task, "status": status, "states": states,
+        "node_rows": node_rows, "impact": impact, "top_issues": top_issues,
+        "totals": {
+            "node_count": len(nodes),
+            "total_hosts": len({r.host_id for r in results}),
+            "total_checks": len(results),
+            "total_issues": len(bad),
+            "warning": sum(1 for r in results if r.severity == Severity.WARNING),
+            "error": sum(1 for r in results if r.severity == Severity.ERROR),
+            "critical": sum(1 for r in results if r.severity == Severity.CRITICAL),
+        },
+    }
+
+
+def _chain_status_banner(status: dict) -> str:
+    """链状态判定条（结论先行）：状态色点 + 服务分。"""
+    st = status.get("status", "unknown")
+    color = _STATUS_COLOR.get(st, rst.FAINT)
+    bg = {"healthy": "#ECFDF5", "warning": "#FFFBEB",
+          "error": "#FEF2F2", "critical": "#FEF2F2"}.get(st, "#F1F5F9")
+    score = status.get("score")
+    note = f"服务分 {score}" if score is not None else "无可用服务分"
+    return (
+        '<tr><td style="padding:14px 24px 0;">'
+        '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+        f'<tr><td style="background:{bg};border:1px solid {color}33;border-radius:10px;padding:10px 14px;">'
+        f'<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{color};'
+        'margin-right:8px;vertical-align:middle;"></span>'
+        f'<span style="font-size:14px;font-weight:800;color:{color};vertical-align:middle;">'
+        f'链状态：{_STATUS_LABEL.get(st, st)}</span>'
+        f'<span style="font-size:12px;color:{rst.TEXT};margin-left:10px;vertical-align:middle;">{escape(note)}</span>'
+        '</td></tr></table></td></tr>'
+    )
+
+
+def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) -> str:
+    """业务链计划报告 HTML：判定条 + AI + KPI + 节点明细 + 根因路径 + 影响面 + 异常明细。"""
+    chain = data["chain"]
+    t = data["totals"]
+    status = data["status"]
+    label = PERIOD_LABEL.get(plan.period_type, "")
+    win = (f"{digest.date_start.strftime('%Y-%m-%d %H:%M')} ~ "
+           f"{digest.date_end.strftime('%Y-%m-%d %H:%M')}")
+    title = f"{plan.name} · 业务链{label}"
+    meta = (f"业务链：{chain.name} · 统计窗口：{win} · "
+            f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}")
+
+    def td(text, color="", bold=False, mono=False, align="left", colspan=0):
+        return rst.cell(text, bold=bold, align=align, color=color, mono=mono, colspan=colspan)
+
+    kpis = [
+        ("服务分", f"{status['score']}" if status.get("score") is not None else "—",
+         rst.score_color(status.get("score"))),
+        ("节点数", str(t["node_count"]), rst.INK),
+        ("主机数", str(t["total_hosts"]), rst.INK),
+        ("检查项", str(t["total_checks"]), rst.INK),
+        ("问题数", str(t["total_issues"]), rst.WARN if t["total_issues"] else rst.OK),
+    ]
+
+    # 节点明细表
+    node_names = {r["node_id"]: r["name"] for r in data["node_rows"]}
+    rows_html = ""
+    for r in data["node_rows"]:
+        clr = _STATUS_COLOR.get(r["status"], rst.FAINT)
+        kind = "设备" if r["node_type"] == "device" else "应用"
+        rows_html += "<tr>" + (
+            td(escape(r["name"]), bold=True)
+            + td(kind, color=rst.MUTED)
+            + td(escape(r["host_name"] or (f"host{r['host_id']}" if r["host_id"] else "—")),
+                 color=rst.MUTED)
+            + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>')
+            + td(f'{r["score"] if r["score"] is not None else "—"}',
+                 color=rst.score_color(r["score"]), align="right")
+            + td(str(r["checks"]), align="right")
+            + td(str(r["issues"]), align="right",
+                 color=rst.DANGER if r["issues"] else rst.OK)
+        ) + "</tr>"
+    if not rows_html:
+        rows_html = "<tr>" + td("业务链暂无节点", color=rst.MUTED, colspan=7) + "</tr>"
+
+    # 根因路径：仅故障态渲染（健康/未知链的 blame_path 为自身，无传导可言）
+    path = status.get("blame_path") or []
+    if path and status.get("status") in ("warning", "error", "critical"):
+        names = " → ".join(escape(node_names.get(i, f"#{i}")) for i in path)
+        root_id = status.get("blame_node_id")
+        root_name = escape(node_names.get(root_id, f"#{root_id}"))
+        blame_body = (
+            f'<div style="font-size:13px;">根因节点：<b style="color:{rst.DANGER}">{root_name}</b></div>'
+            f'<div style="margin-top:6px;font-size:12px;color:{rst.MUTED};">传导路径：{names}</div>'
+        )
+    else:
+        blame_body = f'<div style="color:{rst.OK}">本期无故障传导，各节点状态正常 ✅</div>'
+
+    # 影响面：共享主机的其他业务链
+    impact_html = ""
+    for c in data["impact"]:
+        impact_html += "<tr>" + (
+            td(escape(c["chain_name"]), bold=True)
+            + td(escape("、".join(f"host{h}" for h in c["host_ids"])), mono=True, color=rst.MUTED)
+        ) + "</tr>"
+    if not impact_html:
+        impact_html = "<tr>" + td("无其他业务链共享本链主机", color=rst.OK, colspan=2) + "</tr>"
+
+    # 异常明细
+    issues_html = ""
+    for i in data["top_issues"]:
+        sev_clr = rst.sev_color(i.get("severity", ""))
+        issues_html += "<tr>" + (
+            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>')
+            + td(escape(i["host"]))
+            + td(escape(i["check"]))
+            + td(escape(i["value"]), mono=True, color=rst.MUTED)
+        ) + "</tr>"
+    if not issues_html:
+        issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4) + "</tr>"
+
+    ai_body = digest.ai_overview or (
+        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+    )
+    pieces = rst.brand_header(title, meta)
+    pieces += _chain_status_banner(status)
+    pieces += rst.section("AI 整体分析", ai_body)
+    pieces += rst.kpi_row(kpis)
+    pieces += rst.section("节点明细", rst.data_table(
+        ["节点", "类型", "主机", "状态", "主机分", "检查项", "问题数"], rows_html))
+    pieces += rst.section("根因路径", blame_body)
+    pieces += rst.section("影响面（共享主机的其他业务链）", rst.data_table(
+        ["业务链", "共享主机"], impact_html))
+    pieces += rst.section("异常明细（Top" + (f" {len(data['top_issues'])}" if data["top_issues"] else " 无") + "）",
+                          rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
+
+    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · "
+                   f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
+    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+            f"<title>{escape(title)}</title>\n</head>\n")
+    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
+
+
+def _chain_fallback_overview(data: dict) -> str:
+    """AI 不可用时的静态降级：链状态 + 节点概览 + 根因 + 影响面。"""
+    t = data["totals"]
+    status = data["status"]
+    st = status.get("status", "unknown")
+    score = status.get("score")
+    parts = [
+        "<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>",
+        f"<p>业务链「{escape(data['chain'].name)}」当前状态：{_STATUS_LABEL.get(st, st)}，"
+        f"服务分 {score if score is not None else '—'}；"
+        f"节点 {t['node_count']} 个，主机 {t['total_hosts']} 台，"
+        f"检查 {t['total_checks']} 项，问题 {t['total_issues']} 个。</p>",
+    ]
+    path = status.get("blame_path") or []
+    if path and st in ("warning", "error", "critical"):
+        names = {r["node_id"]: r["name"] for r in data["node_rows"]}
+        parts.append("<p>根因路径：" + escape(" → ".join(names.get(i, f"#{i}") for i in path)) + "</p>")
+    if data["impact"]:
+        parts.append("<p>影响面：" + escape("、".join(c["chain_name"] for c in data["impact"]))
+                     + "（共享主机，需同步关注）</p>")
+    return "".join(parts)
+
+
+async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: datetime,
+                                      start: datetime, end: datetime, biz,
+                                      manual: bool) -> Optional[DigestReport]:
+    """chain 计划分支：到点先执行业务巡检再出报告（同一发送 job，无独立执行 job）。
+
+    手动触发重新执行巡检（覆盖重建）；调度触发复用窗口内最新 business 任务，
+    无则现场执行。链已删除时跳过（不静默崩溃）。
+    """
+    from app.models.models import BizChain
+    from app.services.biz_inspection_service import run_business_inspection
+
+    chain = db.query(BizChain).filter(BizChain.id == plan.chain_id).first() if plan.chain_id else None
+    if chain is None:
+        logger.error(f"[plan] 计划 {plan.name} 关联业务链 {plan.chain_id} 不存在，报告跳过")
+        return None
+
+    task = None
+    if not manual:
+        task = (db.query(InspectionTask)
+                .filter(InspectionTask.scope == "business",
+                        InspectionTask.chain_id == chain.id,
+                        InspectionTask.status == TaskStatus.COMPLETED,
+                        InspectionTask.finished_at >= start,
+                        InspectionTask.finished_at <= end)
+                .order_by(InspectionTask.finished_at.desc()).first())
+    if task is None:
+        task = await run_business_inspection(db, chain, trigger_type="manual")
+
+    data = _chain_report_data(db, chain, task, now)
+    status = data["status"]
+    t = data["totals"]
+
+    from app.services.ai import digest as ai_digest
+    ai_input = {
+        "date": end.strftime("%Y-%m-%d"),
+        "window": (f"业务链「{chain.name}」 {start.strftime('%m-%d %H:%M')} ~ "
+                   f"{end.strftime('%m-%d %H:%M')}"),
+        "chain": {
+            "name": chain.name, "status": status.get("status"), "score": status.get("score"),
+            "blame_path": status.get("blame_path"),
+            "nodes": [{k: r[k] for k in ("name", "node_type", "status", "score",
+                                         "checks", "issues")} for r in data["node_rows"]],
+            "impact": [{"chain_name": c["chain_name"], "host_ids": c["host_ids"]}
+                       for c in data["impact"]],
+        },
+        "totals": t,
+        "top_issues": data["top_issues"],
+    }
+    ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input) if t["total_checks"] else None
+    if not ai_overview:
+        ai_overview = _chain_fallback_overview(data)
+
+    digest = DigestReport(
+        period_type=plan.period_type,
+        plan_id=plan.id,
+        date_start=start, date_end=end, biz_date=biz,
+        child_ids=[],
+        total_reports=1,
+        total_hosts=t["total_hosts"],
+        total_issues=t["total_issues"],
+        overall_avg_score=status.get("score"),
+        trend_json=data["node_rows"],          # 业务报告：节点状态快照
+        ai_overview=ai_overview,
+        status="success",
+        category_json=None,
+    )
+    digest.report_html = _render_chain_plan_html(plan, digest, data)
+    from sqlalchemy.exc import IntegrityError
+    db.add(digest)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        dup = db.query(DigestReport).filter(
+            DigestReport.period_type == plan.period_type,
+            DigestReport.biz_date == biz,
+            DigestReport.plan_id == plan.id,
+        ).first()
+        if dup is not None:
+            logger.warning("[plan] 计划 %s %s 并发重复（已有 id=%s），按幂等成功返回",
+                           plan.name, biz, dup.id)
+            return dup
+        raise
+    db.refresh(digest)
+
+    digest.notify_snapshot = await _send_chain_plan_report(db, plan, digest, data)
+    db.commit()
+    logger.info(f"[plan] 业务链计划报告完成: {plan.name} {biz} status={status.get('status')} "
+                f"score={status.get('score')} sent={len(digest.notify_snapshot)}")
+    return digest
+
+
+async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
+                                  data: dict) -> List[str]:
+    """业务链计划报告多渠道发送：email=HTML 正文，IM=链状态文本摘要。"""
+    from app.services.notify_service import NotifyService
+    channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
+    if not channels:
+        logger.info(f"[plan] 计划 {plan.id} 未配置通知渠道，仅生成不发送")
+        return []
+    label = PERIOD_LABEL.get(plan.period_type, "")
+    status = data["status"]
+    t = data["totals"]
+    st = status.get("status", "unknown")
+    sent: List[str] = []
+    if "email" in channels:
+        to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
+        if to_list and await _send_plan_email(db, plan, digest, label):
+            sent += [f"email:{x}" for x in to_list]
+    names = {r["node_id"]: r["name"] for r in data["node_rows"]}
+    path_txt = (" → ".join(names.get(i, f"#{i}") for i in (status.get("blame_path") or []))
+                if st in ("warning", "error", "critical") else "")
+    im_text = (f"> **业务链**: {data['chain'].name}\n\n"
+               f"> **链状态**: {_STATUS_LABEL.get(st, st)}\n\n"
+               f"> **服务分**: {status.get('score') if status.get('score') is not None else '—'}/100\n\n"
+               f"> **节点**: {t['node_count']} | **主机**: {t['total_hosts']} | **问题**: {t['total_issues']}\n\n"
+               + (f"> **根因路径**: {path_txt}\n\n" if path_txt else "")
+               + (f"> ⚠️ **影响面**: {', '.join(c['chain_name'] for c in data['impact'])}\n\n"
+                  if data["impact"] else "")
+               + f"> **窗口**: {digest.date_start:%m-%d %H:%M} ~ {digest.date_end:%m-%d %H:%M}")
+    notify = NotifyService()
+    for ch in channels:
+        try:
+            if ch == "wechat":
+                ok = await notify.send_wechat(f"🔗 业务链{label}: {plan.name}", im_text)
+            elif ch == "dingtalk":
+                ok = await notify.send_dingtalk(f"🔗 业务链{label}: {plan.name}", im_text)
+            else:
+                continue
+            if ok:
+                sent.append(f"{ch}:ok")
+        except Exception as e:
+            logger.error(f"[plan] 渠道 {ch} 发送异常: {e}")
+    return sent

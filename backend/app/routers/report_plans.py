@@ -3,6 +3,7 @@
 计划的职责模型：面向汇报（关联哪些模板、什么周期、几点发、发给谁）。
 P1 仅提供数据层能力；保存时自动编排执行任务（ensure_plan_jobs）与到点生成
 计划报告的管线在 P2 接入，届时本路由的 create/update/delete 将联动调度器。
+P2 业务巡检：巡检对象双轨 target_type=templates（设备模板组）/ chain（业务链）。
 
 设计文档：docs/汇总分析计划改造方案.md
 """
@@ -11,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTemplate, ReportPlan
+from app.models.models import BizChain, InspectionTemplate, ReportPlan
 from app.routers.auth import get_current_user, require_role, TokenPayload
 from app.schemas.schemas import ReportPlanCreate, ReportPlanUpdate, ReportPlanOut
 
@@ -19,8 +20,10 @@ router = APIRouter()
 
 
 def _plan_out(db: Session, plan: ReportPlan) -> dict:
-    """组装输出：补模板名与跨计划引用提示（允许引用，仅提醒不互斥）。"""
-    ids = plan.template_ids or []
+    """组装输出：补模板名与跨计划引用提示（允许引用，仅提醒不互斥）；
+    chain 计划模板列表恒为空，附带业务链名。"""
+    target_type = plan.target_type or "templates"
+    ids = (plan.template_ids or []) if target_type == "templates" else []
     names = {}
     if ids:
         for t in db.query(InspectionTemplate.id, InspectionTemplate.name) \
@@ -28,18 +31,25 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
             names[t.id] = t.name
     shared = []
     if ids:
-        others = db.query(ReportPlan).filter(ReportPlan.id != plan.id).all()
+        others = db.query(ReportPlan).filter(ReportPlan.id != plan.id,
+                                             ReportPlan.target_type == "templates").all()
         for tid in ids:
             hit = [p.name for p in others if tid in (p.template_ids or [])]
             if hit:
                 shared.append({"template_id": tid,
                                "template_name": names.get(tid, str(tid)),
                                "other_plans": hit})
+    chain_name = ""
+    if target_type == "chain" and plan.chain_id:
+        chain = db.query(BizChain).filter(BizChain.id == plan.chain_id).first()
+        chain_name = chain.name if chain else f"#{plan.chain_id}(已删除)"
     return {
         "id": plan.id,
         "name": plan.name,
         "description": plan.description or "",
         "template_ids": ids,
+        "target_type": target_type,
+        "chain_id": plan.chain_id,
         "period_type": plan.period_type,
         "send_time": plan.send_time,
         "day_of_week": plan.day_of_week or [0],
@@ -52,6 +62,7 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
         "updated_at": plan.updated_at,
         "template_names": [names.get(i, f"#{i}(已删除)") for i in ids],
         "shared_templates": shared,
+        "chain_name": chain_name,
     }
 
 
@@ -61,6 +72,14 @@ def _validate_templates(db: Session, template_ids: list[int]) -> None:
     missing = [i for i in template_ids if i not in found]
     if missing:
         raise HTTPException(status_code=400, detail=f"模板不存在: {missing}")
+
+
+def _validate_chain(db: Session, chain_id: int | None) -> None:
+    """chain 计划校验：chain_id 必填且业务链存在。"""
+    if not chain_id:
+        raise HTTPException(status_code=400, detail="target_type=chain 时 chain_id 必填")
+    if not db.query(BizChain.id).filter(BizChain.id == chain_id).first():
+        raise HTTPException(status_code=400, detail=f"业务链不存在: {chain_id}")
 
 
 def _validate_notify(db: Session, notify_method: str, notify_target: str) -> None:
@@ -104,15 +123,21 @@ async def create_plan(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """创建计划。重名拒绝；模板 ID 必须全部存在。"""
+    """创建计划。重名拒绝；模板 ID / 业务链必须存在（按巡检对象分支校验）。"""
     if db.query(ReportPlan).filter(ReportPlan.name == data.name).first():
         raise HTTPException(status_code=400, detail="计划名称已存在")
-    _validate_templates(db, data.template_ids)
+    if data.target_type == "chain":
+        _validate_chain(db, data.chain_id)
+    else:
+        _validate_templates(db, data.template_ids)
     _validate_notify(db, data.notify_method, data.notify_target)
 
     plan = ReportPlan(
         name=data.name, description=data.description,
-        template_ids=data.template_ids, enabled=data.enabled,
+        template_ids=data.template_ids if data.target_type == "templates" else [],
+        target_type=data.target_type,
+        chain_id=data.chain_id if data.target_type == "chain" else None,
+        enabled=data.enabled,
         period_type=data.period_type, send_time=data.send_time,
         day_of_week=data.day_of_week, day_of_month=data.day_of_month,
         exec_lead_minutes=data.exec_lead_minutes,
@@ -122,6 +147,7 @@ async def create_plan(
     db.commit()
     db.refresh(plan)
     # P2 联动：自动编排执行任务（错峰 cron）+ 注册计划报告发送调度
+    # （chain 计划无 per-template 执行任务，巡检由发送 job 内联触发）
     from app.services import plan_service
     await plan_service.reschedule_plan(db, plan)
     plan_service.register_plan_send_job(plan)
@@ -144,11 +170,23 @@ async def update_plan(
         if db.query(ReportPlan).filter(ReportPlan.name == patch["name"],
                                        ReportPlan.id != plan_id).first():
             raise HTTPException(status_code=400, detail="计划名称已存在")
-    if "template_ids" in patch and patch["template_ids"]:
-        _validate_templates(db, patch["template_ids"])
+    # 巡检对象切换：按合并后的 target_type 分支校验（chain 校验链存在，模板组校验模板存在）
+    merged_target = patch.get("target_type", plan.target_type) or "templates"
+    if merged_target == "chain":
+        _validate_chain(db, patch.get("chain_id", plan.chain_id))
+        if "target_type" in patch:
+            patch["template_ids"] = []
+    else:
+        if "target_type" in patch:
+            patch["chain_id"] = None
+        tids = patch.get("template_ids", plan.template_ids) or []
+        if not tids:
+            raise HTTPException(status_code=400, detail="target_type=templates 时 template_ids 至少 1 个")
+        if "template_ids" in patch:
+            _validate_templates(db, patch["template_ids"])
     merged_method = patch.get("notify_method", plan.notify_method) or ""
-    merged_target = patch.get("notify_target", plan.notify_target) or ""
-    _validate_notify(db, merged_method, merged_target)
+    merged_target_notify = patch.get("notify_target", plan.notify_target) or ""
+    _validate_notify(db, merged_method, merged_target_notify)
 
     for k, v in patch.items():
         setattr(plan, k, v)

@@ -293,3 +293,46 @@ export interface BizChainSavePayload {
 export interface BizChainStatusOut extends BizChainStatus {
   nodes: Record<number, BizNodeState>
 }
+
+/** 巡检计划（v1.7 P2：target_type=templates 设备模板组 / chain 业务链） */
+export type PlanTargetType = 'templates' | 'chain'
+
+export interface ReportPlan {
+  id: number
+  name: string
+  description: string
+  template_ids: number[]
+  target_type: PlanTargetType
+  chain_id: number | null
+  period_type: string
+  send_time: string
+  day_of_week: number[]
+  day_of_month: number[]
+  exec_lead_minutes: number
+  notify_method: string
+  notify_target: string
+  enabled: boolean
+  created_at?: string | null
+  updated_at?: string | null
+  /** 路由层附带：模板名列表 / 跨计划引用提示 / 业务链名 */
+  template_names: string[]
+  shared_templates: { template_id: number; template_name: string; other_plans: string[] }[]
+  chain_name: string
+}
+
+/** 计划创建/更新载荷（chain 计划 template_ids=[]、chain_id 必填） */
+export interface ReportPlanForm {
+  name: string
+  description?: string
+  template_ids: number[]
+  target_type: PlanTargetType
+  chain_id?: number | null
+  period_type: string
+  send_time: string
+  day_of_week: number[]
+  day_of_month: number[]
+  exec_lead_minutes: number
+  notify_method: string
+  notify_target: string
+  enabled?: boolean
+}

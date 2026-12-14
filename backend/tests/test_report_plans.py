@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models.models import ReportPlan, InspectionTemplate, DigestReport
+from app.models.models import ReportPlan, InspectionTemplate, DigestReport, BizChain
 from app.routers import report_plans as rp
 from app.schemas.schemas import ReportPlanCreate, ReportPlanUpdate
 
@@ -33,7 +33,7 @@ def db():
 
     Base.metadata.create_all(engine, tables=[
         InspectionTemplate.__table__, ReportPlan.__table__,
-        DigestReport.__table__,
+        DigestReport.__table__, BizChain.__table__,
     ])
     session = sessionmaker(bind=engine)()
     yield session
@@ -173,9 +173,9 @@ def test_list_and_delete(db):
         _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
 
 
-# ─── 迁移链完整性（0001..0019 线性、可 import）──────────
+# ─── 迁移链完整性（0001..0020 线性、可 import）──────────
 
-def test_migration_chain_head_0019():
+def test_migration_chain_head_0020():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -187,7 +187,7 @@ def test_migration_chain_head_0019():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0019" and chain["0019"] == "0018"
+    assert prev == "0020" and chain["0020"] == "0019"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────
@@ -208,3 +208,84 @@ def test_digest_plan_id_defaults_to_global(db):
     assert any(c.name == "uq_patrol_digest_reports_period_biz_plan" and
                [col.name for col in c.columns] == ["period_type", "biz_date", "plan_id"]
                for c in dig_uqs)
+
+
+# ─── P2 业务链计划（target_type=chain）──────────────────
+
+def _mk_chain(db, name="支付服务"):
+    c = BizChain(name=name, root_node_ids=[])
+    db.add(c)
+    db.commit()
+    return c
+
+
+def _chain_create(name="支付链日报", chain_id=1, method="email", target="a@b.com"):
+    return ReportPlanCreate(name=name, target_type="chain", chain_id=chain_id,
+                            period_type="daily", send_time="18:30",
+                            notify_method=method, notify_target=target)
+
+
+def test_schema_chain_requires_chain_id():
+    with pytest.raises(ValidationError, match="chain_id"):
+        ReportPlanCreate(name="x", target_type="chain")
+    # chain 计划允许 template_ids 为空
+    p = _chain_create(chain_id=3)
+    assert p.template_ids == [] and p.chain_id == 3
+
+
+def test_create_chain_plan_and_out(db):
+    c = _mk_chain(db)
+    out = _call(rp.create_plan, _chain_create(chain_id=c.id), db=db, user=ADMIN, _r=ADMIN)
+    assert out["target_type"] == "chain" and out["chain_id"] == c.id
+    assert out["chain_name"] == "支付服务"
+    assert out["template_ids"] == [] and out["template_names"] == []
+    assert out["shared_templates"] == []
+    got = _call(rp.get_plan, out["id"], db=db, user=ADMIN)
+    assert got["chain_name"] == "支付服务"
+
+
+def test_create_chain_plan_missing_chain_400(db):
+    with pytest.raises(HTTPException, match="业务链不存在"):
+        _call(rp.create_plan, _chain_create(chain_id=99), db=db, user=ADMIN, _r=ADMIN)
+
+
+def test_update_switch_target_type(db):
+    _mk_tpl(db, 1)
+    c = _mk_chain(db)
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    # templates → chain：校验链存在，模板列表清空
+    upd = _call(rp.update_plan, out["id"],
+                ReportPlanUpdate(target_type="chain", chain_id=c.id),
+                db=db, user=ADMIN, _r=ADMIN)
+    assert upd["target_type"] == "chain" and upd["chain_name"] == "支付服务"
+    assert upd["template_ids"] == []
+    # chain → 不存在的链 400
+    with pytest.raises(HTTPException, match="业务链不存在"):
+        _call(rp.update_plan, out["id"], ReportPlanUpdate(chain_id=99),
+              db=db, user=ADMIN, _r=ADMIN)
+    # chain → templates：chain_id 置空，需模板
+    with pytest.raises(HTTPException, match="template_ids"):
+        _call(rp.update_plan, out["id"], ReportPlanUpdate(target_type="templates"),
+              db=db, user=ADMIN, _r=ADMIN)
+    back = _call(rp.update_plan, out["id"],
+                 ReportPlanUpdate(target_type="templates", template_ids=[1]),
+                 db=db, user=ADMIN, _r=ADMIN)
+    assert back["target_type"] == "templates" and back["chain_id"] is None
+    assert back["template_ids"] == [1] and back["chain_name"] == ""
+
+
+def test_update_chain_plan_partial_keeps_chain(db):
+    c = _mk_chain(db)
+    out = _call(rp.create_plan, _chain_create(chain_id=c.id), db=db, user=ADMIN, _r=ADMIN)
+    upd = _call(rp.update_plan, out["id"], ReportPlanUpdate(send_time="09:00"),
+                db=db, user=ADMIN, _r=ADMIN)
+    assert upd["send_time"] == "09:00" and upd["target_type"] == "chain"
+    assert upd["chain_id"] == c.id and upd["chain_name"] == "支付服务"
+
+
+def test_templates_plan_unaffected_by_chain_fields(db):
+    """存量 templates 计划行为不变：新字段默认值输出。"""
+    _mk_tpl(db, 1)
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    assert out["target_type"] == "templates" and out["chain_id"] is None
+    assert out["chain_name"] == "" and out["template_names"] == ["交易巡检"]

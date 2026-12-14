@@ -96,7 +96,7 @@ def test_0016_downgrade_restores_cascade():
     assert "DROP INDEX" in stmts
 
 
-def test_chain_linear_head_0019():
+def test_chain_linear_head_0020():
     prev = None
     for f in sorted(VERSIONS.glob("0*.py")):
         spec = importlib.util.spec_from_file_location(f.stem, f)
@@ -104,7 +104,7 @@ def test_chain_linear_head_0019():
         spec.loader.exec_module(mod)
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0019"
+    assert prev == "0020"
 
 
 def test_0017_biz_date_not_null():

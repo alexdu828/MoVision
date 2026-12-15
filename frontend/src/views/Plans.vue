@@ -98,7 +98,7 @@
           <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="300" fixed="right">
+      <el-table-column label="操作" width="340" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
@@ -490,7 +490,8 @@ onMounted(load)
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
 .expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc);max-width:960px }
-.cell-ops .el-button+.el-button { margin-left:8px }
+.cell-ops { gap:2px }
+.cell-ops .el-button.is-link { padding:0 4px }
 .tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }

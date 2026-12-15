@@ -54,9 +54,9 @@ def _pg_exec(sql):
 
 def _ui_login(pg, username, password):
     pg.goto(f"{BASE}/login")
-    pg.fill('input[placeholder="账号"]', username)
-    pg.fill('input[placeholder="密码"]', password)
-    pg.click('button:has-text("登 录")')
+    pg.fill('input[name="account"]', username)
+    pg.fill('input[name="password"]', password)
+    pg.click('#loginBtn')
     pg.wait_for_url(lambda u: "/login" not in u, timeout=15000)
 
 
@@ -74,7 +74,7 @@ def test_logout_redirects_to_login():
         # 关键断言：URL 回到登录页，且登录表单再次出现
         pg.wait_for_url(lambda u: "/login" in u, timeout=10000)
         assert "/login" in pg.url
-        assert pg.is_visible('input[placeholder="账号"]')
+        assert pg.is_visible('input[name="account"]')
         b.close()
 
 

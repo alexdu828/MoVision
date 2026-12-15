@@ -71,7 +71,7 @@
             </svg>
             <span v-if="!isCollapsed" class="collapse-label">收起导航</span>
           </button>
-          <div v-if="!isCollapsed" class="version-tag">v1.9.2</div>
+          <div v-if="!isCollapsed" class="version-tag">v1.10.0</div>
         </div>
       </el-aside>
 

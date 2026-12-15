@@ -47,8 +47,8 @@ function mockBackend(page: Page, analyzed: Analyzed) {
 
 async function login(page: Page) {
   await page.goto('/login')
-  await page.getByPlaceholder('账号').fill('admin')
-  await page.getByPlaceholder('密码').fill('admin')
+  await page.getByLabel('账号').fill('admin')
+  await page.getByLabel('密码').fill('admin')
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await page.waitForURL('**/dashboard')
 }

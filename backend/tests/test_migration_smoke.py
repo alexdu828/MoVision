@@ -96,6 +96,8 @@ def test_0016_downgrade_restores_cascade():
     assert "DROP INDEX" in stmts
 
 
+# 链头哨兵：新增迁移文件后，必须同步把 head 断言推进到新的最大 revision
+# （另见 test_report_plans.py::test_migration_chain_head_0021 与 docs/生产部署手册.md §6）
 def test_chain_linear_head_0021():
     prev = None
     for f in sorted(VERSIONS.glob("0*.py")):
@@ -104,7 +106,7 @@ def test_chain_linear_head_0021():
         spec.loader.exec_module(mod)
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0021"
+    assert prev == "0021", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_report_plans.py 同名哨兵）"
 
 
 def test_0017_biz_date_not_null():

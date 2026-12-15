@@ -19,7 +19,6 @@
       <el-table-column type="expand">
         <template #default="{ row }">
           <div class="expand-wrap">
-            <div class="expand-inner">
             <div class="tasks-tip">
               <template v-if="row.target_type === 'chain'">
                 <span v-if="tasksOf(row.id).length">
@@ -40,19 +39,18 @@
                 </span>
               </template>
             </div>
-            <PlanTasksTable :jobs="tasksOf(row.id)" :running="jobRunning"
+            <PlanTasksTable v-if="tasksOf(row.id).length" :jobs="tasksOf(row.id)" :running="jobRunning"
               @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
-            </div>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="计划名称" min-width="150">
+      <el-table-column label="计划名称" min-width="140">
         <template #default="{ row }">
           <span style="font-weight:600">{{ row.name }}</span>
           <el-tag v-if="!row.enabled" size="small" type="info" style="margin-left:6px">停用</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="巡检对象" min-width="220">
+      <el-table-column label="巡检对象" min-width="200">
         <template #default="{ row }">
           <template v-if="row.target_type === 'chain'">
             <el-tag size="small" type="warning" style="margin-right:4px">业务链</el-tag>
@@ -74,10 +72,10 @@
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="周期" width="110" align="center">
+      <el-table-column label="周期" width="100" align="center">
         <template #default="{ row }">{{ periodText(row) }}</template>
       </el-table-column>
-      <el-table-column label="发送" width="90" align="center">
+      <el-table-column label="发送" width="72" align="center">
         <template #default="{ row }"><span class="mono">{{ row.send_time }}</span></template>
       </el-table-column>
       <el-table-column label="自动巡检时刻" width="150">
@@ -86,7 +84,7 @@
           <span v-else class="mono" style="font-size:11px">{{ execTimes(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="通知" min-width="160">
+      <el-table-column label="通知" min-width="140">
         <template #default="{ row }">
           <span v-if="!row.notify_method" style="color:var(--c-text-muted)">未配置</span>
           <template v-else>
@@ -100,7 +98,7 @@
           <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="350" fixed="right">
+      <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
@@ -491,8 +489,8 @@ onMounted(load)
 .notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
-.expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc) }
-.expand-inner { max-width:900px }
+.expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc);max-width:960px }
+.cell-ops .el-button+.el-button { margin-left:8px }
 .tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }

@@ -8,7 +8,7 @@
       </div>
     </div>
 
-    <!-- KPI 指标卡（Figma: 语义色光晕卡片 + Google Sans Flex 大数字 + 状态徽章） -->
+    <!-- KPI 指标卡（Figma: 语义色光晕卡片 + IBM Plex Sans 大数字 + 状态徽章） -->
     <div class="kpi-grid">
       <div class="kpi" :class="kpi1.cls">
         <span class="kpi-glow" />
@@ -345,7 +345,7 @@ function initTrendChart() {
         const color = dark ? '#8a8a8a' : '#475569'
         return `<div style="font-size:11px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
           `<div style="font-size:13px;font-weight:600;color:${dark ? '#f5f5f5' : '#0F172A'}">健康度 ` +
-          `<b style="color:${c};font-family:'Google Sans Flex','MiSans',sans-serif;font-weight:700">${v} 分</b> · ${lv}</div>`
+          `<b style="color:${c};font-family:'IBM Plex Sans','MiSans',sans-serif;font-weight: 600">${v} 分</b> · ${lv}</div>`
       },
     },
     grid: { left: 8, right: 16, bottom: 40, top: 16, containLabel: true },
@@ -438,9 +438,9 @@ onUnmounted(() => {
   margin-bottom: 18px;
 }
 .page-title {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--c-heading);
   line-height: 1.2;
@@ -493,9 +493,9 @@ onUnmounted(() => {
   margin-bottom: 10px;
 }
 .kpi-value {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 46px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: -0.03em;
 }
@@ -565,7 +565,7 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--c-border);
 }
 .panel-title {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 15px;
   font-weight: 600;
   color: var(--c-heading);
@@ -602,7 +602,7 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--c-border);
 }
 .kv-k { font-size: 12px; color: var(--c-text-muted); }
-.kv-v { font-size: 12px; color: var(--c-text); font-weight: 500; }
+.kv-v { font-size: 12px; color: var(--c-text); font-weight: 400; }
 
 .ghost-btn {
   margin-top: 14px;
@@ -610,7 +610,7 @@ onUnmounted(() => {
   padding: 9px 0;
   border-radius: 10px;
   cursor: pointer;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;
   background: var(--c-blue-soft);
@@ -636,9 +636,9 @@ onUnmounted(() => {
 }
 .mini-stat b {
   display: block;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--c-blue);
   line-height: 1.2;
 }
@@ -646,9 +646,9 @@ onUnmounted(() => {
 .ov-lines { display: flex; flex-direction: column; gap: 2px; }
 .ov-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); }
 .ov-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-time { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--c-text-muted); }
+.ov-time { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--c-text-muted); }
 .ov-more { font-size: 11px; color: var(--c-text-muted); }
-.ov-dot { font-weight: 700; }
+.ov-dot { font-weight: 600; }
 .ov-dot.ok { color: var(--c-ok); }
 .ov-dot.pending { color: var(--c-warning); }
 .ov-foot {
@@ -666,7 +666,7 @@ onUnmounted(() => {
   border-radius: 8px;
   cursor: pointer;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   background: var(--c-blue-soft);
   border: 1px solid var(--c-blue-mid);
   color: var(--c-blue);
@@ -676,13 +676,13 @@ onUnmounted(() => {
 .table-panel { margin-bottom: 4px; }
 .task-name { font-weight: 600; color: var(--c-text); }
 .mono-cell {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: 'IBM Plex Mono', monospace;
   font-size: 12px;
   color: var(--c-text-sub);
 }
 .mono-cell.num { font-weight: 600; color: var(--c-text-secondary); }
-.warn-num { color: var(--c-warning); font-weight: 700; }
-.ok-num { color: var(--c-ok); font-weight: 700; }
+.warn-num { color: var(--c-warning); font-weight: 600; }
+.ok-num { color: var(--c-ok); font-weight: 600; }
 .dash { color: var(--c-ok); font-size: 12px; }
 
 .src-tag {
@@ -690,7 +690,7 @@ onUnmounted(() => {
   padding: 2px 10px;
   border-radius: 9999px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0.03em;
   background: var(--c-blue-soft);
   border: 1px solid var(--c-blue-mid);
@@ -721,8 +721,8 @@ onUnmounted(() => {
   transition: width 0.3s ease;
 }
 .sp-num {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
-  font-weight: 700;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-weight: 600;
   font-size: 13px;
   min-width: 22px;
   text-align: right;
@@ -731,9 +731,9 @@ onUnmounted(() => {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 8px;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--c-danger);
   background: var(--c-danger-soft);
   border: 1px solid var(--c-tag-danger-border, rgba(244,63,94,0.3));
@@ -747,7 +747,7 @@ onUnmounted(() => {
   border: none;
   border-radius: 10px;
   cursor: pointer;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;
   color: #fff;

@@ -33,9 +33,9 @@ defineProps<{ title: string; desc?: string }>()
 .page-head-text { min-width: 0; }
 .page-title {
   margin: 0;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--c-heading);
   letter-spacing: -0.01em;
   line-height: 1.3;

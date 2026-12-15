@@ -485,12 +485,12 @@ onMounted(load)
 </script>
 
 <style scoped>
-.mono { font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
+.mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px }
 .expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc) }
 .tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
-.pv-title { font-size:12px;font-weight:700;color:var(--c-heading);margin-bottom:4px }
+.pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }
 </style>

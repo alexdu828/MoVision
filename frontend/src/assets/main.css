@@ -1,25 +1,58 @@
-/* Zabbix 智能巡检系统 - Sentinel Design System (Figma 对齐)
- * 基于 Guidelines.md v1.0 规范 + Figma 设计稿
- * 渐进式优化 Phase 1: 色彩 + 字体
+/* Zabbix 智能巡检系统 - IBM Carbon 风格令牌层
+ * 令牌真相源: backend/app/services/report_style.py + DESIGN-NOTES.md
+ * 路线 C: EP 主题变量覆盖 + 令牌重刷，零 DOM/依赖/功能改动
  */
 
 /* ─── 本地字体声明 ─── */
 
-/* Google Sans Flex: 英文/数字主字体（可变字重 400–700，OFL，本地自托管） */
+/* IBM Plex Sans: 英文/数字主字体（3 档静态字重 400/500/600，OFL，本地自托管）。
+   Carbon 字重上限 600——全站无 700/800。 */
 @font-face {
-  font-family: 'Google Sans Flex';
+  font-family: 'IBM Plex Sans';
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 400;
   font-display: swap;
-  src: url('/fonts/google-sans-flex/gsf-latin.woff2') format('woff2');
+  src: url('/fonts/ibm-plex/ibm-plex-sans-400-latin.woff2') format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: 'Google Sans Flex';
+  font-family: 'IBM Plex Sans';
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 400;
   font-display: swap;
-  src: url('/fonts/google-sans-flex/gsf-latin-ext.woff2') format('woff2');
+  src: url('/fonts/ibm-plex/ibm-plex-sans-400-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/ibm-plex/ibm-plex-sans-500-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/ibm-plex/ibm-plex-sans-500-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/ibm-plex/ibm-plex-sans-600-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/ibm-plex/ibm-plex-sans-600-latin-ext.woff2') format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
@@ -27,198 +60,229 @@
    分片 @font-face 在 public/fonts/misans/misans.css，由 index.html <link> 引入
    （public 绝对路径 url 不经 vite 重写，@import 会按源码相对路径解析而 404）。 */
 
-/* JetBrains Mono: 代码/等宽字体 (variable font) */
+/* IBM Plex Mono: 代码/等宽字体（400，OFL，本地自托管） */
 @font-face {
-  font-family: 'JetBrains Mono';
+  font-family: 'IBM Plex Mono';
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 400;
   font-display: swap;
-  src: url('/fonts/jetbrains-mono/jb-variable.woff2') format('woff2');
+  src: url('/fonts/ibm-plex/ibm-plex-mono-400-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* ─── 浅色主题 (默认) ─── */
+/* ─── Light theme (default) — IBM Carbon light ─── */
 :root {
-  /* 背景与表面 */
-  --c-bg:        #F1F5FB;  /* 页面根背景 --bg-base */
-  --c-sidebar:   #FFFFFF;  /* 侧边栏 --bg-sidebar */
-  --c-card:      #FFFFFF;  /* 卡片 --bg-surface */
-  --c-border:    #E2E8F0;  /* 默认边框 --border-default */
-  
-  /* 文本 */
-  --c-text:      #0F172A;  /* 主文本 --text-primary */
-  --c-text-sub:  #475569;  /* 次要文本 --text-secondary */
-  --c-text-muted:#6B7280;  /* 次要说明文字（对比度 AA≈4.83:1，原 #94A3B8 仅 2.9:1） */
-  --c-heading:   #0F172A;  /* 标题 */
-  
-  /* 主色: 蓝紫渐变 */
-  --c-blue:      #4F6BED;  /* Primary 500 */
-  --c-blue-soft: #EEF0FD;  /* Primary 50 */
-  --c-blue-mid:  #D5D9FB;  /* Primary 100 */
-  --c-purple:    #7C3AED;  /* Violet 600 */
-  --c-purple-soft:#F5F3FF; /* Violet 50 */
-  
-  /* 语义色 */
-  --c-danger:    #F43F5E;  /* Critical */
-  --c-danger-soft:#FFF1F3; /* Critical bg-light */
-  --c-warning:   #F59E0B;  /* Warning */
-  --c-warn-soft: #FFFBEB;  /* Warning bg-light */
-  --c-ok:        #22D3A5;  /* Success */
-  --c-ok-soft:   #ECFDF5;  /* Success bg-light */
-  --c-cyan:      #38BDF8;  /* Info */
-  --c-high:      #F97316;  /* High */
-  --c-high-soft: #FFF7ED;  /* High bg-light */
-  
+  /* 背景与表面 — Carbon Grays */
+  --c-bg:        #F4F4F4;  /* Gray 10 页面背景 */
+  --c-sidebar:   #FFFFFF;
+  --c-card:      #FFFFFF;
+  --c-border:    #E0E0E0;  /* Gray 20 发丝线 */
+
+  /* 文本 — Carbon Grays */
+  --c-text:      #161616;  /* Gray 100 */
+  --c-text-sub:  #525252;  /* Gray 70 */
+  --c-text-muted:#6F6F6F;  /* Gray 60（白底 AA 5.7:1） */
+  --c-heading:   #161616;
+
+  /* 主色 — Carbon Blue 单一强调 */
+  --c-blue:      #0F62FE;  /* Blue 60 */
+  --c-blue-soft: #EDF5FF;  /* Blue 10 */
+  --c-blue-mid:  #D0E2FF;  /* Blue 20 */
+  --c-blue-deep: #0043CE;  /* Blue 70 — info 文字 / 链接 hover */
+  --c-purple:    #8A3FFF;  /* IBM Purple（白底 AA 4.97:1）— AI/手动/月度装饰 */
+  --c-purple-soft:#F6F2FF;
+
+  /* 语义色 — Carbon support 色 */
+  --c-danger:    #DA1E28;  /* Red 60 */
+  --c-danger-soft:#FFF1F1; /* Red 10 */
+  --c-warning:   #F1C21B;  /* Yellow 30 — 仅指示件（点/条/边框/pill 底），不作文字 */
+  --c-warn-soft: #FDF6DD;  /* 警告 pill 底 */
+  --c-warning-text:#8E6A00;/* 警告文字专用（白底 AA 4.97:1）— 评分/计数/KPI 数字 */
+  --c-ok:        #24A148;  /* Green 50 */
+  --c-ok-soft:   #DEFBE6;  /* Green 10 */
+  --c-ok-deep:   #0E6027;  /* Green 70 — success pill 文字（AA 6.4:1） */
+  --c-cyan:      #08BDBA;  /* Teal — 仅 KPI 装饰条 */
+  --c-high:      #DA1E28;  /* 报表规范: High 并入 Red 60 */
+  --c-high-soft: #FFF1F1;
+
   /* 中性色 */
-  --c-hover-bg:  #F8FAFC;  /* Neutral 50 */
-  --c-soft-bg:   #F8FAFC;  /* Neutral 50 */
-  --c-tag-bg:    #F1F5F9;  /* Neutral 100 */
-  --c-stripe-bg: #F8FAFC;  /* Neutral 50 */
-  --c-table-head-bg:#F8FAFC; /* Neutral 50 */
-  
+  --c-hover-bg:  #E5E5E5;  /* Carbon 行 hover */
+  --c-soft-bg:   #F4F4F4;
+  --c-tag-bg:    #E0E0E0;
+  --c-stripe-bg: #F4F4F4;
+  --c-table-head-bg:#F4F4F4; /* 表头 Gray 10（DESIGN-NOTES） */
+
   /* 滚动条 */
-  --c-scrollbar: #CBD5E1;  /* Neutral 300 */
-  --c-scrollbar-hover:#94A3B8; /* Neutral 400 */
-  
-  
-  /* Zabbix 严重级别语义变量 */
-  --sev-info-fg:#38BDF8;   /* Info */
-  --sev-info-bg:#F0F9FF;
-  --sev-info-bd:#BAE6FD;
-  
-  --sev-warn-fg:#F59E0B;   /* Warning */
-  --sev-warn-bg:#FFFBEB;
-  --sev-warn-bd:#FDE68A;
-  
-  --sev-high-fg:#F97316;   /* High */
-  --sev-high-bg:#FFF7ED;
-  --sev-high-bd:#FDBA74;
-  
-  --sev-dis-fg:#F43F5E;    /* Critical (Disaster) */
-  --sev-dis-bg:#FFF1F3;
-  --sev-dis-bd:#FDA4AF;
-  
-  --sev-crit-fg:#F43F5E;   /* Critical */
-  --sev-crit-bg:#FFF1F3;
-  --sev-crit-bd:#FDA4AF;
+  --c-scrollbar: #C6C6C6;  /* Gray 30 */
+  --c-scrollbar-hover:#8D8D8D; /* Gray 50 */
 
-  /* Figma Phase 2: 品牌渐变 / 激活态 / 玻璃顶栏 / 状态标签边框 */
-  --gradient-brand:        linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
-  /* hover/active 渐变由下方按钮规则直接内联（EP 变量不支持渐变串），不再设变量 */
-  --shadow-glow-primary:   0 4px 14px rgba(79,107,237,0.28);
-  --c-header-bg:           rgba(255,255,255,0.88);
-  --c-active-bg:           linear-gradient(135deg, rgba(79,107,237,0.10), rgba(124,58,237,0.06));
-  --c-active-border:       rgba(139,92,246,0.25);
-  --c-active-color:        #4F6BED;
-  --c-tag-ok-border:       rgba(34,211,165,0.30);
-  --c-tag-danger-border:   rgba(244,63,94,0.30);
-  --c-tag-info-border:     rgba(139,92,246,0.25);
-  --c-tag-warning-border:  rgba(245,158,11,0.30);
 
-  /* Element Plus 亮色语义覆写（对齐设计令牌，替换默认 #409EFF / EP 灰阶） */
-  --el-color-primary: #4F6BED !important;
-  --el-color-primary-rgb: 79, 107, 237 !important;
-  --el-color-primary-light-3: #7F8DF3 !important;
-  --el-color-primary-light-5: #AAB3F7 !important;
-  --el-color-primary-light-7: #D5D9FB !important;
-  --el-color-primary-light-8: #E3E8FC !important;
-  --el-color-primary-light-9: #EEF0FD !important;
-  --el-color-primary-dark-2: #3B57E0 !important;
-  --el-text-color-primary: #0F172A !important;
-  --el-text-color-regular: #334155 !important;
-  --el-text-color-secondary: #475569 !important;
-  --el-text-color-placeholder: #94A3B8 !important;
-  --el-text-color-disabled: #CBD5E1 !important;
-  --el-border-color: #E2E8F0 !important;
-  --el-border-color-light: #CBD5E1 !important;
-  --el-border-color-lighter: #E2E8F0 !important;
-  --el-border-color-extra-light: #EFF3F9 !important;
-  --el-fill-color: #F1F5F9 !important;
-  --el-fill-color-light: #F1F5F9 !important;
-  --el-fill-color-lighter: #F8FAFC !important;
-  --el-fill-color-extra-light: #F8FAFC !important;
+  /* Zabbix 严重级别语义变量（badge pill: soft 底 + 语义 fg + bd） */
+  --sev-info-fg:#0043CE;   /* Blue 70 */
+  --sev-info-bg:#EDF5FF;   /* Blue 10 */
+  --sev-info-bd:#D0E2FF;   /* Blue 20 */
+
+  --sev-warn-fg:#161616;   /* 黄底上 ink 文字（报表 warning pill 规范） */
+  --sev-warn-bg:#FDF6DD;
+  --sev-warn-bd:#F1C21B;
+
+  --sev-high-fg:#AD5700;   /* 一般严重(3): 深橙（AA 5.05:1）— 保留 Zabbix 橙语义 */
+  --sev-high-bg:#FDF6DD;
+  --sev-high-bd:#F1C21B;
+
+  --sev-dis-fg:#DA1E28;    /* 严重(4): Red 60 */
+  --sev-dis-bg:#FFF1F1;
+  --sev-dis-bd:#FFA2A7;    /* Red 20 */
+
+  --sev-crit-fg:#B81921;   /* 灾难(5): Red 70（更深=更重，zbx-sev-5 另有 bold） */
+  --sev-crit-bg:#FFF1F1;
+  --sev-crit-bd:#DA1E28;
+
+  /* 品牌 — Carbon: 无渐变无光晕（层次只用背景色分层表达） */
+  --gradient-brand:        #0F62FE;  /* 压平为纯 Blue 60（background 语境兜底） */
+  --shadow-glow-primary:   none;
+  --c-header-bg:           #FFFFFF;  /* P1 白色平面顶栏（P2 改 #161616 黑顶栏并同步 Layout 文字反白） */
+  --c-active-bg:           #E0E0E0;  /* Gray 20 激活底 */
+  --c-active-border:       #0F62FE;  /* 3px 蓝竖条（P2 侧栏） */
+  --c-active-color:        #161616;  /* ink + 蓝条 */
+  --c-tag-ok-border:       rgba(36,161,72,0.35);
+  --c-tag-danger-border:   rgba(218,30,40,0.35);
+  --c-tag-info-border:     rgba(15,98,254,0.30);
+  --c-tag-warning-border:  rgba(241,194,27,0.45);
+
+  /* Element Plus 亮色语义覆写（Carbon Blue + Grays） */
+  --el-color-primary: #0F62FE !important;
+  --el-color-primary-rgb: 15, 98, 254 !important;
+  --el-color-primary-light-3: #0353E9 !important;  /* Carbon primary hover（更深） */
+  --el-color-primary-light-5: #4589FF !important;
+  --el-color-primary-light-7: #78A9FF !important;
+  --el-color-primary-light-8: #A6C8FF !important;
+  --el-color-primary-light-9: #EDF5FF !important;  /* Blue 10 */
+  --el-color-primary-dark-2: #002D9C !important;   /* Blue 80 active */
+  --el-text-color-primary: #161616 !important;
+  --el-text-color-regular: #393939 !important;
+  --el-text-color-secondary: #525252 !important;
+  --el-text-color-placeholder: #6F6F6F !important;
+  --el-text-color-disabled: #C6C6C6 !important;
+  --el-border-color: #E0E0E0 !important;
+  --el-border-color-light: #E0E0E0 !important;
+  --el-border-color-lighter: #E0E0E0 !important;
+  --el-border-color-extra-light: #F4F4F4 !important;
+  --el-fill-color: #E8E8E8 !important;
+  --el-fill-color-light: #F4F4F4 !important;
+  --el-fill-color-lighter: #F4F4F4 !important;
+  --el-fill-color-extra-light: #F4F4F4 !important;
   --el-fill-color-blank: #FFFFFF !important;
   --el-bg-color: #FFFFFF !important;
-  --el-bg-color-page: #F1F5FB !important;
+  --el-bg-color-page: #F4F4F4 !important;
   --el-bg-color-overlay: #FFFFFF !important;
-  --el-mask-color: rgba(247,249,252,0.8) !important;
+  --el-mask-color: rgba(22,22,22,0.5) !important;
+  /* Carbon 圆角语言: 全直角，pill 24px 唯一例外 */
+  --el-border-radius-base: 0 !important;
+  --el-border-radius-small: 0 !important;
+  --el-border-radius-round: 24px !important;
+  --el-input-border-radius: 0 !important;
+  /* Carbon 产品式输入框: Gray 10 底 + 1px Gray 50 边框 */
+  --el-input-bg-color: #F4F4F4 !important;
+  --el-input-border-color: #8D8D8D !important;
+  --el-input-hover-border: #161616 !important;
+  --el-input-focus-border-color: #0F62FE !important;
+  --el-select-border-color-hover: #161616 !important;
+  --el-select-input-focus-border-color: #0F62FE !important;
+
+  /* Carbon 产品式输入令牌：EP 把 --el-input-* 锁在 .el-input 组件作用域，
+     :root 覆盖会被组件级定义遮蔽 → 规则直接用自有 --c-input-* 令牌（dark 自动翻转） */
+  --c-input-bg:           #F4F4F4;  /* Gray 10 */
+  --c-input-border:       #8D8D8D;  /* Gray 50 */
+  --c-input-hover-border: #161616;  /* Gray 100 */
+  --c-input-focus-border: #0F62FE;  /* Blue 60 */
 }
 
-/* ─── 深色主题 (Omarchy Dark) ─── */
+/* ─── Dark theme — IBM Carbon dark (g100) ─── */
 [data-theme="dark"] {
-  /* 背景与表面 — Omarchy 纯黑基底 */
-  --c-bg:        #0a0a0a;
-  --c-sidebar:   #141414;
-  --c-card:      #141414;
-  --c-border:    #262626;
-  
-  /* 文本 */
-  --c-text:      #f5f5f5;
-  --c-text-sub:  #8a8a8a;
-  --c-text-muted:#9a9a9a;  /* AA≥4.5 on #141414（原 #5f5f5f 仅 2.89，93 处引用受益） */
-  --c-heading:   #f5f5f5;
-  
-  /* 主色 — Omarchy 橙色强调 */
-  --c-blue:      #f6862a;
-  --c-blue-soft: rgba(246,134,42,0.12);
-  --c-blue-mid:  rgba(246,134,42,0.25);
-  --c-purple:    #f6862a;
-  --c-purple-soft:rgba(246,134,42,0.12);
-  
-  /* 语义色 (深色下保持可辨识度) */
-  --c-danger:    #ff6b6b;
-  --c-danger-soft:rgba(255,107,107,0.12);
-  --c-warning:   #fbbf24;
-  --c-warn-soft: rgba(251,191,36,0.12);
-  --c-ok:        #6fcf6f;
-  --c-ok-soft:   rgba(111,207,111,0.12);
-  --c-cyan:      #7dd3fc;
-  --c-high:      #fb923c;
-  --c-high-soft: rgba(251,146,60,0.12);
-  
-  /* 中性色 */
-  --c-hover-bg:  #1b1b1b;
-  --c-soft-bg:   #1b1b1b;
-  --c-tag-bg:    #1b1b1b;
-  --c-stripe-bg: #111111;
-  --c-table-head-bg:#1b1b1b;
-  
-  /* 滚动条 */
-  --c-scrollbar: #3a3a3a;
-  --c-scrollbar-hover:#5f5f5f;
-  
-  
-  /* Zabbix 严重级别语义变量 (深色) */
-  --sev-info-fg:#7dd3fc;
-  --sev-info-bg:rgba(125,211,252,0.12);
-  --sev-info-bd:rgba(125,211,252,0.25);
-  
-  --sev-warn-fg:#fbbf24;
-  --sev-warn-bg:rgba(251,191,36,0.12);
-  --sev-warn-bd:rgba(251,191,36,0.25);
-  
-  --sev-high-fg:#fb923c;
-  --sev-high-bg:rgba(251,146,60,0.12);
-  --sev-high-bd:rgba(251,146,60,0.25);
-  
-  --sev-dis-fg:#ff6b6b;
-  --sev-dis-bg:rgba(255,107,107,0.12);
-  --sev-dis-bd:rgba(255,107,107,0.25);
-  
-  --sev-crit-fg:#ff6b6b;
-  --sev-crit-bg:rgba(255,107,107,0.12);
-  --sev-crit-bd:rgba(255,107,107,0.25);
+  /* 背景与表面 — Carbon g100 基底 */
+  --c-bg:        #161616;  /* g100 页面 */
+  --c-sidebar:   #262626;  /* g90 侧栏 */
+  --c-card:      #262626;  /* g90 卡片 */
+  --c-border:    #393939;  /* g80 发丝线 */
 
-  /* Omarchy dark: 渐变 / 光晕 / 激活态 */
-  --gradient-brand:        linear-gradient(135deg, #f6862a 0%, #e55a00 100%);
-  --shadow-glow-primary:   0 4px 14px rgba(246,134,42,0.28);
-  --c-header-bg:           rgba(10,10,10,0.82);
-  --c-active-bg:           linear-gradient(135deg, rgba(246,134,42,0.15), rgba(246,134,42,0.06));
-  --c-active-border:       rgba(246,134,42,0.35);
-  --c-active-color:        #f6862a;
-  --c-tag-ok-border:       rgba(111,207,111,0.30);
-  --c-tag-danger-border:   rgba(255,107,107,0.30);
-  --c-tag-info-border:     rgba(246,134,42,0.25);
-  --c-tag-warning-border:  rgba(251,191,36,0.30);
+  /* 文本 */
+  --c-text:      #F4F4F4;  /* g10 */
+  --c-text-sub:  #C6C6C6;  /* g30 */
+  --c-text-muted:#8D8D8D;  /* g50（#262626 上 AA 4.6:1） */
+  --c-heading:   #F4F4F4;
+
+  /* 主色 — Carbon dark 交互 Blue 40 */
+  --c-blue:      #78A9FF;  /* Blue 40（dark interactive） */
+  --c-blue-soft: rgba(120,169,255,0.12);
+  --c-blue-mid:  rgba(120,169,255,0.25);
+  --c-blue-deep: #78A9FF;  /* dark 蓝阶收敛: info 文字 = Blue 40 */
+  --c-purple:    #BE95FF;  /* Purple 40（#262626 上 AA 6.5:1） */
+  --c-purple-soft:rgba(190,149,255,0.12);
+
+  /* 语义色（Carbon dark support） */
+  --c-danger:    #FA4D56;  /* Red 45 dark error */
+  --c-danger-soft:rgba(250,77,86,0.12);
+  --c-warning:   #F1C21B;  /* Yellow 30 指示件（暗底亮黄 ✓） */
+  --c-warn-soft: rgba(241,194,27,0.12);
+  --c-warning-text:#F1C21B;/* dark 警告文字 = 亮黄（#262626 上 AA 9+:1） */
+  --c-ok:        #42BE65;  /* Green 50 dark success */
+  --c-ok-soft:   rgba(66,190,101,0.12);
+  --c-ok-deep:   #42BE65;  /* dark success pill 文字 = 亮绿 */
+  --c-cyan:      #08BDBA;  /* Teal 不变（装饰） */
+  --c-high:      #FA4D56;  /* dark: High 并入红（Red 45） */
+  --c-high-soft: rgba(250,77,86,0.12);
+
+  /* 中性色 */
+  --c-hover-bg:  #333333;
+  --c-soft-bg:   #333333;
+  --c-tag-bg:    #393939;  /* g80 */
+  --c-stripe-bg: #1E1E1E;
+  --c-table-head-bg:#333333;
+
+  /* 滚动条 */
+  --c-scrollbar: #393939;  /* g80 */
+  --c-scrollbar-hover:#525252; /* g70 */
+
+
+  /* Zabbix 严重级别语义变量（dark: fg 亮色 / bg 12% tint / bd 25-35% tint） */
+  --sev-info-fg:#78A9FF;   /* Blue 40 */
+  --sev-info-bg:rgba(120,169,255,0.12);
+  --sev-info-bd:rgba(120,169,255,0.30);
+
+  --sev-warn-fg:#F4F4F4;   /* 黄 tint 底上亮文字 */
+  --sev-warn-bg:rgba(241,194,27,0.12);
+  --sev-warn-bd:#F1C21B;
+
+  --sev-high-fg:#FF832B;   /* 一般严重(3) dark: 亮橙（AA 6.3:1）— 保留橙语义 */
+  --sev-high-bg:rgba(255,131,43,0.12);
+  --sev-high-bd:rgba(255,131,43,0.30);
+
+  --sev-dis-fg:#FA4D56;    /* 严重(4) dark: Red 45 */
+  --sev-dis-bg:rgba(250,77,86,0.12);
+  --sev-dis-bd:rgba(250,77,86,0.35);
+
+  --sev-crit-fg:#FA4D56;   /* 灾难(5) dark: 同红 + bold（zbx-sev-5 类承载字重） */
+  --sev-crit-bg:rgba(250,77,86,0.12);
+  --sev-crit-bd:#FA4D56;
+
+  /* Carbon dark: 无渐变无光晕 */
+  --gradient-brand:        #0F62FE;  /* dark 主按钮仍 Blue 60 底白字（Carbon 规范） */
+  --shadow-glow-primary:   none;
+  --c-header-bg:           #161616;  /* 黑顶栏（dark 原本即深，先行落地） */
+  --c-active-bg:           #393939;  /* g80 激活底 */
+  --c-active-border:       #78A9FF;  /* Blue 40 竖条 */
+  --c-active-color:        #F4F4F4;
+  --c-tag-ok-border:       rgba(66,190,101,0.35);
+  --c-tag-danger-border:   rgba(250,77,86,0.35);
+  --c-tag-info-border:     rgba(120,169,255,0.30);
+  --c-tag-warning-border:  rgba(241,194,27,0.45);
+
+  /* Carbon 产品式输入令牌（dark）：与深色输入覆盖规则一致 */
+  --c-input-bg:           #262626;
+  --c-input-border:       #525252;
+  --c-input-hover-border: #8D8D8D;
+  --c-input-focus-border: #78A9FF;
 }
 
 /* ─── 全局重置 ─── */
@@ -226,7 +290,7 @@
 
 html, body, #app {
   height: 100%;
-  font-family: 'Google Sans Flex', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 13px;
   color: var(--c-text);
   background: var(--c-bg);
@@ -247,8 +311,8 @@ a:hover { opacity: 0.85; }
 
 .el-card {
   border: 1px solid var(--c-border) !important;
-  border-radius: 18px !important;  /* radius-xl 对齐 Figma 卡片 */
-  box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+  border-radius: 0 !important;  /* Carbon: 全直角 */
+  box-shadow: none !important;  /* Carbon: 扁平层次，卡片无阴影 */
   overflow: hidden;
 }
 
@@ -264,16 +328,16 @@ a:hover { opacity: 0.85; }
   font-weight: 600;
   font-size: 13px;
 }
-.el-button { font-weight: 500 !important; font-size: 13px !important; }
+.el-button { font-weight: 400 !important; font-size: 13px !important; }
 .el-button--small { font-size: 12px !important; }
 .el-table th.el-table__cell {
   background: var(--c-table-head-bg) !important;
-  color: var(--c-text-sub) !important;
+  color: var(--c-text) !important;
   font-weight: 600 !important;
-  font-size: 11px !important;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-bottom: 2px solid var(--c-border) !important;
+  font-size: 13px !important;  /* Carbon 表头 14px/600 按应用 13px 密度基准收敛 */
+  text-transform: none;
+  letter-spacing: 0;
+  border-bottom: 1px solid var(--c-border) !important;
 }
 .el-table td.el-table__cell {
   font-size: 12px !important;
@@ -289,51 +353,155 @@ a:hover { opacity: 0.85; }
 /* ─── 状态标签 (Figma StatusBadge 风格) ─── */
 
 .el-tag {
-  border-radius: 9999px !important;  /* Figma 状态徽章: 胶囊 */
-  font-weight: 600 !important;
-  font-size: 11px !important;
-  letter-spacing: 0.03em;
+  border-radius: 24px !important;  /* Carbon pill: 唯一圆角例外 */
+  font-weight: 400 !important;
+  font-size: 12px !important;
+  letter-spacing: 0.32px;  /* Carbon 12px 微字距 */
   border: 1px solid transparent !important;
-  font-family: 'JetBrains Mono', monospace !important;
+  font-family: 'IBM Plex Mono', monospace !important;
 }
 .el-tag .el-tag__close { font-size: 12px !important; }
 .el-tag--success {
   background: var(--c-ok-soft) !important;
-  color: var(--c-ok) !important;
-  border-color: var(--c-tag-ok-border, #bbf7d0) !important;
+  color: var(--c-ok-deep) !important;  /* Green 70 文字于 Green 10 底（AA 6.4:1） */
+  border-color: var(--c-tag-ok-border, rgba(36,161,72,0.35)) !important;
 }
 .el-tag--warning {
   background: var(--c-warn-soft) !important;
-  color: var(--c-warning) !important;
-  border-color: var(--c-tag-warning-border, rgba(245,158,11,0.30)) !important;
+  color: var(--c-text) !important;  /* 黄底上 ink 文字（报表 warning pill 规范） */
+  border-color: var(--c-tag-warning-border, rgba(241,194,27,0.45)) !important;
 }
 .el-tag--danger {
   background: var(--c-danger-soft) !important;
   color: var(--c-danger) !important;
-  border-color: var(--c-tag-danger-border, #fecaca) !important;
+  border-color: var(--c-tag-danger-border, rgba(218,30,40,0.35)) !important;
 }
 .el-tag--info {
-  background: var(--c-purple-soft) !important;
-  color: var(--c-purple) !important;
-  border-color: var(--c-tag-info-border, #ede9fe) !important;
+  background: var(--c-blue-soft) !important;  /* info = 蓝色 pill（purple 退居 AI 装饰） */
+  color: var(--c-blue-deep) !important;
+  border-color: var(--c-tag-info-border, rgba(15,98,254,0.30)) !important;
 }
+
+/* ─── Carbon 产品式输入框: Gray 10 底 + 1px Gray 50 边框 + 直角 + focus Blue 60 2px ─── */
+/* EP 把 --el-input-* 锁在 .el-input 组件作用域，:root 覆盖无效 → 用自有 --c-input-* 令牌 */
+.el-input__wrapper,
+.el-select__wrapper {
+  background-color: var(--c-input-bg) !important;
+  box-shadow: 0 0 0 1px var(--c-input-border) inset !important;
+  border-radius: 0 !important;
+}
+.el-input__wrapper:hover,
+.el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--c-input-hover-border) inset !important;
+}
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-select__wrapper.is-focus {
+  box-shadow: 0 0 0 2px var(--c-input-focus-border) inset !important;
+}
+.el-textarea__inner {
+  background-color: var(--c-input-bg) !important;
+  box-shadow: 0 0 0 1px var(--c-input-border) inset !important;
+  border-radius: 0 !important;
+}
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--c-input-hover-border) inset !important;
+}
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 2px var(--c-input-focus-border) inset !important;
+}
+
+/* ─── Carbon Alert: soft 底 + 左 3px 语义条 + 直角无阴影（文档 1.4）─── */
+.el-alert {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  border-left: 3px solid transparent !important;
+}
+.el-alert--success.is-light {
+  background: var(--c-ok-soft) !important;
+  border-left-color: var(--c-ok) !important;
+}
+.el-alert--success.is-light .el-alert__title { color: var(--c-ok-deep) !important; }
+.el-alert--warning.is-light {
+  background: var(--c-warn-soft) !important;
+  border-left-color: var(--c-warning) !important;
+}
+.el-alert--warning.is-light .el-alert__title,
+.el-alert--warning.is-light .el-alert__description { color: var(--c-text) !important; }
+.el-alert--error.is-light {
+  background: var(--c-danger-soft) !important;
+  border-left-color: var(--c-danger) !important;
+}
+.el-alert--error.is-light .el-alert__title { color: var(--c-danger) !important; }
+.el-alert--info.is-light {
+  background: var(--c-blue-soft) !important;
+  border-left-color: var(--c-blue) !important;
+}
+.el-alert--info.is-light .el-alert__title { color: var(--c-blue-deep) !important; }
+
+/* ─── Carbon Switch: on Blue 60 / off Gray 50（文档 1.4；dark 橙 on 被本规则覆盖）─── */
+.el-switch.is-checked .el-switch__core {
+  background-color: #0F62FE !important;
+  border-color: #0F62FE !important;
+}
+.el-switch:not(.is-checked) .el-switch__core {
+  background-color: #8D8D8D !important;
+  border-color: #8D8D8D !important;
+}
+
+/* ─── Carbon 分页: 32×32 直角、当前页 Blue 60 白字、其余白底灰边（文档 1.4）─── */
+.el-pagination .el-pager li {
+  min-width: 32px;
+  height: 32px;
+  line-height: 30px;
+  margin: 0 4px;
+  border-radius: 0 !important;
+  background: var(--c-card) !important;
+  border: 1px solid var(--c-border);
+  color: var(--c-text-sub);
+  font-weight: 400;
+}
+.el-pagination .el-pager li:hover {
+  background: #E8E8E8 !important;
+  color: var(--c-text);
+}
+.el-pagination .el-pager li.is-active {
+  background: #0F62FE !important;
+  border-color: #0F62FE;
+  color: #FFFFFF !important;
+}
+[data-theme="dark"] .el-pagination .el-pager li:hover { background: #393939 !important; }
+
+/* ─── Carbon 对话框: 标题 16px/600 + 头尾 hairline 分隔（文档 1.4）─── */
+.el-dialog__title {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  color: var(--c-text);
+}
+.el-dialog__header { border-bottom: 1px solid var(--c-border); }
+.el-dialog__footer { border-top: 1px solid var(--c-border); }
+
+/* ─── Carbon: 阴影仅浮动层（下拉/弹出/对话框） ─── */
+.el-popper.is-light,
+.el-dropdown__popper,
+.el-dialog {
+  box-shadow: 0 2px 6px rgba(0,0,0,0.3) !important;
+}
+.el-dialog { border-radius: 0 !important; }
 
 /* ─── 深色主题增强 ─── */
 
 [data-theme="dark"] .el-card {
   background: var(--c-card) !important;
   border-color: var(--c-border) !important;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5) !important;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  box-shadow: none !important;  /* Carbon: 扁平 */
 }
 [data-theme="dark"] .el-card:hover {
-  border-color: #3a3a3a !important;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(246, 134, 42, 0.08) !important;
-  transition: border-color 0.25s, box-shadow 0.25s;
+  border-color: #525252 !important;
+  transition: border-color 0.25s;
 }
 [data-theme="dark"] .el-card__header {
-  border-bottom-color: #262626 !important;
+  border-bottom-color: var(--c-border) !important;
   color: var(--c-heading);
 }
 
@@ -353,83 +521,82 @@ a:hover { opacity: 0.85; }
 }
 [data-theme="dark"] .el-table__body tr:hover > td.el-table__cell:not(.el-table-fixed-column--right),
 [data-theme="dark"] .el-table__body-wrapper tr:hover > td.el-table__cell:not(.el-table-fixed-column--right) {
-  background: #1b1b1b !important;
+  background: #333333 !important;
 }
 [data-theme="dark"] .el-table__body-wrapper tr:hover > td.el-table-fixed-column--right,
 [data-theme="dark"] .el-table__fixed-right tr.hover-row > td.el-table-fixed-column--right,
 [data-theme="dark"] .el-table__body-wrapper tr.hover-row > td.el-table-fixed-column--right,
 [data-theme="dark"] .el-table__fixed-right tr:hover > td.el-table-fixed-column--right {
-  background: #1b1b1b !important;
+  background: #333333 !important;
 }
 [data-theme="dark"] .el-table th.el-table__cell {
-  color: var(--c-text-sub) !important;
-  border-bottom-color: #262626 !important;
-}
-
-[data-theme="dark"] .el-button--primary:not(.is-disabled):hover {
-  box-shadow: 0 0 16px rgba(246, 134, 42, 0.35);
+  color: var(--c-text) !important;
+  border-bottom-color: var(--c-border) !important;
 }
 
 [data-theme="dark"] .el-button--default:not(.is-link):not(.is-text) {
-  --el-button-bg-color: #1b1b1b !important;
-  --el-button-border-color: #3a3a3a !important;
-  --el-button-text-color: #f5f5f5 !important;
-  --el-button-hover-bg-color: #262626 !important;
-  --el-button-hover-border-color: #5f5f5f !important;
-  --el-button-hover-text-color: #f5f5f5 !important;
-  --el-button-active-bg-color: #1b1b1b !important;
-  --el-button-active-border-color: #5f5f5f !important;
-}
-[data-theme="dark"] .el-button--default:not(.is-link):not(.is-text):not(.is-disabled):hover {
-  box-shadow: 0 0 12px rgba(246, 134, 42, 0.15);
+  /* Carbon dark 次级按钮: Gray 80 底白字 */
+  --el-button-bg-color: #393939 !important;
+  --el-button-border-color: transparent !important;
+  --el-button-text-color: #f4f4f4 !important;
+  --el-button-hover-bg-color: #4c4c4c !important;
+  --el-button-hover-border-color: transparent !important;
+  --el-button-hover-text-color: #f4f4f4 !important;
+  --el-button-active-bg-color: #525252 !important;
+  --el-button-active-border-color: transparent !important;
+  --el-button-active-text-color: #f4f4f4 !important;
 }
 
 [data-theme="dark"] .el-select__wrapper,
 [data-theme="dark"] .el-input__wrapper,
 [data-theme="dark"] .el-textarea__inner {
-  background-color: #141414 !important;
-  box-shadow: 0 0 0 1px #262626 inset !important;
+  background-color: #262626 !important;
+  box-shadow: 0 0 0 1px #525252 inset !important;
 }
 [data-theme="dark"] .el-select__wrapper:hover,
 [data-theme="dark"] .el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px #3a3a3a inset !important;
+  box-shadow: 0 0 0 1px #8d8d8d inset !important;
 }
 [data-theme="dark"] .el-select__wrapper.is-focused,
 [data-theme="dark"] .el-input__wrapper.is-focus,
 [data-theme="dark"] .el-textarea__inner:focus {
-  box-shadow:
-    0 0 0 1px #f6862a inset,
-    0 0 12px rgba(246, 134, 42, 0.10) !important;
+  box-shadow: 0 0 0 1px #78a9ff inset !important;
 }
 
 [data-theme="dark"] .el-select-dropdown__item.is-selected {
-  color: #f6862a !important;
+  color: #78a9ff !important;
 }
 [data-theme="dark"] .el-select-dropdown__item.is-hovering {
-  background: #1b1b1b !important;
-}
-
-[data-theme="dark"] .stat-value {
-  text-shadow: 0 0 16px rgba(246, 134, 42, 0.15);
+  background: #393939 !important;
 }
 
 [data-theme="dark"] {
-  --el-fill-color-blank: #141414 !important;
-  --el-bg-color: #141414 !important;
-  --el-bg-color-overlay: #1b1b1b !important;
-  --el-border-color: #262626 !important;
-  --el-border-color-light: #262626 !important;
-  --el-border-color-lighter: #1b1b1b !important;
-  --el-text-color-primary: #f5f5f5 !important;
-  --el-text-color-regular: #d4d4d4 !important;
-  --el-color-primary: #f6862a !important;
-  --el-color-primary-rgb: 246, 134, 42 !important;
-  --el-color-primary-light-3: #ff9a43 !important;
-  --el-color-primary-light-5: #f6862a !important;
-  --el-color-primary-light-7: rgba(246, 134, 42, 0.35) !important;
-  --el-color-primary-light-8: rgba(246, 134, 42, 0.25) !important;
-  --el-color-primary-light-9: rgba(246, 134, 42, 0.15) !important;
-  --el-color-primary-dark-2: #d94e00 !important;
+  /* Carbon dark EP 覆盖: g90 表面 / g80 边框 / Blue 40 交互 */
+  --el-fill-color-blank: #262626 !important;
+  --el-bg-color: #262626 !important;
+  --el-bg-color-overlay: #333333 !important;
+  --el-border-color: #393939 !important;
+  --el-border-color-light: #393939 !important;
+  --el-border-color-lighter: #333333 !important;
+  --el-text-color-primary: #f4f4f4 !important;
+  --el-text-color-regular: #f4f4f4 !important;
+  --el-text-color-secondary: #c6c6c6 !important;
+  --el-text-color-placeholder: #8d8d8d !important;
+  --el-text-color-disabled: #525252 !important;
+  --el-color-primary: #78a9ff !important;
+  --el-color-primary-rgb: 120, 169, 255 !important;
+  --el-color-primary-light-3: #a6c8ff !important;
+  --el-color-primary-light-5: #78a9ff !important;
+  --el-color-primary-light-7: rgba(120, 169, 255, 0.35) !important;
+  --el-color-primary-light-8: rgba(120, 169, 255, 0.25) !important;
+  --el-color-primary-light-9: rgba(120, 169, 255, 0.15) !important;
+  --el-color-primary-dark-2: #0f62fe !important;
+  --el-input-bg-color: #262626 !important;
+  --el-input-border-color: #525252 !important;
+  --el-input-hover-border: #8d8d8d !important;
+  --el-input-focus-border-color: #78a9ff !important;
+  --el-select-border-color-hover: #8d8d8d !important;
+  --el-select-input-focus-border-color: #78a9ff !important;
 }
 
 .sidebar-menu .el-menu-item.is-active { position: relative; }
@@ -467,7 +634,7 @@ a:hover { opacity: 0.85; }
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 3px;
-  border-radius: 14px 14px 0 0;
+  border-radius: 0;
 }
 .kpi-card-healthy::before  { background: var(--c-ok); }
 .kpi-card-warning::before  { background: var(--c-warning); }
@@ -487,9 +654,9 @@ a:hover { opacity: 0.85; }
 
 .stat-value {
   font-size: 28px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
-  font-family: 'Google Sans Flex', 'MiSans', 'JetBrains Mono', monospace;  /* GSF 数字优先 */
+  font-family: 'IBM Plex Sans', 'MiSans', 'IBM Plex Mono', monospace;  /* IBM Plex 数字优先 */
   letter-spacing: -1px;
 }
 .stat-label {
@@ -501,7 +668,6 @@ a:hover { opacity: 0.85; }
 }
 
 .color-healthy  { color: var(--c-ok); }
-.color-warning  { color: var(--c-warning); }
 .color-error    { color: var(--c-danger); }
 .color-critical { color: var(--c-danger); }
 
@@ -512,95 +678,62 @@ a:hover { opacity: 0.85; }
   50% { opacity: 0.3; }
 }
 
-/* ─── 主按钮品牌渐变 ───
- * 亮色主题：蓝紫渐变（Sentinel 品牌色）
- * 暗色主题：橙色渐变（Omarchy Dark）
- * 注意：EP 按钮用 background-color 取 --el-button-bg-color，渐变串对其非法，
- * 因此变量只放纯色兜底，渐变通过 background-image 直接应用。 */
-/* 实心 primary 按钮品牌渐变；排除 is-link/is-text（它们应保留 EP 语义文字色，
-   否则亮色下 link 按钮白字白底不可见——对比度 1.00） */
+/* ─── 主按钮: Carbon 实心 ───
+ * Blue 60 底 / 白字 / 无渐变无光晕；hover Blue 60-hover、active Blue 80。
+ * 排除 is-link/is-text（它们保留语义文字色）。暗色主题同样保持 Blue 60 底白字。 */
 .el-button--primary:not(.is-link):not(.is-text) {
-  --el-button-bg-color: #4F6BED !important;
+  --el-button-bg-color: #0F62FE !important;
   --el-button-border-color: transparent !important;
   --el-button-text-color: #FFFFFF !important;
-  --el-button-hover-bg-color: #5E77F0 !important;
+  --el-button-hover-bg-color: #0353E9 !important;
   --el-button-hover-border-color: transparent !important;
   --el-button-hover-text-color: #FFFFFF !important;
-  --el-button-active-bg-color: #3B57E0 !important;
+  --el-button-active-bg-color: #002D9C !important;
   --el-button-active-border-color: transparent !important;
   --el-button-active-text-color: #FFFFFF !important;
-  background-image: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%) !important;
   color: #FFFFFF !important;
   border: none !important;
-  font-weight: 600 !important;
+  font-weight: 400 !important;
 }
-/* link 按钮语义色（亮色）：EP 默认 warning/danger 在白底对比度不足（2.19/2.90），
-   取深一档保证 AA≥4.5；primary 蓝 4.51 达标保留 */
+/* link 按钮语义色：主题自适应变量（亮/暗各自 AA 达标），hover = 同色 + 下划线 */
 .el-button--primary.is-link {
   color: var(--el-color-primary) !important;
   background: transparent !important;
-  background-image: none !important;
 }
 .el-button--primary.is-link:hover {
   color: var(--el-color-primary-light-3) !important;
 }
 .el-button--warning.is-link {
-  color: #B45309 !important;  /* amber-700，白底 5.02 */
+  color: var(--c-warning-text) !important;  /* 亮 #8e6a00 4.97 / 暗 #f1c21b */
   background: transparent !important;
 }
 .el-button--warning.is-link:hover {
-  color: #D97706 !important;
+  color: var(--c-warning-text) !important;
+  text-decoration: underline;
 }
 .el-button--danger.is-link {
-  color: #DC2626 !important;  /* red-600，白底 4.83 */
+  color: var(--c-danger) !important;  /* 亮 #da1e28 4.5 / 暗 #fa4d56 */
   background: transparent !important;
 }
 .el-button--danger.is-link:hover {
-  color: #EF4444 !important;
+  color: var(--c-danger) !important;
+  text-decoration: underline;
 }
 .el-button--success.is-link {
-  color: #047857 !important;  /* emerald-700，白底 5.48（实测 #059669 仅 3.77） */
+  color: var(--c-ok-deep) !important;  /* 亮 #0e6027 6.4 / 暗 #42be65 */
   background: transparent !important;
 }
 .el-button--success.is-link:hover {
-  color: #10B981 !important;
+  color: var(--c-ok-deep) !important;
+  text-decoration: underline;
 }
 .el-button--info.is-link {
-  color: #6B7280 !important;  /* gray-500，白底 4.83 */
+  color: var(--c-text-sub) !important;  /* 亮 #525252 / 暗 #c6c6c6 */
   background: transparent !important;
 }
 .el-button--info.is-link:hover {
-  color: #9CA3AF !important;
-}
-.el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):hover {
-  background-image: linear-gradient(135deg, #5E77F0 0%, #8A50F0 100%) !important;
-  box-shadow: var(--shadow-glow-primary);
-}
-.el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):active {
-  background-image: linear-gradient(135deg, #3B57E0 0%, #6D28D9 100%) !important;
-}
-.el-button--primary.is-disabled {
-  background-image: none !important;
-  box-shadow: none !important;
-}
-
-/* 暗色主题：覆盖为 Omarchy 橙色渐变 */
-[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text) {
-  --el-button-bg-color: #f6862a !important;
-  --el-button-text-color: #0a0a0a !important;
-  --el-button-hover-bg-color: #ff9a43 !important;
-  --el-button-hover-text-color: #0a0a0a !important;
-  --el-button-active-bg-color: #d94e00 !important;
-  --el-button-active-text-color: #0a0a0a !important;
-  background-image: linear-gradient(135deg, #f6862a 0%, #e55a00 100%) !important;
-  color: #0a0a0a !important;
-}
-[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):hover {
-  background-image: linear-gradient(135deg, #ff9a43 0%, #f6862a 100%) !important;
-  box-shadow: var(--shadow-glow-primary);
-}
-[data-theme="dark"] .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled):active {
-  background-image: linear-gradient(135deg, #d94e00 0%, #c44400 100%) !important;
+  color: var(--c-text-sub) !important;
+  text-decoration: underline;
 }
 
 /* ─── 表格行内操作区：统一排列/尺寸（不再挤在一行底部） ─── */
@@ -612,10 +745,10 @@ a:hover { opacity: 0.85; }
 }
 .cell-ops .el-button.is-link {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   min-height: 26px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: 0;
   margin: 0 !important;
 }
 .cell-ops .el-button.is-link:hover {
@@ -634,8 +767,8 @@ a:hover { opacity: 0.85; }
 
 /* ─── 页面标题（各视图顶部 <h2>） ─── */
 .page-title {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
-  font-weight: 700;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-weight: 600;
   font-size: 20px;
   letter-spacing: -0.02em;
   color: var(--c-heading);
@@ -651,7 +784,7 @@ a:hover { opacity: 0.85; }
 }
 
 .el-card__header > span {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 15px;
   font-weight: 600;
   color: var(--c-heading);
@@ -662,7 +795,7 @@ a:hover { opacity: 0.85; }
 :focus-visible {
   outline: 2px solid var(--c-blue);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 0;
 }
 button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 .clickable-row:focus-visible, .el-button:focus-visible { outline-offset: 2px; }
@@ -1024,7 +1157,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 }
 [data-theme="dark"] .el-time-spinner__item.is-active {
   color: #f6862a !important;
-  font-weight: 700 !important;
+  font-weight: 600 !important;
 }
 [data-theme="dark"] .el-date-table td.available:hover .el-date-table-cell {
   color: #f6862a !important;

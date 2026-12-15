@@ -53,12 +53,12 @@
               </el-table-column>
               <el-table-column label="均分" width="110" align="center">
                 <template #default="{ row }">
-                  <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+                  <span :style="{ color: scoreColor(row.avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="问题数" width="110" align="center">
                 <template #default="{ row }">
-                  <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+                  <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
                 </template>
               </el-table-column>
             </el-table>
@@ -72,11 +72,11 @@
             <el-collapse-item title="各巡检计划统计明细（历史子报告）">
               <el-table :data="digest.children" size="small" stripe style="width:100%">
                 <el-table-column prop="name" label="巡检计划" min-width="160">
-                  <template #default="{ row }"><span style="font-weight:500">{{ row.name }}</span></template>
+                  <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
                 </el-table-column>
                 <el-table-column label="评分" width="80" align="center">
                   <template #default="{ row }">
-                    <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+                    <span :style="{ color: scoreColor(row.avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
                   </template>
                 </el-table-column>
                 <el-table-column label="主机" width="70" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
@@ -101,7 +101,7 @@
           <div class="ai-card">
             <div class="ai-card-head">
               <span class="ai-badge">AI</span>
-              <span style="font-weight:700;font-size:13px">整体结论</span>
+              <span style="font-weight: 600;font-size:13px">整体结论</span>
             </div>
             <div class="ai-card-body" v-html="digest.ai_overview || fallbackText" />
           </div>
@@ -167,16 +167,16 @@ onMounted(async () => {
 .ai-conclusion { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:10px;padding:16px 20px;margin-bottom:16px }
 .ai-conclusion-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
 .ai-conclusion-body { font-size:13px;line-height:1.8;color:var(--c-text-sub) }
-.ai-badge { display:inline-block;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:700;background:#000;color:#fff;letter-spacing:0.5px }
+.ai-badge { display:inline-block;padding:1px 6px;border-radius:3px;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
 
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
 .kpi-card { text-align:center;padding:16px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius:10px }
-.kpi-num { font-size:28px;font-weight:900;font-family:'JetBrains Mono',monospace;line-height:1.2 }
+.kpi-num { font-size:28px;font-weight:900;font-family:'IBM Plex Mono',monospace;line-height:1.2 }
 .kpi-label { font-size:11px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
 
 .section { margin-top:16px }
-.section-title { font-size:14px;font-weight:700;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
-.mono { font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub) }
+.section-title { font-size:14px;font-weight: 600;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
+.mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
 .empty-note { font-size:12px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:10px }
 
 
@@ -189,7 +189,7 @@ onMounted(async () => {
 .detail-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px }
 .detail-head-main { min-width:0 }
 .detail-head-line { display:flex;align-items:center;gap:12px }
-.detail-title { margin:0;font-family:'Google Sans Flex','MiSans',sans-serif;font-size:19px;font-weight:700;letter-spacing:-0.01em;color:var(--c-heading) }
+.detail-title { margin:0;font-family:'IBM Plex Sans','MiSans',sans-serif;font-size:19px;font-weight: 600;letter-spacing:-0.01em;color:var(--c-heading) }
 .detail-meta { margin:6px 0 0;font-size:12px;color:var(--c-text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap }
 .meta-sep { color:var(--c-border); }
 .detail-grid { display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start }
@@ -197,7 +197,7 @@ onMounted(async () => {
 .detail-side { position:sticky;top:16px; }
 .panel { background:var(--c-card);border:1px solid var(--c-border);border-radius:12px;padding:14px 16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:14px;font-weight:700;color:var(--c-heading) }
+.panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
 .panel-note { font-size:11px;color:var(--c-text-muted) }
 .ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius:12px;padding:14px 16px;box-shadow:0 2px 10px rgba(0,0,0,0.03) }
 .ai-card-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }

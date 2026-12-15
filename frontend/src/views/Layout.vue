@@ -347,8 +347,8 @@ async function handleCommand(command: string) {
 
 .logo-text { min-width: 0; }
 .logo-name {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
-  font-weight: 700;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-weight: 600;
   font-size: 15px;
   color: var(--c-text);
   letter-spacing: -0.01em;
@@ -507,7 +507,7 @@ async function handleCommand(command: string) {
 .h-meta { font-size: 11px; color: var(--c-text-secondary); white-space: nowrap; }
 .h-meta.sep { color: var(--c-border); }
 .h-meta i { font-style: normal; color: var(--c-text-muted); }
-.h-meta b { font-weight: 500; color: var(--c-text); }
+.h-meta b { font-weight: 400; color: var(--c-text); }
 .h-meta.ai-off { color: var(--c-text-muted); }
 
 .header-right {
@@ -517,7 +517,7 @@ async function handleCommand(command: string) {
   flex-shrink: 0;
 }
 .header-clock {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: 'IBM Plex Mono', monospace;
   font-size: 11px;
   color: var(--c-text-sub);
   background: var(--c-soft-bg);
@@ -556,8 +556,8 @@ async function handleCommand(command: string) {
   border-radius: 8px;
   background: var(--gradient-brand);
   color: #fff;
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
-  font-weight: 700;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-weight: 600;
   font-size: 12px;
   display: flex;
   align-items: center;
@@ -565,7 +565,7 @@ async function handleCommand(command: string) {
 }
 .user-name {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--c-active-color);
 }
 .user-caret { color: var(--c-text-muted); flex-shrink: 0; }

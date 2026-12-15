@@ -49,22 +49,22 @@
         <span class="ds-pill p-crit">{{ catDetail.critical }} 严重</span>
       </div>
       <div v-if="catDetail.host_stats?.length" style="margin-top:14px">
-        <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">关注主机</h4>
+        <h4 style="font-size:13px;font-weight: 600;margin-bottom:8px">关注主机</h4>
         <div v-for="h in catDetail.host_stats" :key="h.host" class="drawer-host-row">
           <span style="font-weight:600;font-size:12px">{{ h.host }}</span>
-          <span :style="{ color: scoreColor(h.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', marginLeft: 'auto' }">{{ h.score }}</span>
+          <span :style="{ color: scoreColor(h.score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', marginLeft: 'auto' }">{{ h.score }}</span>
           <div v-if="h.issues?.length" style="font-size:11px;color:var(--c-text-sub);margin-top:2px">
             <span v-for="(iss, i) in h.issues.slice(0, 3)" :key="i" style="display:block">{{ iss }}</span>
           </div>
         </div>
       </div>
       <div v-if="catDetail.top_issues?.length" style="margin-top:14px">
-        <h4 style="font-size:13px;font-weight:700;margin-bottom:8px">突出问题</h4>
+        <h4 style="font-size:13px;font-weight: 600;margin-bottom:8px">突出问题</h4>
         <div v-for="iss in catDetail.top_issues" :key="iss.host + iss.check" class="drawer-issue-row">
           <span :class="'di-sev di-' + iss.severity" />
-          <span style="font-weight:500">{{ iss.host }}</span>
+          <span style="font-weight: 400">{{ iss.host }}</span>
           <span style="color:var(--c-text-sub)">{{ iss.check }}</span>
-          <span style="font-family:'JetBrains Mono',monospace;margin-left:auto">{{ iss.value }}{{ iss.unit }}</span>
+          <span style="font-family:'IBM Plex Mono',monospace;margin-left:auto">{{ iss.value }}{{ iss.unit }}</span>
         </div>
       </div>
     </div>
@@ -121,10 +121,10 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .panel { background:var(--c-card);border:1px solid var(--c-border);border-radius:12px;padding:14px 16px }
 .section { margin-top:16px;margin-bottom:16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:14px;font-weight:700;color:var(--c-heading) }
+.panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
 .panel-note { font-size:11px;color:var(--c-text-muted) }
 /* plain 变体：与 Reports 抽屉内联标题同值 */
-.ca-title { font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading) }
+.ca-title { font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading) }
 
 /* plain（抽屉）基础值与 Reports 原样式同值；panel（详情页）与 DigestReport 原样式同值 */
 .ca-plain .category-row { margin-bottom:6px }
@@ -140,7 +140,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .category-row:hover { border-color:var(--c-blue);background:var(--c-blue-soft) }
 .cat-icon { font-size:18px;flex-shrink:0 }
 .cat-name { font-weight:600;font-size:13px;min-width:70px }
-.cat-score { font-weight:700;font-family:'JetBrains Mono',monospace;font-size:14px;min-width:45px }
+.cat-score { font-weight: 600;font-family:'IBM Plex Mono',monospace;font-size:14px;min-width:45px }
 .cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;border:1px solid transparent;white-space:nowrap }
 .st-ok { background:var(--c-ok-soft);color:var(--c-ok) }
 .st-warn { background:var(--c-warn-soft);color:var(--c-warning) }
@@ -166,7 +166,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 /* v1.9.3 分类分析：两段式行排版 + 行式详情头，杜绝单行拥挤 */
 .category-row { display:block; gap:0; padding:11px 14px; }
 .cat-name { min-width:0; font-size:13.5px; color:var(--c-heading); white-space:nowrap; }
-.cat-score { min-width:0; font-size:16px; font-weight:800; }
+.cat-score { min-width:0; font-size:16px; font-weight: 600; }
 .cat-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); margin-left:1px; }
 .cr-top { display:flex; align-items:center; gap:10px; }
 .cr-spacer { flex:1; }
@@ -176,16 +176,16 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .cr-bar-seg { height:100%; min-width:0; }
 .seg-ok { background:var(--c-ok); } .seg-warn { background:var(--c-warning); }
 .seg-err { background:var(--c-danger); } .seg-crit { background:var(--c-danger); }
-.cr-counts { display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--c-text-sub); font-family:'JetBrains Mono',monospace; }
+.cr-counts { display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--c-text-sub); font-family:'IBM Plex Mono',monospace; }
 .cr-count { display:inline-flex; align-items:center; gap:5px; }
 .cr-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
 .c-ok{background:var(--c-ok)} .c-warn{background:var(--c-warning)} .c-err{background:var(--c-danger)} .c-crit{background:var(--c-danger)}
 .ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
-.ds-score { font-size:24px; font-weight:900; font-family:'JetBrains Mono',monospace; line-height:1.1; }
+.ds-score { font-size:24px; font-weight:900; font-family:'IBM Plex Mono',monospace; line-height:1.1; }
 .ds-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); }
 .ds-label { font-size:13px; font-weight:600; color:var(--c-text-sub); }
 .ds-spacer { flex:1; }
-.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; border:1px solid transparent; white-space:nowrap; font-family:'JetBrains Mono',monospace; }
+.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; border:1px solid transparent; white-space:nowrap; font-family:'IBM Plex Mono',monospace; }
 .p-ok{color:var(--c-ok);background:var(--c-ok-soft)} .p-warn{color:var(--c-warning);background:var(--c-warn-soft)}
 .p-err{color:var(--c-danger);background:var(--c-danger-soft)} .p-crit{color:var(--c-danger);background:var(--c-danger-soft)}
 /* 明细行：主机行 flex（分数贴右）+ 问题行省略号防挤 */

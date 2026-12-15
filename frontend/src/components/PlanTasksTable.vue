@@ -3,7 +3,7 @@
   <el-table :data="jobs" size="small" stripe style="width:100%">
     <el-table-column label="任务" min-width="160">
       <template #default="{ row }">
-        <span style="font-weight:500">{{ row.name }}</span>
+        <span style="font-weight: 400">{{ row.name }}</span>
         <div v-if="!row.plan_id" class="mono sub">模板：{{ row.template_name || '#' + row.template_id }}</div>
       </template>
     </el-table-column>
@@ -83,6 +83,6 @@ function cronText(row: any) {
 </script>
 
 <style scoped>
-.mono { font-family:'JetBrains Mono',ui-monospace,monospace }
+.mono { font-family:'IBM Plex Mono',ui-monospace,monospace }
 .sub { font-size:10px;color:var(--c-text-muted) }
 </style>

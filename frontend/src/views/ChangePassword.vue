@@ -97,6 +97,6 @@ function logout() {
   border: 1px solid var(--c-border, #e4eaf3);
 }
 .cp-header { text-align: center; margin-bottom: 24px; }
-.cp-header h1 { font-size: 20px; font-weight: 700; color: var(--c-text, #1a2332); margin-bottom: 8px; }
+.cp-header h1 { font-size: 20px; font-weight: 600; color: var(--c-text, #1a2332); margin-bottom: 8px; }
 .subtitle { color: var(--c-text-muted, #96aabf); font-size: 13px; }
 </style>

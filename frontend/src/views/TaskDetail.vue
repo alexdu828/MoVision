@@ -21,7 +21,7 @@
         </div>
         <el-divider direction="vertical" />
         <div>
-          <div style="font-size: 14px; font-weight: 500">{{ task.template_name }}</div>
+          <div style="font-size: 14px; font-weight: 400">{{ task.template_name }}</div>
           <div style="font-size: 12px; color: var(--c-text-muted); margin-top: 4px">
             {{ formatTime(task.started_at) }} ·
             耗时 {{ task.duration_seconds?.toFixed(1) }}s ·

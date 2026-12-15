@@ -12,17 +12,17 @@ export function useScoreColor() {
     if (v == null || isNaN(Number(v))) return 'var(--c-text-muted)'
     const n = Number(v)
     if (n >= 80) return 'var(--c-ok)'
-    if (n >= 60) return 'var(--c-warning)'
+    if (n >= 60) return 'var(--c-warning-text)'
     return 'var(--c-danger)'
   }
 
-  /** 评分 → 图表用十六进制色（与 scoreColor 同分级，Sentinel 色值） */
+  /** 评分 → 图表用十六进制色（与 scoreColor 同分级，Carbon support 色值） */
   function scoreHex(v: number | null | undefined): string {
     if (v == null || isNaN(Number(v))) return 'var(--c-text-muted)'
     const n = Number(v)
-    if (n >= 80) return '#22D3A5'
-    if (n >= 60) return '#F59E0B'
-    return '#F43F5E'
+    if (n >= 80) return '#24A148'
+    if (n >= 60) return '#F1C21B'
+    return '#DA1E28'
   }
 
   /** 评分 → KPI 卡片语义 class（kpi-ok/kpi-warn/kpi-err/kpi-muted） */

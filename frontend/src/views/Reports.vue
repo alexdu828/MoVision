@@ -34,7 +34,7 @@
       <el-table :data="pagedTasks" v-loading="tasksLoading" style="width:100%" @selection-change="(rows:any[]) => taskSelected = rows">
         <el-table-column type="selection" width="42" />
         <el-table-column label="任务名称" min-width="200">
-          <template #default="{ row }"><span style="font-weight:500">{{ row.template_name }}</span></template>
+          <template #default="{ row }"><span style="font-weight: 400">{{ row.template_name }}</span></template>
         </el-table-column>
         <el-table-column label="类型" width="80" align="center">
           <template #default="{ row }">
@@ -63,14 +63,14 @@
         </el-table-column>
         <el-table-column label="发现问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{ color: (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
+            <span :style="{ color: (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
               {{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) || 0 }}
             </span>
           </template>
         </el-table-column>
         <el-table-column label="严重问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{ color: row.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">{{ row.critical_count || 0 }}</span>
+            <span :style="{ color: row.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">{{ row.critical_count || 0 }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="190" fixed="right">
@@ -102,7 +102,7 @@
     </el-card>
 
     <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
-    <div style="font-weight:700;font-size:14px;margin-bottom:10px">计划报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
+    <div style="font-weight: 600;font-size:14px;margin-bottom:10px">计划报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
       <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
         <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
@@ -127,7 +127,7 @@
         <template #default="{ row }"><span class="mono">{{ row.total_reports || 0 }}</span></template>
       </el-table-column>
       <el-table-column label="得分" width="80" align="center">
-        <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
+        <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
       </el-table-column>
       <el-table-column label="问题" width="70" align="center">
         <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
@@ -150,7 +150,7 @@
     </el-table>
     <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
 
-    <div style="font-weight:700;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
+    <div style="font-weight: 600;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
 
     <!-- ─── 筛选栏 ─── -->
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
@@ -201,7 +201,7 @@
       </el-table-column>
       <el-table-column label="问题数" width="80" align="center">
         <template #default="{ row }">
-          <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '13px' }">
+          <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '13px' }">
             {{ row.total_issues || 0 }}
           </span>
         </template>
@@ -285,7 +285,7 @@
 
         <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
         <div v-if="drawerIsGlobal && drawerTrend.length" style="margin-top:16px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">
+          <div style="font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
             逐日趋势 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">窗口内逐日统计</span>
           </div>
           <el-table :data="drawerTrend" size="small" stripe style="width:100%">
@@ -294,12 +294,12 @@
             </el-table-column>
             <el-table-column label="均分" width="90" align="center">
               <template #default="{ row }">
-                <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+                <span :style="{ color: scoreColor(row.avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="问题数" width="90" align="center">
               <template #default="{ row }">
-                <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+                <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -307,22 +307,22 @@
 
         <!-- 子报告明细：仅存量周/月报（v1.9.0 前落库的每日全局日报子项）展示，空则隐藏表头 -->
         <div v-if="drawerData.children?.length" style="margin-top:16px">
-          <div style="font-size:13px;font-weight:700;margin-bottom:8px;color:var(--c-heading)">
+          <div style="font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
             子报告明细 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">点击行查看子报告</span>
           </div>
           <el-table :data="drawerData.children || []" size="small" stripe style="width:100%"
             @row-click="openChildReport" :row-class-name="() => 'clickable-row'">
             <el-table-column label="巡检计划" min-width="140">
-              <template #default="{ row }"><span style="font-weight:500">{{ row.name }}</span></template>
+              <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
             </el-table-column>
             <el-table-column label="评分" width="70" align="center">
               <template #default="{ row }">
-                <span :style="{ color: scoreColor(row.avg_score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
+                <span :style="{ color: scoreColor(row.avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="环比" width="70" align="center">
               <template #default="{ row }">
-                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', fontSize: '12px' }">
+                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
                   {{ row.score_delta > 0 ? '+' : '' }}{{ row.score_delta }}
                 </span>
                 <span v-else style="color:#ccc">—</span>
@@ -330,7 +330,7 @@
             </el-table-column>
             <el-table-column label="主机" width="55" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
             <el-table-column label="问题" width="55" align="center">
-              <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'JetBrains Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
+              <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
             </el-table-column>
             <el-table-column label="恢复" width="55" align="center"><template #default="{ row }"><span class="mono" style="color:var(--c-ok)">{{ row.recovered_count || 0 }}</span></template></el-table-column>
             <el-table-column label="" width="40" align="center">
@@ -361,13 +361,13 @@
       <el-table :data="recRows" v-loading="recLoading" size="small" stripe style="width:100%"
         highlight-current-row @row-click="openTaskRow" :row-class-name="() => 'clickable-row'">
         <el-table-column label="模板/任务" min-width="130">
-          <template #default="{ row }"><span style="font-weight:500">{{ row.name }}</span></template>
+          <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
         </el-table-column>
         <el-table-column label="时间" width="100">
           <template #default="{ row }"><span class="mono">{{ row.time }}</span></template>
         </el-table-column>
         <el-table-column label="得分" width="70" align="center">
-          <template #default="{ row }"><span :style="{ color: scoreColor(row.score), fontWeight: 700, fontFamily: 'JetBrains Mono, monospace' }">{{ row.score ?? '—' }}</span></template>
+          <template #default="{ row }"><span :style="{ color: scoreColor(row.score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.score ?? '—' }}</span></template>
         </el-table-column>
         <el-table-column label="变化/状态" width="80" align="center">
           <template #default="{ row }">
@@ -645,7 +645,7 @@ onMounted(() => {
 .rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
 .ch-left { display:flex;align-items:center;gap:12px }
-.ch-title { font-weight:700;font-size:13px }
+.ch-title { font-weight: 600;font-size:13px }
 .ch-sub { font-size:11px;color:var(--c-text-muted) }
 .ch-trunc { font-size:11px;color:var(--c-warning);font-weight:600 }
 .list-trunc { margin-top:6px;font-size:11px;color:var(--c-warning);font-weight:600 }
@@ -659,12 +659,12 @@ onMounted(() => {
 .score-cell { display:flex;align-items:center;gap:8px }
 .score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,var(--c-border));border-radius:3px;overflow:hidden }
 .score-bar-fill { height:100%;border-radius:3px;transition:width 0.3s }
-.score-num { font-weight:700;font-size:12px;font-family:'JetBrains Mono',monospace;min-width:28px;text-align:right }
-.mono { font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--c-text-sub) }
+.score-num { font-weight: 600;font-size:12px;font-family:'IBM Plex Mono',monospace;min-width:28px;text-align:right }
+.mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
 
 .drawer-kpi { display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px }
 .dkpi-item { text-align:center;padding:12px 8px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
-.dkpi-num { font-size:22px;font-weight:900;font-family:'JetBrains Mono',monospace;line-height:1.2 }
+.dkpi-num { font-size:22px;font-weight:900;font-family:'IBM Plex Mono',monospace;line-height:1.2 }
 .dkpi-label { font-size:10px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
 
 .drawer-ai { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:12px 14px;margin-bottom:4px }
@@ -673,7 +673,7 @@ onMounted(() => {
 .drawer-ai-body { font-size:12px;line-height:1.7;color:var(--c-text-sub) }
 .drawer-ai-body.collapsed { max-height:80px;overflow:hidden;mask-image:linear-gradient(to bottom,#000 50%,transparent 100%);-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent 100%) }
 .drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
-.ai-badge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;background:#000;color:#fff;letter-spacing:0.5px }
+.ai-badge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
 
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }

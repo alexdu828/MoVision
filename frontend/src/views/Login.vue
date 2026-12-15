@@ -221,9 +221,9 @@ async function handleLogin() {
   box-shadow: var(--shadow-glow-primary, 0 0 20px rgba(79,107,237,0.35)), inset 0 1px 0 rgba(255,255,255,0.28);
 }
 .login-header h1 {
-  font-family: 'Google Sans Flex', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--c-text, #1a2332);
   margin-bottom: 8px;
@@ -255,14 +255,14 @@ async function handleLogin() {
 }
 .dc-title {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--c-heading);
   margin-bottom: 6px;
 }
 .dc-row {
   font-size: 13px;
   color: var(--c-text-sub);
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
 }
 .dc-hint {
   margin-top: 6px;

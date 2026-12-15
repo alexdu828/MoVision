@@ -122,22 +122,9 @@
     </div>
 
     <aside class="visual-panel" aria-hidden="true">
-      <header class="visual-head">
-        <div class="visual-title"><span class="square-dot"></span><span>实时巡检预览</span></div>
-        <span class="mono visual-meta">FILM PREVIEW / 14S LOOP</span>
-      </header>
-
       <div class="visual-stage">
-        <canvas ref="filmCanvas" class="preview-canvas" role="img" aria-label="Zabbix 智能巡检流程动效预览：登录、巡检台、拓扑诊断与报告"></canvas>
+        <canvas ref="filmCanvas" class="preview-canvas" role="img" aria-label="Zabbix 智能巡检流程动效"></canvas>
       </div>
-
-      <footer class="visual-foot">
-        <div class="visual-caption">
-          <span class="visual-index">/ 14s</span>
-          <p>循环播放与演示影片一致的巡检流程动效：登录 → 巡检台 → 拓扑诊断 → 报告（演示数据）。</p>
-        </div>
-        <div class="visual-foot-meta"><span>DEMO LOOP</span><span>8PX GRID</span><span>CARBON / IBM STYLE</span></div>
-      </footer>
     </aside>
   </section>
 </template>
@@ -507,18 +494,9 @@ onBeforeUnmount(() => {
 .login-foot .mono { font-size: 10px; letter-spacing: .08em; color: var(--lv-ink-faint); }
 
 /* ---------- Login visual ---------- */
-.visual-panel { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 28px 32px 22px; overflow: hidden; background: var(--lv-surface-2); border-left: 1px solid var(--lv-line-soft); }
-.visual-head { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.visual-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; line-height: 1.4; color: var(--lv-ink); }
-.square-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--lv-accent); }
-.visual-meta { font-size: 10px; letter-spacing: .1em; color: var(--lv-ink-faint); }
-.visual-stage { position: relative; flex: 1; min-height: 360px; margin: 18px -32px 14px; overflow: hidden; background: var(--lv-surface-2); }
+.visual-panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--lv-surface-2); border-left: 1px solid var(--lv-line-soft); }
+.visual-stage { position: relative; flex: 1; min-height: 360px; overflow: hidden; background: var(--lv-surface-2); }
 .preview-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-.visual-foot { position: relative; z-index: 2; padding-top: 16px; border-top: 1px solid var(--lv-line-soft); }
-.visual-caption { display: flex; align-items: flex-start; gap: 16px; min-height: 46px; }
-.visual-index { flex-shrink: 0; padding-top: 2px; font-family: var(--lv-font-mono); font-size: 10px; letter-spacing: .1em; color: var(--lv-accent); }
-.visual-caption p { margin: 0; max-width: 48ch; font-size: 14px; line-height: 1.65; color: var(--lv-ink-sub); }
-.visual-foot-meta { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-family: var(--lv-font-mono); font-size: 9px; letter-spacing: .12em; color: var(--lv-ink-faint); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
@@ -526,8 +504,6 @@ onBeforeUnmount(() => {
 /* ---------- Responsive ---------- */
 @media (max-width: 1240px) {
   .login-view { grid-template-columns: minmax(460px, 46%) minmax(0, 1fr); }
-  .visual-panel { padding: 24px 24px 20px; }
-  .visual-stage { margin-left: -24px; margin-right: -24px; }
 }
 @media (max-width: 980px) {
   .login-view { grid-template-columns: minmax(0, 1fr); }

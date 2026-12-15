@@ -393,11 +393,6 @@ function drawChrome() {
   drawHexMark(116, 83, 27, P.accentOn);
   txt('Zabbix 智能巡检系统', 154, 84, 23, 600, P.fg);
   txt('简体中文', 656, 84, 17, 400, P.muted, 1, 'right');
-  fillRR(808, 76, 10, 10, 0, P.accent);
-  txt('实时巡检预览', 832, 82, 19, 500, P.fg);
-  txt('演示数据 / DEMO', 1864, 82, 14, 500, P.muted, 1, 'right', 'mono', 1.6);
-  txt('SINGLE SHAPE  ·  7 BARS  ·  120 BPM', 808, 1012, 13, 500, P.meta, 1, 'left', 'mono', 1.6);
-  txt('演示界面 · 数据为示意', 104, 1016, 16, 400, P.muted);
 }
 
 function drawInput(t, o) {
@@ -666,7 +661,7 @@ function drawScan(t, x, y, w, h) {
   txt('SCAN 0' + (idx + 1) + ' / 03', x + w - pad, y + 350, 15, 500, P.muted, 1, 'right', 'mono', 1.2);
   fillRR(x + pad, y + 388, w - pad * 2, 6, 3, P.borderSoft);
   fillRR(x + pad, y + 388, (w - pad * 2) * p, 6, 3, P.accent);
-  txt('指标采集中 · 演示数据', x + pad, y + 430, 15, 400, P.meta);
+  txt('指标采集中', x + pad, y + 430, 15, 400, P.meta);
 }
 
 function quadControl(a, b, bend) {
@@ -764,7 +759,7 @@ function drawTopology(t, x, y, w, h) {
     ctx.globalAlpha *= dp;
     ctx.translate(0, (1 - dp) * 28);
     fillRR(shX, shY, shW, shH, 0, P.surface);
-    txt('异常节点 · 演示数据', shX + 28, shY + 34, 15, 600, COL.dangerInk, 1, 'left', 'sans', 0.5);
+    txt('异常节点', shX + 28, shY + 34, 15, 600, COL.dangerInk, 1, 'left', 'sans', 0.5);
     txt('核心交换机 · 丢包率升高', shX + 28, shY + 70, 26, 600, P.fg);
     txt('上联端口 Gi1/0/24 出现间歇丢包', shX + 28, shY + 104, 18, 400, P.fg2);
     const abx = shX + shW - 28 - 188, aby = shY + 42, abw = 188, abh = 56;
@@ -800,7 +795,7 @@ const PEAK_K = (() => {
 function drawDiagnosis(t, x, y, w, h) {
   const pad = 48, cx0 = x + 92, cy0 = y + 176, cw = 612, ch = 196;
   const yv = v => cy0 + ch * (1 - clamp(v / 200, 0, 1));
-  txt('DIAGNOSIS / 诊断结论 · 演示数据', x + pad, y + 44, 13.5, 500, P.meta, 1, 'left', 'mono', 1.6);
+  txt('DIAGNOSIS / 诊断结论', x + pad, y + 44, 13.5, 500, P.meta, 1, 'left', 'mono', 1.6);
   txt('丢包集中在 14:32–14:36', x + pad, y + 86, 34, 600, P.fg);
   const rec = smooth(seg(t, 9.5, 9.64));
   const chipW = 148, chipH = 40, chipX = x + w - pad - chipW, chipY = y + 66;
@@ -864,7 +859,7 @@ function drawDiagnosis(t, x, y, w, h) {
     const ty = py + 28;
     fillRR(tx, ty, tw, th, 0, P.fg, hov);
     txt('14:32–14:36 丢包集中', tx + 20, ty + 28, 20, 600, P.bg, hov);
-    txt('演示数据 · 峰值 ' + PEAK_K.v + ' ms', tx + 20, ty + 56, 15, 400, P.bg, hov * 0.7, 'left', 'mono', 0.2);
+    txt('峰值 ' + PEAK_K.v + ' ms', tx + 20, ty + 56, 15, 400, P.bg, hov * 0.7, 'left', 'mono', 0.2);
   }
 
   const cur = Math.round(vp);
@@ -920,7 +915,7 @@ function drawCommand(t, x, y, w, h) {
   const all = [
     ['生成巡检报告', '汇总本次巡检并生成摘要', 'REPORT', 'doc'],
     ['重新扫描全部站点', '再次执行全量巡检', 'RESCAN', 'refresh'],
-    ['导出巡检日志', '导出本次演示日志', 'LOG', 'list']
+    ['导出巡检日志', '导出本次巡检日志', 'LOG', 'list']
   ];
   const filtered = [
     ['生成巡检报告', '汇总本次巡检并生成摘要', '↵', 'doc'],
@@ -961,7 +956,7 @@ function drawCommand(t, x, y, w, h) {
 
 function drawReport(t, x, y, w, h) {
   const pad = 48;
-  txt('REPORT / 巡检报告 · 演示数据', x + pad, y + 48, 13.5, 500, P.meta, 1, 'left', 'mono', 1.6);
+  txt('REPORT / 巡检报告', x + pad, y + 48, 13.5, 500, P.meta, 1, 'left', 'mono', 1.6);
   txt('巡检报告已生成', x + pad, y + 98, 40, 600, P.fg);
   const doneP = smooth(seg(t, 11.9, 12.1));
   const labelW = textW('已完成', 20, 600);

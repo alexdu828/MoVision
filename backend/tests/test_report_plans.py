@@ -173,9 +173,9 @@ def test_list_and_delete(db):
         _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
 
 
-# ─── 迁移链完整性（0001..0020 线性、可 import）──────────
+# ─── 迁移链完整性（0001..0021 线性、可 import）──────────
 
-def test_migration_chain_head_0020():
+def test_migration_chain_head_0021():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -187,7 +187,7 @@ def test_migration_chain_head_0020():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0020" and chain["0020"] == "0019"
+    assert prev == "0021" and chain["0021"] == "0020"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

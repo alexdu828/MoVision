@@ -36,21 +36,35 @@
       </div>
     </div>
 
-    <!-- 图表行：左侧趋势 / 右侧最新巡检 + 今日报告 -->
+    <!-- 图表行：左侧趋势 + 问题数量 / 右侧最新巡检 + 今日报告 -->
     <div class="dash-grid">
-      <div class="panel">
-        <div class="panel-head">
-          <div>
-            <div class="panel-title">健康度趋势</div>
-            <div class="panel-sub">近 7 日综合评分 · 参考线：正常 ≥80 / 告警 ≥60</div>
+      <div class="dash-left">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">健康度趋势</div>
+              <div class="panel-sub">近 7 日综合评分 · 参考线：正常 ≥80 / 告警 ≥60</div>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
+            <div class="trend-legend" v-if="scoreData.trend?.length">
+              <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
+              <span class="lg"><i class="lg-line lg-ok" />健康线 ≥80</span>
+              <span class="lg"><i class="lg-line lg-warn" />告警线 ≥60</span>
+            </div>
           </div>
         </div>
-        <div class="panel-body">
-          <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
-          <div class="trend-legend" v-if="scoreData.trend?.length">
-            <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
-            <span class="lg"><i class="lg-line lg-ok" />健康线 ≥80</span>
-            <span class="lg"><i class="lg-line lg-warn" />告警线 ≥60</span>
+
+        <div class="panel issue-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">问题数量</div>
+              <div class="panel-sub">当前活跃问题 · 按严重度计数</div>
+            </div>
+          </div>
+          <div class="panel-body issue-body">
+            <div ref="issueChartRef" class="issue-chart"></div>
           </div>
         </div>
       </div>
@@ -196,11 +210,11 @@ import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
 // echarts 按需引入（全量 import ~1MB → 仅折线图所需模块）
 import * as echarts from 'echarts/core'
-import { LineChart } from 'echarts/charts'
+import { LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { graphic } from 'echarts/core'
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
+echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 import { inspectionAPI, reportAPI } from '@/api'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
@@ -222,6 +236,7 @@ const { formatLocale: formatTime, formatDate } = useTimeFormat()
 const KPI_LABELS = { ok: '正常', none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
+const issueChartRef = ref<HTMLElement>()
 const recentTasks = ref<any[]>([])
 // 今日报告发送状态（v1.8.0 双轨总览）
 const overview = ref<any>(null)
@@ -409,12 +424,78 @@ function initTrendChart() {
   ;(trendChart as any).__resizeHandler = onResize
 }
 
-// 主题切换时重渲染趋势图（销毁重建以套用新的坐标/分隔线配色）
-watch(() => isDark.value, () => nextTick(initTrendChart))
+let issueChart: any = null
+let issueResizeObserver: ResizeObserver | null = null
+function initIssueChart() {
+  if (!issueChartRef.value) return
+  if (issueChart) {
+    const oldHandler = (issueChart as any).__resizeHandler
+    if (oldHandler) window.removeEventListener('resize', oldHandler)
+    if (issueResizeObserver) { issueResizeObserver.disconnect(); issueResizeObserver = null }
+    issueChart.dispose()
+    issueChart = null
+  }
+  const s = scoreData.value
+  const dark = isDark.value
+  const axisColor = dark ? '#C6C6C6' : '#525252'
+  const trackColor = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'
+  const rows = [
+    { name: '严重', value: s.critical_count || 0, color: dark ? '#FA4D56' : '#DA1E28' },
+    { name: '错误', value: s.error_count || 0, color: '#FF832B' },
+    { name: '告警', value: s.warning_count || 0, color: '#F1C21B' },
+  ]
+  issueChart = echarts.init(issueChartRef.value)
+  issueChart.setOption({
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: dark ? '#262626' : '#FFFFFF',
+      borderColor: dark ? '#393939' : '#E0E0E0',
+      borderWidth: 1,
+      padding: [8, 12],
+      textStyle: { color: dark ? '#F4F4F4' : '#161616', fontSize: 12 },
+      extraCssText: 'border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,0.3);',
+      formatter: (p: any) => `${p.name} <b style="font-family:'IBM Plex Mono',Menlo,monospace">${p.value}</b> 个`,
+    },
+    grid: { left: 8, right: 44, top: 6, bottom: 6, containLabel: true },
+    xAxis: { type: 'value', axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: rows.map((r) => r.name),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: axisColor, fontSize: 12, fontFamily: "'IBM Plex Sans','MiSans',sans-serif" },
+    },
+    series: [{
+      type: 'bar',
+      barWidth: 12,
+      barCategoryGap: '40%',
+      showBackground: true,
+      backgroundStyle: { color: trackColor },
+      data: rows.map((r) => ({ value: r.value, itemStyle: { color: r.color } })),
+      label: {
+        show: true, position: 'right', color: axisColor, fontSize: 12, fontWeight: 600,
+        fontFamily: "'IBM Plex Mono',Menlo,monospace",
+        formatter: (p: any) => String(p.value),
+      },
+    }],
+  })
+  const onResize = () => issueChart && issueChart.resize()
+  window.addEventListener('resize', onResize)
+  ;(issueChart as any).__resizeHandler = onResize
+  // flex 高度容器：尺寸变化时自适应重绘
+  if (typeof ResizeObserver !== 'undefined') {
+    issueResizeObserver = new ResizeObserver(() => issueChart && issueChart.resize())
+    issueResizeObserver.observe(issueChartRef.value)
+  }
+}
+
+// 主题切换时重渲染图表（销毁重建以套用新的坐标/分隔线配色）
+watch(() => isDark.value, () => nextTick(() => { initTrendChart(); initIssueChart() }))
 
 onMounted(async () => {
   await loadData()
-  nextTick(initTrendChart)
+  nextTick(() => { initTrendChart(); initIssueChart() })
 })
 
 onUnmounted(() => {
@@ -424,6 +505,13 @@ onUnmounted(() => {
     trendChart.dispose()
     trendChart = null
   }
+  if (issueChart) {
+    const handler = (issueChart as any).__resizeHandler
+    if (handler) window.removeEventListener('resize', handler)
+    issueChart.dispose()
+    issueChart = null
+  }
+  if (issueResizeObserver) { issueResizeObserver.disconnect(); issueResizeObserver = null }
 })
 </script>
 
@@ -557,6 +645,19 @@ onUnmounted(() => {
 .panel-sub { font-size: 11px; color: var(--c-text-muted); margin-top: 2px; }
 .panel-body { padding: 16px 20px; }
 .panel-body.empty { text-align: center; color: var(--c-text-muted); font-size: 13px; padding: 28px; }
+
+/* 左列：健康度趋势 + 问题数量（flex 填充，与右 rail 等高，消除趋势图下方空块） */
+.dash-left {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  align-self: stretch;
+}
+.dash-left > .panel:not(.issue-panel) { flex: 0 0 auto; }
+.issue-panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.issue-body { flex: 1; min-height: 0; display: flex; padding: 10px 20px 16px; }
+.issue-chart { flex: 1; width: 100%; min-height: 64px; }
 
 .live-chip {
   padding: 3px 10px;

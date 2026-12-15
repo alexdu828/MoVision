@@ -860,7 +860,7 @@ onBeforeUnmount(() => {
 
 /* ===== 画布 ===== */
 .canvas-tip { font-size: 12px; color: var(--c-text-muted); margin-bottom: 10px; }
-.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
+.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background-color: var(--c-card); background-image: radial-gradient(circle, var(--c-canvas-dot) 1.5px, transparent 2px); background-size: 22px 22px; overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
 .biz-canvas { display: block; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .biz-node { cursor: grab; }

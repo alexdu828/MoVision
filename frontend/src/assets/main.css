@@ -77,6 +77,7 @@
   --c-sidebar:   #FFFFFF;
   --c-card:      #FFFFFF;
   --c-border:    #E0E0E0;  /* Gray 20 发丝线 */
+  --c-canvas-dot: rgba(22, 22, 22, 0.12);  /* 业务视图画布点阵（light） */
 
   /* 文本 — Carbon Grays */
   --c-text:      #161616;  /* Gray 100 */
@@ -208,6 +209,7 @@
   --c-sidebar:   #262626;  /* g90 侧栏 */
   --c-card:      #262626;  /* g90 卡片 */
   --c-border:    #393939;  /* g80 发丝线 */
+  --c-canvas-dot: rgba(244, 244, 244, 0.12);  /* 业务视图画布点阵（dark） */
 
   /* 文本 */
   --c-text:      #F4F4F4;  /* g10 */

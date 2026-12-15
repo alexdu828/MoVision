@@ -141,10 +141,12 @@
   /* 品牌 — Carbon: 无渐变无光晕（层次只用背景色分层表达） */
   --gradient-brand:        #0F62FE;  /* 压平为纯 Blue 60（background 语境兜底） */
   --shadow-glow-primary:   none;
-  --c-header-bg:           #FFFFFF;  /* P1 白色平面顶栏（P2 改 #161616 黑顶栏并同步 Layout 文字反白） */
+  --c-header-bg:           #161616;  /* 黑顶栏（OD UI Shell · 双主题一致） */
+  --c-header-line:         transparent;  /* 黑顶栏下无分隔线（light 内容区 #f4f4f4 自分离） */
   --c-active-bg:           #E0E0E0;  /* Gray 20 激活底 */
-  --c-active-border:       #0F62FE;  /* 3px 蓝竖条（P2 侧栏） */
-  --c-active-color:        #161616;  /* ink + 蓝条 */
+  --c-active-border:       #0F62FE;  /* 3px 蓝竖条（侧栏激活） */
+  --c-active-color:        #161616;  /* 激活文字 ink */
+  --c-nav-hover:           #E8E8E8;  /* 导航 hover 底（OD：字色不变） */
   --c-tag-ok-border:       rgba(36,161,72,0.35);
   --c-tag-danger-border:   rgba(218,30,40,0.35);
   --c-tag-info-border:     rgba(15,98,254,0.30);
@@ -269,10 +271,12 @@
   /* Carbon dark: 无渐变无光晕 */
   --gradient-brand:        #0F62FE;  /* dark 主按钮仍 Blue 60 底白字（Carbon 规范） */
   --shadow-glow-primary:   none;
-  --c-header-bg:           #161616;  /* 黑顶栏（dark 原本即深，先行落地） */
+  --c-header-bg:           #161616;  /* 黑顶栏（与 light 一致） */
+  --c-header-line:         #393939;  /* g80 分隔线（dark 画布即 #161616 需线分离） */
   --c-active-bg:           #393939;  /* g80 激活底 */
   --c-active-border:       #78A9FF;  /* Blue 40 竖条 */
   --c-active-color:        #F4F4F4;
+  --c-nav-hover:           #393939;  /* g80 导航 hover（与激活同层，靠蓝条+600 区分） */
   --c-tag-ok-border:       rgba(66,190,101,0.35);
   --c-tag-danger-border:   rgba(250,77,86,0.35);
   --c-tag-info-border:     rgba(120,169,255,0.30);

@@ -34,16 +34,18 @@ defineProps<{ title: string; desc?: string }>()
 .page-title {
   margin: 0;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 18px;
+  font-size: 20px;  /* OD: 页标题 20px/600 */
   font-weight: 600;
   color: var(--c-heading);
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+  letter-spacing: 0;
+  line-height: 28px;
 }
 .page-desc {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--c-text-muted);
+  margin: 4px 0 0;
+  font-size: 14px;  /* OD: 描述 14px #525252 */
+  line-height: 21px;
+  letter-spacing: 0.16px;
+  color: var(--c-text-sub);
 }
 .page-head-actions {
   display: flex;

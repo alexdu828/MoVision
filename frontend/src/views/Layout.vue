@@ -2,24 +2,7 @@
   <div class="layout">
     <el-container style="height: 100dvh">
       <!-- 侧边栏 -->
-      <el-aside :width="isCollapsed ? '64px' : '220px'" class="sidebar">
-        <!-- Logo -->
-        <div class="sidebar-header">
-          <img v-if="logoSrc" :src="logoSrc" class="logo-img" alt="logo" />
-          <div v-else class="logo-tile">
-            <svg width="17" height="17" viewBox="0 0 18 18" fill="none">
-              <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="white" stroke-width="1.5"/>
-              <circle cx="9" cy="9" r="2.2" fill="white"/>
-            </svg>
-          </div>
-          <Transition name="fade">
-            <div v-if="!isCollapsed" class="logo-text">
-              <div class="logo-name">{{ systemTitle }}</div>
-              <div class="logo-sub">ZABBIX INSPECT</div>
-            </div>
-          </Transition>
-        </div>
-
+      <el-aside :width="isCollapsed ? '64px' : '240px'" class="sidebar">
         <el-menu :default-active="route.path" :collapse="isCollapsed" :router="true" class="sidebar-menu">
           <el-menu-item index="/dashboard">
             <svg width="17" height="17" viewBox="0 0 17 17" fill="none">
@@ -80,14 +63,15 @@
           </el-menu-item>
         </el-menu>
 
-        <!-- 底部: 版本 + 折叠 -->
-        <div class="sidebar-footer">
-          <div v-if="!isCollapsed" class="version-tag">v1.9.2</div>
+        <!-- 底部: 折叠行 + 版本（OD side-foot） -->
+        <div class="sidebar-footer" :class="{ 'is-collapsed': isCollapsed }">
           <button class="collapse-btn" @click="isCollapsed = !isCollapsed" :title="isCollapsed ? '展开' : '折叠'" :aria-label="isCollapsed ? '展开' : '折叠'">
-            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
+            <svg width="16" height="16" viewBox="0 0 15 15" fill="none" :style="{ transform: isCollapsed ? 'rotate(180deg)' : 'none' }">
               <path d="M9.5 11.5L5.5 7.5l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
+            <span v-if="!isCollapsed" class="collapse-label">收起导航</span>
           </button>
+          <div v-if="!isCollapsed" class="version-tag">v1.9.2</div>
         </div>
       </el-aside>
 
@@ -95,6 +79,20 @@
         <!-- 顶栏: 状态感知 + 用户区 (Figma 对齐) -->
         <el-header class="header">
           <div class="header-left">
+            <!-- 品牌（OD UI Shell：顶栏左置，黑底反白） -->
+            <div class="top-brand">
+              <img v-if="logoSrc" :src="logoSrc" class="logo-img" alt="logo" />
+              <div v-else class="logo-tile">
+                <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
+                  <path d="M9 1.5L16 5.5V12.5L9 16.5L2 12.5V5.5L9 1.5Z" stroke="white" stroke-width="1.5"/>
+                  <circle cx="9" cy="9" r="2.2" fill="white"/>
+                </svg>
+              </div>
+              <div class="logo-text">
+                <div class="logo-name">{{ systemTitle }}</div>
+                <div class="logo-sub">ZABBIX INSPECT</div>
+              </div>
+            </div>
             <span v-if="zabbixInfo" class="h-status" :class="zabbixInfo.server_status === 'connected' ? 'is-ok' : 'is-err'">
               <span class="h-status-dot" />
               Zabbix {{ zabbixInfo.server_status === 'connected' ? '运行正常' : '未连接' }}
@@ -120,6 +118,7 @@
             <button class="icon-btn theme-toggle" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
               <el-icon><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
             </button>
+            <span class="top-divider" aria-hidden="true"></span>
             <el-dropdown @command="handleCommand">
               <span class="user-info">
                 <span class="user-avatar">{{ (authStore.username || 'A')[0] }}</span>
@@ -324,149 +323,141 @@ async function handleCommand(command: string) {
   flex-direction: column;
 }
 
-/* Logo 区 */
-.sidebar-header {
-  height: 64px;
+/* 品牌区（OD UI Shell：顶栏左置 · 黑底反白 · 双主题一致用字面量） */
+.top-brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--c-border);
+  gap: 12px;
   flex-shrink: 0;
+  margin-right: 8px;
 }
-
 .logo-tile {
-  width: 34px; height: 34px;
-  border-radius: 10px;
+  width: 28px; height: 28px;
+  border-radius: 0;
   flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: var(--gradient-brand);
-  box-shadow: var(--shadow-glow-primary);
+  background: #0F62FE;  /* Carbon 品牌色双主题一致（OD --app-brand） */
 }
-.logo-img { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+.logo-img { width: 28px; height: 28px; border-radius: 0; object-fit: cover; flex-shrink: 0; }
 
-.logo-text { min-width: 0; }
+.logo-text { min-width: 0; line-height: 1.25; }
 .logo-name {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-weight: 600;
-  font-size: 15px;
-  color: var(--c-text);
-  letter-spacing: -0.01em;
+  font-size: 14px;
+  color: #FFFFFF;
+  letter-spacing: 0.16px;
   white-space: nowrap;
 }
 .logo-sub {
   font-size: 9.5px;
-  color: var(--c-active-color, #f6862a);
+  color: #8D8D8D;
   letter-spacing: 0.1em;
-  margin-top: 2px;
+  margin-top: 1px;
   white-space: nowrap;
 }
 
-.fade-enter-active, .fade-leave-active { transition: opacity 0.15s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-/* 主导航 */
+/* 主导航（OD：行高 48 · 14px · 图标 20px · hover 仅底色 · 激活 = 底 + 600 + 左 3px 竖条） */
 .sidebar-menu {
   border-right: none !important;
   flex: 1;
-  padding: 12px 8px;
+  padding: 8px 0;
   width: 100% !important;
   overflow-y: auto;
 }
 
 .sidebar-menu .el-menu-item {
-  margin: 2px 0;
-  border-radius: 12px;
-  height: 42px;
-  line-height: 42px;
-  color: var(--c-text-muted);
-  font-size: 13px;
-  padding: 0 12px !important;
-  transition: all 0.18s ease;
+  margin: 0;
+  border-radius: 0;
+  height: 48px;
+  line-height: 48px;
+  color: var(--c-text-sub);
+  font-size: 14px;
+  letter-spacing: 0.16px;
+  padding: 0 16px !important;
+  transition: background 0.11s ease-out;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  white-space: nowrap;
 }
 .sidebar-menu .el-menu-item:hover {
-  background: var(--c-blue-soft);
-  color: var(--c-blue);
+  background: var(--c-nav-hover);
+  color: var(--c-text-sub);
 }
 .sidebar-menu .el-menu-item.is-active {
   background: var(--c-active-bg);
-  border: 1px solid var(--c-active-border);
+  border: none;
   color: var(--c-active-color);
   font-weight: 600;
-}
-.sidebar-menu .el-menu-item.is-active::after {
-  content: '';
-  margin-left: auto;
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--c-active-color);
-  flex-shrink: 0;
+  box-shadow: inset 3px 0 0 var(--c-active-border);
 }
 .sidebar-menu .el-menu-item .el-menu-tooltip__trigger {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .sidebar-menu .el-menu-item svg,
 .sidebar-menu .el-menu-item .el-menu-tooltip__trigger svg {
   flex-shrink: 0;
+  width: 20px;
+  height: 20px;
 }
 
-/* collapsed */
+/* collapsed：64px 图标轨，图标居中，仅 tooltip（OD） */
 .el-menu--collapse { width: 64px; }
 .el-menu--collapse .el-menu-item {
   padding: 0 !important;
   justify-content: center;
 }
 .el-menu--collapse .el-menu-item span { display: none; }
-.el-menu--collapse .el-menu-item.is-active::after { display: none; }
 
-/* 底部: 版本 + 折叠 */
+/* 底部（OD side-foot：48px 折叠行 + Mono 版本） */
 .sidebar-footer {
-  padding: 8px 8px 14px;
   border-top: 1px solid var(--c-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  align-items: center;
-}
-.version-tag {
-  font-size: 10px;
-  color: var(--c-text-muted);
-  letter-spacing: 0.04em;
+  flex-shrink: 0;
 }
 .collapse-btn {
   width: 100%;
-  max-width: 190px;
-  height: 32px;
+  height: 48px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  border: 1px solid var(--c-border);
-  border-radius: 10px;
-  background: var(--c-soft-bg);
+  gap: 12px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
   color: var(--c-text-sub);
-  transition: all 0.15s;
+  font-size: 14px;
+  letter-spacing: 0.16px;
+  transition: background 0.11s ease-out;
 }
-.collapse-btn:hover { background: var(--c-blue-soft); color: var(--c-blue); }
-.collapse-btn svg { transition: transform 0.2s ease; }
+.collapse-btn:hover { background: var(--c-nav-hover); }
+.collapse-btn svg { transition: transform 0.2s ease; flex-shrink: 0; }
+.collapse-label { white-space: nowrap; }
+.version-tag {
+  padding: 0 16px 14px;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--c-text-sub);
+  letter-spacing: 0.32px;
+}
+.sidebar-footer.is-collapsed .collapse-btn { justify-content: center; padding: 0; }
 
-/* 顶栏 */
+/* 顶栏（OD UI Shell：48px 黑底反白 · 双主题一致） */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   background: var(--c-header-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--c-border);
-  padding: 0 20px;
-  height: 56px;
+  border-bottom: 1px solid var(--c-header-line);
+  padding: 0 16px;
+  height: 48px;
+  flex-shrink: 0;
 }
 
 .header-left {
@@ -477,38 +468,33 @@ async function handleCommand(command: string) {
   overflow: hidden;
   white-space: nowrap;
 }
+/* 状态感知（保留功能换皮：黑底上语义圆点 + 白字，去 pill 容器） */
 .h-status {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px;
-  border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.16px;
+  color: #FFFFFF;
   flex-shrink: 0;
+  white-space: nowrap;
 }
-.h-status.is-ok {
-  background: var(--c-ok-soft);
-  border: 1px solid var(--c-tag-ok-border, rgba(34,211,165,0.3));
-  color: var(--c-ok);
-}
-.h-status.is-err {
-  background: var(--c-danger-soft);
-  border: 1px solid var(--c-tag-danger-border, rgba(244,63,94,0.3));
-  color: var(--c-danger);
-}
+.h-status.is-ok .h-status-dot { background: #42BE65; }
+.h-status.is-err .h-status-dot { background: #FA4D56; }
 .h-status-dot {
   width: 6px; height: 6px;
   border-radius: 50%;
-  background: currentColor;
+  background: #42BE65;
   animation: pulse-dot 2s infinite;
+  flex-shrink: 0;
 }
-.h-meta { font-size: 11px; color: var(--c-text-secondary); white-space: nowrap; }
-.h-meta.sep { color: var(--c-border); }
-.h-meta i { font-style: normal; color: var(--c-text-muted); }
-.h-meta b { font-weight: 400; color: var(--c-text); }
-.h-meta.ai-off { color: var(--c-text-muted); }
+.h-meta { font-size: 12px; color: #C6C6C6; white-space: nowrap; }
+.h-meta.sep { color: #525252; }
+.h-meta i { font-style: normal; color: #8D8D8D; }
+.h-meta b { font-weight: 400; color: #FFFFFF; }
+.h-meta.ai-off { color: #8D8D8D; }
 
 .header-right {
   display: flex;
@@ -517,58 +503,67 @@ async function handleCommand(command: string) {
   flex-shrink: 0;
 }
 .header-clock {
-  font-family: 'IBM Plex Mono', monospace;
-  font-size: 11px;
-  color: var(--c-text-sub);
-  background: var(--c-soft-bg);
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--c-border);
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 12px;
+  color: #C6C6C6;
+  letter-spacing: 0.32px;
+  white-space: nowrap;
 }
+/* OD：图标点击面 48×48 透明无边框，hover #393939 */
 .icon-btn {
-  width: 32px; height: 32px;
+  width: 48px; height: 48px;
   display: flex; align-items: center; justify-content: center;
-  border: 1px solid var(--c-border);
-  border-radius: 10px;
-  background: var(--c-soft-bg);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
-  color: var(--c-text-sub);
-  font-size: 15px;
-  transition: all 0.15s;
+  color: #C6C6C6;
+  font-size: 20px;
+  transition: background 0.11s ease-out, color 0.11s ease-out;
 }
-.icon-btn:hover { background: var(--c-blue-soft); color: var(--c-blue); }
+.icon-btn:hover { background: #393939; color: #FFFFFF; }
 
+.top-divider {
+  width: 1px;
+  height: 24px;
+  background: #525252;
+  flex: none;
+}
+
+/* OD：用户区无容器 · 圆形头像 #393939/#525252 边 */
 .user-info {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 12px 4px 4px;
-  border-radius: 10px;
-  border: 1px solid var(--c-border);
-  background: var(--c-soft-bg);
+  padding: 0 0 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
   outline: none;
-  transition: border-color 0.15s;
 }
-.user-info:hover { border-color: var(--c-active-border); }
 .user-avatar {
-  width: 26px; height: 26px;
-  border-radius: 8px;
-  background: var(--gradient-brand);
-  color: #fff;
+  width: 24px; height: 24px;
+  border-radius: 50%;
+  background: #393939;
+  border: 1px solid #525252;
+  color: #FFFFFF;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-weight: 600;
+  font-weight: 500;
   font-size: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 .user-name {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
-  color: var(--c-active-color);
+  letter-spacing: 0.16px;
+  color: #FFFFFF;
+  white-space: nowrap;
 }
-.user-caret { color: var(--c-text-muted); flex-shrink: 0; }
+.user-caret { color: #C6C6C6; flex-shrink: 0; }
 
 .main-content {
   background: var(--c-bg);
@@ -590,7 +585,7 @@ async function handleCommand(command: string) {
   .header-left { gap: 6px; }
 }
 @media (max-width: 640px) {
-  .sidebar-header .logo-text { display: none; }
+  .top-brand .logo-text { display: none; }
 }
 
 

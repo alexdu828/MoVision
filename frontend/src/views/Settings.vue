@@ -244,7 +244,7 @@
 
           <el-divider />
           <el-form-item label=" ">
-            <el-button size="small" @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
+            <el-button @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
               {{ aiTestResult === 'ok' ? '✓ ' + aiTestMsg : aiTestResult === 'fail' ? '✗ ' + aiTestMsg : '测试 AI 连接' }}
             </el-button>
             <el-button type="primary" :loading="savingAI" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>

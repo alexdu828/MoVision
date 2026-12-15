@@ -532,6 +532,9 @@ class BizEdgeIn(BaseModel):
     target_id: int
     strength: str = Field(default="strong", pattern="^(strong|weak)$")
     item_links: list[dict] = Field(default_factory=list)  # [{source_key,target_key}]；空=节点级关联
+    source_side: str | None = Field(default=None, pattern="^(top|right|bottom|left)$")  # 连接点边；空=自动
+    target_side: str | None = Field(default=None, pattern="^(top|right|bottom|left)$")
+    style: dict | None = None  # 线条样式 {shape,color,width,dash}；空=默认
 
 
 class BizChainSave(BaseModel):
@@ -585,6 +588,9 @@ class BizEdgeOut(BaseModel):
     target_id: int
     strength: str
     item_links: list[dict] = Field(default_factory=list)
+    source_side: str | None = None
+    target_side: str | None = None
+    style: dict | None = None
 
 
 class BizChainOut(BaseModel):

@@ -60,7 +60,7 @@
       </PageHeader>
 
       <div class="canvas-tip">
-        拖动节点调整布局；从节点右侧圆点拖到另一节点建立依赖（source 依赖 target）；点节点/边在右侧配置，点空白收起面板。
+        拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型（直线/自然曲线）与线条样式；点节点/边在右侧配置，点空白收起面板。
       </div>
 
       <div v-loading="canvasLoading" class="canvas-wrap">
@@ -75,25 +75,24 @@
             <marker id="biz-arrow-active" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-active" />
             </marker>
+            <!-- 自定义色箭头：按去重颜色动态生成，与 edgeArrow 的 biz-arrow-c{i} 对应 -->
+            <marker v-for="(c, ci) in customArrowColors" :id="`biz-arrow-c${ci}`"
+              markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" :style="{ fill: c }" />
+            </marker>
           </defs>
           <!-- 空白背景：点击收起面板 -->
           <rect :width="canvasW" :height="canvasH" fill="transparent" @click="selection = null" />
 
-          <!-- 依赖边 -->
+          <!-- 依赖边：path 渲染（直线/自然曲线），内联样式优先于 class -->
           <g v-for="e in edges" :key="'e' + e.id">
-            <template v-if="edgeEndpoints(e)">
-              <line
-                :x1="edgeEndpoints(e)!.x1" :y1="edgeEndpoints(e)!.y1"
-                :x2="edgeEndpoints(e)!.x2" :y2="edgeEndpoints(e)!.y2"
+            <template v-if="edgePath(e)">
+              <path :d="edgePath(e)!.d" fill="none"
                 class="biz-edge" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
-                :marker-end="`url(#${isEdgeSelected(e) ? 'biz-arrow-active' : e.strength === 'weak' ? 'biz-arrow-weak' : 'biz-arrow'})`"
-              />
-              <line
-                :x1="edgeEndpoints(e)!.x1" :y1="edgeEndpoints(e)!.y1"
-                :x2="edgeEndpoints(e)!.x2" :y2="edgeEndpoints(e)!.y2"
+                :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
+              <path :d="edgePath(e)!.d" fill="none"
                 stroke="transparent" stroke-width="14" class="edge-hit"
-                @click.stop="selectEdge(e)"
-              />
+                @click.stop="selectEdge(e)" />
             </template>
           </g>
 
@@ -113,9 +112,9 @@
               :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
             <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
             <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
-            <!-- 连线手柄 -->
-            <circle :cx="NODE_W" :cy="NODE_H / 2" r="6" class="link-handle"
-              @pointerdown.stop="startLink(n, $event)">
+            <!-- 连线手柄：四边各一个 -->
+            <circle v-for="sd in SIDES" :key="sd" :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="5" class="link-handle"
+              @pointerdown.stop="startLink(n, sd, $event)">
               <title>拖到另一节点建立依赖</title>
             </circle>
           </g>
@@ -240,6 +239,40 @@
               <el-radio value="weak">弱依赖（故障降级为告警）</el-radio>
             </el-radio-group>
           </el-form-item>
+          <el-form-item label="线条样式">
+            <div class="edge-style">
+              <div class="edge-style-row">
+                <span class="edge-style-label">线型</span>
+                <el-radio-group :model-value="selectedEdge.style?.shape || 'line'"
+                  @change="v => setEdgeStyle('shape', v)">
+                  <el-radio value="line">直线</el-radio>
+                  <el-radio value="curve">自然曲线</el-radio>
+                </el-radio-group>
+              </div>
+              <div class="edge-style-row">
+                <span class="edge-style-label">虚实</span>
+                <el-select :model-value="selectedEdge.style?.dash || 'default'" style="width:170px"
+                  @change="v => setEdgeStyle('dash', v)">
+                  <el-option value="default" label="跟随语义（弱依赖虚线）" />
+                  <el-option value="solid" label="实线" />
+                  <el-option value="dashed" label="虚线" />
+                  <el-option value="dotted" label="点线" />
+                </el-select>
+              </div>
+              <div class="edge-style-row">
+                <span class="edge-style-label">颜色</span>
+                <el-color-picker :model-value="selectedEdge.style?.color"
+                  @change="v => setEdgeStyle('color', v)" />
+                <span class="drawer-tip">空 = 按强度/选中态</span>
+              </div>
+              <div class="edge-style-row">
+                <span class="edge-style-label">粗细</span>
+                <el-input-number :model-value="selectedEdge.style?.width" :min="1" :max="6" :step="0.5" :precision="1"
+                  style="width:120px" @change="v => setEdgeStyle('width', v)" />
+                <span class="drawer-tip">px，空 = 默认</span>
+              </div>
+            </div>
+          </el-form-item>
           <el-form-item label="监控项级关联">
             <div class="item-links">
               <div v-for="(lk, i) in selectedEdge.item_links" :key="i" class="item-link-row">
@@ -322,12 +355,38 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI, templateAPI } from '@/api'
 import type {
-  BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge,
+  BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
   BizSeverity, BizChainSavePayload, BizHostItem,
 } from '@/api/types'
 
 const NODE_W = 160
 const NODE_H = 64
+
+/** 四边连接点：手柄位置（节点局部坐标）与外法线（曲线控制点/箭头朝向用） */
+const SIDES = ['top', 'right', 'bottom', 'left'] as const
+type Side = BizEdgeSide
+const SIDE_N: Record<Side, [number, number]> = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] }
+
+function portLocal(sd: Side) {
+  if (sd === 'top') return { x: NODE_W / 2, y: 0 }
+  if (sd === 'right') return { x: NODE_W, y: NODE_H / 2 }
+  if (sd === 'bottom') return { x: NODE_W / 2, y: NODE_H }
+  return { x: 0, y: NODE_H / 2 }
+}
+function portPoint(n: BizNode, sd: Side) {
+  const p = portLocal(sd)
+  return { x: n.pos_x + p.x, y: n.pos_y + p.y }
+}
+function isSide(v: unknown): v is Side {
+  return v === 'top' || v === 'right' || v === 'bottom' || v === 'left'
+}
+/** 未显式指定边时的自动选边：取中心偏移主导轴（兼容存量边，随节点拖动自适应） */
+function autoSides(s: BizNode, t: BizNode): [Side, Side] {
+  const dx = t.pos_x - s.pos_x
+  const dy = t.pos_y - s.pos_y
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right']
+  return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
+}
 
 const CHECK_TYPES: Record<string, string> = {
   cpu_usage: 'CPU 使用率', cpu_load: 'CPU 负载', memory_usage: '内存使用率',
@@ -642,6 +701,17 @@ function removeEdge(e: BizEdge) {
   dirty.value = true
 }
 
+/** 写入边线条样式：null/undefined/空串/'default' = 删除该项（回退语义默认） */
+function setEdgeStyle(key: keyof BizEdgeStyle, val: unknown) {
+  const e = selectedEdge.value
+  if (!e) return
+  const st: Record<string, unknown> = { ...(e.style || {}) }
+  if (val == null || val === '' || val === 'default') delete st[key]
+  else st[key] = val
+  e.style = Object.keys(st).length ? (st as BizEdgeStyle) : null
+  dirty.value = true
+}
+
 /** Kahn 拓扑环检测（与后端 detect_cycle 同口径）：返回是否有环 */
 function hasCycle(extra?: { source_id: number; target_id: number }): boolean {
   const ids = nodes.value.map(n => n.id)
@@ -666,7 +736,7 @@ function hasCycle(extra?: { source_id: number; target_id: number }): boolean {
   return seen !== ids.length
 }
 
-function tryAddEdge(sourceId: number, targetId: number) {
+function tryAddEdge(sourceId: number, targetId: number, sourceSide: Side, targetSide: Side) {
   if (sourceId === targetId) return
   if (edges.value.some(e => e.source_id === sourceId && e.target_id === targetId)) {
     ElMessage.info('该依赖边已存在')
@@ -676,7 +746,10 @@ function tryAddEdge(sourceId: number, targetId: number) {
     ElMessage.warning('该连线会形成循环依赖，已阻止')
     return
   }
-  const e: BizEdge = { id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId, strength: 'strong', item_links: [] }
+  const e: BizEdge = {
+    id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId,
+    strength: 'strong', item_links: [], source_side: sourceSide, target_side: targetSide, style: null,
+  }
   edges.value.push(e)
   dirty.value = true
   selectEdge(e)
@@ -685,7 +758,7 @@ function tryAddEdge(sourceId: number, targetId: number) {
 // ==================== 画布交互：拖拽 / 连线 ====================
 const svgEl = ref<SVGSVGElement | null>(null)
 const dragging = ref<{ id: number; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null)
-const linking = ref<{ sourceId: number; x1: number; y1: number; x2: number; y2: number } | null>(null)
+const linking = ref<{ sourceId: number; sourceSide: Side; x1: number; y1: number; x2: number; y2: number } | null>(null)
 
 function svgPoint(ev: PointerEvent) {
   const el = svgEl.value
@@ -724,11 +797,12 @@ function onDragUp() {
   if (d && !d.moved) selection.value = { kind: 'node', id: d.id }
 }
 
-function startLink(n: BizNode, ev: PointerEvent) {
+function startLink(n: BizNode, sd: Side, ev: PointerEvent) {
   if (ev.button !== 0) return
   ev.preventDefault()
   const p = svgPoint(ev)
-  linking.value = { sourceId: n.id, x1: n.pos_x + NODE_W, y1: n.pos_y + NODE_H / 2, x2: p.x, y2: p.y }
+  const port = portPoint(n, sd)
+  linking.value = { sourceId: n.id, sourceSide: sd, x1: port.x, y1: port.y, x2: p.x, y2: p.y }
   window.addEventListener('pointermove', onLinkMove)
   window.addEventListener('pointerup', onLinkUp)
 }
@@ -749,28 +823,82 @@ function onLinkUp(ev: PointerEvent) {
   const p = svgPoint(ev)
   const target = nodes.value.find(n => n.id !== l.sourceId
     && p.x >= n.pos_x && p.x <= n.pos_x + NODE_W && p.y >= n.pos_y && p.y <= n.pos_y + NODE_H)
-  if (target) tryAddEdge(l.sourceId, target.id)
+  if (!target) return
+  // 目标边 = 落点距目标节点最近的连接点
+  let ts: Side = 'left'
+  let best = Infinity
+  for (const sd of SIDES) {
+    const pp = portPoint(target, sd)
+    const d2 = (pp.x - p.x) ** 2 + (pp.y - p.y) ** 2
+    if (d2 < best) { best = d2; ts = sd }
+  }
+  tryAddEdge(l.sourceId, target.id, l.sourceSide, ts)
 }
 
-/** 边端点：两节点中心连线裁剪到各自矩形边界，箭头落在 target 边框上 */
+/** 边端点：两侧连接点相连（显式保存的边优先，否则按相对位置自动选）；
+ * 目标端点沿法线外偏 2px，箭头尖恰好落在节点边框上 */
 function edgeEndpoints(e: BizEdge) {
   const s = nodes.value.find(n => n.id === e.source_id)
   const t = nodes.value.find(n => n.id === e.target_id)
   if (!s || !t) return null
-  const cs = { x: s.pos_x + NODE_W / 2, y: s.pos_y + NODE_H / 2 }
-  const ct = { x: t.pos_x + NODE_W / 2, y: t.pos_y + NODE_H / 2 }
-  const exit = (c: { x: number; y: number }, toward: { x: number; y: number }) => {
-    const dx = toward.x - c.x
-    const dy = toward.y - c.y
-    if (!dx && !dy) return c
-    const sx = dx ? (NODE_W / 2 + 4) / Math.abs(dx) : Infinity
-    const sy = dy ? (NODE_H / 2 + 4) / Math.abs(dy) : Infinity
-    const k = Math.min(sx, sy)
-    return { x: c.x + dx * k, y: c.y + dy * k }
+  const [aS, aT] = autoSides(s, t)
+  const ss = isSide(e.source_side) ? e.source_side : aS
+  const ts = isSide(e.target_side) ? e.target_side : aT
+  const p1 = portPoint(s, ss)
+  const p2 = portPoint(t, ts)
+  const [tnx, tny] = SIDE_N[ts]
+  return {
+    x1: p1.x, y1: p1.y, nx1: SIDE_N[ss][0], ny1: SIDE_N[ss][1],
+    x2: p2.x + tnx * 2, y2: p2.y + tny * 2, nx2: tnx, ny2: tny,
   }
-  const p1 = exit(cs, ct)
-  const p2 = exit(ct, cs)
-  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }
+}
+
+/** 渲染路径：直线 M..L..，或自然曲线 = 控制点沿两侧外法线外伸的三次贝塞尔 */
+function edgePath(e: BizEdge) {
+  const ep = edgeEndpoints(e)
+  if (!ep) return null
+  if (e.style?.shape !== 'curve') return { d: `M ${ep.x1} ${ep.y1} L ${ep.x2} ${ep.y2}` }
+  const dist = Math.hypot(ep.x2 - ep.x1, ep.y2 - ep.y1)
+  const k = Math.min(140, Math.max(36, dist / 2))
+  const c1x = ep.x1 + ep.nx1 * k
+  const c1y = ep.y1 + ep.ny1 * k
+  const c2x = ep.x2 + ep.nx2 * k
+  const c2y = ep.y2 + ep.ny2 * k
+  return { d: `M ${ep.x1} ${ep.y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ep.x2} ${ep.y2}` }
+}
+
+/** 边内联视觉：选中恒蓝（覆盖自定义色保证可辨）；其余自定义色优先，回退语义默认 */
+function edgeVisual(e: BizEdge): Record<string, string> {
+  const st = e.style || {}
+  const sel = isEdgeSelected(e)
+  const weak = e.strength === 'weak'
+  const out: Record<string, string> = {
+    stroke: sel ? 'var(--c-blue)' : (st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)')),
+    strokeWidth: String(st.width ?? (sel ? 2.2 : 1.6)),
+  }
+  let dash: string | null
+  if (st.dash === 'solid') dash = null
+  else if (st.dash === 'dashed') dash = '6 4'
+  else if (st.dash === 'dotted') dash = '0.1 5'
+  else dash = weak ? '5 4' : null
+  // 内联显式写 none：覆盖 .weak class 的 dasharray，保证「实线」选项对弱依赖也生效
+  out.strokeDasharray = dash ?? 'none'
+  if (st.dash === 'dotted') out.strokeLinecap = 'round'
+  return out
+}
+
+/** 自定义色箭头 marker：去重索引，与 defs 中 biz-arrow-c{i} 对应 */
+const customArrowColors = computed(() =>
+  [...new Set(edges.value.map(e => e.style?.color).filter((c): c is string => !!c))])
+
+function edgeArrow(e: BizEdge) {
+  if (isEdgeSelected(e)) return 'url(#biz-arrow-active)'
+  const c = e.style?.color
+  if (c) {
+    const i = customArrowColors.value.indexOf(c)
+    if (i >= 0) return `url(#biz-arrow-c${i})`
+  }
+  return e.strength === 'weak' ? 'url(#biz-arrow-weak)' : 'url(#biz-arrow)'
 }
 
 // ==================== 保存与状态刷新 ====================
@@ -806,7 +934,11 @@ async function save() {
       pos_x: n.pos_x,
       pos_y: n.pos_y,
     })),
-    edges: edges.value.map(e => ({ id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength, item_links: e.item_links || [] })),
+    edges: edges.value.map(e => ({
+      id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength,
+      item_links: e.item_links || [],
+      source_side: e.source_side ?? null, target_side: e.target_side ?? null, style: e.style ?? null,
+    })),
   }
   saving.value = true
   try {
@@ -902,5 +1034,8 @@ onBeforeUnmount(() => {
 .item-links { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .item-link-row { display: flex; align-items: center; gap: 6px; }
 .item-links-tip { margin-left: 0; }
+.edge-style { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.edge-style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.edge-style-label { width: 30px; flex: none; font-size: 12px; color: var(--c-text-sub); }
 /* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互 */
 </style>

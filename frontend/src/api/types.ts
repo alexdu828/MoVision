@@ -243,6 +243,17 @@ export interface BizNode {
   state: BizNodeState
 }
 
+/** 连接点边：节点上/右/下/左四向锚点 */
+export type BizEdgeSide = 'top' | 'right' | 'bottom' | 'left'
+
+/** 边线条样式：全部可选，空 = 回退语义默认（强依赖灰实线 / 弱依赖灰虚线 / 选中蓝加粗） */
+export interface BizEdgeStyle {
+  shape?: 'line' | 'curve'
+  color?: string
+  width?: number
+  dash?: 'solid' | 'dashed' | 'dotted'
+}
+
 export interface BizEdge {
   id: number
   chain_id: number
@@ -250,6 +261,9 @@ export interface BizEdge {
   target_id: number
   strength: 'strong' | 'weak'
   item_links: BizItemLink[]
+  source_side?: BizEdgeSide | null
+  target_side?: BizEdgeSide | null
+  style?: BizEdgeStyle | null
 }
 
 export interface BizChainDetail extends BizChainListItem {
@@ -277,6 +291,9 @@ export interface BizEdgeSave {
   target_id: number
   strength: 'strong' | 'weak'
   item_links?: BizItemLink[]
+  source_side?: BizEdgeSide | null
+  target_side?: BizEdgeSide | null
+  style?: BizEdgeStyle | null
 }
 
 export interface BizChainSavePayload {

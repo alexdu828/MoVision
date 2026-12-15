@@ -9,6 +9,7 @@ import asyncio
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
@@ -429,6 +430,32 @@ def test_item_links_and_app_items_save_roundtrip(db):
     assert out["nodes"][0]["app_items"] == items2
     got = _call(biz.get_chain, c["id"], db=db, user=VIEWER)
     assert got["edges"][0]["item_links"] == links2
+
+
+def test_edge_sides_and_style_roundtrip(db):
+    """0021：四向连接点边与线条样式 JSON 保存/回读/清空；非法 side 被 schema 拒绝。"""
+    c = _create_chain(db)
+    style = {"shape": "curve", "color": "#2563eb", "width": 2.5, "dash": "dashed"}
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "应用"), _node(-2, "主机", host_id=7)],
+        "edges": [dict(_edge(-1, -2), source_side="right", target_side="left", style=style)],
+        "root_node_ids": [-1],
+    })
+    e0 = detail["edges"][0]
+    assert (e0["source_side"], e0["target_side"]) == ("right", "left")
+    assert e0["style"] == style
+    # 更新既有边：改 side、清空 style（None=回默认）
+    nid, did, eid = detail["nodes"][0]["id"], detail["nodes"][1]["id"], e0["id"]
+    out = _save(db, c["id"], {
+        "nodes": [_node(nid, "应用"), _node(did, "主机", host_id=7)],
+        "edges": [dict(_edge(nid, did, eid=eid), source_side="bottom", target_side="top", style=None)],
+        "root_node_ids": [nid],
+    })
+    assert out["edges"][0]["source_side"] == "bottom"
+    assert out["edges"][0]["style"] is None
+    with pytest.raises(ValidationError):
+        BizChainSave(**{"nodes": [], "edges": [
+            {"source_id": 1, "target_id": 2, "source_side": "middle"}]})
 
 
 def test_legacy_checks_fallback_when_host_bound_but_items_empty(db):

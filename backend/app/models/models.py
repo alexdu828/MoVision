@@ -450,3 +450,9 @@ class BizEdge(Base):
     strength = Column(String(10), nullable=False, default="strong", comment="strong/weak")
     item_links = Column(JSON, default=list,
                         comment="监控项级关联 [{source_key,target_key}]；空=节点级整体关联")
+    source_side = Column(String(10), nullable=True,
+                         comment="源连接点边 top/right/bottom/left；空=前端按相对位置自动")
+    target_side = Column(String(10), nullable=True,
+                         comment="目标连接点边 top/right/bottom/left；空=前端按相对位置自动")
+    style = Column(JSON, nullable=True,
+                   comment="线条样式 {shape:line|curve, color, width, dash}；空=默认")

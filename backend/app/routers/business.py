@@ -259,7 +259,9 @@ def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
     out["nodes"] = [_node_out(n, node_states.get(n.id, {})) for n in nodes]
     out["edges"] = [{"id": e.id, "chain_id": e.chain_id, "source_id": e.source_id,
                      "target_id": e.target_id, "strength": e.strength,
-                     "item_links": e.item_links or []} for e in edges]
+                     "item_links": e.item_links or [],
+                     "source_side": e.source_side, "target_side": e.target_side,
+                     "style": e.style} for e in edges]
     return out
 
 
@@ -399,9 +401,12 @@ async def save_chain(
                 raise HTTPException(status_code=400, detail=f"依赖边不存在: {ed.id}")
             edge.source_id, edge.target_id, edge.strength = src, tgt, ed.strength
             edge.item_links = ed.item_links
+            edge.source_side, edge.target_side = ed.source_side, ed.target_side
+            edge.style = ed.style
         else:
             edge = BizEdge(chain_id=chain_id, source_id=src, target_id=tgt, strength=ed.strength,
-                           item_links=ed.item_links)
+                           item_links=ed.item_links, source_side=ed.source_side,
+                           target_side=ed.target_side, style=ed.style)
             db.add(edge)
             db.flush()
         keep_edges.add(edge.id)

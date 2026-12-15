@@ -204,7 +204,7 @@ def test_plan_report_verdict_banner():
     d = _digest(plan_id=1, period_type="daily", overall_avg_score=85.0)
     html = _render_plan_html(_plan(), d, _snap(), [])
     assert "总体判定" in html or "整体状态" in html
-    assert "#22D3A5" in html  # OK 绿
+    assert "#24a148" in html  # OK 绿
 
 
 def test_plan_report_verdict_danger():
@@ -212,7 +212,7 @@ def test_plan_report_verdict_danger():
     snap = _snap()
     snap["totals"]["avg_score"] = 45.0
     html = _render_plan_html(_plan(), d, snap, [])
-    assert "#F43F5E" in html  # DANGER 红
+    assert "#da1e28" in html  # DANGER 红
 
 
 def test_plan_report_ai_before_tables():
@@ -251,7 +251,7 @@ def test_digest_report_svg_empty_trend():
 def test_digest_report_verdict_banner():
     html = _render_digest_html(_digest(overall_avg_score=82.0), {"prev_period": None}, [])
     assert "总体判定" in html or "整体状态" in html
-    assert "#22D3A5" in html
+    assert "#24a148" in html
 
 
 def test_digest_report_ai_before_table():

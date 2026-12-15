@@ -194,7 +194,7 @@ def _fallback_plan_overview(ai_input: dict) -> str:
         f"平均得分 {t.get('avg_score') if t.get('avg_score') is not None else '-'}。</p>",
     ]
     if ai_input.get("missing_templates"):
-        parts.append(f"<p style='color:#dc2626'>⚠ 缺失模板（当期无成功巡检）："
+        parts.append(f"<p style='color:#da1e28'>⚠ 缺失模板（当期无成功巡检）："
                      f"{escape('、'.join(ai_input['missing_templates']))}</p>")
     cats = ai_input.get("categories") or {}
     if cats:
@@ -231,10 +231,10 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     miss_tr = ""
     if snap["missing"]:
         miss_tr = (
-            "<tr><td style=\"padding:0 28px;\">"
+            "<tr><td style=\"padding:0 24px;\">"
             '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
-            '<tr><td style="background:#FEE2E2;border:1px solid #FDA4AF;border-radius:8px;'
-            'padding:8px 12px;color:#F43F5E;font-size:12px;font-weight:600;">'
+            '<tr><td style="background:#fff1f1;border:1px solid #e0e0e0;'
+            'padding:10px 12px;color:#da1e28;font-size:12px;font-weight:600;">'
             f"⚠ 以下模板本期未执行或执行失败：{escape('、'.join(snap['missing']))}</td></tr>"
             "</table></td></tr>"
         )
@@ -283,7 +283,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                        + "</tr>")
 
     ai_body = digest.ai_overview or (
-        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+        '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
     pieces = rst.brand_header(title, meta)
@@ -298,7 +298,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
                           rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
 
-    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · "
+    footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")
     head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
@@ -485,7 +485,8 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
 
 _STATUS_LABEL = {"healthy": "正常", "warning": "告警", "error": "错误",
                  "critical": "严重", "unknown": "未知"}
-_STATUS_COLOR = {"healthy": rst.OK, "warning": rst.WARN, "error": rst.DANGER,
+# 状态文字色（warning 用正文色：黄字白底不可读；警示语义由判定条左竖条承载）
+_STATUS_COLOR = {"healthy": rst.OK, "warning": rst.TEXT, "error": rst.DANGER,
                  "critical": rst.DANGER, "unknown": rst.FAINT}
 
 # 状态 → 展示分兜底（与 health_scorer.SEVERITY_SCORE 同口径）
@@ -593,23 +594,24 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
 
 
 def _chain_status_banner(status: dict) -> str:
-    """链状态判定条（结论先行）：状态色点 + 服务分。"""
+    """链状态判定条（结论先行）：Carbon 通知样式（3px 语义左竖条 + Gray 10 底）。"""
     st = status.get("status", "unknown")
-    color = _STATUS_COLOR.get(st, rst.FAINT)
-    bg = {"healthy": "#ECFDF5", "warning": "#FFFBEB",
-          "error": "#FEF2F2", "critical": "#FEF2F2"}.get(st, "#F1F5F9")
+    color = {"healthy": rst.OK, "warning": rst.WARN,
+             "error": rst.DANGER, "critical": rst.DANGER}.get(st, rst.FAINT)
     score = status.get("score")
     note = f"服务分 {score}" if score is not None else "无可用服务分"
     return (
         '<tr><td style="padding:14px 24px 0;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
-        f'<tr><td style="background:{bg};border:1px solid {color}33;border-radius:10px;padding:10px 14px;">'
-        f'<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{color};'
-        'margin-right:8px;vertical-align:middle;"></span>'
-        f'<span style="font-size:14px;font-weight:800;color:{color};vertical-align:middle;">'
+        '<tr>'
+        f'<td width="3" bgcolor="{color}" style="background:{color};font-size:0;'
+        f'line-height:0;">&nbsp;</td>'
+        '<td style="background:#f4f4f4;padding:14px 18px;">'
+        f'<span style="font-size:14px;font-weight:600;color:#161616;">'
         f'链状态：{_STATUS_LABEL.get(st, st)}</span>'
-        f'<span style="font-size:12px;color:{rst.TEXT};margin-left:10px;vertical-align:middle;">{escape(note)}</span>'
-        '</td></tr></table></td></tr>'
+        f'<span style="font-size:14px;color:#525252;margin-left:8px;">{escape(note)}</span>'
+        '</td>'
+        '</tr></table></td></tr>'
     )
 
 
@@ -695,7 +697,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
         issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4) + "</tr>"
 
     ai_body = digest.ai_overview or (
-        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+        '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
     pieces = rst.brand_header(title, meta)
     pieces += _chain_status_banner(status)
@@ -709,7 +711,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     pieces += rst.section("异常明细（Top" + (f" {len(data['top_issues'])}" if data["top_issues"] else " 无") + "）",
                           rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
 
-    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · "
+    footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
     head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'

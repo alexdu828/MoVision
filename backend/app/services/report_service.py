@@ -110,7 +110,7 @@ class ReportService:
     def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, duration_results: list | None = None, period: str | None = None) -> str:
         """生成 HTML 巡检报告（含矩阵总览、TOP排名、告警列表、AI分析）"""
         # 与站内/综合报告一致的语义色（文本级取深一档保证白底可读）
-        sev_color = {"healthy": "#475569", "warning": "#D97706", "error": "#DC2626", "critical": "#BE123C", "unknown": "#94A3B8"}
+        sev_color = {"healthy": "#525252", "warning": "#161616", "error": "#da1e28", "critical": "#da1e28", "unknown": "#8d8d8d"}
         sev_label = {"healthy": "健康", "warning": "告警", "error": "错误", "critical": "严重", "unknown": "未知"}
         sev_icon = {"healthy": "●", "warning": "▲", "error": "■", "critical": "■", "unknown": "○"}
 
@@ -289,7 +289,7 @@ class ReportService:
                     inst, r = inst_results[0]
                     val = r.current_value
                     unit = (r.unit or "").strip()
-                    sev_clr = sev_color.get(r.severity, "#333")
+                    sev_clr = sev_color.get(r.severity, "#161616")
                     label = f'<span class="inst-tag">{escape(inst)}</span> ' if inst else ""
                     unit_html = f'<span class="val-unit">{escape(unit)}</span>' if unit else ""
                     cells += f'<td class="{td_cls} matrix-val">{label}<span class="val-num" style="color:{sev_clr}">{escape(val)}</span>{unit_html}</td>'
@@ -298,7 +298,7 @@ class ReportService:
                     inst_results.sort(key=lambda x: x[0])
                     parts = []
                     for inst, r in inst_results:
-                        sev_clr = sev_color.get(r.severity, "#333")
+                        sev_clr = sev_color.get(r.severity, "#161616")
                         name = f'<span class="mii-name">{escape(inst)}</span>' if inst else ""
                         val_text = r.current_value
                         unit = (r.unit or "").strip()
@@ -308,7 +308,7 @@ class ReportService:
 
             matrix_rows += f"""<tr>
                 <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{escape(hname)}</span></td>
-                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=80 and "#059669" or host_scores.get(hname,0)>=60 and "#D97706" or "#E11D48"}">{int(host_scores.get(hname,0))}</span></td>
+                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=80 and "#24a148" or host_scores.get(hname,0)>=60 and "#161616" or "#da1e28"}">{int(host_scores.get(hname,0))}</span></td>
                 {cells}
             </tr>"""
 
@@ -353,17 +353,17 @@ class ReportService:
             rows = ""
             for idx, (raw_val, hn, cn, cv, unit, sev) in enumerate(top_n, 1):
                 rank_cls = "rank" + (f" top{idx}" if idx <= 3 else "")
-                c = sev_color.get(sev, "#475569")
+                c = sev_color.get(sev, "#525252")
                 bar_pct = min(raw_val / mx * 100, 100) if mx > 0 else 0
                 if is_pct_group:
                     if raw_val < 60:
-                        bar_clr = "#22D3A5"      # 低使用率=正常
+                        bar_clr = "#24a148"      # 低使用率=正常
                     elif raw_val < 85:
-                        bar_clr = "#D97706"      # 中=告警
+                        bar_clr = "#f1c21b"      # 中=告警（色块指示器可用 Yellow）
                     else:
-                        bar_clr = "#E11D48"      # 高=严重
+                        bar_clr = "#da1e28"      # 高=严重
                 else:
-                    bar_clr = "#4F6BED"          # 非百分比指标用品牌蓝
+                    bar_clr = "#0f62fe"          # 非百分比指标用品牌蓝
                 # 实例标签缩略
                 label = cn.split(" · ", 1)[1] if " · " in cn else ""
                 rows += f"""<tr>
@@ -539,71 +539,70 @@ class ReportService:
 <title>{escape(task_name)} — 巡检报告</title>
 <style>
 /* ============================================================
-   Zabbix 智能巡检 · 完整报告统一皮肤
-   与站内 UI / 计划报告 / 综合报告同一套 Sentinel 设计语言：
-   页面 #F1F5FB · 卡片白 · 品牌 #4F6BED→#7C3AED · 语义色 ok/warn/danger
-   标题 Inter/Outfit · 数字 JetBrains Mono · 无黑色粗边框、无全大写 9px
+   Zabbix 智能巡检 · 完整报告统一皮肤（IBM Carbon）
+   页面 Gray 10 #f4f4f4 · 卡片白 · 品牌 Blue 60 #0f62fe · 语义色 ok/warn/danger
+   标题 IBM Plex Sans · 数字 IBM Plex Mono · 直角无阴影、无渐变
    ============================================================ */
 
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 :root {{
-  --page: #F1F5FB; --card: #FFFFFF; --line: #E2E8F0; --line-soft: #F1F5F9;
-  --text: #0F172A; --sub: #475569; --muted: #64748B; --faint: #94A3B8;
-  --soft: #F8FAFC; --tag: #F1F5F9;
-  --blue: #4F6BED; --blue-deep: #3B57E0; --blue-soft: #EEF0FD; --violet: #7C3AED;
-  --ok: #22D3A5; --ok-deep: #059669; --ok-soft: #ECFDF5;
-  --warn: #F59E0B; --warn-deep: #D97706; --warn-soft: #FFFBEB;
-  --danger: #F43F5E; --danger-deep: #E11D48; --danger-soft: #FFF1F3;
-  --crit-deep: #BE123C;
-  --info: #38BDF8; --info-deep: #0EA5E9;
+  --page: #f4f4f4; --card: #FFFFFF; --line: #e0e0e0; --line-soft: #e0e0e0;
+  --text: #161616; --sub: #525252; --muted: #525252; --faint: #8d8d8d;
+  --soft: #f4f4f4; --tag: #e0e0e0;
+  --blue: #0f62fe; --blue-deep: #0043ce; --blue-soft: #edf5ff; --violet: #0043ce;
+  --ok: #24a148; --ok-deep: #0e6027; --ok-soft: #defbe6;
+  --warn: #f1c21b; --warn-deep: #161616; --warn-soft: #fdf6dd;
+  --danger: #da1e28; --danger-deep: #da1e28; --danger-soft: #fff1f1;
+  --crit-deep: #da1e28;
+  --info: #0f62fe; --info-deep: #0f62fe;
 }}
 html {{ -webkit-text-size-adjust: 100%; }}
 body {{
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Segoe UI',
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Segoe UI',
     'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif;
   background: var(--page); color: var(--text); font-size: 13px; line-height: 1.6;
 }}
 
 .report-container {{
   max-width: 1180px; margin: 22px auto; background: var(--card);
-  border-radius: 16px; border: 1px solid var(--line);
-  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+  border-radius: 0; border: 1px solid var(--line);
+  box-shadow: none;
   overflow: hidden; min-height: calc(100vh - 44px);
 }}
 
 /* ─── 品牌头 ─────────────────────────────────────────── */
 .report-header {{
-  background: linear-gradient(135deg, #4F6BED 0%, #7C3AED 100%);
+  background: #161616;
   color: #fff; padding: 26px 36px 22px;
 }}
 .header-top {{ display: flex; justify-content: space-between; align-items: center; gap: 16px; }}
 .logo-area {{ display: flex; align-items: center; gap: 14px; min-width: 0; }}
 .logo-icon {{
-  font-size: 20px; font-weight: 900; width: 46px; height: 46px; flex: 0 0 46px;
-  background: #fff; color: #4F6BED; display: flex; align-items: center; justify-content: center;
-  border-radius: 13px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  font-size: 20px; font-weight: 600; width: 46px; height: 46px; flex: 0 0 46px;
+  background: #0f62fe; color: #fff; display: flex; align-items: center; justify-content: center;
+  border-radius: 0; box-shadow: none;
 }}
-.report-title {{ font-size: 21px; font-weight: 800; letter-spacing: 0.01em; line-height: 1.3; }}
+.report-title {{ font-size: 21px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.3; }}
 .report-tag {{
-  font-size: 10px; font-weight: 700; color: #4F6BED; background: #fff;
+  font-size: 10px; font-weight: 600; color: #0f62fe; background: #fff;
   padding: 2px 9px; border-radius: 999px; margin-left: 10px; vertical-align: 3px;
 }}
 .report-subtitle {{ font-size: 12px; margin-top: 5px; color: rgba(255, 255, 255, 0.88); }}
 .report-subtitle-label {{ opacity: 0.78; margin-right: 2px; }}
 .score-highlight {{
-  font-size: 22px; font-weight: 900; color: #fff; vertical-align: -2px;
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-size: 22px; font-weight: 400; color: #fff; vertical-align: -2px;
+  font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
 }}
 .header-actions {{ display: flex; gap: 10px; flex: 0 0 auto; }}
 .export-btn {{
   background: rgba(255, 255, 255, 0.14); color: #fff; padding: 7px 18px;
-  font-size: 11px; font-weight: 700; text-decoration: none;
-  border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 999px;
+  font-size: 11px; font-weight: 400; text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 0;
   transition: background 0.15s, opacity 0.15s; cursor: pointer; letter-spacing: 0.04em;
 }}
 .export-btn:hover {{ background: rgba(255, 255, 255, 0.26); }}
-.export-btn-pdf {{ background: #fff; color: #4F6BED; border-color: #fff; }}
-.export-btn-pdf:hover {{ background: #EEF0FD; }}
+.export-btn-pdf {{ background: #fff; color: #0f62fe; border-color: #fff; }}
+.export-btn-pdf:hover {{ background: #edf5ff; }}
 
 /* ─── Meta 信息条 ────────────────────────────────────── */
 .info-bar {{
@@ -618,26 +617,26 @@ body {{
 .info-item:last-child {{ border-right: none; }}
 .info-item:first-child {{ padding-left: 0; }}
 .info-label {{
-  display: block; font-size: 9px; color: var(--faint);
-  letter-spacing: 0.09em; font-weight: 700; text-transform: uppercase;
+  display: block; font-size: 11px; color: var(--muted);
+  letter-spacing: 0.08em; font-weight: 600;
   margin-bottom: 2px;
 }}
-.info-value {{ font-size: 13px; font-weight: 700; color: var(--text); }}
+.info-value {{ font-size: 13px; font-weight: 600; color: var(--text); }}
 
 /* ─── 摘要卡片 ───────────────────────────────────────── */
 .summary-cards {{ display: flex; gap: 12px; padding: 24px 36px 4px; }}
 .card {{
   flex: 1; min-width: 0; padding: 15px 14px 13px; text-align: left;
   background: var(--card); border: 1px solid var(--line);
-  border-left: 4px solid var(--line); border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border-left: 4px solid var(--line); border-radius: 0;
+  box-shadow: none;
 }}
 .card-num {{
-  font-size: 26px; font-weight: 800; line-height: 1.15;
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-size: 26px; font-weight: 400; line-height: 1.15;
+  font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }}
-.card-lbl {{ font-size: 11px; color: var(--muted); margin-top: 4px; font-weight: 600; }}
+.card-lbl {{ font-size: 12px; color: var(--muted); margin-top: 4px; font-weight: 400; }}
 .card-total {{ border-left-color: var(--blue); }}
 .card-total .card-num {{ color: var(--blue); }}
 .card-healthy {{ border-left-color: var(--ok); }}
@@ -654,16 +653,16 @@ body {{
 /* ─── 分节 ───────────────────────────────────────────── */
 .section {{ padding: 22px 36px 28px; border-top: 1px solid var(--line-soft); }}
 .section h2 {{
-  font-size: 15px; font-weight: 800; color: var(--text);
+  font-size: 15px; font-weight: 600; color: var(--text);
   margin-bottom: 14px; display: flex; align-items: center; gap: 9px;
   letter-spacing: 0.01em;
 }}
 .section h2::before {{
-  content: ""; width: 4px; height: 15px; border-radius: 3px; flex: 0 0 4px;
-  background: linear-gradient(180deg, #4F6BED, #7C3AED);
+  content: ""; width: 4px; height: 15px; border-radius: 0; flex: 0 0 4px;
+  background: var(--blue);
 }}
 .sub-title {{
-  font-size: 13px; font-weight: 700; color: var(--sub);
+  font-size: 13px; font-weight: 600; color: var(--sub);
   margin: 6px 0 10px;
 }}
 
@@ -671,25 +670,25 @@ body {{
 .matrix-top-layout {{ display: flex; gap: 20px; align-items: flex-start; }}
 .matrix-panel {{ flex: 1 1 62%; min-width: 0; }}
 .table-wrap {{
-  overflow: auto; border: 1px solid var(--line); border-radius: 12px;
+  overflow: auto; border: 1px solid var(--line); border-radius: 0;
   max-height: 68vh; background: var(--card);
 }}
 .matrix-table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.5px; }}
 .matrix-table thead th {{
   background: var(--soft); padding: 9px 10px; text-align: center;
-  color: var(--muted); font-size: 10px; font-weight: 700;
+  color: var(--muted); font-size: 10px; font-weight: 600;
   white-space: nowrap; position: sticky; top: 0; z-index: 5;
   border-bottom: 1px solid var(--line); letter-spacing: 0.02em;
 }}
-.col-header {{ background: var(--soft) !important; font-weight: 700 !important; font-size: 10px !important; }}
+.col-header {{ background: var(--soft) !important; font-weight: 600 !important; font-size: 10px !important; }}
 .matrix-table td {{
   padding: 7px 9px; text-align: center;
   border-bottom: 1px solid var(--line-soft); font-size: 11.5px;
 }}
 .matrix-table tbody tr:last-child td {{ border-bottom: none; }}
-.matrix-table tbody tr:hover td {{ background: #FAFBFF; }}
-.matrix-table tbody tr:nth-child(even) td {{ background: #FCFDFF; }}
-.matrix-table tbody tr:nth-child(even):hover td {{ background: #FAFBFF; }}
+.matrix-table tbody tr:hover td {{ background: #f4f4f4; }}
+.matrix-table tbody tr:nth-child(even) td {{ background: transparent; }}
+.matrix-table tbody tr:nth-child(even):hover td {{ background: #f4f4f4; }}
 
 /* 冻结列 */
 .sticky-col {{ position: sticky !important; z-index: 3 !important; background: var(--card) !important; }}
@@ -702,8 +701,8 @@ body {{
   border-right: 1px solid var(--line-soft);
 }}
 .matrix-table thead .sticky-col {{ z-index: 6 !important; }}
-.matrix-table tbody tr:nth-child(even) .sticky-col {{ background: #FCFDFF !important; }}
-.matrix-table tbody tr:hover .sticky-col {{ background: #FAFBFF !important; }}
+.matrix-table tbody tr:nth-child(even) .sticky-col {{ background: #FFFFFF !important; }}
+.matrix-table tbody tr:hover .sticky-col {{ background: #f4f4f4 !important; }}
 
 .matrix-host {{
   font-weight: 600; color: var(--text); font-size: 11.5px;
@@ -711,26 +710,26 @@ body {{
   max-width: 140px;
 }}
 .matrix-score {{
-  font-weight: 800; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-weight: 400; font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }}
-.value-na {{ color: #CBD5E1; }}
+.value-na {{ color: #c6c6c6; }}
 
 /* 值单元格 */
 .matrix-val {{ font-weight: 600; font-size: 12px; white-space: nowrap; }}
 .val-num {{
-  font-weight: 700; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-weight: 400; font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
   font-size: 11px; font-variant-numeric: tabular-nums;
 }}
-.val-unit {{ font-size: 8px; color: var(--faint); font-weight: 500; margin-left: 1px; }}
+.val-unit {{ font-size: 8px; color: var(--faint); font-weight: 400; margin-left: 1px; }}
 
 /* 多实例单元格 */
 .multi-cell {{ text-align: left; padding: 7px 9px; line-height: 1.9; font-size: 10.5px; }}
 .mii {{ display: inline-block; margin: 0 10px 0 0; white-space: nowrap; }}
-.mii-name {{ font-size: 9px; color: var(--faint); font-weight: 500; margin-right: 2px; }}
-.mii-val {{ font-weight: 700; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 10px; }}
-.mii-unit {{ font-size: 8px; color: var(--faint); font-weight: 500; margin-left: 1px; }}
-.inst-tag {{ font-size: 9px; color: var(--faint); font-weight: 500; margin-right: 2px; }}
+.mii-name {{ font-size: 9px; color: var(--faint); font-weight: 400; margin-right: 2px; }}
+.mii-val {{ font-weight: 400; font-family: 'IBM Plex Mono', Menlo, Consolas, monospace; font-size: 10px; }}
+.mii-unit {{ font-size: 8px; color: var(--faint); font-weight: 400; margin-left: 1px; }}
+.inst-tag {{ font-size: 9px; color: var(--faint); font-weight: 400; margin-right: 2px; }}
 
 /* ─── TOP 排名 ───────────────────────────────────────── */
 .matrix-top-layout .top-panel {{
@@ -738,19 +737,19 @@ body {{
   position: sticky; top: 14px;
   max-height: calc(100vh - 28px); overflow-y: auto;
 }}
-.panel-title {{ font-size: 13px; font-weight: 800; color: var(--text); margin-bottom: 12px; }}
+.panel-title {{ font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 12px; }}
 .top-list {{ display: flex; flex-direction: column; gap: 10px; }}
 .top10-card {{
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-  padding: 12px 14px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  background: var(--card); border: 1px solid var(--line); border-radius: 0;
+  padding: 12px 14px; box-shadow: none;
 }}
 .top10-title {{
-  font-size: 11px; font-weight: 800; color: var(--text);
+  font-size: 11px; font-weight: 600; color: var(--text);
   margin-bottom: 8px; display: inline-flex; align-items: center; gap: 6px;
 }}
 .top10-title::before {{
-  content: ""; width: 3px; height: 11px; border-radius: 2px;
-  background: linear-gradient(180deg, #4F6BED, #7C3AED);
+  content: ""; width: 3px; height: 11px; border-radius: 0;
+  background: var(--blue);
 }}
 .top10-table {{ width: 100%; border-collapse: collapse; font-size: 10.5px; }}
 .top10-table th {{
@@ -760,26 +759,26 @@ body {{
 .top10-table td {{ padding: 6px 4px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }}
 .top10-table tbody tr:last-child td {{ border-bottom: none; }}
 .top10-table .rank {{
-  font-weight: 800; color: var(--faint); font-size: 11px; width: 26px;
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-weight: 600; color: var(--faint); font-size: 11px; width: 26px;
+  font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
 }}
-.top10-table .rank.top1 {{ color: var(--warn-deep); }}
+.top10-table .rank.top1 {{ color: var(--blue); }}
 .top10-table .rank.top2 {{ color: var(--muted); }}
-.top10-table .rank.top3 {{ color: var(--warn-deep); opacity: 0.7; }}
+.top10-table .rank.top3 {{ color: var(--faint); }}
 .top-host {{
   font-weight: 600; color: var(--text); font-size: 10.5px;
   max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }}
-.top-inst {{ display: block; font-size: 8.5px; color: var(--faint); font-weight: 500; }}
+.top-inst {{ display: block; font-size: 8.5px; color: var(--faint); font-weight: 400; }}
 .top-bar-cell {{ display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }}
-.top-bar-wrap {{ height: 5px; width: 100%; background: var(--tag); border-radius: 999px; overflow: hidden; }}
-.top-bar-fill {{ height: 100%; border-radius: 999px; }}
+.top-bar-wrap {{ height: 5px; width: 100%; background: var(--tag); overflow: hidden; }}
+.top-bar-fill {{ height: 100%; }}
 .top-bar-val {{
-  font-size: 10.5px; font-weight: 700; text-align: right; white-space: nowrap;
-  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace;
+  font-size: 10.5px; font-weight: 400; text-align: right; white-space: nowrap;
+  font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }}
-.top-raw {{ color: var(--faint); font-weight: 500; font-size: 9px; margin-left: 3px; }}
+.top-raw {{ color: var(--faint); font-weight: 400; font-size: 9px; margin-left: 3px; }}
 
 /* ─── 宽矩阵模式（列多时 TOP 横排） ───────────────────── */
 .matrix-wide-layout {{ display: block; }}
@@ -792,36 +791,36 @@ body {{
 .matrix-wide-layout .sticky-col.col-score {{ min-width: 46px; max-width: 46px; left: 130px !important; }}
 
 /* ─── 告警区 ─────────────────────────────────────────── */
-.alert-table-wrap {{ overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }}
+.alert-table-wrap {{ overflow-x: auto; border: 1px solid var(--line); border-radius: 0; }}
 .alert-table {{ width: 100%; border-collapse: collapse; font-size: 11.5px; }}
 .alert-table th {{
   background: var(--soft); padding: 9px 12px; text-align: left;
-  color: var(--muted); font-size: 10px; font-weight: 700;
+  color: var(--muted); font-size: 10px; font-weight: 600;
   border-bottom: 1px solid var(--line); white-space: nowrap;
 }}
 .alert-table td {{ padding: 8px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }}
 .alert-table tbody tr:last-child td {{ border-bottom: none; }}
-.alert-table tbody tr:nth-child(even) td {{ background: #FCFDFF; }}
-.alert-table tbody tr:hover td {{ background: #FAFBFF; }}
+.alert-table tbody tr:nth-child(even) td {{ background: transparent; }}
+.alert-table tbody tr:hover td {{ background: #f4f4f4; }}
 .sev-badge {{
   display: inline-block; padding: 2px 9px; border-radius: 999px;
-  font-size: 10px; font-weight: 700; color: #fff; white-space: nowrap;
+  font-size: 10px; font-weight: 600; white-space: nowrap;
 }}
-.sev-healthy {{ background: var(--ok-deep); }}
-.sev-warning {{ background: var(--warn-deep); }}
-.sev-error {{ background: var(--danger-deep); }}
-.sev-critical {{ background: var(--crit-deep); }}
-.sev-info {{ background: var(--info-deep); }}
-.sev-unknown {{ background: #94A3B8; }}
-.status-resolved {{ color: var(--ok-deep); font-weight: 700; }}
-.status-unresolved {{ color: var(--danger-deep); font-weight: 700; }}
+.sev-healthy {{ background: #defbe6; color: #0e6027; }}
+.sev-warning {{ background: #fdf6dd; color: #161616; }}
+.sev-error {{ background: #fff1f1; color: #da1e28; }}
+.sev-critical {{ background: #fff1f1; color: #da1e28; }}
+.sev-info {{ background: #edf5ff; color: #0f62fe; }}
+.sev-unknown {{ background: #f4f4f4; color: #525252; }}
+.status-resolved {{ color: var(--ok-deep); font-weight: 600; }}
+.status-unresolved {{ color: var(--danger-deep); font-weight: 600; }}
 .resolved-hosts {{ color: var(--muted); font-size: 10px; }}
-.mono {{ font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, Menlo, monospace; }}
+.mono {{ font-family: 'IBM Plex Mono', Menlo, Consolas, monospace; }}
 
 /* 空状态 */
 .no-alert {{
   text-align: center; padding: 30px 20px; background: var(--soft);
-  border: 1px dashed var(--line); border-radius: 12px;
+  border: 1px solid var(--line); border-radius: 0;
   color: var(--faint); font-size: 12px;
 }}
 .no-alert-icon {{ font-size: 30px; margin-bottom: 6px; opacity: 0.7; }}
@@ -865,9 +864,9 @@ body {{
   .matrix-wide-layout .multi-cell {{ padding: 2px 4px !important; }}
   .matrix-wide-layout .matrix-table tr {{ break-inside: avoid; }}
   /* 告警状态/已恢复主机打印可读 */
-  .status-unresolved {{ color: #DC2626 !important; font-weight: 700; }}
-  .status-resolved {{ color: #059669 !important; font-weight: 700; }}
-  .resolved-hosts {{ color: #94A3B8 !important; font-size: 9px; }}
+  .status-unresolved {{ color: #da1e28 !important; font-weight: 600; }}
+  .status-resolved {{ color: #0e6027 !important; font-weight: 600; }}
+  .resolved-hosts {{ color: #8d8d8d !important; font-size: 9px; }}
 }}
 @page {{ size: A4 landscape; margin: 0.7cm 0.9cm; }}
 
@@ -896,9 +895,9 @@ body {{
   .alert-table-wrap {{ border: none; border-radius: 0; }}
   .alert-table, .alert-table tbody, .alert-table tr, .alert-table td {{ display: block; width: 100%; }}
   .alert-table thead {{ display: none; }}
-  .alert-table tr {{ margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 2px 12px; background: var(--card); }}
+  .alert-table tr {{ margin-bottom: 10px; border: 1px solid var(--line); border-radius: 0; padding: 2px 12px; background: var(--card); }}
   .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; }}
-  .alert-table td::before {{ content: attr(data-label); font-weight: 700; color: var(--muted); margin-right: 12px; font-size: 10px; flex: 0 0 auto; }}
+  .alert-table td::before {{ content: attr(data-label); font-weight: 600; color: var(--muted); margin-right: 12px; font-size: 10px; flex: 0 0 auto; }}
   .alert-table td.mono {{ font-size: 12px; }}
   .alert-table tbody tr:nth-child(even) td {{ background: transparent; }}
 }}
@@ -944,7 +943,7 @@ body {{
 
     <!-- Metric Matrix + TOP Rankings -->
     <div class="section">
-        <h2>指标矩阵 <span style="font-size:11px;color:#94A3B8;font-weight:500">&amp; TOP 排名</span></h2>
+        <h2>指标矩阵 <span style="font-size:12px;color:#525252;font-weight:400">&amp; TOP 排名</span></h2>
         <div class="matrix-top-layout{' matrix-wide-layout' if matrix_wide else ''}">
             <div class="matrix-panel">
                 <div class="table-wrap">
@@ -969,7 +968,7 @@ body {{
 
     <!-- Alerts -->
     <div class="section">
-        <h2>异常告警 <span style="font-size:11px;color:#94A3B8;font-weight:500">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
+        <h2>异常告警 <span style="font-size:12px;color:#525252;font-weight:400">(巡检 {len(alert_entries)}条 | Zabbix {len(za)}条)</span></h2>
         {alert_html}
     </div>
 

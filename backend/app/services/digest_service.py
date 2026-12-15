@@ -284,7 +284,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
                 + td(_delta_html(c.get("score_delta")), align="right")
                 + td(str(c.get("total_hosts", 0)), align="right")
                 + td(str(c.get("total_issues", 0)), align="right",
-                     color=rst.WARN if c.get("total_issues") else rst.OK)
+                    color=rst.DANGER if c.get("total_issues") else rst.OK)
             ) + "</tr>"
         table_title = "各模板统计"
         table_note = "每模板取最近一次巡检结果"
@@ -296,9 +296,9 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         for t in trend:
             bar_w = int(round((t.get("total_issues", 0) / max_issues) * 100))
             bar = (
-                '<div style="background:#FEE2E2;border-radius:3px;height:8px;width:100%;max-width:110px;'
+                '<div style="background:#e0e0e0;height:8px;width:100%;max-width:110px;'
                 'display:inline-block;vertical-align:middle;margin-left:6px;">'
-                f'<div style="background:{rst.DANGER};border-radius:3px;height:8px;width:{bar_w}%;"></div></div>'
+                f'<div style="background:{rst.DANGER};height:8px;width:{bar_w}%;"></div></div>'
             )
             score = t.get("avg_score")
             rows_html += "<tr>" + (
@@ -326,7 +326,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
                     f'问题 {prev.get("total_issues", 0)} 个；均分环比 {_delta_html(delta)}。</p>'
                 )
     ai_body += ai_html or (
-        '<p style="margin:0;color:#94A3B8;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
+        '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
 
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 趋势（SVG 图 + 表）
@@ -340,12 +340,12 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
     pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
 
-    footer_note = ("本报告由 Zabbix 智能巡检平台（Sentinel）自动生成 · 全局综合报告。"
+    footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"
                    "各团队计划报告由对应计划另行单独发送。")
     head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
             f"<title>{title}</title>\n</head>\n")
-    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
+    return head + rst.body_open(720) + pieces + rst.body_close(footer_note)
 
 
 # ─── 邮件发送 ────────────────────────────────────────────────────────

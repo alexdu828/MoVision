@@ -642,7 +642,7 @@ onMounted(() => {
 
 <style scoped>
 :deep(.clickable-row) { cursor: pointer; }
-.rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
+.rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
 .ch-left { display:flex;align-items:center;gap:12px }
 .ch-title { font-weight: 600;font-size:13px }
@@ -650,30 +650,30 @@ onMounted(() => {
 .ch-trunc { font-size:11px;color:var(--c-warning);font-weight:600 }
 .list-trunc { margin-top:6px;font-size:11px;color:var(--c-warning);font-weight:600 }
 .ch-right { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
-.task-card { border:1px solid var(--c-border) !important;border-radius:10px !important }
+.task-card { border:1px solid var(--c-border) !important;border-radius: 0 !important }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }
-.type-tag { display:inline-block;padding:1px 8px;border-radius:4px;font-size:10px;font-weight:600 }
+.type-tag { display:inline-block;padding:1px 8px;border-radius: 0;font-size:10px;font-weight:600 }
 .type-daily { background:var(--c-ok-soft);color:var(--c-ok) }
 .type-weekly { background:var(--c-blue-soft);color:var(--c-blue) }
 .type-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
 .score-cell { display:flex;align-items:center;gap:8px }
-.score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,var(--c-border));border-radius:3px;overflow:hidden }
-.score-bar-fill { height:100%;border-radius:3px;transition:width 0.3s }
+.score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,var(--c-border));border-radius: 0;overflow:hidden }
+.score-bar-fill { height:100%;border-radius: 0;transition:width 0.3s }
 .score-num { font-weight: 600;font-size:12px;font-family:'IBM Plex Mono',monospace;min-width:28px;text-align:right }
 .mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
 
 .drawer-kpi { display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px }
-.dkpi-item { text-align:center;padding:12px 8px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
+.dkpi-item { text-align:center;padding:12px 8px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
 .dkpi-num { font-size:22px;font-weight:900;font-family:'IBM Plex Mono',monospace;line-height:1.2 }
 .dkpi-label { font-size:10px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
 
-.drawer-ai { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px;padding:12px 14px;margin-bottom:4px }
+.drawer-ai { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;margin-bottom:4px }
 .drawer-ai-head { display:flex;align-items:center;gap:6px;margin-bottom:8px }
 .drawer-ai-title { font-size:13px;font-weight:600;color:var(--c-heading) }
 .drawer-ai-body { font-size:12px;line-height:1.7;color:var(--c-text-sub) }
 .drawer-ai-body.collapsed { max-height:80px;overflow:hidden;mask-image:linear-gradient(to bottom,#000 50%,transparent 100%);-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent 100%) }
-.drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius:8px }
-.ai-badge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
+.drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
+.ai-badge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
 
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }

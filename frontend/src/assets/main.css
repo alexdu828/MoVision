@@ -182,7 +182,7 @@
   /* Carbon 圆角语言: 全直角，pill 24px 唯一例外 */
   --el-border-radius-base: 0 !important;
   --el-border-radius-small: 0 !important;
-  --el-border-radius-round: 24px !important;
+  --el-border-radius-round: 0 !important;
   --el-input-border-radius: 0 !important;
   /* Carbon 产品式输入框: Gray 10 底 + 1px Gray 50 边框 */
   --el-input-bg-color: #F4F4F4 !important;
@@ -308,7 +308,7 @@ a:hover { opacity: 0.85; }
 /* ─── 自定义滚动条 ─── */
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--c-scrollbar); border-radius: 2px; }
+::-webkit-scrollbar-thumb { background: var(--c-scrollbar); border-radius: 0; }
 ::-webkit-scrollbar-thumb:hover { background: var(--c-scrollbar-hover); }
 
 /* ─── Element Plus 覆盖 ─── */
@@ -357,7 +357,7 @@ a:hover { opacity: 0.85; }
 /* ─── 状态标签 (Figma StatusBadge 风格) ─── */
 
 .el-tag {
-  border-radius: 24px !important;  /* Carbon pill: 唯一圆角例外 */
+  border-radius: 0 !important;  /* Carbon: 全直角（用户指定：不用圆角） */
   font-weight: 400 !important;
   font-size: 12px !important;
   letter-spacing: 0.32px;  /* Carbon 12px 微字距 */

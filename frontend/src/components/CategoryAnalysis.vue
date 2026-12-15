@@ -118,7 +118,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 
 <style scoped>
 /* panel 变体：与 DigestReport 详情页 .panel/.section 同值 */
-.panel { background:var(--c-card);border:1px solid var(--c-border);border-radius:12px;padding:14px 16px }
+.panel { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px }
 .section { margin-top:16px;margin-bottom:16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
 .panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
@@ -136,14 +136,14 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .ca-plain .cat-detail .drawer-issue-row { gap:8px; padding:7px 0 }
 
 .category-list { display:flex;flex-direction:column;gap:6px }
-.category-row { display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid var(--c-border);border-radius:8px;cursor:pointer;transition:all 0.15s }
+.category-row { display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid var(--c-border);border-radius: 0;cursor:pointer;transition:all 0.15s }
 .category-row:hover { border-color:var(--c-blue);background:var(--c-blue-soft) }
 .cat-icon { font-size:18px;flex-shrink:0 }
 .cat-name { font-weight:600;font-size:13px;min-width:70px }
 .cat-score { font-weight: 600;font-family:'IBM Plex Mono',monospace;font-size:14px;min-width:45px }
-.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;border:1px solid transparent;white-space:nowrap }
+.cat-status { font-size:10px;font-weight:600;padding:2px 8px;border-radius: 0;border:1px solid transparent;white-space:nowrap }
 .st-ok { background:var(--c-ok-soft);color:var(--c-ok) }
-.st-warn { background:var(--c-warn-soft);color:var(--c-warning) }
+.st-warn { background:var(--c-warn-soft);color:var(--c-text) }
 .st-err { background:var(--c-danger-soft);color:var(--c-danger) }
 .st-crit { background:var(--c-danger-soft);color:var(--c-danger) }
 .cat-arrow { color:var(--c-text-muted);font-size:14px;flex-shrink:0 }
@@ -158,7 +158,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .di-critical { background:var(--c-danger) }
 
 /* v1.9.2 分类行内展开 */
-.cat-detail { margin:-2px 0 10px; padding:14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
+.cat-detail { margin:-2px 0 10px; padding:14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius: 0; }
 .category-row.is-open { border-color:var(--c-blue); background:var(--c-blue-soft) }
 .category-row .cat-arrow { transition:transform 0.15s ease; display:inline-block }
 .category-row.is-open .cat-arrow { transform:rotate(90deg) }
@@ -172,7 +172,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .cr-spacer { flex:1; }
 .cat-status { flex-shrink:0; }
 .cat-arrow { flex-shrink:0; }
-.cr-bar { display:flex; gap:2px; height:6px; border-radius:3px; overflow:hidden; background:var(--c-tag-bg); margin:10px 0 7px; }
+.cr-bar { display:flex; gap:2px; height:6px; border-radius: 0; overflow:hidden; background:var(--c-tag-bg); margin:10px 0 7px; }
 .cr-bar-seg { height:100%; min-width:0; }
 .seg-ok { background:var(--c-ok); } .seg-warn { background:var(--c-warning); }
 .seg-err { background:var(--c-danger); } .seg-crit { background:var(--c-danger); }
@@ -180,13 +180,13 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .cr-count { display:inline-flex; align-items:center; gap:5px; }
 .cr-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
 .c-ok{background:var(--c-ok)} .c-warn{background:var(--c-warning)} .c-err{background:var(--c-danger)} .c-crit{background:var(--c-danger)}
-.ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius:10px; }
+.ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius: 0; }
 .ds-score { font-size:24px; font-weight:900; font-family:'IBM Plex Mono',monospace; line-height:1.1; }
 .ds-score em { font-style:normal; font-size:11px; color:var(--c-text-muted); }
 .ds-label { font-size:13px; font-weight:600; color:var(--c-text-sub); }
 .ds-spacer { flex:1; }
-.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius:999px; border:1px solid transparent; white-space:nowrap; font-family:'IBM Plex Mono',monospace; }
-.p-ok{color:var(--c-ok);background:var(--c-ok-soft)} .p-warn{color:var(--c-warning);background:var(--c-warn-soft)}
+.ds-pill { font-size:11px; font-weight:600; padding:2px 9px; border-radius: 0; border:1px solid transparent; white-space:nowrap; font-family:'IBM Plex Mono',monospace; }
+.p-ok{color:var(--c-ok);background:var(--c-ok-soft)} .p-warn{color:var(--c-text);background:var(--c-warn-soft)}
 .p-err{color:var(--c-danger);background:var(--c-danger-soft)} .p-crit{color:var(--c-danger);background:var(--c-danger-soft)}
 /* 明细行：主机行 flex（分数贴右）+ 问题行省略号防挤 */
 .cat-detail .drawer-host-row { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:9px 0; }

@@ -81,9 +81,9 @@ const props = withDefaults(
 
 .ai-structured { display:inline-block; vertical-align:top; max-width:100%; }
 .ai-summary-label, .ai-sub-label { font-weight:600; color:var(--c-purple); margin-right:4px; }
-.risk-badge { display:inline-block; padding:1px 8px; border-radius:9999px; font-size:10px; font-weight: 600; margin-left:6px; vertical-align:middle; }
+.risk-badge { display:inline-block; padding:1px 8px; border-radius: 0; font-size:10px; font-weight: 600; margin-left:6px; vertical-align:middle; }
 .risk-low { background:var(--c-ok-soft); color:var(--c-ok); }
-.risk-medium { background:var(--c-warn-soft); color:var(--c-warning); }
+.risk-medium { background:var(--c-warn-soft); color:var(--c-text); }
 .risk-high { background:var(--c-high-soft); color:var(--c-high); }
 .risk-critical { background:var(--c-danger-soft); color:var(--c-danger); }
 .ai-sub { margin-top:2px; font-size:12px; color:var(--c-text-sub); }

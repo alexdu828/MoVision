@@ -837,7 +837,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* ===== 链列表 ===== */
 .chain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; min-height: 60px; }
-.chain-card { cursor: pointer; border: 1px solid var(--c-border); border-radius: 10px; position: relative; transition: border-color .15s; }
+.chain-card { cursor: pointer; border: 1px solid var(--c-border); border-radius: 0; position: relative; transition: border-color .15s; }
 .chain-card:hover { border-color: var(--c-blue); }
 .chain-card-head { display: flex; align-items: center; gap: 8px; }
 .chain-name { font-weight: 600; font-size: 15px; color: var(--c-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -853,7 +853,7 @@ onBeforeUnmount(() => {
 
 /* ===== 画布 ===== */
 .canvas-tip { font-size: 12px; color: var(--c-text-muted); margin-bottom: 10px; }
-.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
+.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
 .biz-canvas { display: block; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .biz-node { cursor: grab; }
@@ -877,7 +877,7 @@ onBeforeUnmount(() => {
 
 /* ===== 抽屉面板 ===== */
 .drawer-tip { font-size: 12px; color: var(--c-text-muted); margin-left: 8px; }
-.check-preview { width: 100%; max-height: 260px; overflow: auto; background: var(--c-soft-bg); border: 1px dashed var(--c-border); border-radius: 8px; padding: 8px 10px; }
+.check-preview { width: 100%; max-height: 260px; overflow: auto; background: var(--c-soft-bg); border: 1px dashed var(--c-border); border-radius: 0; padding: 8px 10px; }
 .pv-group + .pv-group { margin-top: 10px; }
 .pv-title { font-size: 12px; font-weight: 600; color: var(--c-heading); margin-bottom: 4px; }
 .pv-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; }
@@ -886,9 +886,9 @@ onBeforeUnmount(() => {
 .pv-empty { font-size: 12px; color: var(--c-text-muted); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; }
 .app-checks { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-.app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-soft-bg); }
+.app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-soft-bg); }
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 6px; padding: 3px 8px; font-size: 13px; }
+.edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 0; padding: 3px 8px; font-size: 13px; }
 .edge-arrow { font-size: 12px; color: var(--c-text-muted); }
 .item-opt-key { float: right; color: var(--c-text-muted); font-size: 11px; margin-left: 8px; }
 .advanced-checks { width: 100%; margin-top: 4px; border-top: none; }

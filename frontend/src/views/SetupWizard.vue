@@ -386,7 +386,7 @@ async function skip() {
 .wizard-card {
   width: 720px;
   max-width: 100%;
-  border-radius: 12px;
+  border-radius: 0;
 }
 .wizard-header h2 {
   margin: 0 0 6px;

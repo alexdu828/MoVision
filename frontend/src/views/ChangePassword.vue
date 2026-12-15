@@ -92,7 +92,7 @@ function logout() {
   width: 420px;
   padding: 40px;
   background: var(--c-card);
-  border-radius: 14px;
+  border-radius: 0;
   box-shadow: 0 4px 24px rgba(0,0,0,0.06);
   border: 1px solid var(--c-border, #e4eaf3);
 }

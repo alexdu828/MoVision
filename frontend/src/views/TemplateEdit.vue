@@ -36,7 +36,7 @@
         </template>
         <div v-if="!form.host_group_ids.length" style="text-align: center; padding: 40px; color: var(--c-text-muted)">请先在上方选择目标主机组</div>
         <div v-else style="display: flex; gap: 16px; height: 420px; overflow: hidden">
-          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 0; display: flex; flex-direction: column; overflow: hidden">
             <div style="padding: 8px 12px; background: var(--c-soft-bg); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><FolderOpened /></el-icon> 可选主机</span>
               <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ availableHosts.length }} 台</span>
@@ -60,7 +60,7 @@
             <el-button size="small" type="primary" :icon="Plus" :disabled="!availableHosts.length" @click="addAllToChecklist" />
             <el-button size="small" type="danger" :icon="Delete" :disabled="!checklist.length" @click="removeAllFromChecklist" />
           </div>
-          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden">
+          <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 0; display: flex; flex-direction: column; overflow: hidden">
             <div style="padding: 8px 12px; background: var(--c-blue-soft); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><Search /></el-icon> 巡检清单</span>
               <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklistSearch ? filteredChecklist.length + ' / ' : '' }}{{ checklist.length }} 台</span>
@@ -545,7 +545,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.host-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 2px 6px; border-radius: 6px; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; color: var(--c-text); }
+.host-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; margin: 2px 6px; border-radius: 0; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; color: var(--c-text); }
 .host-item:hover { background: var(--c-blue-soft); border-color: var(--c-blue-mid); }
 .host-item-selected { background: var(--c-blue-soft); border-color: var(--c-blue-mid); opacity: 0.5; cursor: not-allowed; }
 .host-item-checked { background: var(--c-ok-soft); border-color: var(--c-ok); }

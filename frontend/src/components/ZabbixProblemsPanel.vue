@@ -98,7 +98,7 @@
       <el-table-column label="影响主机" min-width="180">
         <template #default="{ row }">
           <span v-for="h in row.hosts" :key="h.hostid"
-            style="display:inline-block;margin:0 4px 2px 0;padding:1px 6px;border-radius:4px;font-size:10px;background:var(--c-tag-bg);color:var(--c-text-sub)">{{ h.name }}</span>
+            style="display:inline-block;margin:0 4px 2px 0;padding:1px 6px;border-radius: 0;font-size:10px;background:var(--c-tag-bg);color:var(--c-text-sub)">{{ h.name }}</span>
         </template>
       </el-table-column>
       <el-table-column label="发生时间" width="160">
@@ -178,7 +178,7 @@
       </template>
       <div v-if="aggregatedProblems.length" style="display:flex;flex-direction:column;gap:12px">
         <div v-for="g in nonNoiseAggregated" :key="g.name"
-          style="border:1px solid var(--c-border);border-radius:8px;padding:12px 14px;background:var(--c-card)">
+          style="border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;background:var(--c-card)">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
             <span :class="['zbx-sev','zbx-sev-'+g.severity]">{{ g.severity_label }}</span>
             <span style="font-size:13px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
@@ -256,7 +256,7 @@ function sevColor(s: any) {
   const n = Number(s)
   if (n >= 4) return 'var(--c-danger)'
   if (n >= 3) return 'var(--sev-high-fg)'
-  if (n >= 2) return 'var(--c-warning)'
+  if (n >= 2) return 'var(--c-warning-text)'
   return 'var(--c-ok)'
 }
 
@@ -451,32 +451,32 @@ onMounted(() => { loadProblems(); loadNoiseRules(); loadProblemGroups() })
 </script>
 
 <style scoped>
-.zbx-panel { border: 1px solid var(--c-border) !important; border-radius: 10px !important; }
-.zbx-sev { display:inline-block;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:600;font-family:'IBM Plex Mono',monospace }
+.zbx-panel { border: 1px solid var(--c-border) !important; border-radius: 0 !important; }
+.zbx-sev { display:inline-block;padding:2px 8px;border-radius: 0;font-size:10px;font-weight:600;font-family:'IBM Plex Mono',monospace }
 .zbx-sev-0 { background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
 .zbx-sev-1 { background:var(--sev-info-bg);color:var(--sev-info-fg);border:1px solid var(--sev-info-bd) }
 .zbx-sev-2 { background:var(--sev-warn-bg);color:var(--sev-warn-fg);border:1px solid var(--sev-warn-bd) }
 .zbx-sev-3 { background:var(--sev-high-bg);color:var(--sev-high-fg);border:1px solid var(--sev-high-bd) }
 .zbx-sev-4 { background:var(--sev-dis-bg);color:var(--sev-dis-fg);border:1px solid var(--sev-dis-bd) }
 .zbx-sev-5 { background:var(--sev-crit-bg);color:var(--sev-crit-fg);border:1px solid var(--sev-crit-bd);font-weight: 600 }
-.zbx-agg-hfbadge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--c-danger) }
-.zbx-agg-noisebadge { display:inline-block;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
+.zbx-agg-hfbadge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--c-danger) }
+.zbx-agg-noisebadge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
 :deep(.zbx-agg-row-noise) { opacity:0.6 }
-.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:8px 0;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px;font-size:11px;color:var(--c-text-sub);cursor:pointer }
+.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:8px 0;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0;font-size:11px;color:var(--c-text-sub);cursor:pointer }
 .zbx-noise-fold:hover { background:var(--c-hover-bg) }
 .zbx-noise-ico { font-size:12px }
 .zbx-noise-toggle { margin-left:auto;color:var(--c-blue);font-weight:600 }
-.zbx-noise-detail { margin-bottom:8px;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:8px }
+.zbx-noise-detail { margin-bottom:8px;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
 .zbx-noise-item { padding:4px 0;font-size:11px;color:var(--c-text-sub);border-bottom:1px dashed var(--c-border) }
 .zbx-noise-item:last-child { border-bottom:none }
 .zbx-noise-head { display:flex;align-items:center;gap:6px }
 .zbx-noise-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .zbx-noise-hosts { display:flex;flex-wrap:wrap;gap:4px;margin-top:4px }
-.zbx-noise-host { font-size:10px;background:var(--c-card);color:var(--c-text-sub);padding:1px 6px;border-radius:3px;border:1px solid var(--c-border) }
-.ai-config-bar { display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;background:rgba(124,58,237,0.04);border:1px solid rgba(124,58,237,0.14);border-radius:8px;font-size:12px;color:var(--c-text-sub) }
+.zbx-noise-host { font-size:10px;background:var(--c-card);color:var(--c-text-sub);padding:1px 6px;border-radius: 0;border:1px solid var(--c-border) }
+.ai-config-bar { display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;background:rgba(124,58,237,0.04);border:1px solid rgba(124,58,237,0.14);border-radius: 0;font-size:12px;color:var(--c-text-sub) }
 .ai-config-title { font-weight: 600;color:var(--c-purple);font-size:12px }
 .ai-config-item { display:inline-flex;align-items:center;gap:6px;cursor:pointer }
 .ai-config-hint { margin-left:auto;font-size:11px;color:var(--c-text-muted) }
-.ai-stale-hint { display:inline-block;margin-top:6px;padding:1px 8px;border-radius:8px;font-size:11px;font-weight:600;color:var(--c-warning);background:var(--c-warn-soft);border:1px solid var(--c-warning) }
-.ai-badge { display:inline-block;margin-right:6px;padding:0 5px;border-radius:3px;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);vertical-align:middle }
+.ai-stale-hint { display:inline-block;margin-top:6px;padding:1px 8px;border-radius: 0;font-size:11px;font-weight:600;color:var(--c-text);background:var(--c-warn-soft);border:1px solid var(--c-warning) }
+.ai-badge { display:inline-block;margin-right:6px;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);vertical-align:middle }
 </style>

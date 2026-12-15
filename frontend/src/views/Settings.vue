@@ -590,7 +590,7 @@ onMounted(() => {
   color: var(--c-text-sub);
   background: var(--c-soft-bg);
   border: 1px solid var(--c-border);
-  border-radius: 8px;
+  border-radius: 0;
 }
 .form-hint b {
   color: var(--c-heading);
@@ -614,7 +614,7 @@ onMounted(() => {
 .logo-preview-img {
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: 0;
   object-fit: contain;
   background: var(--c-soft-bg);
   border: 1px solid var(--c-border);

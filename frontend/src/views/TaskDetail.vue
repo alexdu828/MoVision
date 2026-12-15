@@ -205,7 +205,7 @@ onMounted(async () => {
 
 .device-card {
   background: var(--c-card);
-  border-radius: 8px;
+  border-radius: 0;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   overflow: hidden;
   border: 1px solid var(--c-border);
@@ -237,7 +237,7 @@ onMounted(async () => {
   height: 22px;
   line-height: 22px;
   text-align: center;
-  border-radius: 11px;
+  border-radius: 0;
   color: #fff;
   font-weight: bold;
   font-size: 12px;

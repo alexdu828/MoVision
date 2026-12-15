@@ -335,7 +335,7 @@ function initTrendChart() {
       borderWidth: 1,
       padding: [10, 14],
       textStyle: { color: dark ? '#f5f5f5' : '#0F172A', fontSize: 12 },
-      extraCssText: 'border-radius:12px;box-shadow:0 4px 16px rgba(15,23,42,0.12);backdrop-filter:blur(12px);',
+      extraCssText: 'border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,0.3);',
       formatter: (ps: any) => {
         const p = ps[0]
         if (!p) return ''
@@ -457,7 +457,7 @@ onUnmounted(() => {
 .kpi {
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: 0;
   padding: 18px 20px 14px;
   background: var(--c-card);
   border: 1px solid var(--c-border);
@@ -510,7 +510,7 @@ onUnmounted(() => {
   gap: 6px;
   margin-top: 12px;
   padding: 3px 10px;
-  border-radius: 9999px;
+  border-radius: 0;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -547,7 +547,7 @@ onUnmounted(() => {
 .panel {
   background: var(--c-card);
   border: 1px solid var(--c-border);
-  border-radius: 18px;
+  border-radius: 0;
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
@@ -576,7 +576,7 @@ onUnmounted(() => {
 
 .live-chip {
   padding: 3px 10px;
-  border-radius: 9999px;
+  border-radius: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--c-blue);
@@ -591,7 +591,7 @@ onUnmounted(() => {
   margin-top: 6px;
 }
 .lg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--c-text-muted); }
-.lg-line { width: 18px; height: 2px; border-radius: 1px; display: inline-block; }
+.lg-line { width: 18px; height: 2px; border-radius: 0; display: inline-block; }
 
 /* 最新巡检 KV */
 .kv-row {
@@ -608,7 +608,7 @@ onUnmounted(() => {
   margin-top: 14px;
   width: 100%;
   padding: 9px 0;
-  border-radius: 10px;
+  border-radius: 0;
   cursor: pointer;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
@@ -630,7 +630,7 @@ onUnmounted(() => {
 .mini-stat {
   text-align: center;
   padding: 10px 6px;
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--c-blue-soft);
   border: 1px solid var(--c-border);
 }
@@ -663,7 +663,7 @@ onUnmounted(() => {
 .pill-btn {
   flex: 1;
   padding: 6px 0;
-  border-radius: 8px;
+  border-radius: 0;
   cursor: pointer;
   font-size: 11px;
   font-weight: 400;
@@ -688,7 +688,7 @@ onUnmounted(() => {
 .src-tag {
   display: inline-block;
   padding: 2px 10px;
-  border-radius: 9999px;
+  border-radius: 0;
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.03em;
@@ -709,7 +709,7 @@ onUnmounted(() => {
 .sp-bar {
   flex: 1;
   height: 4px;
-  border-radius: 9999px;
+  border-radius: 0;
   background: var(--c-border);
   overflow: hidden;
 }
@@ -717,7 +717,7 @@ onUnmounted(() => {
 .sp-bar b {
   display: block;
   height: 100%;
-  border-radius: 9999px;
+  border-radius: 0;
   transition: width 0.3s ease;
 }
 .sp-num {
@@ -730,7 +730,7 @@ onUnmounted(() => {
 .crit-chip {
   display: inline-block;
   padding: 2px 10px;
-  border-radius: 8px;
+  border-radius: 0;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;
@@ -745,7 +745,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 7px 16px;
   border: none;
-  border-radius: 10px;
+  border-radius: 0;
   cursor: pointer;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;

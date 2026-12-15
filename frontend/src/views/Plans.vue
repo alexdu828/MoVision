@@ -19,6 +19,7 @@
       <el-table-column type="expand">
         <template #default="{ row }">
           <div class="expand-wrap">
+            <div class="expand-inner">
             <div class="tasks-tip">
               <template v-if="row.target_type === 'chain'">
                 <span v-if="tasksOf(row.id).length">
@@ -41,6 +42,7 @@
             </div>
             <PlanTasksTable :jobs="tasksOf(row.id)" :running="jobRunning"
               @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
+            </div>
           </div>
         </template>
       </el-table-column>
@@ -490,6 +492,7 @@ onMounted(load)
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
 .expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc) }
+.expand-inner { max-width:900px }
 .tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }

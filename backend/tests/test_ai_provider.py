@@ -138,6 +138,64 @@ def test_http_error_carries_server_message():
         cleanup()
 
 
+def _stub_models_server(response: dict, status: int = 200):
+    """一次性 GET 桩服务器（模拟 {base}/models 端点或 404），返回 (base_url, 清理函数)。"""
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(response).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def cleanup():
+        server.shutdown()
+        server.server_close()
+
+    return f"http://127.0.0.1:{server.server_address[1]}/v1", cleanup
+
+
+def test_list_models_returns_sorted_unique_ids():
+    url, cleanup = _stub_models_server({
+        "data": [{"id": "b"}, {"id": "a"}, {"id": "a"}, {"no_id": 1}, "junk"],
+    })
+    try:
+        p = OpenAICompatibleProvider(url, "k", "m", timeout=5)
+        assert asyncio.run(p.list_models()) == ["a", "b"]
+    finally:
+        cleanup()
+
+
+def test_list_models_strips_chat_completions_suffix():
+    """地址已带 /chat/completions 时，models 仍须打到 {base}/models 而非双重后缀。"""
+    url, cleanup = _stub_models_server({"data": [{"id": "m1"}]})
+    try:
+        p = OpenAICompatibleProvider(url + "/chat/completions", "k", "m", timeout=5)
+        assert asyncio.run(p.list_models()) == ["m1"]
+    finally:
+        cleanup()
+
+
+def test_list_models_http_error_carries_message():
+    """网关不支持 /models（404）时异常须携带服务端错误信息，供前端降级提示。"""
+    url, cleanup = _stub_models_server({"error": {"message": "unsupported"}}, status=404)
+    try:
+        p = OpenAICompatibleProvider(url, "k", "m", timeout=5)
+        with pytest.raises(httpx.HTTPStatusError) as ei:
+            asyncio.run(p.list_models())
+        assert "unsupported" in str(ei.value)
+    finally:
+        cleanup()
+
+
 @pytest.mark.parametrize("message,expected", [
     ({"content": "OK"}, True),
     ({"content": "", "reasoning_content": "thinking..."}, True),

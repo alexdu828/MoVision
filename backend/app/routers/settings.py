@@ -471,6 +471,43 @@ async def test_ai_config(
         return {"success": False, "message": str(e)[:200]}
 
 
+@router.post("/ai-models")
+async def list_ai_models(
+    config: dict,
+    user: TokenPayload = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """探测网关可用模型列表（OpenAI 兼容 GET {base}/models，不计费；仅 admin）。
+
+    掩码/空 Key 回查库中真实值（与 test-zabbix 同规则，兼容向导里已保存 Key 置空场景）；
+    网关不支持该端点时返回 success=False，前端降级为手动输入。
+    """
+    try:
+        api_url = config.get("api_url", "")
+        api_key = config.get("api_key", "")
+
+        def _stored(key: str) -> str:
+            row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+            return row.value if row and row.value else ""
+
+        if not api_key or (set(api_key) <= set("*•") and len(api_key) >= 3):
+            api_key = _stored("ai_api_key")
+        if not api_url:
+            return {"success": False, "message": "API 地址为空"}
+        if not api_key:
+            return {"success": False, "message": "API Key 为空"}
+
+        from app.services.ai.provider import OpenAICompatibleProvider
+        provider = OpenAICompatibleProvider(api_url=api_url, api_key=api_key, model="", timeout=15)
+        models = await provider.list_models()
+        if not models:
+            return {"success": False, "message": "网关返回空模型列表，请手动输入模型名称"}
+        return {"success": True, "models": models}
+    except Exception as e:
+        return {"success": False, "message": f"获取模型列表失败: {str(e)[:150]}"}
+
+
 @router.get("/ai-status")
 async def get_ai_status(user: TokenPayload = Depends(get_current_user)):
     """AI 分析器状态查询（实例级；模块级全局态已移除，实时状态请用「测试连接」接口）"""

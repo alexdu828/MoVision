@@ -213,7 +213,27 @@
             <el-input v-else v-model="ai.ai_api_key" type="password" placeholder="sk-..." show-password :disabled="ai.ai_enabled !== 'true'" @blur="editingAIKey = false; if (!ai.ai_api_key) ai.ai_api_key = savedSecrets.ai_api_key" />
           </el-form-item>
           <el-form-item label="模型名称">
-            <el-input v-model="ai.ai_model" placeholder="deepseek-chat" :disabled="ai.ai_enabled !== 'true'" />
+            <el-select
+              v-model="ai.ai_model"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="选择或输入模型名称（如 deepseek-chat）"
+              :loading="fetchingModels"
+              :disabled="ai.ai_enabled !== 'true'"
+              style="width: 280px"
+              @visible-change="onModelVisible"
+            >
+              <el-option v-for="m in aiModels" :key="m" :label="m" :value="m" />
+            </el-select>
+            <el-button
+              size="small"
+              style="margin-left: 8px"
+              :loading="fetchingModels"
+              :disabled="ai.ai_enabled !== 'true'"
+              @click="fetchModels"
+            >获取模型列表</el-button>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">从网关探测可用模型（不计费、不改动已存配置）；网关不支持或探测失败时直接手动输入即可</div>
           </el-form-item>
 
           <el-divider />
@@ -482,6 +502,47 @@ async function testAI() {
     aiTestMsg.value = e?.response?.data?.detail || e?.message || '请求异常'
   } finally { testingAI.value = false }
 }
+
+// ── 模型列表探测（/settings/ai-models；掩码/空 Key 由后端回查库中真实值）──
+const aiModels = ref<string[]>([])
+const aiModelsTried = ref(false)
+const fetchingModels = ref(false)
+
+async function fetchModels() {
+  if (fetchingModels.value) return
+  if (!ai.ai_api_url) { ElMessage.warning('请先填写 API 地址'); return }
+  fetchingModels.value = true
+  try {
+    const res = await http.post<unknown, { success?: boolean; models?: string[]; message?: string }>(
+      '/settings/ai-models',
+      { api_url: ai.ai_api_url, api_key: ai.ai_api_key },
+    )
+    if (res?.success && res.models?.length) {
+      aiModels.value = res.models
+      ElMessage.success(`已获取 ${res.models.length} 个模型`)
+    } else {
+      ElMessage.warning(res?.message || '网关不支持模型列表，请手动输入')
+    }
+  } catch (e: any) {
+    ElMessage.warning('获取模型列表失败，请手动输入')
+  } finally {
+    fetchingModels.value = false
+  }
+}
+
+function onModelVisible(open: boolean) {
+  // 首次展开懒加载；已探测过（含失败）不再自动重复打扰，可点「获取模型列表」手动重试
+  if (open && !aiModelsTried.value) {
+    aiModelsTried.value = true
+    fetchModels()
+  }
+}
+
+// API 地址变化（切预设/手动改）时缓存列表失效，允许重新探测
+watch(() => ai.ai_api_url, () => {
+  aiModels.value = []
+  aiModelsTried.value = false
+})
 
 function onPresetChange(preset: string) {
   const presetUrls: Record<string, string> = {

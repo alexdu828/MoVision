@@ -56,6 +56,8 @@ class OpenAICompatibleProvider(AIProvider):
         # （此前无条件追加会得到 .../chat/completions/chat/completions → 404 全链路降级）
         base = api_url.rstrip("/")
         self.api_url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+        # base 端点（去掉 /chat/completions 后缀）：list_models 等同 base 端点复用
+        self.base_url = self.api_url[: -len("/chat/completions")]
         self.api_key = api_key
         self.model = model
         self.timeout = timeout
@@ -92,6 +94,24 @@ class OpenAICompatibleProvider(AIProvider):
             data = resp.json()
 
         return data["choices"][0]["message"]
+
+    async def list_models(self) -> list[str]:
+        """拉取网关可用模型 id 列表（OpenAI 兼容 ``GET {base}/models``，不计费）。
+
+        网关未实现该端点（404/405）或返回非 OpenAI 兼容结构时抛异常/返回空列表，
+        由调用方降级为「手动输入模型名称」。
+        """
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.get(self.base_url + "/models", headers=headers)
+            if resp.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    self._error_message(resp), request=resp.request, response=resp
+                )
+            data = resp.json()
+        items = data.get("data", []) if isinstance(data, dict) else []
+        ids = [m.get("id") for m in items if isinstance(m, dict) and m.get("id")]
+        return sorted(set(ids))  # 去重排序，下拉直接渲染
 
     @staticmethod
     def _error_message(resp: httpx.Response) -> str:

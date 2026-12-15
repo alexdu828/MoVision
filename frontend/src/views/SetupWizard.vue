@@ -8,7 +8,7 @@ export function isTestResult(v: unknown): v is TestResult {
 </script>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -194,6 +194,47 @@ async function testAi() {
   }
 }
 
+// ── 模型列表探测（与系统设置页同接口 /settings/ai-models；已存 Key 置空时后端回查）──
+const aiModels = ref<string[]>([])
+const aiModelsTried = ref(false)
+const fetchingModels = ref(false)
+
+async function fetchModels() {
+  if (fetchingModels.value) return
+  if (!form.ai_api_url) { ElMessage.warning('请先填写 API 地址'); return }
+  fetchingModels.value = true
+  try {
+    const res = await http.post<unknown, { success?: boolean; models?: string[]; message?: string }>(
+      '/settings/ai-models',
+      { api_url: form.ai_api_url, api_key: form.ai_api_key },
+    )
+    if (res?.success && res.models?.length) {
+      aiModels.value = res.models
+      ElMessage.success(`已获取 ${res.models.length} 个模型`)
+    } else {
+      ElMessage.warning(res?.message || '网关不支持模型列表，请手动输入')
+    }
+  } catch (e: any) {
+    ElMessage.warning('获取模型列表失败，请手动输入')
+  } finally {
+    fetchingModels.value = false
+  }
+}
+
+function onModelVisible(open: boolean) {
+  // 首次展开懒加载；已探测过（含失败）不再自动重复打扰，可点「获取模型列表」手动重试
+  if (open && !aiModelsTried.value) {
+    aiModelsTried.value = true
+    fetchModels()
+  }
+}
+
+// API 地址变化（切服务商/手动改）时缓存列表失效，允许重新探测
+watch(() => form.ai_api_url, () => {
+  aiModels.value = []
+  aiModelsTried.value = false
+})
+
 async function nextStep() {
   saving.value = true
   try {
@@ -353,7 +394,19 @@ async function skip() {
               <el-input v-model="form.ai_api_key" type="password" show-password />
             </el-form-item>
             <el-form-item label="模型">
-              <el-input v-model="form.ai_model" />
+              <el-select
+                v-model="form.ai_model"
+                filterable
+                allow-create
+                default-first-option
+                placeholder="选择或输入模型名称"
+                :loading="fetchingModels"
+                style="width: calc(100% - 118px)"
+                @visible-change="onModelVisible"
+              >
+                <el-option v-for="m in aiModels" :key="m" :label="m" :value="m" />
+              </el-select>
+              <el-button size="small" style="margin-left: 8px" :loading="fetchingModels" @click="fetchModels">获取模型列表</el-button>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" @click="testAi" :loading="loading">校验 AI</el-button>

@@ -167,7 +167,7 @@ onMounted(async () => {
 .ai-conclusion { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:16px 20px;margin-bottom:16px }
 .ai-conclusion-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
 .ai-conclusion-body { font-size:13px;line-height:1.8;color:var(--c-text-sub) }
-.ai-badge { display:inline-block;padding:1px 6px;border-radius: 0;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
+.ai-badge { display:inline-block;padding:1px 6px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);letter-spacing:0.5px;vertical-align:middle }
 
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
 .kpi-card { text-align:center;padding:16px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }

@@ -673,7 +673,7 @@ onMounted(() => {
 .drawer-ai-body { font-size:12px;line-height:1.7;color:var(--c-text-sub) }
 .drawer-ai-body.collapsed { max-height:80px;overflow:hidden;mask-image:linear-gradient(to bottom,#000 50%,transparent 100%);-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent 100%) }
 .drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
-.ai-badge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight: 600;background:#000;color:#fff;letter-spacing:0.5px }
+.ai-badge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);letter-spacing:0.5px;vertical-align:middle }
 
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }

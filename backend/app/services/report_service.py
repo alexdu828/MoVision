@@ -235,9 +235,19 @@ class ReportService:
         alert_entries, mttr = compute_report_alerts(_mttr_source, datetime.now())
 
         # 容量风险预警（磁盘/内存耗尽倒计时，数据来自 inspector 落库的 detail.capacity_forecast）
+        # 网页版须用页面自身 .section 外壳（h2 + 36px 内边距，与其余段对齐）；
+        # capacity_table 为纯内容——邮件 <tr>/<td> 外壳混入 div 页面会被丢弃、整段左移
         from app.services.capacity_forecast import forecast_from_results
         from app.services import report_style as _rst
-        capacity_html = _rst.capacity_section(forecast_from_results(results))
+        _capacity_content = _rst.capacity_table(forecast_from_results(results))
+        capacity_html = ""
+        if _capacity_content:
+            capacity_html = (
+                '<div class="section">\n'
+                '    <h2>容量风险预警</h2>\n'
+                f'    {_capacity_content}\n'
+                '</div>'
+            )
 
 
         # 设备评分

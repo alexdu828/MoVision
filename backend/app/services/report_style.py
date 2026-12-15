@@ -404,12 +404,14 @@ def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
     )
 
 
-def capacity_section(forecasts: list) -> str:
-    """容量风险预警段：耗尽倒计时表（最紧迫在前），无预测项返回空串。
+def capacity_table(forecasts: list) -> str:
+    """容量风险预警内容（耗尽倒计时表 + 说明注，最紧迫在前），无预测项返回空串。
 
     forecasts: capacity_forecast.forecast_from_results 输出
     [{host, check, instance, current, days_left, exhaust_date, slope, level}]。
     level: critical ≤7天（红）/ warning ≤30天（琥珀）/ notice ≤90天（蓝）。
+    邮件版用 capacity_section（带 section 外壳）；网页版（report_service）由调用方
+    自行包 .section 容器——邮件 <tr>/<td> 外壳混入 div 页面会被解析器丢弃、整段左移。
     """
     if not forecasts:
         return ""
@@ -441,5 +443,13 @@ def capacity_section(forecasts: list) -> str:
     note = ('<div style="font-size:12px;color:#525252;margin-top:8px;letter-spacing:0.16px;">'
             '按近 7 日日均增速线性外推；仅展示拟合可信（R²≥0.6）且 90 天内耗尽的项。'
             '预测供容量规划参考，实际增速受业务变化影响。</div>')
-    return section("容量风险预警", data_table(
-        ["主机", "检查项", "当前", "增速", "预计耗尽", "耗尽日期", "级别"], rows) + note)
+    return data_table(
+        ["主机", "检查项", "当前", "增速", "预计耗尽", "耗尽日期", "级别"], rows) + note
+
+
+def capacity_section(forecasts: list) -> str:
+    """邮件版容量风险预警段：Carbon section 外壳 + capacity_table 内容。"""
+    content = capacity_table(forecasts)
+    if not content:
+        return ""
+    return section("容量风险预警", content)

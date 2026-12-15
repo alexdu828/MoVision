@@ -112,6 +112,21 @@ def test_single_report_skeleton():
     assert "MTTR" in html
 
 
+def test_single_report_capacity_section_in_web_shell():
+    """容量段须用网页 .section 外壳：邮件 <tr>/<td> 外壳混入 div 页面会整段左移。"""
+    rs = ReportService()
+    results = [
+        _result(check_type="disk_usage", check_name="磁盘使用率",
+                detail={"capacity_forecast": {"current": 91, "days_left": 5,
+                                              "exhaust_date": "2026-12-20",
+                                              "slope_per_day": 0.8, "level": "critical"}}),
+    ]
+    html = rs.generate_html(_task(), results)
+    assert "<h2>容量风险预警</h2>" in html
+    assert '<td style="padding:0 24px;">' not in html
+    assert "按近 7 日日均增速" in html
+
+
 def test_single_report_escapes_hostile_names():
     rs = ReportService()
     evil = '<script>alert(1)</script>'

@@ -9,6 +9,19 @@ from typing import Any
 import httpx
 
 
+def message_has_output(message: dict) -> bool:
+    """模型回复是否包含任何生成内容（最终答案或思维链）。
+
+    混合思考模型（Qwen3/Qwen4、DeepSeek-R1 等）在 token 预算被推理链耗尽时
+    ``content`` 为空但 ``reasoning_content`` 非空——模型明显存活且在生成，
+    连通性探针不应据此误判为「未返回有效内容」。
+    """
+    return bool(
+        (message.get("content") or "").strip()
+        or (message.get("reasoning_content") or "").strip()
+    )
+
+
 class AIProvider(ABC):
     """AI 供应商抽象基类。
 
@@ -47,11 +60,11 @@ class OpenAICompatibleProvider(AIProvider):
         self.model = model
         self.timeout = timeout
 
-    async def chat_completion(self, messages: list[dict], **opts: Any) -> str:
-        """发起对话补全请求，返回 ``choices[0].message.content`` 纯文本。
+    async def chat_completion_message(self, messages: list[dict], **opts: Any) -> dict:
+        """发起对话补全，返回 ``choices[0].message`` 原始字典。
 
-        失败（网络 / 非 2xx / 响应结构异常）时直接抛出异常，
-        交由上层 AIAnalyzer 执行降级逻辑，自身不做兜底。
+        相比 :meth:`chat_completion`，调用方可额外读到 ``reasoning_content`` /
+        ``finish_reason`` 等字段，用于区分「空回答」与「思考中」（连通性探针）。
         """
         headers = {
             "Content-Type": "application/json",
@@ -70,7 +83,40 @@ class OpenAICompatibleProvider(AIProvider):
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(self.api_url, json=payload, headers=headers)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                # 异常信息带上服务端错误体（OpenAI 风格 {"error": {...}}）：
+                # 裸 raise_for_status 只有状态码，用户看不到「模型未加载」等关键提示
+                raise httpx.HTTPStatusError(
+                    self._error_message(resp), request=resp.request, response=resp
+                )
             data = resp.json()
 
-        return data["choices"][0]["message"]["content"]
+        return data["choices"][0]["message"]
+
+    @staticmethod
+    def _error_message(resp: httpx.Response) -> str:
+        """从 HTTP 错误响应中提取最有信息量的描述（优先服务端 error 体）。"""
+        detail = ""
+        try:
+            err = resp.json().get("error")
+            if isinstance(err, dict):
+                detail = err.get("message") or err.get("code") or ""
+            elif err:
+                detail = str(err)
+            else:
+                detail = resp.text[:200]
+        except Exception:
+            detail = ""
+        base = f"HTTP {resp.status_code}"
+        detail = str(detail).strip()
+        return f"{base}: {detail[:300]}" if detail else base
+
+    async def chat_completion(self, messages: list[dict], **opts: Any) -> str:
+        """发起对话补全请求，返回 ``choices[0].message.content`` 纯文本。
+
+        ``content`` 为 ``null``/缺失时返回空串（保证 ``-> str`` 契约）。
+        失败（网络 / 非 2xx / 响应结构异常）时直接抛出异常，
+        交由上层 AIAnalyzer 执行降级逻辑，自身不做兜底。
+        """
+        message = await self.chat_completion_message(messages, **opts)
+        return message.get("content") or ""

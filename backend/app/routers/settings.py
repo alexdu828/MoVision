@@ -418,15 +418,18 @@ async def test_ai_config(
             prompt_overview=prompt_overview,
         )
 
-        # 1) 连通性校验：经 OpenAICompatibleProvider.chat_completion 探针（对齐 provider，非裸 httpx）
-        from app.services.ai.provider import OpenAICompatibleProvider
+        # 1) 连通性校验：经 OpenAICompatibleProvider.chat_completion_message 探针（对齐 provider，非裸 httpx）
+        #    混合思考模型（Qwen3/Qwen4、DeepSeek-R1 等）可能把 token 预算全部用于推理链：
+        #    content 为空但 reasoning_content 非空——模型存活且在生成，不能误判失败
+        #    （message_has_output）；预算 64 保证普通模型也有足够回答空间。
+        from app.services.ai.provider import OpenAICompatibleProvider, message_has_output
         provider = OpenAICompatibleProvider(api_url=api_url, api_key=api_key, model=model, timeout=15)
         try:
-            probe = await provider.chat_completion(
+            probe = await provider.chat_completion_message(
                 [{"role": "user", "content": "回复 OK"}],
-                max_tokens=5, temperature=0.2,
+                max_tokens=64, temperature=0.2,
             )
-            if not probe or not probe.strip():
+            if not message_has_output(probe):
                 return {"success": False, "message": "模型未返回有效内容（连通性校验失败）"}
         except Exception as e:
             return {"success": False, "message": f"连通性校验失败: {str(e)[:150]}"}
@@ -450,6 +453,12 @@ async def test_ai_config(
             content = await analyzer.analyze(sample_summary, sample_alerts, sample_metrics)
         except Exception as e:
             return {"success": False, "message": f"试分析失败: {str(e)[:200]}"}
+
+        # analyze 内部会吞掉 provider 异常并返回兜底文案，必须经 last_status 判成败，
+        # 否则模型真实报错时连接测试会拿兜底 HTML「假成功」
+        status = analyzer.last_status()
+        if not status.get("ok"):
+            return {"success": False, "message": f"试分析失败: {str(status.get('error') or '未知错误')[:200]}"}
 
         if not content or not content.strip():
             return {"success": False, "message": "模型返回为空，未生成分析内容"}

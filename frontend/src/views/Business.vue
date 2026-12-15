@@ -110,7 +110,7 @@
             <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
             <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
             <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
-              :style="{ fill: sevColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
+              :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
             <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
             <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
             <!-- 连线手柄 -->
@@ -343,6 +343,13 @@ function sevText(s: BizSeverity) { return SEV_TEXT[s] || s }
 function sevColor(s: BizSeverity) {
   if (s === 'healthy') return 'var(--c-ok)'
   if (s === 'warning') return 'var(--c-warning)'
+  if (s === 'error' || s === 'critical') return 'var(--c-danger)'
+  return 'var(--c-text-muted)'
+}
+/* 文字变体：节点分数文本在 --c-card 底上需 AA（指示点/描边保持亮语义色，OD「黄只用于指示件」） */
+function sevTextColor(s: BizSeverity) {
+  if (s === 'healthy') return 'var(--c-ok-deep)'
+  if (s === 'warning') return 'var(--c-warning-text)'
   if (s === 'error' || s === 'critical') return 'var(--c-danger)'
   return 'var(--c-text-muted)'
 }

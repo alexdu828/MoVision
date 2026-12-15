@@ -63,7 +63,7 @@
         </el-table-column>
         <el-table-column label="发现问题" width="90" align="center">
           <template #default="{ row }">
-            <span :style="{ color: (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
+            <span :style="{ color: (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
               {{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) || 0 }}
             </span>
           </template>
@@ -130,7 +130,7 @@
         <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
       </el-table-column>
       <el-table-column label="问题" width="70" align="center">
-        <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
+        <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
       </el-table-column>
       <el-table-column label="主机" width="70" align="center">
         <template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template>
@@ -201,7 +201,7 @@
       </el-table-column>
       <el-table-column label="问题数" width="80" align="center">
         <template #default="{ row }">
-          <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '13px' }">
+          <span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
             {{ row.total_issues || 0 }}
           </span>
         </template>
@@ -299,7 +299,7 @@
             </el-table-column>
             <el-table-column label="问题数" width="90" align="center">
               <template #default="{ row }">
-                <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+                <span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -330,7 +330,7 @@
             </el-table-column>
             <el-table-column label="主机" width="55" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
             <el-table-column label="问题" width="55" align="center">
-              <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
+              <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
             </el-table-column>
             <el-table-column label="恢复" width="55" align="center"><template #default="{ row }"><span class="mono" style="color:var(--c-ok)">{{ row.recovered_count || 0 }}</span></template></el-table-column>
             <el-table-column label="" width="40" align="center">
@@ -377,7 +377,7 @@
         </el-table-column>
         <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
         <el-table-column label="问题" width="60" align="center">
-          <template #default="{ row }"><span :style="{ color: row.issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.issues }}</span></template>
+          <template #default="{ row }"><span :style="{ color: row.issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.issues }}</span></template>
         </el-table-column>
         <el-table-column label="" width="50" align="center">
           <template #default="{ row }"><span style="color:var(--c-text-muted)">→</span></template>
@@ -645,15 +645,15 @@ onMounted(() => {
 .rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
 .ch-left { display:flex;align-items:center;gap:12px }
-.ch-title { font-weight: 600;font-size:13px }
+.ch-title { font-weight: 600;font-size:15px } /* 与 el-card__header 15/600 统一（P4 裁决） */
 .ch-sub { font-size:11px;color:var(--c-text-muted) }
 .ch-trunc { font-size:11px;color:var(--c-warning);font-weight:600 }
 .list-trunc { margin-top:6px;font-size:11px;color:var(--c-warning);font-weight:600 }
 .ch-right { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .task-card { border:1px solid var(--c-border) !important;border-radius: 0 !important }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }
-.type-tag { display:inline-block;padding:1px 8px;border-radius: 0;font-size:10px;font-weight:600 }
-.type-daily { background:var(--c-ok-soft);color:var(--c-ok) }
+.type-tag { display:inline-block;padding:1px 8px;border-radius: 0;font-size:10px;font-weight:600;line-height:17px;vertical-align:top } /* 同 Dashboard 芯片：19px 封顶保 48px 行高 */
+.type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) } /* Green 70 文字于 Green 10 底（AA 6.4:1） */
 .type-weekly { background:var(--c-blue-soft);color:var(--c-blue) }
 .type-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
 .score-cell { display:flex;align-items:center;gap:8px }

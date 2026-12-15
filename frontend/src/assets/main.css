@@ -331,13 +331,27 @@ a:hover { opacity: 0.85; }
   border-bottom: 1px solid var(--c-border) !important;
   padding: 14px 20px !important;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 15px;  /* 统一 PanelHeader 15/600（与 :796 span 规则、Dashboard panel-title 一致；P4 裁决） */
 }
 .el-button { font-weight: 400 !important; font-size: 14px !important; }
 .el-button--small { font-size: 12px !important; }
 /* Carbon 默认控件高度 40px；small 保持 24px、large 40px、link 随文本 */
 .el-button:not(.el-button--small):not(.el-button--large):not(.is-link) {
   height: 40px;
+}
+/* ─── Carbon 次级按钮: 白底 + 1px #8d8d8d 边（OD reports 规格「重置为白底 1px #8d8d8d 次按钮」）───
+ * hover #e8e8e8（OD --app-nav-hover）、active #e0e0e0；置于 dark 覆盖规则之前，暗色主题仍走 Gray 80 实色。
+ * 注：EP 无类型按钮不带 el-button--default 类（实测探针证实），故用排除法选中全部非语义色实体按钮。 */
+.el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):not(.is-link):not(.is-text):not(.is-disabled) {
+  --el-button-bg-color: #FFFFFF !important;
+  --el-button-border-color: #8D8D8D !important;
+  --el-button-text-color: #161616 !important;
+  --el-button-hover-bg-color: #E8E8E8 !important;
+  --el-button-hover-border-color: #8D8D8D !important;
+  --el-button-hover-text-color: #161616 !important;
+  --el-button-active-bg-color: #E0E0E0 !important;
+  --el-button-active-border-color: #8D8D8D !important;
+  --el-button-active-text-color: #161616 !important;
 }
 .el-table th.el-table__cell {
   background: var(--c-table-head-bg) !important;
@@ -364,6 +378,7 @@ a:hover { opacity: 0.85; }
 
 .el-tag {
   border-radius: 0 !important;  /* Carbon: 全直角（用户指定：不用圆角） */
+  vertical-align: top !important;  /* EP resolver 按组件注入的 css 晚于 main.css，同特异性 EP 后到 wins → 必须 !important；top 保 48px 表行（middle 抬行盒实测 51-54px） */
   font-weight: 400 !important;
   font-size: 12px !important;
   letter-spacing: 0.32px;  /* Carbon 12px 微字距 */
@@ -461,14 +476,16 @@ a:hover { opacity: 0.85; }
 
 /* ─── Carbon 分页: 32×32 直角、当前页 Blue 60 白字、其余白底灰边（文档 1.4）─── */
 .el-pagination .el-pager li {
-  min-width: 32px;
-  height: 32px;
-  line-height: 30px;
+  min-width: 32px !important;  /* resolver 注入的 EP small 规则（24px）晚于 main.css，尺寸必须 !important */
+  height: 32px !important;
+  line-height: 30px !important;
   margin: 0 4px;
   border-radius: 0 !important;
   background: var(--c-card) !important;
   border: 1px solid var(--c-border);
   color: var(--c-text-sub);
+  font-family: 'IBM Plex Mono', monospace;  /* OD page-btn: Mono 12px */
+  font-size: 12px;
   font-weight: 400;
 }
 .el-pagination .el-pager li:hover {
@@ -479,6 +496,20 @@ a:hover { opacity: 0.85; }
   background: #0F62FE !important;
   border-color: #0F62FE;
   color: #FFFFFF !important;
+}
+/* OD 规格：prev/next 与页码同式 32×32 直角（令牌自适应暗色）。
+ * 尺寸 !important 压 EP small；配色仅启用态——EP 用 [disabled] 属性（非 .is-disabled 类）标灰，排除后保留其灰态 */
+.el-pagination .btn-prev,
+.el-pagination .btn-next {
+  min-width: 32px !important;
+  height: 32px !important;
+  border-radius: 0 !important;
+}
+.el-pagination .btn-prev:not([disabled]):not(.is-disabled),
+.el-pagination .btn-next:not([disabled]):not(.is-disabled) {
+  background: var(--c-card) !important;
+  border: 1px solid var(--c-border);
+  color: var(--c-text-sub);
 }
 [data-theme="dark"] .el-pagination .el-pager li:hover { background: #393939 !important; }
 
@@ -544,7 +575,7 @@ a:hover { opacity: 0.85; }
   border-bottom-color: var(--c-border) !important;
 }
 
-[data-theme="dark"] .el-button--default:not(.is-link):not(.is-text) {
+[data-theme="dark"] .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):not(.is-link):not(.is-text) {
   /* Carbon dark 次级按钮: Gray 80 底白字 */
   --el-button-bg-color: #393939 !important;
   --el-button-border-color: transparent !important;
@@ -756,7 +787,8 @@ a:hover { opacity: 0.85; }
 .cell-ops .el-button.is-link {
   font-size: 13px;
   font-weight: 400;
-  min-height: 26px;
+  line-height: 1;  /* 锁行盒，防继承 .cell 的 23px 行高撑行 */
+  min-height: 23px;  /* ≤ 表行 line-box 23 保 48px 行高（26 实测会把行撑到 51） */
   padding: 0 6px;
   border-radius: 0;
   margin: 0 !important;
@@ -766,8 +798,8 @@ a:hover { opacity: 0.85; }
 }
 .cell-ops .el-button.is-link.is-disabled:hover { background: transparent; }
 .cell-ops .el-button--small {
-  min-height: 26px;
-  padding: 5px 12px;
+  height: 23px;  /* 显式 23：自然高实测 24（内部图标撑高），min-height 压不住上限 */
+  padding: 4px 12px;
 }
 
 

@@ -58,7 +58,7 @@
               </el-table-column>
               <el-table-column label="问题数" width="110" align="center">
                 <template #default="{ row }">
-                  <span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
+                  <span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span>
                 </template>
               </el-table-column>
             </el-table>
@@ -81,7 +81,7 @@
                 </el-table-column>
                 <el-table-column label="主机" width="70" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
                 <el-table-column label="问题" width="70" align="center">
-                  <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
+                  <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
                 </el-table-column>
                 <el-table-column label="单次报告" width="80">
                   <template #default="{ row }">
@@ -171,7 +171,7 @@ onMounted(async () => {
 
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
 .kpi-card { text-align:center;padding:16px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }
-.kpi-num { font-size:28px;font-weight:900;font-family:'IBM Plex Mono',monospace;line-height:1.2 }
+.kpi-num { font-size:28px;font-weight:500;font-family:'IBM Plex Mono',monospace;line-height:1.2 } /* 字重上限 600 → 500（对齐 OD mini-value / Dashboard kpi-value） */
 .kpi-label { font-size:11px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
 
 .section { margin-top:16px }
@@ -199,11 +199,11 @@ onMounted(async () => {
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
 .panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
 .panel-note { font-size:11px;color:var(--c-text-muted) }
-.ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px;box-shadow:0 2px 10px rgba(0,0,0,0.03) }
+.ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
 .ai-card-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
 .ai-card-body { font-size:12.5px;line-height:1.8;color:var(--c-text-sub) }
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
-.kpi-card { text-align:center;padding:14px 10px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;box-shadow:0 1px 4px rgba(0,0,0,0.02) }
+.kpi-card { text-align:center;padding:14px 10px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
 .section { margin-bottom:16px }
 .empty-note { font-size:12px;color:var(--c-text-muted);text-align:center;padding:20px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
 @media (max-width: 1180px) {

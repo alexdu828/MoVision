@@ -137,12 +137,6 @@
           </div>
         </el-header>
         <el-main class="main-content">
-          <!-- P1：深层页面面包屑（概览 / 当前页），提升深钻定位 -->
-          <div v-if="!isDashboard" class="crumb">
-            <router-link class="crumb-home" to="/dashboard">巡检概览</router-link>
-            <span class="crumb-sep">/</span>
-            <span class="crumb-cur">{{ routeTitle }}</span>
-          </div>
           <!-- P1：viewer 只读提示条（后端守卫已生效，前端明示体验） -->
           <el-alert
             v-if="authStore.userRole === 'viewer'"
@@ -190,8 +184,6 @@ const { isDark, toggleTheme } = useTheme()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const isDashboard = computed(() => route.path === '/dashboard')
-const routeTitle = computed(() => String(route.meta.title || ''))
 const isCollapsed = ref(false)
 const clock = ref('')
 const zabbixInfo = ref<any>(null)
@@ -589,15 +581,6 @@ async function handleCommand(command: string) {
 }
 
 
-/* P1 面包屑 */
-.crumb {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 12px; color: var(--c-text-muted);
-  margin-bottom: 10px;
-}
-.crumb-home { color: var(--c-blue); text-decoration: none; }
-.crumb-home:hover { text-decoration: underline; }
-.crumb-cur { color: var(--c-text-sub); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .readonly-banner { margin-bottom: 12px; }
 .readonly-banner :deep(.el-alert__title) { font-size: 12px; }
 

@@ -11,28 +11,24 @@
     <!-- KPI 指标卡（Figma: 语义色光晕卡片 + IBM Plex Sans 大数字 + 状态徽章） -->
     <div class="kpi-grid">
       <div class="kpi" :class="kpi1.cls">
-        <span class="kpi-glow" />
         <div class="kpi-label">{{ kpi1.label }}</div>
         <div class="kpi-value">{{ kpi1.text }}</div>
         <span class="kpi-badge"><i />{{ kpi1.badge }}</span>
         <div class="kpi-sub">{{ kpi1.sub }}</div>
       </div>
       <div class="kpi" :class="kpi2.cls">
-        <span class="kpi-glow" />
         <div class="kpi-label">{{ kpi2.label }}</div>
         <div class="kpi-value">{{ kpi2.text }}</div>
         <span class="kpi-badge"><i />{{ kpi2.badge }}</span>
         <div class="kpi-sub">{{ kpi2.sub }}</div>
       </div>
       <div class="kpi" :class="kpi3.cls">
-        <span class="kpi-glow" />
         <div class="kpi-label">{{ kpi3.label }}</div>
         <div class="kpi-value">{{ kpi3.text }}</div>
         <span class="kpi-badge"><i />{{ kpi3.badge }}</span>
         <div class="kpi-sub">{{ kpi3.sub }}</div>
       </div>
       <div class="kpi" :class="kpi4.cls">
-        <span class="kpi-glow" />
         <div class="kpi-label">{{ kpi4.label }}</div>
         <div class="kpi-value">{{ kpi4.text }}</div>
         <span class="kpi-badge"><i />{{ kpi4.badge }}</span>
@@ -52,9 +48,9 @@
         <div class="panel-body">
           <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
           <div class="trend-legend" v-if="scoreData.trend?.length">
-            <span class="lg"><i class="lg-line" style="background:#f6862a" />实际评分</span>
-            <span class="lg"><i class="lg-line" style="background:#22D3A5" />健康线 ≥80</span>
-            <span class="lg"><i class="lg-line" style="background:#F59E0B" />告警线 ≥60</span>
+            <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
+            <span class="lg"><i class="lg-line lg-ok" />健康线 ≥80</span>
+            <span class="lg"><i class="lg-line lg-warn" />告警线 ≥60</span>
           </div>
         </div>
       </div>
@@ -83,7 +79,7 @@
               <span class="kv-k">评分</span>
               <span class="score-pill">
                 <i class="sp-bar"><b :style="{ width: (latestTask.overall_score ?? 0) + '%', background: scoreHex(latestTask.overall_score) }" /></i>
-                <span class="sp-num" :style="{ color: scoreHex(latestTask.overall_score) }">{{ latestTask.overall_score ?? '—' }}</span>
+                <span class="sp-num" :style="{ color: scoreColor(latestTask.overall_score) }">{{ latestTask.overall_score ?? '—' }}</span>
               </span>
             </div>
             <button class="ghost-btn" @click="openReport(latestTask)">查看完整报告 →</button>
@@ -164,7 +160,7 @@
           <template #default="{ row }">
             <span class="score-pill">
               <i class="sp-bar"><b :style="{ width: (row.overall_score ?? 0) + '%', background: scoreHex(row.overall_score) }" /></i>
-              <span class="sp-num" :style="{ color: scoreHex(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
+              <span class="sp-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
             </span>
           </template>
         </el-table-column>
@@ -220,7 +216,7 @@ function openReport(row: any) {
 
 const router = useRouter()
 const { isDark } = useTheme()
-const { scoreHex, scoreLevel, scoreCls } = useScoreColor()
+const { scoreHex, scoreColor, scoreLevel, scoreCls } = useScoreColor()
 const { formatLocale: formatTime, formatDate } = useTimeFormat()
 // Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
 const KPI_LABELS = { ok: '正常', none: '暂无' } as const
@@ -321,30 +317,30 @@ function initTrendChart() {
   if (!scoreData.value.trend.length) return
   trendChart = echarts.init(trendChartRef.value)
   const dark = isDark.value
-  // Omarchy 图表配色：主序列 #f6862a；参考线 80 绿 / 60 琥珀
-  const axisColor = dark ? '#5f5f5f' : '#94A3B8'
-  const gridColor = dark ? '#262626' : 'rgba(15,23,42,0.06)'
-  const lineColor = '#f6862a'
-  const areaTop = dark ? 'rgba(246,134,42,0.30)' : 'rgba(79,107,237,0.18)'
+  // Carbon 图表：单序列 Blue 60（dark Blue 40）；data-viz 色盲安全色板（多序列备用）：#6929c4 #1192e8 #005d5d #9f1853 #198038 #002d9c #08bdba #fa4d56 #d02752
+  const axisColor = dark ? '#C6C6C6' : '#525252'
+  const gridColor = dark ? '#393939' : '#E0E0E0'
+  const lineColor = dark ? '#4589FF' : '#0F62FE'
+  const areaTop = dark ? 'rgba(69,137,255,0.16)' : 'rgba(15,98,254,0.08)'
   const scores = scoreData.value.trend.map((t: any) => t.score)
   trendChart.setOption({
     tooltip: {
       trigger: 'axis',
-      backgroundColor: dark ? 'rgba(20,20,20,0.95)' : 'rgba(255,255,255,0.97)',
-      borderColor: dark ? '#3a3a3a' : '#E2E8F0',
+      backgroundColor: dark ? '#262626' : '#FFFFFF',
+      borderColor: dark ? '#393939' : '#E0E0E0',
       borderWidth: 1,
       padding: [10, 14],
-      textStyle: { color: dark ? '#f5f5f5' : '#0F172A', fontSize: 12 },
+      textStyle: { color: dark ? '#F4F4F4' : '#161616', fontSize: 12 },
       extraCssText: 'border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,0.3);',
       formatter: (ps: any) => {
         const p = ps[0]
         if (!p) return ''
         const v: number = p.value
-        const c = v >= 80 ? '#6fcf6f' : v >= 60 ? '#F59E0B' : '#ff6b6b'
+        const c = v >= 80 ? (dark ? '#42BE65' : '#24A148') : v >= 60 ? (dark ? '#F1C21B' : '#8E6A00') : (dark ? '#FA4D56' : '#DA1E28')
         const lv = v >= 80 ? '正常' : v >= 60 ? '告警' : '严重'
-        const color = dark ? '#8a8a8a' : '#475569'
+        const color = dark ? '#C6C6C6' : '#525252'
         return `<div style="font-size:11px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
-          `<div style="font-size:13px;font-weight:600;color:${dark ? '#f5f5f5' : '#0F172A'}">健康度 ` +
+          `<div style="font-size:13px;font-weight:600;color:${dark ? '#F4F4F4' : '#161616'}">健康度 ` +
           `<b style="color:${c};font-family:'IBM Plex Sans','MiSans',sans-serif;font-weight: 600">${v} 分</b> · ${lv}</div>`
       },
     },
@@ -359,7 +355,8 @@ function initTrendChart() {
         rotate: 35,
         hideOverlap: true,
         color: axisColor,
-        fontSize: 11,
+        fontSize: 12,
+        fontFamily: "'IBM Plex Mono', Menlo, monospace",
         // 后端 date 形如 "07-23 11:34"，只留 MM-DD，避免裁切
         formatter: (v: string) => (v && v.length >= 5 ? v.slice(0, 5) : v),
       },
@@ -369,24 +366,24 @@ function initTrendChart() {
       min: 0,
       max: 100,
       name: '分',
-      nameTextStyle: { color: axisColor, fontSize: 11 },
-      axisLabel: { color: axisColor, fontSize: 11 },
+      nameTextStyle: { color: axisColor, fontSize: 12, fontFamily: "'IBM Plex Mono', Menlo, monospace" },
+      axisLabel: { color: axisColor, fontSize: 12, fontFamily: "'IBM Plex Mono', Menlo, monospace" },
       axisLine: { show: false },
       axisTick: { show: false },
       splitLine: { lineStyle: { color: gridColor } },
     },
     series: [{
       type: 'line',
-      smooth: true,
+      smooth: false,
       symbol: 'circle',
       symbolSize: 5,
       data: scores,
-      lineStyle: { width: 2.5, color: lineColor },
-      itemStyle: { color: lineColor, borderColor: dark ? '#0a0a0a' : '#fff', borderWidth: 1.5 },
+      lineStyle: { width: 2, color: lineColor },
+      itemStyle: { color: lineColor, borderColor: dark ? '#262626' : '#ffffff', borderWidth: 1.5 },
       areaStyle: {
         color: new graphic.LinearGradient(0, 0, 0, 1, [
           { offset: 0, color: areaTop },
-          { offset: 1, color: dark ? 'rgba(246,134,42,0)' : 'rgba(79,107,237,0)' },
+          { offset: 1, color: dark ? 'rgba(69,137,255,0)' : 'rgba(15,98,254,0)' },
         ]),
       },
       markLine: {
@@ -394,8 +391,8 @@ function initTrendChart() {
         symbol: 'none',
         lineStyle: { type: 'dashed', width: 1 },
         data: [
-          { yAxis: 80, label: { formatter: '正常 ≥80', position: 'insideEndTop', color: dark ? '#6fcf6f' : '#22D3A5', fontSize: 11 }, lineStyle: { color: dark ? '#6fcf6f' : '#22D3A5', opacity: 0.65 } },
-          { yAxis: 60, label: { formatter: '告警 ≥60', position: 'insideEndTop', color: dark ? '#fbbf24' : '#F59E0B', fontSize: 11 }, lineStyle: { color: dark ? '#fbbf24' : '#F59E0B', opacity: 0.55 } },
+          { yAxis: 80, label: { formatter: '正常 ≥80', position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
+          { yAxis: 60, label: { formatter: '告警 ≥60', position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
         ],
       },
     }],
@@ -439,13 +436,13 @@ onUnmounted(() => {
 }
 .page-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   color: var(--c-heading);
   line-height: 1.2;
 }
-.page-sub { font-size: 11px; color: var(--c-text-muted); margin-top: 4px; }
+.page-sub { font-size: 14px; color: var(--c-text-sub); margin-top: 4px; }
 
 /* ─── KPI 指标卡 ─── */
 .kpi-grid {
@@ -464,26 +461,18 @@ onUnmounted(() => {
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 .kpi:hover { border-color: var(--c-active-border); }
-.kpi-ok    { background: var(--c-ok-soft);     border-color: var(--c-tag-ok-border, rgba(34,211,165,0.3)); }
-.kpi-warn  { background: var(--c-warn-soft);   border-color: var(--c-tag-warning-border, rgba(245,158,11,0.3)); }
-.kpi-err   { background: var(--c-danger-soft); border-color: var(--c-tag-danger-border, rgba(244,63,94,0.3)); }
-.kpi-muted { background: var(--c-soft-bg);     border-color: var(--c-border); }
-[data-theme="dark"] .kpi { background: var(--c-card); }
-
-.kpi-glow {
+/* Carbon KPI 卡：实色卡片 + 3px 语义顶条（OD 规格），无光晕装饰 */
+.kpi::before {
+  content: '';
   position: absolute;
-  top: 0; right: 0;
-  width: 96px; height: 96px;
-  border-radius: 50%;
-  filter: blur(44px);
-  opacity: 0.22;
-  pointer-events: none;
-  transform: translate(38%, -38%);
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: var(--c-border);
 }
-.kpi-ok .kpi-glow    { background: var(--c-ok); }
-.kpi-warn .kpi-glow  { background: var(--c-warning); }
-.kpi-err .kpi-glow   { background: var(--c-danger); }
-.kpi-muted .kpi-glow { display: none; }
+.kpi-ok::before    { background: var(--c-ok); }
+.kpi-warn::before  { background: var(--c-warning); }
+.kpi-err::before   { background: var(--c-danger); }
+.kpi-muted::before { background: var(--c-text-muted); }
 
 .kpi-label {
   font-size: 11px;
@@ -493,14 +482,14 @@ onUnmounted(() => {
   margin-bottom: 10px;
 }
 .kpi-value {
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 46px;
-  font-weight: 600;
+  font-family: 'IBM Plex Mono', Menlo, monospace;
+  font-size: 34px;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
 }
 .kpi-ok .kpi-value    { color: var(--c-ok); }
-.kpi-warn .kpi-value  { color: var(--c-warning); }
+.kpi-warn .kpi-value  { color: var(--c-warning-text); }
 .kpi-err .kpi-value   { color: var(--c-danger); }
 .kpi-muted .kpi-value { color: var(--c-text-muted); }
 
@@ -516,8 +505,9 @@ onUnmounted(() => {
   letter-spacing: 0.04em;
   border: 1px solid currentColor;
 }
-.kpi-ok .kpi-badge    { color: var(--c-ok);     background: color-mix(in srgb, var(--c-ok) 12%, transparent); }
-.kpi-warn .kpi-badge  { color: var(--c-warning); background: color-mix(in srgb, var(--c-warning) 12%, transparent); }
+.kpi-ok .kpi-badge    { color: var(--c-ok-deep); background: color-mix(in srgb, var(--c-ok) 12%, transparent); }
+.kpi-warn .kpi-badge  { color: var(--c-text); background: color-mix(in srgb, var(--c-warning) 12%, transparent); border-color: var(--c-warning); }
+.kpi-warn .kpi-badge i { background: var(--c-warning); }
 .kpi-err .kpi-badge   { color: var(--c-danger);  background: color-mix(in srgb, var(--c-danger) 12%, transparent); }
 .kpi-muted .kpi-badge { color: var(--c-text-muted); background: transparent; }
 .kpi-badge i {
@@ -549,12 +539,6 @@ onUnmounted(() => {
   border: 1px solid var(--c-border);
   border-radius: 0;
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-}
-[data-theme="dark"] .panel {
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 4px 24px rgba(0,0,0,0.4);
 }
 .panel-head {
   display: flex;
@@ -592,6 +576,11 @@ onUnmounted(() => {
 }
 .lg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--c-text-muted); }
 .lg-line { width: 18px; height: 2px; border-radius: 0; display: inline-block; }
+.lg-actual { background: #0F62FE; }
+[data-theme="dark"] .lg-actual { background: #4589FF; }
+.lg-ok { background: #24A148; }
+[data-theme="dark"] .lg-ok { background: #42BE65; }
+.lg-warn { background: #F1C21B; }
 
 /* 最新巡检 KV */
 .kv-row {
@@ -618,7 +607,7 @@ onUnmounted(() => {
   color: var(--c-blue);
   transition: all 0.15s;
 }
-.ghost-btn:hover { box-shadow: 0 0 12px rgba(246,134,42,0.25); }
+.ghost-btn:hover { border-color: var(--c-blue); }
 
 /* 今日报告 */
 .mini-stats {
@@ -681,14 +670,17 @@ onUnmounted(() => {
   color: var(--c-text-sub);
 }
 .mono-cell.num { font-weight: 600; color: var(--c-text-secondary); }
-.warn-num { color: var(--c-warning); font-weight: 600; }
-.ok-num { color: var(--c-ok); font-weight: 600; }
+/* .num.warn-num：与 .mono-cell.num 同特异性且靠后，确保语义色生效 */
+.num.warn-num { color: var(--c-warning-text); font-weight: 600; }
+.num.ok-num { color: var(--c-ok); font-weight: 600; }
 .dash { color: var(--c-ok); font-size: 12px; }
 
 .src-tag {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 0;
+  vertical-align: top; /* 消除 inline-block 基线抬行：保 48px 行高（实测 A 方案） */
+  line-height: 17px; /* Carbon 表行 48px：芯片总高 23px = 17 + 2×2 padding + 2×1 border */
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.03em;
@@ -696,11 +688,12 @@ onUnmounted(() => {
   border: 1px solid var(--c-blue-mid);
   color: var(--c-blue);
 }
-.src-manual { background: var(--c-purple-soft); border-color: var(--c-tag-info-border); color: var(--c-purple); }
+.src-manual { background: var(--c-purple-soft); border-color: var(--c-purple); color: var(--c-purple); }
 
 /* 健康评分胶囊（Figma ScorePill） */
 .score-pill {
   display: inline-flex;
+  vertical-align: top; /* inline-flex 基线会抬行到 51px；top 对齐实测保 48px */
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -731,6 +724,8 @@ onUnmounted(() => {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 0;
+  vertical-align: top; /* 同 .src-tag：保 48px 行高 */
+  line-height: 17px; /* 同 .src-tag：芯片 23px 封顶，保 48px 行高 */
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 12px;
   font-weight: 600;

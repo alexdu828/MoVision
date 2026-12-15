@@ -183,6 +183,7 @@
   --el-border-radius-base: 0 !important;
   --el-border-radius-small: 0 !important;
   --el-border-radius-round: 0 !important;
+  --el-component-size: 40px !important;  /* Carbon 控件高度 40px：--el-input-height 等随之（输入/选择/日期） */
   --el-input-border-radius: 0 !important;
   /* Carbon 产品式输入框: Gray 10 底 + 1px Gray 50 边框 */
   --el-input-bg-color: #F4F4F4 !important;
@@ -332,22 +333,27 @@ a:hover { opacity: 0.85; }
   font-weight: 600;
   font-size: 13px;
 }
-.el-button { font-weight: 400 !important; font-size: 13px !important; }
+.el-button { font-weight: 400 !important; font-size: 14px !important; }
 .el-button--small { font-size: 12px !important; }
+/* Carbon 默认控件高度 40px；small 保持 24px、large 40px、link 随文本 */
+.el-button:not(.el-button--small):not(.el-button--large):not(.is-link) {
+  height: 40px;
+}
 .el-table th.el-table__cell {
   background: var(--c-table-head-bg) !important;
   color: var(--c-text) !important;
   font-weight: 600 !important;
-  font-size: 13px !important;  /* Carbon 表头 14px/600 按应用 13px 密度基准收敛 */
+  font-size: 14px !important;  /* Carbon 表头 14px/600（密度门控：用户已确认） */
+  padding: 12px 0 !important;  /* 表头行高 48px = 12+23+12+1 */
   text-transform: none;
   letter-spacing: 0;
   border-bottom: 1px solid var(--c-border) !important;
 }
 .el-table td.el-table__cell {
   font-size: 12px !important;
-  /* 行留白略增，配合 26px 操作按钮 */
-  padding-top: 10px;
-  padding-bottom: 10px;
+  /* Carbon 表行 48px = 12 + 行高 23 + 12 + 1px 边框（密度门控：用户已确认） */
+  padding-top: 12px;
+  padding-bottom: 12px;
 }
 .el-table tr { border-bottom: 1px solid var(--c-border) !important; }
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {

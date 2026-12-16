@@ -49,7 +49,7 @@ const crumb = computed(() => (route.meta?.title as string | undefined) || '')
   margin: 0;
   font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 26px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--c-heading);
   letter-spacing: 0;
   line-height: 34px;

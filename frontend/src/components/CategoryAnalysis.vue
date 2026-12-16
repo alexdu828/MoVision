@@ -121,7 +121,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .panel { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px }
 .section { margin-top:16px;margin-bottom:16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
+.panel-title { margin:0;font-size:14px;font-weight: 500;color:var(--c-heading) }
 .panel-note { font-size:12px;color:var(--c-text-muted) }
 /* plain 变体：与 Reports 抽屉内联标题同值 */
 .ca-title { font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading) }

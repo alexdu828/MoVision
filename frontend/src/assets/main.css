@@ -337,7 +337,7 @@ a:hover { opacity: 0.85; }
   min-height: 56px;
   border-bottom: 1px solid var(--c-border) !important;
   padding: 16px 20px !important;
-  font-weight: 600;
+  font-weight: 500;
   font-size: 16px;  /* Carbon heading-compact 16/600，与 PageHeader 20/600 构成层级 */
 }
 .el-button { font-weight: 400 !important; font-size: 14px !important; letter-spacing: 0.16px; }
@@ -751,7 +751,7 @@ a:hover { opacity: 0.85; }
   margin-bottom: 12px;
 }
 .section-head-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.section-title { margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 16px; font-weight: 600; line-height: 24px; color: var(--c-heading); letter-spacing: 0; }
+.section-title { margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--c-heading); letter-spacing: 0; }
 .section-sub { font-size: 12px; line-height: 20px; color: var(--c-text-muted); }
 .section-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .section-note { font-size: 12px; color: var(--c-warning-text); font-weight: 600; }
@@ -889,7 +889,7 @@ a:hover { opacity: 0.85; }
 /* ─── 页面标题（各视图顶部 <h2>） ─── */
 .page-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-weight: 600;
+  font-weight: 500;
   font-size: 20px;
   letter-spacing: 0;
   color: var(--c-heading);
@@ -907,7 +907,7 @@ a:hover { opacity: 0.85; }
 .el-card__header > span {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--c-heading);
 }
 
@@ -1829,7 +1829,7 @@ body {
   border-bottom: 1px solid var(--c-border);
 }
 .panel-card-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.panel-card-title h2 { margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 15px; font-weight: 600; line-height: 22px; color: var(--c-heading); }
+.panel-card-title h2 { margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 15px; font-weight: 500; line-height: 22px; color: var(--c-heading); }
 .panel-card-title span { font-size: 12px; color: var(--c-text-muted); }
 .panel-card-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .panel-card-body { padding: 14px 20px 16px; }
@@ -1891,7 +1891,7 @@ body {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   margin-bottom: 10px;
 }
-.group-panel-title { display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px; font-weight: 600; color: var(--c-heading); }
+.group-panel-title { display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px; font-weight: 500; color: var(--c-heading); }
 .group-panel-title .count {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
@@ -2044,6 +2044,6 @@ body {
 .el-card__header,
 .el-card__header > span {
   font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif !important;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0;
 }

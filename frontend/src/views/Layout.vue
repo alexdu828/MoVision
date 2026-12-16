@@ -354,7 +354,7 @@ async function handleCommand(command: string) {
 .topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; overflow: hidden; }
 .topbar-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 14px; font-weight: 600; color: var(--c-heading); white-space: nowrap;
+  font-size: 14px; font-weight: 500; color: var(--c-heading); white-space: nowrap;
 }
 .h-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); white-space: nowrap; }
 .h-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c-ok); }

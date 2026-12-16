@@ -170,7 +170,7 @@ onMounted(async () => {
 .kpi-num { font-size:28px;font-weight:600;font-family:'IBM Plex Sans','MiSans',sans-serif;line-height:36px }
 
 .section { margin-top:16px }
-.section-title { font-size:16px;line-height:24px;font-weight: 600;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
+.section-title { font-size:16px;line-height:24px;font-weight: 500;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
 .mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
 .empty-note { font-size:14px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
 
@@ -186,7 +186,7 @@ onMounted(async () => {
 .detail-side { position:sticky;top:16px; }
 .panel { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:16px;line-height:24px;font-weight: 600;color:var(--c-heading) }
+.panel-title { margin:0;font-size:16px;line-height:24px;font-weight: 500;color:var(--c-heading) }
 .panel-note { font-size:12px;color:var(--c-text-muted) }
 .ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
 .ai-card-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }

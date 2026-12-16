@@ -34,6 +34,7 @@ LOGIN_FAIL_MAX = 5
 LOGIN_LOCK_MINUTES = 5
 IP_FAIL_MAX = 10
 IP_WINDOW_MINUTES = 5
+LOGIN_FAIL_TTL_MINUTES = 60  # 局部失败记录 TTL 兜底（评审 P2#1），防随机用户名喷洒致字典无界增长
 
 
 def _is_locked(username: str) -> bool:
@@ -48,9 +49,26 @@ def _is_locked(username: str) -> bool:
     return False
 
 
+def _prune_user_fails(now: datetime) -> None:
+    """清理超 TTL 的失败记录（评审 P2#1）。
+
+    _is_locked 只清「已达阈值且锁定期已过」的记录；未达阈值的局部记录
+    永远不会被 pop——随机用户名喷洒会让 LOGIN_FAIL 无界增长（内存泄漏面）。
+    此处统一 TTL 兜底：超期记录整条移除。最大锁定时长 LOGIN_LOCK_MINUTES
+    （5 分钟）远小于 TTL（60 分钟），生效中的锁不受影响；
+    代价是同名用户静默 1 小时后累计计数归零（内部工具可接受，IP 维度限流仍生效）。
+    """
+    expired = [u for u, (_, last) in LOGIN_FAIL.items()
+               if now - last > timedelta(minutes=LOGIN_FAIL_TTL_MINUTES)]
+    for u in expired:
+        LOGIN_FAIL.pop(u, None)
+
+
 def _record_fail(username: str) -> None:
+    now = datetime.now()
+    _prune_user_fails(now)
     count = LOGIN_FAIL.get(username, (0, None))[0]
-    LOGIN_FAIL[username] = (count + 1, datetime.now())
+    LOGIN_FAIL[username] = (count + 1, now)
 
 
 def _clear_fail(username: str) -> None:

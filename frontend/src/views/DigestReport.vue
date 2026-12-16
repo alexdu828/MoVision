@@ -95,7 +95,7 @@
               <span class="ai-badge">AI</span>
               <span style="font-weight: 600;font-size:16px;line-height:24px">整体结论</span>
             </div>
-            <div class="ai-card-body" v-html="digest.ai_overview || fallbackText" />
+            <div class="ai-card-body" v-html="sanitizeHtml(digest.ai_overview || fallbackText)" />
           </div>
         </aside>
       </div>
@@ -108,6 +108,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
+import { sanitizeHtml } from '@/utils/sanitize'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'

@@ -115,6 +115,17 @@ def test_success_clears_fail_counter(db):
 # ─── 登录防暴破：IP 维度（批次一修复的回归哨兵）─────────────
 
 
+def test_user_fail_records_pruned_after_ttl(db):
+    """评审 P2#1：超 TTL 的局部失败记录随下次失败写入清理，防字典无界增长；生效中的锁不受影响。"""
+    stale = datetime.now() - timedelta(minutes=m.LOGIN_FAIL_TTL_MINUTES + 1)
+    m.LOGIN_FAIL["sprayed-user"] = (2, stale)                                    # 未达阈值的陈旧记录
+    m.LOGIN_FAIL["admin"] = (m.LOGIN_FAIL_MAX, datetime.now() - timedelta(minutes=1))  # 生效中的锁
+    m._record_fail("attacker")
+    assert "sprayed-user" not in m.LOGIN_FAIL             # 陈旧局部记录已清理
+    assert m.LOGIN_FAIL["admin"][0] == m.LOGIN_FAIL_MAX  # 生效锁保留（5min 锁定 << 60min TTL）
+    assert m.LOGIN_FAIL["attacker"][0] == 1              # 本次失败正常计数
+
+
 def test_ip_lockout_returns_401_not_500(db):
     _user(db)
     m.LOGIN_FAIL_IP["10.0.0.9"] = [datetime.now()] * m.IP_FAIL_MAX

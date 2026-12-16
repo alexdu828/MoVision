@@ -289,7 +289,7 @@
             <span class="drawer-ai-title">分析摘要</span>
             <el-button link size="small" @click="aiExpanded = !aiExpanded" style="margin-left:auto">{{ aiExpanded ? '收起' : '展开' }}</el-button>
           </div>
-          <div class="drawer-ai-body" :class="{ collapsed: !aiExpanded }" v-html="drawerData.ai_overview" />
+          <div class="drawer-ai-body" :class="{ collapsed: !aiExpanded }" v-html="sanitizeHtml(drawerData.ai_overview)" />
         </div>
         <div v-else class="drawer-ai drawer-ai-empty">AI 分析暂不可用，以下为静态统计数据。</div>
 
@@ -405,6 +405,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Loading, Download, Delete, ArrowDown } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
+import { sanitizeHtml } from '@/utils/sanitize'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'

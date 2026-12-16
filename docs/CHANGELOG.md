@@ -66,6 +66,12 @@
 - **存量数据安全**：`scope` 列 `NOT NULL + server_default='device'`（迁移 0020 已回填存量行），等值过滤不会误伤历史设备任务。
 - **测试**：`tests/test_digest_global.py` 新增 2 回归用例——同窗口业务任务不进均值/问题数/主机数/模板数；业务结果不混入分类分析（infra 计分不变、service 兜底桶为空）。
 
+### 整体代码评审收尾修复（2026-12-16 评审 P2#1/#2）
+
+- **防暴破字典无界增长**：`LOGIN_FAIL` 中未达锁定阈值的失败记录永不清理（`_is_locked` 只清「已达阈值且锁定期已过」者），随机用户名喷洒可致内存字典无限增长——IP 维度已有窗口清理，用户名维度此前缺失。新增 60 分钟 TTL 兜底（`_prune_user_fails`，随失败写入触发）；最大锁定时长 5 分钟远小于 TTL，生效中的锁不受影响。代价：同名用户静默 1 小时后累计计数归零（内部工具可接受，IP 维度限流仍生效）。
+- **v-html 渲染纵深防御**：`DigestReport.vue`/`Reports.vue` 渲染 `ai_overview` 的 v-html 安全性完全依赖后端 `_markdown_to_html` 白名单消毒这一隐含契约；新增前端兜底 `utils/sanitize.ts`（DOMPurify ^3.5.1），未来任何绕过后端消毒的写入路径（新 AI 链路/数据迁移/手工改库）不再构成活 XSS。
+- **测试**：新增 `test_user_fail_records_pruned_after_ttl`（陈旧记录清理/生效锁保留/正常计数）。
+
 ## v1.10.0 (2026-12-15)
 
 ### 登录页改版（设计稿 zabbix-login-design-kit 全量移植）

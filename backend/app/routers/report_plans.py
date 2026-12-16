@@ -43,6 +43,10 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
     if target_type == "chain" and plan.chain_id:
         chain = db.query(BizChain).filter(BizChain.id == plan.chain_id).first()
         chain_name = chain.name if chain else f"#{plan.chain_id}(已删除)"
+    elif target_type == "chain":
+        # 孤儿链计划：链删除后 FK SET NULL 置空 chain_id（0020 设计保留历史），
+        # 跨字段校验已下移至 ReportPlanCreate，此处明示状态而非 500。
+        chain_name = "业务链已删除"
     return {
         "id": plan.id,
         "name": plan.name,

@@ -396,15 +396,6 @@ class ReportPlanBase(BaseModel):
         # 去重保序，避免前端重复勾选落库
         return sorted(set(v))
 
-    @model_validator(mode="after")
-    def _check_target(self):
-        if self.target_type == "chain":
-            if not self.chain_id:
-                raise ValueError("target_type=chain 时 chain_id 必填")
-        elif not self.template_ids:
-            raise ValueError("target_type=templates 时 template_ids 至少 1 个")
-        return self
-
     @field_validator("notify_method")
     @classmethod
     def _check_notify(cls, v: str) -> str:
@@ -416,8 +407,22 @@ class ReportPlanBase(BaseModel):
 
 
 class ReportPlanCreate(ReportPlanBase):
-    """创建计划入参：在基础字段之上补充 enabled（默认启用）。"""
+    """创建计划入参：在基础字段之上补充 enabled（默认启用）与巡检对象跨字段约束。
+
+    跨字段约束只放本入参模型：出参 ReportPlanOut 继承同一 Base，若共享此校验，
+    删除业务链后 FK SET NULL 留下的孤儿计划（target_type='chain'、chain_id=NULL）
+    序列化即 500（2026-12-16 生产故障）——存量孤儿行必须可读出、可删除。
+    """
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _check_target(self):
+        if self.target_type == "chain":
+            if not self.chain_id:
+                raise ValueError("target_type=chain 时 chain_id 必填")
+        elif not self.template_ids:
+            raise ValueError("target_type=templates 时 template_ids 至少 1 个")
+        return self
 
 
 class ReportPlanUpdate(BaseModel):

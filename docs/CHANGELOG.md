@@ -72,6 +72,13 @@
 - **v-html 渲染纵深防御**：`DigestReport.vue`/`Reports.vue` 渲染 `ai_overview` 的 v-html 安全性完全依赖后端 `_markdown_to_html` 白名单消毒这一隐含契约；新增前端兜底 `utils/sanitize.ts`（DOMPurify ^3.5.1），未来任何绕过后端消毒的写入路径（新 AI 链路/数据迁移/手工改库）不再构成活 XSS。
 - **测试**：新增 `test_user_fail_records_pruned_after_ttl`（陈旧记录清理/生效锁保留/正常计数）。
 
+### 生产故障修复：删除业务链后孤儿计划致列表 500（2026-12-16）
+
+- **症状**：生产实例 `GET /api/v1/report-plans` 500（`ResponseValidationError: target_type=chain 时 chain_id 必填`），计划页无法打开、新建计划被阻断。
+- **根因**：删除业务链时 FK `ON DELETE SET NULL`（0020 设计：保留计划历史）把计划的 `chain_id` 置空、`target_type` 仍为 `chain`；跨字段校验写在 `ReportPlanBase` 上，出参 `ReportPlanOut` 继承同一 Base——序列化存量孤儿行时校验触发，一行脏数据打挂整个列表。
+- **修复**：跨字段校验（chain 必带 chain_id / templates 必带 ≥1 模板）下移至入参模型 `ReportPlanCreate`——创建 422 语义不变，更新路径本就有路由层合并校验；出参容忍存量孤儿行，`_plan_out` 对其 `chain_name` 明示「业务链已删除」，用户可在界面删除孤儿计划或改挂新链。
+- **测试**：新增 `tests/test_report_plans_router.py`——TestClient 走真实响应序列化层固定回归（孤儿行列表/详情 200 + 链名明示、在链计划链名、模板计划模板名、创建 422、校验下移后 schema 语义）。该路由此前无任何 HTTP 级测试（与评审 P2#3 同源缺口）。
+
 ## v1.10.0 (2026-12-15)
 
 ### 登录页改版（设计稿 zabbix-login-design-kit 全量移植）

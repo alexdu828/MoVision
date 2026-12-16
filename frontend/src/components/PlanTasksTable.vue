@@ -13,7 +13,7 @@
         <div class="mono sub">{{ row.cron_expression || row.schedule_type }}</div>
       </template>
     </el-table-column>
-    <el-table-column label="上次执行" width="110">
+    <el-table-column label="上次执行" width="120">
       <template #default="{ row }">
         <span class="mono" style="font-size:12px">{{ fmtShort(row.last_run_at) }}</span>
         <el-tooltip v-if="row.last_run_status === 'failed' && row.last_run_error" :content="row.last_run_error" placement="top">
@@ -23,7 +23,7 @@
         <el-tag v-else-if="!row.last_run_at" size="small" type="info">未执行</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="下次执行" width="90">
+    <el-table-column label="下次执行" width="110">
       <template #default="{ row }"><span class="mono" style="font-size:12px">{{ row.enabled ? fmtShort(row.next_run_at) : '—' }}</span></template>
     </el-table-column>
     <el-table-column label="启用" width="55" align="center">
@@ -31,7 +31,7 @@
         <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => emit('toggle', row, v)" />
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="150">
+    <el-table-column label="操作" width="170">
       <template #default="{ row }">
         <el-button size="small" link type="primary" :loading="running[row.id]" @click="emit('run', row)">执行</el-button>
         <el-button size="small" link @click="emit('history', row)">历史</el-button>

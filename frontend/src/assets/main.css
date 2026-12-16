@@ -1834,7 +1834,7 @@ body {
 .panel-card-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .panel-card-body { padding: 14px 20px 16px; }
 .panel-card .el-table th.el-table__cell { background: transparent !important; }
-.panel-card .el-table { padding: 0 20px; }
+.panel-card .el-table { border: none; border-radius: 0; background: transparent; }
 
 /* 统计条（参考稿：数字 + 标签 + 竖线分隔） */
 .stat-strip {
@@ -1903,9 +1903,12 @@ body {
   background: var(--c-card);
   border: 1px solid var(--c-border);
   border-radius: 6px;
-  padding: 0 14px;
   width: 100%;
 }
+.group-panel .el-table .el-table__cell:first-child > .cell { padding-left: 14px; }
+.group-panel .el-table .el-table__cell:last-child > .cell { padding-right: 14px; }
+.group-panel .el-table th.el-table__cell { background: var(--c-card) !important; }
+.group-panel .el-table .el-table__row:last-child td.el-table__cell { border-bottom: none; }
 .group-panel-foot { margin-top: 8px; font-size: 12px; color: var(--c-text-muted); }
 
 /* 行内操作高亮胶囊（执行） */
@@ -1926,3 +1929,107 @@ body {
   cursor: pointer;
 }
 .icon-circle:hover { border-color: #BFDBFE; color: var(--c-blue-deep); }
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v2.1 全局细节校准：清除早期 Carbon !important 规则对浅色控制台风格的覆盖
+   ═══════════════════════════════════════════════════════════════════════ */
+/* 按钮：13px/500、30 高；次级按钮浅灰细边 */
+.el-button { font-weight: 500 !important; font-size: 13px !important; letter-spacing: 0 !important; }
+.el-button--small { font-size: 13px !important; height: 30px; padding: 0 12px; letter-spacing: 0 !important; }
+.el-button .el-icon + span { margin-left: 4px; }
+.el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):not(.is-link):not(.is-text):not(.is-disabled) {
+  --el-button-bg-color: var(--c-card) !important;
+  --el-button-border-color: var(--c-border) !important;
+  --el-button-text-color: var(--c-text) !important;
+  --el-button-hover-bg-color: var(--c-hover-bg) !important;
+  --el-button-hover-border-color: #D1D5DB !important;
+  --el-button-hover-text-color: var(--c-text) !important;
+  --el-button-active-bg-color: #E5E7EB !important;
+  --el-button-active-border-color: #D1D5DB !important;
+  --el-button-active-text-color: var(--c-text) !important;
+  background: var(--c-card);
+  border-color: var(--c-border);
+  color: var(--c-text);
+}
+.el-button--primary.is-plain:not(.is-link):not(.is-text) {
+  --el-button-text-color: var(--c-blue-deep) !important;
+  --el-button-bg-color: var(--c-blue-soft) !important;
+  --el-button-border-color: var(--c-blue-mid) !important;
+  --el-button-hover-bg-color: #DBEAFE !important;
+  --el-button-hover-border-color: #93C5FD !important;
+  --el-button-hover-text-color: var(--c-blue-deep) !important;
+  --el-button-active-bg-color: #BFDBFE !important;
+  --el-button-active-border-color: #93C5FD !important;
+  background: var(--c-blue-soft) !important;
+  border: 1px solid var(--c-blue-mid) !important;
+  color: var(--c-blue-deep) !important;
+}
+[data-theme="dark"] .el-button--primary.is-plain:not(.is-link):not(.is-text) {
+  --el-button-bg-color: var(--c-blue-soft) !important;
+  --el-button-border-color: rgba(96,165,250,.35) !important;
+  --el-button-hover-bg-color: rgba(96,165,250,.24) !important;
+  background: var(--c-blue-soft) !important;
+  border-color: rgba(96,165,250,.35) !important;
+  color: var(--c-blue-deep) !important;
+}
+.el-button.is-link { height: auto; min-height: 24px; padding: 0 4px; }
+
+/* 表格：统一白底圆角卡片；表头 12/500 灰、正文 13、行高疏朗 */
+.el-table {
+  border: 1px solid var(--c-border) !important;
+  border-radius: 8px;
+  background: var(--c-card);
+  overflow: hidden;
+}
+.el-table th.el-table__cell {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--c-text-muted) !important;
+  letter-spacing: 0 !important;
+  padding: 11px 0 !important;
+  background: var(--c-card) !important;
+}
+[data-theme="dark"] .el-table th.el-table__cell { color: var(--c-text-muted) !important; background: var(--c-card) !important; }
+.el-table td.el-table__cell { font-size: 13px !important; padding: 12px 0 !important; color: var(--c-text); }
+.el-table .el-table__cell:first-child > .cell { padding-left: 20px; }
+.el-table .el-table__cell:last-child > .cell { padding-right: 20px; }
+.el-table .el-table__inner-wrapper { border-radius: 8px; }
+.el-table__expanded-cell .el-table { border: 1px solid var(--c-border) !important; }
+.el-table__expanded-cell .el-table .el-table__cell:first-child > .cell { padding-left: 14px; }
+.el-table__expanded-cell .el-table .el-table__cell:last-child > .cell { padding-right: 14px; }
+.el-table__expanded-cell .el-table th.el-table__cell { background: var(--c-card) !important; }
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell { background: var(--c-card); }
+
+/* 开关：v2 主色 */
+.el-switch.is-checked .el-switch__core { background-color: #2563EB !important; border-color: #2563EB !important; }
+.el-switch:not(.is-checked) .el-switch__core { background-color: #C5CAD3 !important; border-color: #C5CAD3 !important; }
+[data-theme="dark"] .el-switch.is-checked .el-switch__core { background-color: #3B82F6 !important; border-color: #3B82F6 !important; }
+[data-theme="dark"] .el-switch:not(.is-checked) .el-switch__core { background-color: #4B5262 !important; border-color: #4B5262 !important; }
+
+/* 标签：圆角 4、无描边、12px/500 */
+.el-tag { font-weight: 500 !important; letter-spacing: 0 !important; border-radius: 4px !important; }
+.el-tag--small { padding: 0 6px !important; }
+.el-tag--info { background-color: var(--c-tag-bg) !important; color: var(--c-text-sub) !important; }
+
+/* 提示条：统一圆角浅底 */
+.el-alert { border-radius: 8px !important; }
+.el-alert--info.is-light { border-left-color: var(--c-blue-mid) !important; }
+
+/* 页头与内容间距 */
+.page-head { margin-bottom: 20px; }
+.section-head { margin-bottom: 12px; }
+
+/* 卡片内无边框表格（Plans 面板） */
+.panel-card .el-table,
+.panel-card .el-table__expanded-cell .el-table {
+  border: none !important;
+  border-radius: 0;
+  background: transparent;
+}
+.panel-card .el-table th.el-table__cell { background: transparent !important; }
+.panel-card .el-table td.el-table__cell:last-child,
+.panel-card .el-table th.el-table__cell:last-child { border-right: none; }
+.group-panel .el-table,
+.group-panel .el-table__expanded-cell .el-table { border: 1px solid var(--c-border) !important; }
+.group-panel .el-table th.el-table__cell { background: var(--c-card) !important; }

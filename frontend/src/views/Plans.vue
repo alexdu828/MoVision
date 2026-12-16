@@ -53,7 +53,7 @@
 
       <el-table ref="tableRef" :data="filteredPlans" v-loading="loading" style="width:100%" row-key="id"
         :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
-        <el-table-column type="expand" width="42">
+        <el-table-column type="expand" width="44">
           <template #default="{ row }">
             <div class="group-panel">
               <div class="group-panel-head">
@@ -80,7 +80,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="计划" min-width="220">
+        <el-table-column label="计划" min-width="240">
           <template #default="{ row }">
             <div class="plan-name-cell">
               <span class="plan-name">{{ row.name }}</span>
@@ -90,7 +90,7 @@
             <div v-if="row.description" class="plan-desc">{{ row.description }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="巡检对象" min-width="260">
+        <el-table-column label="巡检对象" min-width="250">
           <template #default="{ row }">
             <template v-if="row.target_type === 'chain'">
               <el-tag size="small" type="warning" style="margin-right:6px">业务链</el-tag>
@@ -112,7 +112,7 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="巡检任务" min-width="230">
+        <el-table-column label="巡检任务" min-width="250">
           <template #default="{ row }">
             <div class="task-cell">
               <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个任务' : '未编排任务' }}</span>
@@ -121,10 +121,15 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column label="启用" width="84" align="center">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="124">
           <template #default="{ row }">
             <div class="cell-ops">
-              <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><EditPen /></el-icon>编辑</el-button>
+              <el-button size="small" link type="primary" @click="openEdit(row)"><el-icon><EditPen /></el-icon>编辑</el-button>
               <el-dropdown trigger="click" @command="(cmd: string) => planMore(cmd, row)">
                 <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
                 <template #dropdown>
@@ -538,7 +543,7 @@ onMounted(load)
 </script>
 
 <style scoped>
-.plans-page { max-width: 1500px; }
+.plans-page { max-width: none; }
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:6px }
@@ -550,20 +555,24 @@ onMounted(load)
 }
 .plan-name-cell { display: flex; align-items: center; flex-wrap: wrap; }
 .plan-name { font-weight: 600; color: var(--c-heading); }
-.plan-desc { margin-top: 2px; font-size: 12px; color: var(--c-text-muted); }
+.plan-desc {
+  margin-top: 3px; font-size: 12px; color: var(--c-text-muted);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .object-tags { display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; }
 .object-link { color: var(--c-blue-deep); font-size: 13px; font-weight: 500; }
 .task-cell { display: flex; flex-direction: column; gap: 2px; line-height: 1.45; }
 .task-count { font-size: 13px; font-weight: 600; color: var(--c-heading); }
 .task-sub { font-size: 12px; color: var(--c-text-muted); }
 .more-btn {
-  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--c-border); border-radius: 6px; background: var(--c-card);
+  width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 6px; background: transparent;
   color: var(--c-text-muted); cursor: pointer; transition: all .15s ease;
 }
-.more-btn:hover { border-color: #BFDBFE; color: var(--c-blue-deep); background: var(--c-blue-soft); }
-.cell-ops { gap: 6px; }
-.cell-ops .el-button.is-link { padding: 0 4px; }
+.more-btn:hover { color: var(--c-blue-deep); background: var(--c-blue-soft); }
+.cell-ops { display: flex; align-items: center; gap: 4px; }
+.cell-ops .el-button.is-link { padding: 0 2px; height: 26px; font-size: 13px; gap: 4px; }
+.cell-ops .el-button.is-link .el-icon { margin-right: 2px; }
 .pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }
 </style>

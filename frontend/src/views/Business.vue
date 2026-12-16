@@ -111,6 +111,9 @@
                 class="biz-edge" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
                 :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
               <path :d="edgePath(e)!.d" fill="none"
+                class="edge-flow" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
+                :style="edgeFlowStyle(e)" />
+              <path :d="edgePath(e)!.d" fill="none"
                 stroke="transparent" stroke-width="14" class="edge-hit"
                 @click.stop="selectEdge(e)" />
             </template>
@@ -124,7 +127,7 @@
           <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
             class="biz-node" :class="{ selected: isNodeSelected(n) }"
             @pointerdown="onNodePointerDown(n, $event)">
-            <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
+            <rect :width="NODE_W" :height="NODE_H" rx="8" class="node-box"
               :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
             <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
             <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
@@ -907,6 +910,15 @@ function edgeVisual(e: BizEdge): Record<string, string> {
   return out
 }
 
+/** 边流动动效：沿依赖方向流动的光点，颜色跟随自定义色或主色 */
+function edgeFlowStyle(e: BizEdge): Record<string, string> {
+  const st = e.style || {}
+  return {
+    stroke: st.color || 'var(--c-blue)',
+    animationDuration: e.strength === 'weak' ? '2.2s' : '1.4s',
+  }
+}
+
 /** 自定义色箭头 marker：去重索引，与 defs 中 biz-arrow-c{i} 对应 */
 const customArrowColors = computed(() =>
   [...new Set(edges.value.map(e => e.style?.color).filter((c): c is string => !!c))])
@@ -1012,12 +1024,37 @@ onBeforeUnmount(() => {
 
 /* ===== 画布 ===== */
 :deep(.clickable-row) { cursor: pointer; }
-.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background-color: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
+.canvas-wrap {
+  position: relative;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  overflow: auto;
+  height: calc(100dvh - 250px);
+  min-height: 420px;
+  background-color: #F8FAFC;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(100, 116, 139, 0.28) 1px, transparent 1.2px),
+    radial-gradient(ellipse 70% 55% at 0% 0%, rgba(37, 99, 235, 0.07), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(124, 58, 237, 0.05), transparent 70%),
+    linear-gradient(180deg, #FCFDFF 0%, #F4F7FB 100%);
+  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%;
+  background-attachment: local;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), var(--shadow-card);
+}
+[data-theme="dark"] .canvas-wrap {
+  background-color: #12151A;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.22) 1px, transparent 1.2px),
+    radial-gradient(ellipse 70% 55% at 0% 0%, rgba(59, 130, 246, 0.10), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(139, 92, 246, 0.08), transparent 70%),
+    linear-gradient(180deg, #151920 0%, #101318 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
 .biz-canvas { display: block; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .biz-node { cursor: grab; }
 .biz-node:active { cursor: grabbing; }
-.node-box { fill: var(--c-card); stroke-width: 1.6; }
+.node-box { fill: var(--c-card); stroke-width: 1.6; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08)); }
 .biz-node.selected .node-box { stroke-width: 2.4; }
 .node-name { font-size: 13px; font-weight: 600; fill: var(--c-text); }
 .node-sub { font-size: 12px; fill: var(--c-text-muted); }
@@ -1030,6 +1067,23 @@ onBeforeUnmount(() => {
 .biz-edge.active { stroke: var(--c-blue); stroke-width: 2.2; }
 .biz-edge.linking { stroke: var(--c-blue); stroke-dasharray: 4 3; pointer-events: none; }
 .edge-hit { cursor: pointer; }
+.edge-flow {
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 14;
+  opacity: 0.9;
+  pointer-events: none;
+  animation: edge-flow 1.4s linear infinite;
+}
+.edge-flow.weak { stroke-width: 2.6; opacity: 0.6; }
+.edge-flow.active { stroke-width: 3.8; opacity: 1; }
+@keyframes edge-flow {
+  from { stroke-dashoffset: 14.1; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-flow { animation: none; display: none; }
+}
 .arrow-head { fill: var(--c-text-sub); }
 .arrow-weak { fill: var(--c-text-muted); }
 .arrow-active { fill: var(--c-blue); }

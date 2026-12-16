@@ -1,13 +1,11 @@
-<!-- 统一页头（P1）：标题 + 可选说明 + 右侧动作区
-  用法：
-    <PageHeader title="巡检报告" />
-    <PageHeader title="用户管理" desc="说明文字">
-      <template #actions> ...主操作按钮... </template>
-    </PageHeader>
--->
 <template>
   <div class="page-head">
     <div class="page-head-text">
+      <div class="page-crumb">
+        <span class="crumb-root">运维监控</span>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-cur">{{ crumb || title }}</span>
+      </div>
       <h1 class="page-title">{{ title }}</h1>
       <p v-if="desc" class="page-desc">{{ desc }}</p>
     </div>
@@ -18,33 +16,49 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ title: string; desc?: string }>()
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+
+const props = defineProps<{ title: string; desc?: string }>()
+const route = useRoute()
+const crumb = computed(() => (route.meta?.title as string | undefined) || '')
 </script>
 
 <style scoped>
 .page-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px 24px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 .page-head-text { min-width: 0; }
+.page-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--c-text-muted);
+}
+.crumb-sep { color: var(--c-border); }
+.crumb-cur { color: var(--c-text-muted); }
 .page-title {
   margin: 0;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 20px;  /* OD: 页标题 20px/600 */
+  font-size: 26px;
   font-weight: 600;
   color: var(--c-heading);
   letter-spacing: 0;
-  line-height: 28px;
+  line-height: 34px;
 }
 .page-desc {
-  margin: 4px 0 0;
-  font-size: 14px;  /* OD: 描述 14px #525252 */
+  margin: 8px 0 0;
+  max-width: 820px;
+  font-size: 13px;
   line-height: 21px;
-  letter-spacing: 0.16px;
   color: var(--c-text-sub);
 }
 .page-head-actions {
@@ -52,5 +66,10 @@ defineProps<{ title: string; desc?: string }>()
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-top: 24px;
+}
+@media (max-width: 768px) {
+  .page-head-actions { padding-top: 0; }
+  .page-title { font-size: 22px; line-height: 30px; }
 }
 </style>

@@ -156,7 +156,8 @@ test('PL4 行内展开执行任务：默认展开/人话调度/启停 PUT/收起
   await expect.poll(() => seen.putJob?.enabled).toBe(false)
   // 「执行任务」按钮可收起展开
   await page.locator('.el-table__row', { hasText: '核心交易日报' }).first()
-    .getByRole('button', { name: /执行任务/ }).click()
+    .getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: /收起任务/ }).click()
   await expect(page.locator('.el-table__expanded-cell .el-table__row', { hasText: '核心交易日报·交易巡检' })).toHaveCount(0)
 })
 

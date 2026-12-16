@@ -1,116 +1,149 @@
 <!-- 汇总分析计划（v1.5.0）：模板组 × 汇总周期/发送时刻 × 收件人；保存后自动编排巡检执行 -->
 <template>
-  <div class="page-container">
-    <PageHeader title="巡检计划">
+  <div class="page-container plans-page">
+    <PageHeader title="巡检计划" desc="计划相当于一个分组，按巡检对象归集多个巡检任务：每个任务单独设置执行节奏、执行时刻与通知方式，结果汇总为本计划报告并完成一次 AI 整体分析。">
       <template #actions>
-        <el-badge v-if="orphanJobs.length" :value="orphanJobs.length" type="warning">
-          <el-button size="small" plain @click="openTasks()">独立任务</el-button>
-        </el-badge>
+        <el-button v-if="orphanJobs.length" size="small" plain @click="openTasks()">独立任务（{{ orphanJobs.length }}）</el-button>
         <el-button type="primary" size="small" @click="openCreate">
-          <el-icon><Plus /></el-icon> 新建计划
+          <el-icon><Plus /></el-icon>新建计划
         </el-button>
       </template>
     </PageHeader>
-    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="一个计划 = 巡检对象（设备模板组或业务链）+ 汇总周期/发送时刻 + 收件人。模板组计划保存后自动为每个模板编排巡检执行（发送前约 N 分钟、逐个错峰）；业务链计划在发送前 N 分钟执行业务巡检（链状态传播 + 根因分析）。到点汇总生成一份精简计划报告并做一次 AI 整体分析。" />
 
-    <el-table ref="tableRef" :data="plans" v-loading="loading" stripe style="width:100%" row-key="id"
-      :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
-      <el-table-column type="expand">
-        <template #default="{ row }">
-          <div class="expand-wrap">
-            <div class="tasks-tip">
-              <template v-if="row.target_type === 'chain'">
-                <span v-if="tasksOf(row.id).length">
-                  本计划发送任务将在 {{ row.send_time }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析），随后汇总生成业务报告并发送；
-                  临时停用后，下次保存计划会按计划配置恢复。
-                </span>
-                <span v-else class="warn-line">
-                  <el-icon><WarningFilled /></el-icon>计划尚未编排到发送任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
-                </span>
-              </template>
-              <template v-else>
-                <span v-if="tasksOf(row.id).length">
-                  本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）；
-                  临时停用后，下次保存计划会按计划配置恢复。
-                </span>
-                <span v-else class="warn-line">
-                  <el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
-                </span>
-              </template>
-            </div>
-            <PlanTasksTable v-if="tasksOf(row.id).length" :jobs="tasksOf(row.id)" :running="jobRunning"
-              @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
+    <!-- 统计条：计划分组 / 巡检任务 / 启用任务 -->
+    <div class="stat-strip">
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ plans.length }}</div>
+        <div class="stat-strip-label">计划分组</div>
+      </div>
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ planJobsCount }}</div>
+        <div class="stat-strip-label">巡检任务</div>
+      </div>
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ planJobsEnabled }}</div>
+        <div class="stat-strip-label">启用任务</div>
+      </div>
+      <div class="stat-strip-aside">
+        <el-tooltip content="计划到点自动执行并汇总报告；停用计划后，其巡检任务同步暂停，下次保存时按计划配置恢复。" placement="top">
+          <span class="remind-link"><el-icon><Bell /></el-icon>计划到期提醒</span>
+        </el-tooltip>
+      </div>
+    </div>
+
+    <!-- 计划列表卡片 -->
+    <div class="panel-card">
+      <div class="panel-card-head">
+        <div class="panel-card-title">
+          <h2>计划列表</h2>
+          <span>{{ filteredPlans.length }} 个计划</span>
+        </div>
+        <div class="panel-card-tools">
+          <el-input v-model="planKeyword" size="small" clearable placeholder="搜索计划、巡检对象或业务链" style="width:230px">
+            <template #prefix><el-icon><Search /></el-icon></template>
+          </el-input>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" :class="{ 'is-active': planFilter === 'all' }" @click="planFilter = 'all'">全部 <small>{{ plans.length }}</small></button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': planFilter === 'enabled' }" @click="planFilter = 'enabled'">已启用 <small>{{ plans.filter(p => p.enabled).length }}</small></button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': planFilter === 'disabled' }" @click="planFilter = 'disabled'">已停用 <small>{{ plans.filter(p => !p.enabled).length }}</small></button>
           </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="计划名称" min-width="140">
-        <template #default="{ row }">
-          <span style="font-weight:600">{{ row.name }}</span>
-          <el-tag v-if="!row.enabled" size="small" type="info" style="margin-left:6px">停用</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="巡检对象" min-width="200">
-        <template #default="{ row }">
-          <template v-if="row.target_type === 'chain'">
-            <el-tag size="small" type="warning" style="margin-right:4px">业务链</el-tag>
-            <el-tag size="small">{{ row.chain_name || ('链 #' + row.chain_id) }}</el-tag>
-          </template>
-          <template v-else>
-            <el-tag v-for="n in row.template_names.slice(0, 3)" :key="n" size="small" style="margin-right:4px">{{ n }}</el-tag>
-            <el-tooltip v-if="row.template_names.length > 3" :content="row.template_names.slice(3).join('、')" placement="top">
-              <el-tag size="small" type="info">+{{ row.template_names.length - 3 }}</el-tag>
-            </el-tooltip>
-            <el-tooltip v-if="row.shared_templates?.length" placement="top">
-              <template #content>
-                <div v-for="s in row.shared_templates" :key="s.template_id">
-                  {{ s.template_name }} 也被「{{ s.other_plans.join('」「') }}」引用
+          <el-button size="small" :loading="loading" @click="load"><el-icon><Refresh /></el-icon>刷新</el-button>
+        </div>
+      </div>
+
+      <el-table ref="tableRef" :data="filteredPlans" v-loading="loading" style="width:100%" row-key="id"
+        :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
+        <el-table-column type="expand" width="42">
+          <template #default="{ row }">
+            <div class="group-panel">
+              <div class="group-panel-head">
+                <div class="group-panel-title">组内巡检任务 <span class="count">{{ tasksOf(row.id).length }}</span></div>
+                <div class="group-panel-tools">
+                  <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><Plus /></el-icon>添加任务</el-button>
+                  <el-button size="small" plain :loading="runningId === row.id" @click="runNow(row)"><el-icon><VideoPlay /></el-icon>执行计划</el-button>
+                  <el-button size="small" plain @click="viewReports(row)"><el-icon><Document /></el-icon>查看报告</el-button>
                 </div>
-              </template>
-              <el-icon color="var(--c-warning)" style="margin-left:4px"><WarningFilled /></el-icon>
-            </el-tooltip>
+              </div>
+              <p class="group-panel-desc">
+                <template v-if="row.target_type === 'chain'">
+                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个任务，将在 {{ row.send_time }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析）；临时停用后，下次保存计划会按计划配置恢复。</span>
+                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。</span>
+                </template>
+                <template v-else>
+                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个巡检任务，{{ tasksOf(row.id).filter(j => j.enabled).length }} 个已启用。每个任务独立设置执行节奏、执行时刻与通知方式，执行结果汇总为本计划报告。本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）。</span>
+                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。</span>
+                </template>
+              </p>
+              <PlanTasksTable v-if="tasksOf(row.id).length" :jobs="tasksOf(row.id)" :running="jobRunning"
+                @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
+              <div class="group-panel-foot">{{ row.target_type === 'chain' ? '执行历史可在巡检报告中查看' : '停用或删除任务后，下次保存计划会按计划配置恢复编排' }}</div>
+            </div>
           </template>
-        </template>
-      </el-table-column>
-      <el-table-column label="周期" width="100" align="center">
-        <template #default="{ row }">{{ periodText(row) }}</template>
-      </el-table-column>
-      <el-table-column label="发送" width="72" align="center">
-        <template #default="{ row }"><span class="mono">{{ row.send_time }}</span></template>
-      </el-table-column>
-      <el-table-column label="自动巡检时刻" width="150">
-        <template #default="{ row }">
-          <span v-if="row.target_type === 'chain'" class="mono" style="font-size:12px">发送前 {{ row.exec_lead_minutes }} 分钟</span>
-          <span v-else class="mono" style="font-size:12px">{{ execTimes(row) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="通知" min-width="140">
-        <template #default="{ row }">
-          <span v-if="!row.notify_method" style="color:var(--c-text-muted)">未配置</span>
-          <template v-else>
-            <el-tag v-for="m in row.notify_method.split(',')" :key="m" size="small" style="margin-right:4px">{{ chName(m) }}</el-tag>
-            <div class="notify-target" :title="row.notify_target">{{ row.notify_target }}</div>
+        </el-table-column>
+        <el-table-column label="计划" min-width="220">
+          <template #default="{ row }">
+            <div class="plan-name-cell">
+              <span class="plan-name">{{ row.name }}</span>
+              <el-tag size="small" type="info" style="margin-left:8px">分组</el-tag>
+              <el-tag v-if="!row.enabled" size="small" type="warning" style="margin-left:4px">已停用</el-tag>
+            </div>
+            <div v-if="row.description" class="plan-desc">{{ row.description }}</div>
           </template>
-        </template>
-      </el-table-column>
-      <el-table-column label="启用" width="70" align="center">
-        <template #default="{ row }">
-          <el-switch :model-value="row.enabled" size="small" @change="(v: boolean) => toggle(row, v)" />
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="340" fixed="right">
-        <template #default="{ row }">
-          <div class="cell-ops">
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link @click="toggleExpand(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template><el-icon style="margin-left:2px"><ArrowUp v-if="expandedKeys.includes(row.id)" /><ArrowDown v-else /></el-icon></el-button>
-            <el-button link type="primary" :loading="runningId === row.id" @click="runNow(row)">立即发送</el-button>
-            <el-button link @click="viewReports(row)">报告</el-button>
-            <el-button link type="danger" @click="remove(row)">删除</el-button>
-          </div>
-        </template>
-      </el-table-column>
-    </el-table>
-    <el-empty v-if="!loading && !plans.length" description="还没有计划，点击右上角「新建计划」开始" />
+        </el-table-column>
+        <el-table-column label="巡检对象" min-width="260">
+          <template #default="{ row }">
+            <template v-if="row.target_type === 'chain'">
+              <el-tag size="small" type="warning" style="margin-right:6px">业务链</el-tag>
+              <span class="object-link">{{ row.chain_name || ('链 #' + row.chain_id) }}</span>
+            </template>
+            <template v-else>
+              <div class="object-tags">
+                <el-tag v-for="n in row.template_names.slice(0, 3)" :key="n" size="small" style="margin-right:6px">{{ n }}</el-tag>
+                <el-tooltip v-if="row.template_names.length > 3" :content="row.template_names.slice(3).join('、')" placement="top">
+                  <el-tag size="small" type="info">+{{ row.template_names.length - 3 }}</el-tag>
+                </el-tooltip>
+                <el-tooltip v-if="row.shared_templates?.length" placement="top">
+                  <template #content>
+                    <div v-for="s in row.shared_templates" :key="s.template_id">{{ s.template_name }} 也被「{{ s.other_plans.join('」「') }}」引用</div>
+                  </template>
+                  <el-icon color="var(--c-warning)" style="margin-left:6px"><WarningFilled /></el-icon>
+                </el-tooltip>
+              </div>
+            </template>
+          </template>
+        </el-table-column>
+        <el-table-column label="巡检任务" min-width="230">
+          <template #default="{ row }">
+            <div class="task-cell">
+              <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个任务' : '未编排任务' }}</span>
+              <span class="task-sub">{{ periodText(row) }} {{ row.send_time }} 发送 · 提前 {{ row.exec_lead_minutes }} 分钟{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
+              <span class="task-sub" v-if="tasksOf(row.id).length">自动巡检时刻 {{ execTimes(row) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="180" fixed="right">
+          <template #default="{ row }">
+            <div class="cell-ops">
+              <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><EditPen /></el-icon>编辑</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => planMore(cmd, row)">
+                <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="toggleExpand">{{ expandedKeys.includes(row.id) ? '收起任务' : '执行任务' }}（{{ tasksOf(row.id).length }}）</el-dropdown-item>
+                    <el-dropdown-item command="run" :disabled="runningId === row.id">立即发送</el-dropdown-item>
+                    <el-dropdown-item command="reports">查看报告</el-dropdown-item>
+                    <el-dropdown-item command="toggle">{{ row.enabled ? '停用计划' : '启用计划' }}</el-dropdown-item>
+                    <el-dropdown-item command="remove" divided>删除计划</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!loading && !plans.length" description="还没有计划，点击右上角「新建计划」开始" :image-size="72" style="padding: 24px 0" />
+      <el-empty v-else-if="!loading && plans.length && !filteredPlans.length" description="没有符合筛选条件的计划" :image-size="60" style="padding: 24px 0" />
+    </div>
 
     <!-- 编辑抽屉 -->
     <el-drawer v-model="drawer" :title="form.id ? '编辑计划' : '新建计划'" :size="'min(520px, 96vw)'" direction="rtl">
@@ -244,7 +277,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, WarningFilled } from '@element-plus/icons-vue'
+import { Plus, WarningFilled, Search, Refresh, EditPen, MoreFilled, VideoPlay, Document, Bell } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { inspectionAPI, bizAPI } from '@/api'
 import type { BizChainListItem, ReportPlanForm, PlanTargetType } from '@/api/types'
@@ -253,6 +286,8 @@ import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const router = useRouter()
 const { formatShort: fmtShort } = useTimeFormat()
+const planKeyword = ref('')
+const planFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const loading = ref(false)
 const saving = ref(false)
 const runningId = ref<number | null>(null)
@@ -340,6 +375,24 @@ const tasksVisible = ref(false)           // 仅独立任务抽屉使用
 function tasksOf(pid: number) { return jobs.value.filter((j: any) => j.plan_id === pid) }
 const orphanJobs = computed(() => jobs.value.filter((j: any) => !j.plan_id))
 function openTasks() { tasksVisible.value = true }
+
+const planJobsCount = computed(() => jobs.value.filter((j: any) => j.plan_id).length)
+const planJobsEnabled = computed(() => jobs.value.filter((j: any) => j.plan_id && j.enabled).length)
+const filteredPlans = computed(() => plans.value.filter((p: any) => {
+  if (planFilter.value === 'enabled' && !p.enabled) return false
+  if (planFilter.value === 'disabled' && p.enabled) return false
+  const q = planKeyword.value.trim().toLowerCase()
+  if (!q) return true
+  const hay = [p.name, p.description, p.chain_name, ...(p.template_names || [])].filter(Boolean).join(' ').toLowerCase()
+  return hay.includes(q)
+}))
+function planMore(cmd: string, row: any) {
+  if (cmd === 'toggleExpand') toggleExpand(row)
+  else if (cmd === 'run') runNow(row)
+  else if (cmd === 'reports') viewReports(row)
+  else if (cmd === 'toggle') toggle(row, !row.enabled)
+  else if (cmd === 'remove') remove(row)
+}
 
 const tableRef = ref<any>(null)
 const expandedKeys = ref<number[]>([])    // 默认全展开：一眼看到各计划关联任务
@@ -485,16 +538,32 @@ onMounted(load)
 </script>
 
 <style scoped>
+.plans-page { max-width: 1500px; }
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
-.notify-target { font-size:12px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
-.preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
-.expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg);max-width:960px }
+.preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:6px }
 .warn-line { display:inline-flex; align-items:flex-start; gap:6px; color:var(--c-warning-text) }
-.warn-line .el-icon { margin-top:2px; flex-shrink:0; }
-.cell-ops { gap:2px }
-.cell-ops .el-button.is-link { padding:0 4px }
-.tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
+.warn-line .el-icon { margin-top:3px; flex-shrink:0; }
+.remind-link {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--c-blue-deep); cursor: default;
+}
+.plan-name-cell { display: flex; align-items: center; flex-wrap: wrap; }
+.plan-name { font-weight: 600; color: var(--c-heading); }
+.plan-desc { margin-top: 2px; font-size: 12px; color: var(--c-text-muted); }
+.object-tags { display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; }
+.object-link { color: var(--c-blue-deep); font-size: 13px; font-weight: 500; }
+.task-cell { display: flex; flex-direction: column; gap: 2px; line-height: 1.45; }
+.task-count { font-size: 13px; font-weight: 600; color: var(--c-heading); }
+.task-sub { font-size: 12px; color: var(--c-text-muted); }
+.more-btn {
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--c-border); border-radius: 6px; background: var(--c-card);
+  color: var(--c-text-muted); cursor: pointer; transition: all .15s ease;
+}
+.more-btn:hover { border-color: #BFDBFE; color: var(--c-blue-deep); background: var(--c-blue-soft); }
+.cell-ops { gap: 6px; }
+.cell-ops .el-button.is-link { padding: 0 4px; }
 .pv-title { font-size:12px;font-weight: 600;color:var(--c-heading);margin-bottom:4px }
 .pv-body { font-size:12px;color:var(--c-text-sub);line-height:1.7 }
 </style>

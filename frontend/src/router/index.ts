@@ -74,6 +74,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '综合报告详情', roles: ['admin','operator','viewer'] },
       },
       {
+        path: 'faults',
+        name: 'FaultAnalysis',
+        component: () => import('@/views/FaultAnalysis.vue'),
+        meta: { title: '故障分析', icon: 'Warning', roles: ['admin','operator','viewer'] },
+      },
+      {
         path: 'plans',
         name: 'Plans',
         component: () => import('@/views/Plans.vue'),

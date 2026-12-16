@@ -49,6 +49,15 @@
             </svg>
           </router-link>
         </el-tooltip>
+        <el-tooltip content="故障分析" placement="right" :show-after="300">
+          <router-link to="/faults" class="rail-item" :class="{ 'is-active': route.path.startsWith('/faults') }" aria-label="故障分析">
+            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
+              <path d="M8.5 1.6L15.8 14.4H1.2L8.5 1.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+              <line x1="8.5" y1="6.4" x2="8.5" y2="9.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              <circle cx="8.5" cy="12.1" r="0.85" fill="currentColor"/>
+            </svg>
+          </router-link>
+        </el-tooltip>
         <el-tooltip v-if="canManageInspection" content="业务视图" placement="right" :show-after="300">
           <router-link to="/business" class="rail-item" :class="{ 'is-active': route.path.startsWith('/business') }" aria-label="业务视图">
             <svg width="18" height="18" viewBox="0 0 17 17" fill="none">

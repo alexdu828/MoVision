@@ -1,0 +1,110 @@
+import { test, expect, type Page } from '@playwright/test'
+
+/** 故障分析页 E2E：巡检报告问题 + Zabbix 活跃问题统一归集、筛选、展开与 AI 分析 */
+
+const PATROL_ISSUES = [
+  {
+    id: 901, severity: 'critical', severity_label: '严重',
+    description: 'db-master — 磁盘使用率：94.2%', host_name: 'db-master', check_name: '磁盘使用率',
+    current_value: '94.2%', task_name: '核心交易系统巡检', task_id: 100, alert_count: 5,
+    suggestion: '清理日志和临时文件，考虑扩容存储', source: 'patrol',
+    triggered_at: '2026-12-16 08:30', is_resolved: false, duration_hours: 3.5,
+    ai_suggestion: '', suggestion_source: 'template',
+  },
+  {
+    id: 902, severity: 'error', severity_label: '错误',
+    description: 'erp-app-01 — CPU 使用率：91.0%', host_name: 'erp-app-01', check_name: 'CPU 使用率',
+    current_value: '91.0%', task_name: '核心交易系统巡检', task_id: 101, alert_count: 3,
+    suggestion: '检查进程负载，考虑扩容或优化代码', source: 'patrol',
+    triggered_at: '2026-12-16 08:00', is_resolved: false, duration_hours: 1.2,
+    ai_suggestion: '应用 erp-app-01 的 CPU 持续高于阈值，建议先排查高负载进程。', suggestion_source: 'ai',
+  },
+]
+
+const ZABBIX_PROBLEMS = [
+  { eventid: 1001, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765900000, acknowledged: false, hosts: [{ hostid: 'a', name: 'erp-app-01' }, { hostid: 'b', name: 'erp-app-02' }] },
+  { eventid: 1003, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765901000, acknowledged: false, hosts: [{ hostid: 'a', name: 'erp-app-01' }] },
+  { eventid: 1004, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765902000, acknowledged: false, hosts: [{ hostid: 'b', name: 'erp-app-02' }] },
+  { eventid: 1002, name: '磁盘空间不足', severity: 3, severity_label: '一般严重', clock: 1765899000, acknowledged: true, hosts: [{ hostid: 'c', name: 'db-master' }] },
+  { eventid: 2001, name: '虚拟机未运行 on esxi-01', severity: 2, severity_label: '警告', clock: 1765898000, acknowledged: false, hosts: [{ hostid: 'd', name: 'esxi-01' }] },
+]
+
+function mockApi(page: Page, seen: { ai?: any }) {
+  return page.route('**/api/v1/**', (route) => {
+    const url = route.request().url()
+    const path = new URL(url).pathname
+    const method = route.request().method()
+    const json = (obj: any) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(obj) })
+
+    if (method === 'POST' && path === '/api/v1/auth/login')
+      return json({ access_token: 't', username: 'admin', role: 'admin' })
+    if (path === '/api/v1/reports/recent-issues') return json(PATROL_ISSUES)
+    if (path === '/api/v1/reports/zabbix-problems') return json({ items: ZABBIX_PROBLEMS, total: ZABBIX_PROBLEMS.length })
+    if (path === '/api/v1/reports/zabbix-problem-groups') return json({ items: [] })
+    if (path === '/api/v1/reports/zabbix-problems/ai-analyze' && method === 'POST') {
+      seen.ai = route.request().postDataJSON()
+      return json({ suggestion: 'AI 建议：优先排查 erp-app-01 高负载进程并观察 10 分钟。', detail: null })
+    }
+    if (path === '/api/v1/settings/noise-rules') return json({ rules: ['虚拟机未运行', 'VMware Tools 未运行'] })
+    if (path.startsWith('/api/v1/settings')) return json({})
+    return json({})
+  })
+}
+
+async function login(page: Page) {
+  await page.goto('/login')
+  await page.locator('#account').fill('admin')
+  await page.locator('#password').fill('admin')
+  await page.getByRole('button', { name: /登\s*录/ }).click()
+  await page.waitForURL('**/dashboard')
+}
+
+test('FA1 故障分析：菜单入口 + 巡检/Zabbix 问题统一归集与折叠噪音', async ({ page }) => {
+  await mockApi(page, {})
+  await login(page)
+  await page.goto('/dashboard')
+  await page.getByRole('link', { name: '故障分析' }).click()
+  await expect(page).toHaveURL(/\/faults/)
+  await expect(page.getByRole('heading', { name: '故障分析' })).toBeVisible()
+
+  // 巡检问题 2 条 + Zabbix 非噪音 2 组（1 条噪音默认折叠）
+  await expect(page.locator('.stat-strip')).toContainText('巡检报告问题')
+  const rows = page.locator('.panel-card .el-table__body .el-table__row')
+  await expect(rows).toHaveCount(4)
+  const patrolRow = rows.filter({ hasText: 'db-master — 磁盘使用率：94.2%' })
+  await expect(patrolRow.getByText('巡检报告')).toBeVisible()
+  await expect(patrolRow.getByText('严重')).toBeVisible()
+  await expect(rows.filter({ hasText: 'CPU 使用率过高' })).toContainText('高频')
+  await expect(rows.filter({ hasText: '虚拟机未运行' })).toHaveCount(0)
+
+  // 来源分段筛选
+  await page.getByRole('button', { name: /巡检报告/ }).click()
+  await expect(rows).toHaveCount(2)
+  await page.getByRole('button', { name: /^全部/ }).click()
+  // 关键词搜索
+  await page.getByPlaceholder('搜索问题、主机或指标').fill('erp-app-01')
+  await expect(rows).toHaveCount(2)
+  await page.getByPlaceholder('搜索问题、主机或指标').fill('')
+
+  // 展开巡检问题：处理建议 + AI 徽标 + 查看报告跳转入口
+  await patrolRow.locator('.el-table__expand-icon').click()
+  const detail = page.locator('.el-table__expanded-cell').filter({ hasText: 'db-master · 磁盘使用率' })
+  await expect(detail).toContainText('清理日志和临时文件')
+  await expect(detail).toContainText('核心交易系统巡检')
+  await expect(detail.getByRole('button', { name: /查看巡检报告/ })).toBeVisible()
+})
+
+test('FA2 故障分析：展开 Zabbix 告警并执行 AI 分析', async ({ page }) => {
+  const seen: { ai?: any } = {}
+  await mockApi(page, seen)
+  await login(page)
+  await page.goto('/faults')
+
+  const zbxRow = page.locator('.panel-card .el-table__body .el-table__row').filter({ hasText: 'CPU 使用率过高' })
+  await expect(zbxRow).toContainText('erp-app-01')
+  await zbxRow.getByRole('button', { name: 'AI 分析' }).click()
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: 'AI 建议：优先排查 erp-app-01' })).toBeVisible()
+  await expect.poll(() => seen.ai?.name).toBe('CPU 使用率过高')
+  expect(seen.ai?.hosts?.length).toBe(2)
+  expect(seen.ai?.count).toBe(3)
+})

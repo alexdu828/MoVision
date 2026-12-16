@@ -2,36 +2,36 @@
   <div class="page-container">
     <PageHeader title="巡检报告" />
 
-    <!-- ─── 巡检记录列表（单次巡检，可勾选批量导出/删除；v1.3.0 重构时误删，自 v1.2.1 恢复） ─── -->
-    <el-card class="task-card" style="margin-bottom:16px">
-      <template #header>
-        <div class="card-head">
-          <div class="ch-left">
-            <span class="ch-title">巡检记录</span>
-            <span class="ch-sub">{{ taskCountText }}</span>
-            <span v-if="taskTruncated" class="ch-trunc">仅显示最近 {{ tasks.length }} 条，请缩小日期范围或使用筛选</span>
-            <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" >
-              <el-icon><Download /></el-icon> 批量导出 ({{ taskSelected.length }})
-            </el-button>
-            <el-button v-if="taskSelected.length" size="small" type="danger" :loading="deleting" @click="batchDelete" >
-              <el-icon><Delete /></el-icon> 批量删除 ({{ taskSelected.length }})
-            </el-button>
-          </div>
-          <div class="ch-right">
-            <el-input v-model="taskFilterName" size="small" placeholder="模板名称" clearable style="width:150px" @keyup.enter="loadTasks" />
-            <el-select v-model="taskFilterTrigger" size="small" clearable placeholder="触发方式" style="width:100px" @change="loadTasks">
-              <el-option label="手动" value="manual" />
-              <el-option label="定时" value="scheduled" />
-            </el-select>
-            <el-date-picker v-model="taskFilterDate" type="daterange" size="small"
-              range-separator="至" start-placeholder="开始" end-placeholder="结束"
-              value-format="YYYY-MM-DD" style="width:230px" :shortcuts="dateShortcuts" />
-            <el-button size="small" type="primary" @click="loadTasks"><el-icon><Search /></el-icon> 查询</el-button>
-            <el-button size="small" @click="loadTasks"><el-icon><Refresh /></el-icon> 刷新</el-button>
-          </div>
-        </div>
-      </template>
-      <el-table :data="pagedTasks" v-loading="tasksLoading" style="width:100%" @selection-change="(rows:any[]) => taskSelected = rows">
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="巡检报告分三类：巡检记录为模板单次执行结果（可勾选批量导出/删除）；计划报告按巡检计划汇总模板组数据并附 AI 整体分析；全局综合报告面向管理层，按周/月逐日趋势直聚。" />
+
+    <!-- ─── 巡检记录列表（单次巡检，可勾选批量导出/删除） ─── -->
+    <div class="section-head">
+      <div class="section-head-main">
+        <h2 class="section-title">巡检记录</h2>
+        <span class="section-sub">{{ taskCountText }}</span>
+        <span v-if="taskTruncated" class="section-note">仅显示最近 {{ tasks.length }} 条，请缩小日期范围或使用筛选</span>
+      </div>
+      <div class="section-tools">
+        <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" >
+          <el-icon><Download /></el-icon> 批量导出 ({{ taskSelected.length }})
+        </el-button>
+        <el-button v-if="taskSelected.length" size="small" type="danger" :loading="deleting" @click="batchDelete" >
+          <el-icon><Delete /></el-icon> 批量删除 ({{ taskSelected.length }})
+        </el-button>
+        <el-input v-model="taskFilterName" size="small" placeholder="模板名称" clearable style="width:150px" @keyup.enter="loadTasks" />
+        <el-select v-model="taskFilterTrigger" size="small" clearable placeholder="触发方式" style="width:100px" @change="loadTasks">
+          <el-option label="手动" value="manual" />
+          <el-option label="定时" value="scheduled" />
+        </el-select>
+        <el-date-picker v-model="taskFilterDate" type="daterange" size="small"
+          range-separator="至" start-placeholder="开始" end-placeholder="结束"
+          value-format="YYYY-MM-DD" style="width:230px" :shortcuts="dateShortcuts" />
+        <el-button size="small" type="primary" @click="loadTasks"><el-icon><Search /></el-icon> 查询</el-button>
+        <el-button size="small" @click="loadTasks"><el-icon><Refresh /></el-icon> 刷新</el-button>
+      </div>
+    </div>
+    <el-table :data="pagedTasks" v-loading="tasksLoading" style="width:100%" @selection-change="(rows:any[]) => taskSelected = rows">
         <el-table-column type="selection" width="42" />
         <el-table-column label="任务名称" min-width="200">
           <template #default="{ row }"><span style="font-weight: 400">{{ row.template_name }}</span></template>
@@ -96,21 +96,25 @@
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="tasks.length > taskPageSize" style="display:flex;justify-content:flex-end;margin-top:12px">
-        <el-pagination v-model:current-page="taskPage" :page-size="taskPageSize" :total="tasks.length" layout="total, prev, pager, next" size="small" background />
-      </div>
-    </el-card>
+    <div v-if="tasks.length > taskPageSize" style="display:flex;justify-content:flex-end;margin-top:12px">
+      <el-pagination v-model:current-page="taskPage" :page-size="taskPageSize" :total="tasks.length" layout="total, prev, pager, next" size="small" background />
+    </div>
 
     <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
-    <div style="font-weight: 600;font-size:16px;line-height:24px;margin-bottom:12px">计划报告<span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
-      <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
-        <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
-      </el-select>
-      <el-button size="small" @click="loadPlanRuns"><el-icon><Refresh /></el-icon> 刷新</el-button>
-      <el-button size="small" type="primary" plain @click="router.push('/plans')">管理计划 →</el-button>
+    <div class="section-head" style="margin-top:24px">
+      <div class="section-head-main">
+        <h2 class="section-title">计划报告</h2>
+        <span class="section-sub">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span>
+      </div>
+      <div class="section-tools">
+        <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
+          <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
+        </el-select>
+        <el-button size="small" @click="loadPlanRuns"><el-icon><Refresh /></el-icon> 刷新</el-button>
+        <el-button size="small" type="primary" plain @click="router.push('/plans')">管理计划 →</el-button>
+      </div>
     </div>
-    <el-table :data="planRuns" v-loading="planLoading" size="small" stripe style="width:100%;margin-bottom:18px"
+    <el-table :data="planRuns" v-loading="planLoading" stripe style="width:100%"
       highlight-current-row @row-click="(row: any) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
       <el-table-column label="计划" min-width="180">
         <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row.plan_id) }}</span></template>
@@ -150,25 +154,29 @@
     </el-table>
     <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
 
-    <div style="font-weight: 600;font-size:16px;line-height:24px;margin-bottom:12px">全局综合报告<span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
-
-    <!-- ─── 筛选栏 ─── -->
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
-      <el-date-picker v-model="dateRange" type="daterange" size="small"
-        range-separator="至" start-placeholder="开始" end-placeholder="结束"
-        value-format="YYYY-MM-DD" style="width:240px" :shortcuts="dateShortcuts" />
-      <el-select v-model="filterType" size="small" placeholder="报告类型" clearable style="width:110px">
-        <el-option label="全部" value="" />
-        <el-option label="周报" value="weekly" />
-        <el-option label="月报" value="monthly" />
-      </el-select>
-      <el-button size="small" type="primary" @click="loadData">
-        <el-icon><Search /></el-icon> 查询
-      </el-button>
-      <el-button size="small" @click="onReset">重置</el-button>
-      <el-button size="small" @click="loadData">
-        <el-icon><Refresh /></el-icon> 刷新
-      </el-button>
+    <!-- ─── 全局综合报告 ─── -->
+    <div class="section-head" style="margin-top:24px">
+      <div class="section-head-main">
+        <h2 class="section-title">全局综合报告</h2>
+        <span class="section-sub">面向管理层 · 周/月逐日趋势直聚（每日报告由各计划发送）</span>
+      </div>
+      <div class="section-tools">
+        <el-date-picker v-model="dateRange" type="daterange" size="small"
+          range-separator="至" start-placeholder="开始" end-placeholder="结束"
+          value-format="YYYY-MM-DD" style="width:240px" :shortcuts="dateShortcuts" />
+        <el-select v-model="filterType" size="small" placeholder="报告类型" clearable style="width:110px">
+          <el-option label="全部" value="" />
+          <el-option label="周报" value="weekly" />
+          <el-option label="月报" value="monthly" />
+        </el-select>
+        <el-button size="small" type="primary" @click="loadData">
+          <el-icon><Search /></el-icon> 查询
+        </el-button>
+        <el-button size="small" @click="onReset">重置</el-button>
+        <el-button size="small" @click="loadData">
+          <el-icon><Refresh /></el-icon> 刷新
+        </el-button>
+      </div>
     </div>
 
     <!-- ─── 汇总报告列表 ─── -->
@@ -643,14 +651,7 @@ onMounted(() => {
 <style scoped>
 :deep(.clickable-row) { cursor: pointer; }
 .rec-tip { font-size:14px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
-.card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
-.ch-left { display:flex;align-items:center;gap:12px }
-.ch-title { font-weight: 600;font-size:16px;line-height:24px }
-.ch-sub { font-size:12px;color:var(--c-text-muted) }
-.ch-trunc { font-size:12px;color:var(--c-warning-text);font-weight:400 }
 .list-trunc { margin-top:8px;font-size:12px;color:var(--c-warning-text);font-weight:400 }
-.ch-right { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
-.task-card { border:1px solid var(--c-border) !important;border-radius: 0 !important }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }
 .type-tag { display:inline-block;height:24px;line-height:24px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;letter-spacing:0.32px;vertical-align:top }
 .type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) }

@@ -13,29 +13,50 @@
         </template>
       </PageHeader>
 
-      <div v-loading="listLoading" class="chain-grid">
-        <el-card v-for="c in chains" :key="c.id" shadow="hover" class="chain-card" @click="openCanvas(c.id)">
-          <div class="chain-card-head">
-            <span class="chain-name">{{ c.name }}</span>
-            <el-tag v-if="c.critical" size="small" type="danger" effect="dark">核心</el-tag>
-          </div>
-          <div class="chain-desc">{{ c.description || '暂无描述' }}</div>
-          <div class="chain-meta">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+        title="业务链由设备节点 / 应用节点与有向依赖边组成：状态由后端传播引擎实时计算，故障沿依赖边传播并定位业务短板。点击链名称进入画布编排。" />
+
+      <el-table :data="chains" v-loading="listLoading" stripe style="width:100%"
+        :row-class-name="() => 'clickable-row'" @row-click="(row: any) => openCanvas(row.id)">
+        <el-table-column label="链名称" min-width="180">
+          <template #default="{ row }">
+            <span style="font-weight:600">{{ row.name }}</span>
+            <el-tag v-if="row.critical" size="small" type="danger" style="margin-left:6px">核心</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="描述" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.description">{{ row.description }}</span>
+            <span v-else style="color:var(--c-text-muted)">暂无描述</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="当前状态" width="170">
+          <template #default="{ row }">
             <span class="status-chip">
-              <span class="status-dot" :style="{ background: sevColor(c.status.status) }"></span>
-              {{ sevText(c.status.status) }}
-              <template v-if="c.status.score != null"> · {{ Math.round(c.status.score) }} 分</template>
+              <span class="status-dot" :style="{ background: sevColor(row.status.status) }"></span>
+              {{ sevText(row.status.status) }}
+              <template v-if="row.status.score != null"> · {{ Math.round(row.status.score) }} 分</template>
             </span>
-            <span class="chain-nodes">{{ c.node_count }} 个节点</span>
-          </div>
-          <div class="chain-blame" v-if="c.status.blame_node_id != null">
-            短板节点：{{ blameName(c) }}
-          </div>
-          <div class="chain-card-ops" @click.stop>
-            <el-button link type="danger" size="small" @click="removeChain(c)">删除</el-button>
-          </div>
-        </el-card>
-      </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="节点数" width="90" align="center">
+          <template #default="{ row }"><span class="mono">{{ row.node_count }}</span></template>
+        </el-table-column>
+        <el-table-column label="短板节点" min-width="160">
+          <template #default="{ row }">
+            <span v-if="row.status.blame_node_id != null">{{ blameName(row) }}</span>
+            <span v-else style="color:var(--c-text-muted)">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <div class="cell-ops" @click.stop>
+              <el-button link type="primary" @click="openCanvas(row.id)">进入画布</el-button>
+              <el-button link type="danger" @click="removeChain(row)">删除</el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
       <el-empty v-if="!listLoading && !chains.length" description="还没有业务链，点击右上角「新建链」开始定义业务依赖图" />
     </template>
 
@@ -59,9 +80,8 @@
         </template>
       </PageHeader>
 
-      <div class="canvas-tip">
-        拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型（直线/自然曲线）与线条样式；点节点/边在右侧配置，点空白收起面板。
-      </div>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+        title="拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型（直线/自然曲线）与线条样式；点节点/边在右侧配置，点空白收起面板。" />
 
       <div v-loading="canvasLoading" class="canvas-wrap">
         <svg v-if="detail" ref="svgEl" :width="canvasW" :height="canvasH" class="biz-canvas">
@@ -991,7 +1011,7 @@ onBeforeUnmount(() => {
 .canvas-status { margin-right: 4px; }
 
 /* ===== 画布 ===== */
-.canvas-tip { font-size: 12px; color: var(--c-text-muted); margin-bottom: 10px; }
+:deep(.clickable-row) { cursor: pointer; }
 .canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background-color: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
 .biz-canvas { display: block; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }

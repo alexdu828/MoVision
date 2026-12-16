@@ -2,12 +2,13 @@
   <div class="page-container">
     <PageHeader title="用户管理" desc="管理巡检系统本地账号、角色与密码">
       <template #actions>
-        <el-button type="primary" @click="openCreate">新增用户</el-button>
+        <el-button type="primary" size="small" @click="openCreate">新增用户</el-button>
       </template>
     </PageHeader>
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="管理巡检系统本地账号、角色与密码策略。首次登录或被重置密码的用户需先修改密码；不能修改或禁用当前登录用户自己的账号。" />
 
-    <el-card shadow="never" class="table-card">
-      <el-table :data="users" v-loading="loading" style="width: 100%">
+    <el-table :data="users" v-loading="loading" stripe style="width: 100%">
         <el-table-column prop="username" label="用户名" min-width="140" />
         <el-table-column label="角色" width="120">
           <template #default="{ row }">
@@ -49,8 +50,7 @@
             </div>
           </template>
         </el-table-column>
-      </el-table>
-    </el-card>
+    </el-table>
 
     <!-- 新增用户 -->
     <el-dialog v-model="createDialog" title="新增用户" :width="'min(440px, 94vw)'">
@@ -271,5 +271,4 @@ onMounted(load)
 </script>
 
 <style scoped>
-.table-card { border: 1px solid var(--c-border); }
 </style>

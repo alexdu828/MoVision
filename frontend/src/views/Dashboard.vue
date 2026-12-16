@@ -1,6 +1,15 @@
 <template>
   <div class="page-container">
-    <PageHeader title="巡检概览" desc="Zabbix 智能巡检平台 · 实时数据更新" />
+    <PageHeader title="巡检概览" desc="Zabbix 智能巡检平台 · 实时数据更新">
+      <template #actions>
+        <el-button size="small" @click="$router.push('/reports')">巡检报告</el-button>
+        <el-button type="primary" size="small" @click="$router.push('/templates')">
+          <el-icon><Plus /></el-icon>新建巡检
+        </el-button>
+      </template>
+    </PageHeader>
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="汇总各模板巡检结果、健康度趋势与当前活跃问题；右侧展示最新一次巡检与今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
 
     <!-- KPI 指标卡（Carbon tile：语义色顶条 + 大数字 + 浅底标签） -->
     <div class="kpi-grid">
@@ -90,7 +99,7 @@
                 <span class="sp-num" :style="{ color: scoreColor(latestTask.overall_score) }">{{ latestTask.overall_score ?? '—' }}</span>
               </span>
             </div>
-            <el-button class="btn-block" @click="openReport(latestTask)">查看完整报告 →</el-button>
+            <el-button class="btn-block" size="small" @click="openReport(latestTask)">查看完整报告 →</el-button>
           </div>
           <div class="panel-body empty" v-else>暂无巡检记录</div>
         </div>
@@ -137,16 +146,17 @@
       </div>
     </div>
 
-    <!-- 近期巡检任务与全局报告 -->
-    <div class="panel table-panel">
-      <div class="panel-head">
-        <div>
-          <div class="panel-title">近期巡检与全局报告</div>
-          <div class="panel-sub">巡检结果汇总</div>
-        </div>
-        <el-button type="primary" @click="$router.push('/templates')"><el-icon><Plus /></el-icon>新建巡检</el-button>
+    <!-- 近期巡检任务与全局报告（与巡检计划同构：区块头 + 全宽表格） -->
+    <div class="section-head" style="margin-top: 20px">
+      <div class="section-head-main">
+        <h2 class="section-title">近期巡检与全局报告</h2>
+        <span class="section-sub">巡检结果汇总</span>
       </div>
-      <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
+      <div class="section-tools">
+        <el-button size="small" @click="$router.push('/reports')">全部报告 →</el-button>
+      </div>
+    </div>
+    <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
         <el-table-column prop="template_name" label="任务名称" min-width="160">
           <template #default="{ row }">
             <span class="task-name">{{ row.template_name }}</span>
@@ -190,11 +200,12 @@
         </el-table-column>
         <el-table-column label="操作" width="80" fixed="right">
           <template #default="{ row }">
-            <el-button link @click="openReport(row)">查看</el-button>
+            <div class="cell-ops">
+              <el-button link type="primary" @click="openReport(row)">查看</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
-    </div>
   </div>
 </template>
 

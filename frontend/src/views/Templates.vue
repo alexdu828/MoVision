@@ -2,11 +2,13 @@
   <div class="page-container">
     <PageHeader title="巡检模板">
       <template #actions>
-        <el-button type="primary" @click="$router.push('/templates/create')">
+        <el-button type="primary" size="small" @click="$router.push('/templates/create')">
           <el-icon><Plus /></el-icon>新建模板
         </el-button>
       </template>
     </PageHeader>
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="模板 = 目标主机组 + 巡检指标清单 + 告警阈值。启用模板后可立即执行巡检，保存巡检计划后系统会按发送时刻自动为该模板编排定时巡检。" />
 
     <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
       <el-table-column prop="name" label="模板名称" min-width="180" />
@@ -83,6 +85,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-empty v-if="!loading && !templates.length" description="还没有巡检模板，点击右上角「新建模板」开始" />
   </div>
 </template>
 

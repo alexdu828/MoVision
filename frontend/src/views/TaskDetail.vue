@@ -1,63 +1,61 @@
 <template>
   <div class="page-container">
-    <div class="detail-head">
-      <div class="detail-head-main">
-        <el-button @click="$router.push('/tasks')"><el-icon><ArrowLeft /></el-icon>返回</el-button>
-        <h1 class="detail-title">巡检详情 #{{ taskId }}</h1>
+    <PageHeader :title="`巡检详情 #${taskId}`" :desc="task ? `${task.template_name} · ${formatTime(task.started_at)} · 耗时 ${task.duration_seconds?.toFixed(1)}s · ${task.trigger_type?.startsWith('scheduled') ? '巡检计划' : '手动执行'} · ${task.total_hosts} 台设备 / ${task.total_checks} 项检查` : undefined">
+      <template #actions>
+        <el-button size="small" @click="$router.push('/tasks')"><el-icon><ArrowLeft /></el-icon>返回</el-button>
+        <el-button size="small" type="primary" @click="exportReport">
+          <el-icon><Download /></el-icon>导出报告
+        </el-button>
+      </template>
+    </PageHeader>
+
+    <!-- 任务概要：与综合报告详情同构的 KPI 条 -->
+    <div class="kpi-row" v-if="task">
+      <div class="kpi-card">
+        <div class="kpi-num" :style="{ color: taskScoreColor }">{{ task.overall_score ?? '—' }}</div>
+        <div class="kpi-label">综合健康度</div>
       </div>
-      <el-button type="primary" @click="exportReport">
-        <el-icon><Download /></el-icon> 导出报告
-      </el-button>
+      <div class="kpi-card">
+        <div class="kpi-num" :style="{ color: 'var(--c-ok-deep)' }">{{ task.healthy_count ?? 0 }}</div>
+        <div class="kpi-label">健康指标</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-num" :style="{ color: task.warning_count ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ task.warning_count ?? 0 }}</div>
+        <div class="kpi-label">告警指标</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-num" :style="{ color: task.error_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.error_count ?? 0 }}</div>
+        <div class="kpi-label">错误指标</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-num" :style="{ color: task.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.critical_count ?? 0 }}</div>
+        <div class="kpi-label">严重指标</div>
+      </div>
     </div>
 
-    <!-- 任务概要 -->
-    <el-card shadow="hover" class="card-margin" v-if="task">
-      <div style="display: flex; gap: 24px; flex-wrap: wrap">
-        <div style="text-align: center; min-width: 80px">
-          <div style="font-family:'IBM Plex Sans','MiSans',sans-serif; font-size: 34px; line-height: 40px; font-weight: 600; color: v-bind('taskScoreColor')">
-            {{ task.overall_score ?? '—' }}
-          </div>
-          <div style="font-size: 12px; color: var(--c-text-muted)">综合健康度</div>
-        </div>
-        <el-divider direction="vertical" />
-        <div>
-          <div style="font-size: 14px; font-weight: 400">{{ task.template_name }}</div>
-          <div style="font-size: 12px; color: var(--c-text-muted); margin-top: 4px">
-            {{ formatTime(task.started_at) }} ·
-            耗时 {{ task.duration_seconds?.toFixed(1) }}s ·
-            {{ task.trigger_type?.startsWith('scheduled') ? '巡检计划' : '手动执行' }} ·
-            {{ task.total_hosts }} 台设备 / {{ task.total_checks }} 项检查
-          </div>
-        </div>
-        <div style="margin-left: auto; display: flex; gap: 16px; align-items: center">
-          <el-statistic title="健康" :value="task.healthy_count" />
-          <el-statistic title="告警" :value="task.warning_count" />
-          <el-statistic title="错误" :value="task.error_count" />
-          <el-statistic title="严重" :value="task.critical_count" />
-        </div>
+    <!-- 设备明细区块头：标题 + 说明 + 右侧筛选（巡检计划页区块头样式） -->
+    <div class="section-head" style="margin-top: 20px">
+      <div class="section-head-main">
+        <h2 class="section-title">设备巡检明细</h2>
+        <span class="section-sub">共 {{ filteredHosts.length }} 台设备</span>
       </div>
-    </el-card>
-
-    <!-- 过滤栏 -->
-    <div style="display: flex; gap: 8px; margin-bottom: 16px; align-items: center">
-      <el-input
-        v-model="searchHost"
-        placeholder="搜索设备名..."
-        prefix-icon="Search"
-        clearable
-        style="width: 200px"
-        size="small"
-      />
-      <el-select v-model="severityFilter" placeholder="筛选异常" clearable size="small" style="width: 130px">
-        <el-option label="全部" value="" />
-        <el-option label="健康" value="healthy" />
-        <el-option label="告警" value="warning" />
-        <el-option label="错误" value="error" />
-        <el-option label="严重" value="critical" />
-      </el-select>
-      <span style="font-size: 12px; color: var(--c-text-muted); margin-left: 8px">
-        共 {{ filteredHosts.length }} 台设备
-      </span>
+      <div class="section-tools">
+        <el-input
+          v-model="searchHost"
+          placeholder="搜索设备名..."
+          prefix-icon="Search"
+          clearable
+          style="width: 200px"
+          size="small"
+        />
+        <el-select v-model="severityFilter" placeholder="筛选异常" clearable size="small" style="width: 130px">
+          <el-option label="全部" value="" />
+          <el-option label="健康" value="healthy" />
+          <el-option label="告警" value="warning" />
+          <el-option label="错误" value="error" />
+          <el-option label="严重" value="critical" />
+        </el-select>
+      </div>
     </div>
 
     <!-- 设备卡片列表 -->
@@ -117,6 +115,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search, Monitor } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
+import PageHeader from '@/components/PageHeader.vue'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -197,9 +196,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.detail-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
-.detail-head-main { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.detail-title { font-family:'IBM Plex Sans','MiSans',sans-serif; font-size:20px; line-height:28px; font-weight:600; letter-spacing:0; color:var(--c-heading); margin:0; }
+.kpi-row { display:grid; grid-template-columns:repeat(5, 1fr); gap:12px; margin-bottom:16px; }
+.kpi-card { text-align:center; padding:16px 12px 12px; background:var(--c-card); border:1px solid var(--c-border); border-radius:0; }
+.kpi-num { font-family:'IBM Plex Sans','MiSans',sans-serif; font-size:28px; font-weight:600; line-height:36px; }
+.kpi-label { font-size:12px; line-height:18px; color:var(--c-text-muted); margin-top:4px; letter-spacing:0.32px; }
+@media (max-width: 900px) { .kpi-row { grid-template-columns:repeat(3, 1fr); } }
+@media (max-width: 560px) { .kpi-row { grid-template-columns:repeat(2, 1fr); } }
 .device-list {
   display: flex;
   flex-direction: column;

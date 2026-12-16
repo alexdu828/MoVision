@@ -2,21 +2,13 @@
 <template>
   <div class="page-container" v-loading="loading">
     <template v-if="digest">
-      <!-- ─── 页头：标题 + 元信息 + 操作 ─── -->
-      <div class="detail-head">
-        <div class="detail-head-main">
-          <div class="detail-head-line">
-            <el-button @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
-            <h1 class="detail-title">{{ digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}` }}</h1>
-          </div>
-          <p class="detail-meta">
-            统计周期 <b>{{ formatRange(digest, true) }}</b>
-            <span class="meta-sep">·</span>生成 {{ formatFull(digest.created_at) }}
-            <span v-if="isGlobalDigest" class="meta-sep">·</span><span v-if="isGlobalDigest" class="meta-note">口径：窗口逐日直聚，含手动巡检</span>
-          </p>
-        </div>
-        <el-button type="primary" @click="exportHTML">导出 HTML</el-button>
-      </div>
+      <!-- ─── 页头：标题 + 元信息 + 操作（与巡检计划页同构） ─── -->
+      <PageHeader :title="digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}`" :desc="headDesc">
+        <template #actions>
+          <el-button size="small" @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
+          <el-button size="small" type="primary" @click="exportHTML">导出 HTML</el-button>
+        </template>
+      </PageHeader>
 
       <!-- ─── 两栏：主内容 + 右侧 AI 结论（大屏 sticky） ─── -->
       <div class="detail-grid">
@@ -47,7 +39,7 @@
               <h3 class="panel-title">逐日趋势</h3>
               <span class="panel-note">{{ trendEntries.length }} 个有数据日 · 日期/均分/问题</span>
             </div>
-            <el-table :data="trendEntries" size="small" stripe style="width:100%">
+            <el-table :data="trendEntries" stripe style="width:100%">
               <el-table-column label="日期" min-width="120">
                 <template #default="{ row }"><span class="mono">{{ row.date }}</span></template>
               </el-table-column>
@@ -70,7 +62,7 @@
           <!-- 历史子报告（存量周/月报 v1.9.0 前子项） -->
           <el-collapse class="panel section" v-if="digest.children?.length">
             <el-collapse-item title="各巡检计划统计明细（历史子报告）">
-              <el-table :data="digest.children" size="small" stripe style="width:100%">
+              <el-table :data="digest.children" stripe style="width:100%">
                 <el-table-column prop="name" label="巡检计划" min-width="160">
                   <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
                 </el-table-column>
@@ -119,6 +111,7 @@ import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
+import PageHeader from '@/components/PageHeader.vue'
 
 const route = useRoute()
 const digestId = Number(route.params.id)
@@ -132,6 +125,13 @@ const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly
 // 计划报告（v1.5.0 双轨）：解析所属计划名作标题
 const planName = ref('')
 const planTitle = computed(() => planName.value || `计划#${digest.value?.plan_id ?? ''}`)
+const headDesc = computed(() => {
+  const d = digest.value
+  if (!d) return ''
+  const parts = [`统计周期 ${formatRange(d, true)}`, `生成 ${formatFull(d.created_at)}`]
+  if (!d.plan_id) parts.push('口径：窗口逐日直聚，含手动巡检')
+  return parts.join(' · ')
+})
 
 // v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
 const isGlobalDigest = computed(() => !digest.value?.plan_id)
@@ -181,12 +181,6 @@ onMounted(async () => {
 
 
 /* v1.9.3 详情页重排：两栏 + 卡片化面板 */
-.detail-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px }
-.detail-head-main { min-width:0 }
-.detail-head-line { display:flex;align-items:center;gap:12px }
-.detail-title { margin:0;font-family:'IBM Plex Sans','MiSans',sans-serif;font-size:20px;line-height:28px;font-weight: 600;letter-spacing:0;color:var(--c-heading) }
-.detail-meta { margin:6px 0 0;font-size:12px;color:var(--c-text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap }
-.meta-sep { color:var(--c-border); }
 .detail-grid { display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start }
 .detail-main { min-width:0 }
 .detail-side { position:sticky;top:16px; }

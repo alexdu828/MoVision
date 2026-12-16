@@ -1,6 +1,8 @@
 <template>
-  <div class="page-container" style="max-width: 1100px; margin: 0 auto">
+  <div class="page-container">
     <PageHeader :title="isEdit ? '编辑模板' : '创建巡检模板'" />
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="巡检模板分两步配置：先选择目标主机组并从组内勾选巡检设备，再为每台设备配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页立即执行巡检，或由巡检计划自动编排定时执行。" />
 
     <el-steps :active="step" simple style="margin-bottom: 20px">
       <el-step title="选择巡检目标" icon="Monitor" />
@@ -9,7 +11,7 @@
 
     <!-- Step 1 -->
     <div v-show="step === 0">
-      <el-card shadow="hover" class="card-margin">
+      <el-card shadow="never" class="card-margin">
         <template #header>基本信息</template>
         <el-form ref="formRef1" :model="form" :rules="rules1" label-width="120px">
           <el-form-item label="模板名称" prop="name">
@@ -30,7 +32,7 @@
         </el-form>
       </el-card>
 
-      <el-card shadow="hover" class="card-margin">
+      <el-card shadow="never" class="card-margin">
         <template #header>
           <span>巡检清单 <span style="font-size: 12px; color: var(--c-text-muted); font-weight: normal">从左侧可选主机中添加设备到右侧巡检清单</span></span>
         </template>
@@ -86,7 +88,7 @@
 
     <!-- Step 2 -->
     <div v-show="step === 1">
-      <el-card shadow="hover" class="card-margin">
+      <el-card shadow="never" class="card-margin">
         <template #header>
           <span>巡检指标配置</span>
           <el-button type="primary" link style="margin-left: 12px" @click="addCheck">+ 添加指标</el-button>
@@ -221,7 +223,7 @@
         <el-empty v-if="!form.checks.length" description="请添加至少一个巡检指标" />
       </el-card>
 
-      <el-card shadow="hover" class="card-margin">
+      <el-card shadow="never" class="card-margin">
         <template #header>评分权重配置</template>
         <el-alert title="权重说明" type="info" :closable="false" show-icon style="margin-bottom: 16px">
           <template #default>
@@ -275,12 +277,12 @@
     </el-dialog>
 
     <div style="display: flex; justify-content: space-between; margin-top: 20px">
-      <el-button v-if="step > 0" @click="step--"><el-icon><ArrowLeft /></el-icon> 上一步</el-button>
+      <el-button v-if="step > 0" size="small" @click="step--"><el-icon><ArrowLeft /></el-icon> 上一步</el-button>
       <div v-else />
       <div style="display: flex; gap: 12px">
-        <el-button @click="$router.back()">取消</el-button>
-        <el-button v-if="step < 1" type="primary" @click="nextStep">下一步 <el-icon><ArrowRight /></el-icon></el-button>
-        <el-button v-else type="primary" :loading="saving" @click="save">{{ isEdit ? '保存修改' : '创建模板' }}</el-button>
+        <el-button size="small" @click="$router.back()">取消</el-button>
+        <el-button v-if="step < 1" size="small" type="primary" @click="nextStep">下一步 <el-icon><ArrowRight /></el-icon></el-button>
+        <el-button v-else size="small" type="primary" :loading="saving" @click="save">{{ isEdit ? '保存修改' : '创建模板' }}</el-button>
       </div>
     </div>
   </div>

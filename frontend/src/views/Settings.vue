@@ -1,12 +1,14 @@
 <template>
   <div class="page-container">
     <PageHeader title="系统设置" />
+    <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      title="系统级配置：Zabbix 系统凭据、显示设置、全局报告调度、通知渠道与 AI 分析。各分页填写后需点击对应「保存」按钮才会落库，保存后即时生效。" />
 
-    <el-tabs v-model="activeTab" type="border-card">
+    <el-tabs v-model="activeTab" class="settings-tabs">
       <!-- ⚙ 系统配置 -->
       <el-tab-pane name="config"><template #label><el-icon><Setting /></el-icon> 系统配置</template>
         <el-form label-width="140px" style="max-width: 700px">
-          <h3 style="margin: 16px 0 8px; font-size: 16px; line-height: 24px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
+          <h3 class="section-title settings-h3">Zabbix 系统凭据（后台任务）</h3>
           <div class="form-hint">
             此处配置<b>系统级 Zabbix 凭据</b>（API Token 或 用户名/密码），供<b>全部 Zabbix 操作</b>使用——包括手动新建巡检、查看报告等交互操作，以及定时巡检、计划报告、全局周/月报等后台任务（v1.9.0 起全局日报已下线）。
             后端所有调用均从此处读取凭据（API Token 优先，其次用户名/密码），与用户登录状态无关。
@@ -22,7 +24,7 @@
             <el-switch v-model="form.zabbix_verify_ssl" :active-value="'true'" :inactive-value="'false'" />
           </el-form-item>
           <el-divider style="margin:8px 0" />
-          <h3 style="margin: 0 0 8px; font-size: 14px; color: var(--c-heading)">认证方式</h3>
+          <h3 class="section-title settings-h3">认证方式</h3>
           <el-form-item label="用户名">
             <el-input v-model="form.zabbix_username" placeholder="Admin" />
           </el-form-item>
@@ -45,7 +47,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">显示设置</h3>
+          <h3 class="section-title settings-h3">显示设置</h3>
           <el-form-item label="系统名称">
             <el-input v-model="form.system_title" placeholder="Sentinel" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
@@ -102,7 +104,7 @@
           </el-form-item>
 
           <el-divider />
-          <el-button type="primary" :loading="saving" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveConfig">保存设置</el-button>
+          <el-button size="small" type="primary" :loading="saving" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveConfig">保存设置</el-button>
         </el-form>
       </el-tab-pane>
 
@@ -129,7 +131,7 @@
       <!-- 🔔 通知配置 -->
       <el-tab-pane name="notify"><template #label><el-icon><Bell /></el-icon> 通知配置</template>
         <el-form label-width="140px" style="max-width: 600px">
-          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">消息推送</h3>
+          <h3 class="section-title settings-h3">消息推送</h3>
           <el-form-item label="企业微信 Webhook">
             <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
           </el-form-item>
@@ -138,7 +140,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">邮件服务器</h3>
+          <h3 class="section-title settings-h3">邮件服务器</h3>
           <el-form-item label="SMTP 服务器">
             <el-input v-model="notify.smtp_host" placeholder="smtp.example.com" />
           </el-form-item>
@@ -180,14 +182,14 @@
           </el-form-item>
 
           <el-divider />
-          <el-button type="primary" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveNotify">保存通知设置</el-button>
+          <el-button size="small" type="primary" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveNotify">保存通知设置</el-button>
         </el-form>
       </el-tab-pane>
 
       <!-- 🪄 AI 分析 -->
       <el-tab-pane name="ai"><template #label><el-icon><MagicStick /></el-icon> AI 分析</template>
         <el-form label-width="150px" style="max-width: 760px">
-          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">基础配置</h3>
+          <h3 class="section-title settings-h3">基础配置</h3>
           <el-form-item label="启用 AI 分析">
             <el-switch v-model="ai.ai_enabled" active-value="true" inactive-value="false" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告将调用 AI 模型生成分析内容</div>
@@ -237,7 +239,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">参数与提示词</h3>
+          <h3 class="section-title settings-h3">参数与提示词</h3>
           <el-form-item label="温度 (temperature)">
             <el-slider v-model="ai.ai_temperature" :min="0" :max="1" :step="0.1" style="width: 320px" show-input />
           </el-form-item>
@@ -264,10 +266,10 @@
 
           <el-divider />
           <el-form-item label=" ">
-            <el-button @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
+            <el-button size="small" @click="testAI" :loading="testingAI" :type="aiTestResult === 'ok' ? 'success' : aiTestResult === 'fail' ? 'danger' : undefined">
               {{ aiTestResult === 'ok' ? '✓ ' + aiTestMsg : aiTestResult === 'fail' ? '✗ ' + aiTestMsg : '测试 AI 连接' }}
             </el-button>
-            <el-button type="primary" :loading="savingAI" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
+            <el-button size="small" type="primary" :loading="savingAI" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -643,6 +645,11 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.settings-tabs :deep(.el-tabs__header) { margin-bottom: 20px; }
+.settings-tabs :deep(.el-tabs__content) { padding: 0 4px; }
+.settings-h3 { margin: 16px 0 12px !important; }
+.settings-h3:first-child { margin-top: 0 !important; }
+.page-container :deep(.el-form) { max-width: 820px; }
 .form-hint {
   margin: 0 0 16px;
   padding: 10px 14px;

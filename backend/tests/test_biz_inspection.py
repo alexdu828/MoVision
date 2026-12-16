@@ -91,8 +91,8 @@ def _mk_tpl(db, tid=1, name="设备模板"):
 
 def _mk_plan(db, chain, name="支付链日报", **kw):
     base = dict(name=name, target_type="chain", chain_id=chain.id, template_ids=[],
-                period_type="daily", send_time="18:30", enabled=True,
-                notify_method="", notify_target="")
+                periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                enabled=True, notify_method="", notify_target="")
     base.update(kw)
     p = ReportPlan(**base)
     db.add(p)
@@ -445,8 +445,9 @@ def test_chain_report_email_not_configured_not_blocking(db, fake_zx):
 def test_templates_plan_path_unchanged(db):
     """存量 templates 计划不受 chain 分支影响（无任务 → 缺失警示照常）。"""
     _mk_tpl(db, 1)
-    p = ReportPlan(name="核心日报", template_ids=[1], period_type="daily",
-                   send_time="18:30", enabled=True)
+    p = ReportPlan(name="核心日报", template_ids=[1],
+                   periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                   enabled=True)
     db.add(p)
     db.commit()
     d = _run(generate_plan_report(db, p, now=datetime(2026, 9, 8, 18, 30)))

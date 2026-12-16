@@ -332,42 +332,23 @@ VALID_PLAN_PERIODS = ("daily", "weekly", "monthly")
 VALID_NOTIFY_METHODS = {"email", "wechat", "dingtalk", ""}
 
 
-def _norm_days(v, lo: int, hi: int, default: list[int], label: str):
-    """发送日归一：None/标量/列表都接受；去重排序并校验范围。"""
-    if v is None or v == "":
-        return list(default)
-    items = v if isinstance(v, (list, tuple)) else [v]
-    try:
-        days = sorted({int(x) for x in items})
-    except (TypeError, ValueError):
-        raise ValueError(f"{label} 取值非法")
-    if not days or any(d < lo or d > hi for d in days):
-        raise ValueError(f"{label} 需在 {lo}~{hi} 内且至少选 1 个")
-    return days
+class PeriodConfig(BaseModel):
+    """单个汇总周期配置（v1.11.0 多选）：每个选中周期独立发送时刻/发送日。
 
-
-class ReportPlanBase(BaseModel):
-    """计划基础字段模型：模板组 + 周期/发送时刻 + 多发送日 + 通知配置；含各字段归一化与范围校验。"""
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str = ""
-    template_ids: list[int] = Field(default_factory=list, description="关联模板ID（target_type=templates 时至少 1 个）")
-    target_type: str = Field(default="templates", pattern="^(templates|chain)$", description="巡检对象：templates=设备模板组 / chain=业务链")
-    chain_id: int | None = Field(default=None, gt=0, description="业务链ID（target_type=chain 时必填）")
-    period_type: str = "daily"
+    字段级校验保持宽容（ReportPlanOut 继承使用，须能序列化历史/孤儿行）；
+    「weekly/monthly 至少 1 个发送日」「按类型限定 days 范围」等强约束仅在
+    入参侧 check_periods_strict（Create 校验器与 Update 路由共用）执行。
+    """
+    type: str = Field(..., description="周期类型：daily/weekly/monthly")
     send_time: str = "18:30"
-    day_of_week: list[int] = Field(default_factory=lambda: [0],
-                                   description="weekly 发送日列表（0=周一…6=周日），可多选如 [2,4]")
-    day_of_month: list[int] = Field(default_factory=lambda: [1],
-                                    description="monthly 发送日列表（1~28），可多选")
-    exec_lead_minutes: int = Field(60, ge=5, le=720)
-    notify_method: str = ""
-    notify_target: str = Field("", max_length=500)   # 对齐列 String(500)，超长 422 而非 DataError 500
+    days: list[int] = Field(default_factory=list,
+                            description="发送日：weekly=0~6（0=周一）、monthly=1~28；daily 恒空")
 
-    @field_validator("period_type")
+    @field_validator("type")
     @classmethod
-    def _check_period(cls, v: str) -> str:
+    def _check_type(cls, v: str) -> str:
         if v not in VALID_PLAN_PERIODS:
-            raise ValueError(f"period_type 必须为 {'/'.join(VALID_PLAN_PERIODS)}")
+            raise ValueError(f"周期类型必须为 {'/'.join(VALID_PLAN_PERIODS)}")
         return v
 
     @field_validator("send_time")
@@ -375,18 +356,60 @@ class ReportPlanBase(BaseModel):
     def _check_send_time(cls, v: str) -> str:
         import re
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v or ""):
-            raise ValueError("send_time 格式应为 HH:MM")
+            raise ValueError("周期发送时刻格式应为 HH:MM")
         return v
 
-    @field_validator("day_of_week", mode="before")
+    @field_validator("days", mode="before")
     @classmethod
-    def _check_dow(cls, v):
-        return _norm_days(v, lo=0, hi=6, default=[0], label="周发送日（0=周一…6=周日）")
+    def _check_days(cls, v):
+        """兼容标量入参（旧 day_of_week/day_of_month 习惯），去重排序；范围校验交给 strict。"""
+        if v is None or v == "":
+            return []
+        items = v if isinstance(v, (list, tuple)) else [v]
+        try:
+            return sorted({int(x) for x in items})
+        except (TypeError, ValueError):
+            raise ValueError("周期发送日取值非法（应为整数或整数列表）")
 
-    @field_validator("day_of_month", mode="before")
-    @classmethod
-    def _check_dom(cls, v):
-        return _norm_days(v, lo=1, hi=28, default=[1], label="月发送日（1~28）")
+
+def check_periods_strict(periods: list[PeriodConfig]) -> None:
+    """周期多选入参强校验（ReportPlanCreate 校验器与 Update 路由共用）。
+
+    至少 1 个周期、类型不重复；weekly 发送日 0~6 非空、monthly 1~28 非空。
+    校验失败抛 ValueError（Create 走 422；Update 路由转 400）。
+    """
+    if not periods:
+        raise ValueError("至少选择 1 个汇总周期")
+    seen: set = set()
+    for p in periods:
+        if p.type in seen:
+            raise ValueError(f"周期类型重复: {p.type}")
+        seen.add(p.type)
+        if p.type == "weekly":
+            if not p.days:
+                raise ValueError("每周周期需至少选择 1 个发送日（0=周一…6=周日）")
+            if any(d < 0 or d > 6 for d in p.days):
+                raise ValueError("每周发送日需在 0~6 内（0=周一…6=周日）")
+        if p.type == "monthly":
+            if not p.days:
+                raise ValueError("每月周期需至少选择 1 个发送日（1~28）")
+            if any(d < 1 or d > 28 for d in p.days):
+                raise ValueError("每月发送日需在 1~28 内")
+
+
+class ReportPlanBase(BaseModel):
+    """任务基础字段模型：模板组 + 多选汇总周期 + 任务分组 + 通知配置。"""
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str = ""
+    template_ids: list[int] = Field(default_factory=list, description="关联模板ID（target_type=templates 时至少 1 个）")
+    target_type: str = Field(default="templates", pattern="^(templates|chain)$", description="巡检对象：templates=设备模板组 / chain=业务链")
+    chain_id: int | None = Field(default=None, gt=0, description="业务链ID（target_type=chain 时必填）")
+    group_id: int | None = Field(default=None, gt=0, description="所属任务分组ID（NULL=未分组；纯组织概念）")
+    periods: list[PeriodConfig] = Field(default_factory=list,
+                                        description="汇总周期（多选）：daily/weekly/monthly 各自独立发送时刻与发送日")
+    exec_lead_minutes: int = Field(60, ge=5, le=720)
+    notify_method: str = ""
+    notify_target: str = Field("", max_length=500)   # 对齐列 String(500)，超长 422 而非 DataError 500
 
     @field_validator("template_ids")
     @classmethod
@@ -407,7 +430,7 @@ class ReportPlanBase(BaseModel):
 
 
 class ReportPlanCreate(ReportPlanBase):
-    """创建计划入参：在基础字段之上补充 enabled（默认启用）与巡检对象跨字段约束。
+    """创建任务入参：在基础字段之上补充 enabled（默认启用）与巡检对象/汇总周期跨字段约束。
 
     跨字段约束只放本入参模型：出参 ReportPlanOut 继承同一 Base，若共享此校验，
     删除业务链后 FK SET NULL 留下的孤儿计划（target_type='chain'、chain_id=NULL）
@@ -424,53 +447,28 @@ class ReportPlanCreate(ReportPlanBase):
             raise ValueError("target_type=templates 时 template_ids 至少 1 个")
         return self
 
+    @model_validator(mode="after")
+    def _check_periods(self):
+        # v1.11.0 周期多选强约束（至少 1 个、类型去重、weekly/monthly 发送日）仅入参校验
+        check_periods_strict(self.periods)
+        return self
+
 
 class ReportPlanUpdate(BaseModel):
-    """部分字段更新；template_ids 变更时后端同步重排执行任务。"""
+    """部分字段更新；periods 传入即整体替换（不合并）；template_ids 变更时后端同步重排执行任务。"""
     name: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = None
     template_ids: list[int] | None = None
     target_type: str | None = Field(default=None, pattern="^(templates|chain)$")
     chain_id: int | None = Field(default=None, gt=0)
-    period_type: str | None = None
-    send_time: str | None = None
-    day_of_week: list[int] | int | None = None
-    day_of_month: list[int] | int | None = None
+    group_id: int | None = Field(default=None, gt=0)   # 传入即替换（显式 null = 移出分组）
+    periods: list[PeriodConfig] | None = None          # 传入即整体替换；强校验在路由层转 400
     exec_lead_minutes: int | None = Field(None, ge=5, le=720)
     notify_method: str | None = None
     notify_target: str | None = Field(None, max_length=500)
     enabled: bool | None = None
 
     # 与 Create 同口径校验；None（未传）直接放行
-    @field_validator("period_type")
-    @classmethod
-    def _check_period(cls, v):
-        if v is not None and v not in VALID_PLAN_PERIODS:
-            raise ValueError(f"period_type 必须为 {'/'.join(VALID_PLAN_PERIODS)}")
-        return v
-
-    @field_validator("day_of_week", mode="before")
-    @classmethod
-    def _check_dow(cls, v):
-        if v is None:
-            return v
-        return _norm_days(v, lo=0, hi=6, default=[0], label="周发送日（0=周一…6=周日）")
-
-    @field_validator("day_of_month", mode="before")
-    @classmethod
-    def _check_dom(cls, v):
-        if v is None:
-            return v
-        return _norm_days(v, lo=1, hi=28, default=[1], label="月发送日（1~28）")
-
-    @field_validator("send_time")
-    @classmethod
-    def _check_send_time(cls, v):
-        import re
-        if v is not None and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
-            raise ValueError("send_time 格式应为 HH:MM")
-        return v
-
     @field_validator("template_ids")
     @classmethod
     def _check_tpl_ids(cls, v):
@@ -502,8 +500,33 @@ class ReportPlanOut(ReportPlanBase):
     template_names: list[str] = []
     shared_templates: list[dict] = []  # [{template_id, template_name, other_plans:[名]}]
     chain_name: str = ""  # target_type=chain 时的业务链名（路由层附带）
+    group_name: str | None = None  # 所属任务分组名（路由层附带；未分组/组已不存在=None）
 
     model_config = {"from_attributes": True}
+
+
+# ─── 任务分组（v1.11.0：纯组织概念，与执行/报告无关）──────────
+
+class PlanGroupCreate(BaseModel):
+    """创建分组入参"""
+    name: str = Field(..., min_length=1, max_length=100)
+    description: str = Field("", max_length=500)
+
+
+class PlanGroupUpdate(BaseModel):
+    """部分字段更新分组"""
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=500)
+
+
+class PlanGroupOut(BaseModel):
+    """分组出参：task_count = 组下任务数（路由层统计；>0 时删除被 409 拒绝）"""
+    id: int
+    name: str
+    description: str = ""
+    task_count: int = 0
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 # ─── 业务链（业务视图 P1）─────────────────────────────────

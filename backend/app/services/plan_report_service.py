@@ -36,8 +36,11 @@ _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
 
 # ─── 窗口与数据采集 ─────────────────────────────────────
 
-def window_for(plan: ReportPlan, now: datetime):
+def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     """返回 (date_start, date_end, biz_date)。
+
+    v1.11.0 period_type：本次生成针对的周期轨（None = 最高频已选周期，
+    见 plan_service.effective_period）；各窗口语义与单选时代一致。
 
     daily  : 前一自然日 00:00 ~ 24:00，biz_date=发送日（v1.10.1 M2：需求语义“日报出前一天”）
     weekly : 执行时刻所属自然周（周一起）~ 周期终点或 now，biz_date=发送日
@@ -52,15 +55,17 @@ def window_for(plan: ReportPlan, now: datetime):
     锚点与发送时刻不在同一周期时，窗口 = 该完整周期（周期起点 ~ 周期终点），避免
     “周期之初发送”拿到空窗口；daily 恒取前一自然日，跨零点执行天然落入窗口。
     """
+    from app.services.plan_service import effective_period
+    pt = period_type or effective_period(plan)["type"]
     anchor = now - timedelta(minutes=plan.exec_lead_minutes or 60)
-    if plan.period_type == "weekly":
+    if pt == "weekly":
         start = (anchor - timedelta(days=(anchor.weekday()))).replace(
             hour=0, minute=0, second=0, microsecond=0)
         if start != (now - timedelta(days=(now.weekday()))).replace(
                 hour=0, minute=0, second=0, microsecond=0):
             return start, start + timedelta(days=7), now.date()   # 锚点跨周期 → 完整周期
         return start, now, now.date()
-    if plan.period_type == "monthly":
+    if pt == "monthly":
         start = anchor.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         if start != now.replace(day=1, hour=0, minute=0, second=0, microsecond=0):
             return start, (start + timedelta(days=32)).replace(day=1), now.date()   # 完整周期 → 次月 1 号
@@ -190,7 +195,7 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
     totals["report_count"] = snap["totals"]["covered"]
     return {
         "date": end.strftime("%Y-%m-%d"),
-        "window": (f"计划「{plan.name}」 {start.strftime('%m-%d %H:%M')} ~ "
+        "window": (f"任务「{plan.name}」 {start.strftime('%m-%d %H:%M')} ~ "
                    f"{end.strftime('%m-%d %H:%M')}"),
         "categories": cats,
         "totals": totals,
@@ -228,11 +233,11 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
 
     结构与配色与「全局综合报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
     """
-    label = PERIOD_LABEL.get(plan.period_type, "")
+    label = PERIOD_LABEL.get(digest.period_type, "")
     t = snap["totals"]
     win = (f"{digest.date_start.strftime('%Y-%m-%d %H:%M')} ~ "
            f"{digest.date_end.strftime('%Y-%m-%d %H:%M')}")
-    title = f"{plan.name} · 计划{label}"
+    title = f"{plan.name} · 任务{label}"
     meta = f"统计窗口：{win} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
@@ -333,7 +338,7 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
     if not channels:
         logger.info(f"[plan] 计划 {plan.id} 未配置通知渠道，仅生成不发送")
         return [], []
-    label = PERIOD_LABEL.get(plan.period_type, "")
+    label = PERIOD_LABEL.get(digest.period_type, "")
     t = snap["totals"]
     sent: List[str] = []
     failed: List[str] = []
@@ -345,7 +350,7 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
             sent += [f"email:{x}" for x in to_list]
         else:
             failed.append("email: SMTP 未配置或投递失败（详见后端日志）")
-    im_text = (f"> **计划**: {plan.name}\n\n"
+    im_text = (f"> **任务**: {plan.name}\n\n"
                f"> **平均得分**: {t['avg_score'] if t['avg_score'] is not None else '—'}/100\n\n"
                f"> **模板覆盖**: {t['covered']}/{t['template_count']}\n\n"
                f"> **主机**: {t['total_hosts']} | **问题**: {t['total_issues']}\n\n"
@@ -357,9 +362,9 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
             continue
         try:
             if ch == "wechat":
-                ok = await notify.send_wechat(f"📋 计划{label}: {plan.name}", im_text)
+                ok = await notify.send_wechat(f"📋 任务{label}: {plan.name}", im_text)
             else:
-                ok = await notify.send_dingtalk(f"📋 计划{label}: {plan.name}", im_text)
+                ok = await notify.send_dingtalk(f"📋 任务{label}: {plan.name}", im_text)
             if ok:
                 sent.append(f"{ch}:ok")
             else:
@@ -375,9 +380,9 @@ async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
     """评审 M3：投递失败告警——按计划自身渠道发一行提醒（IM 渠道不依赖 SMTP，
     email 故障时仍可触达）；全部渠道不可用时 logger.error 兜底，绝不静默。"""
     from app.services.notify_service import NotifyService
-    label = PERIOD_LABEL.get(plan.period_type, plan.period_type)
-    title = f"📮 投递失败: {plan.name}·计划{label}"
-    content = (f"> **计划**: {plan.name}\n\n> **报告**: id={digest.id}，期次 {digest.date_end:%Y-%m-%d}\n\n"
+    label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
+    title = f"📮 投递失败: {plan.name}·任务{label}"
+    content = (f"> **任务**: {plan.name}\n\n> **报告**: id={digest.id}，期次 {digest.date_end:%Y-%m-%d}\n\n"
                f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
                f"> **失败**: {'；'.join(failed)[:200]}")
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
@@ -461,7 +466,7 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
     to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
     sys_title = sget("system_title", "Zabbix Patrol")
     tls_off = sget("smtp_tls_mode", "required").strip().lower() == "off"
-    subject = f"[{sys_title}] {plan.name} · 计划{label}（{digest.date_end:%Y-%m-%d}）"
+    subject = f"[{sys_title}] {plan.name} · 任务{label}（{digest.date_end:%Y-%m-%d}）"
     try:
         await asyncio.to_thread(
             _deliver_plan_email, subject, digest.report_html or "", sys_title,
@@ -478,16 +483,25 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
 
 async def generate_plan_report(db: Session, plan: ReportPlan,
                                now: Optional[datetime] = None,
-                               manual: bool = False) -> Optional[DigestReport]:
-    """生成并发送一份计划报告。返回 DigestReport；判重命中且非手动时返回 None。"""
+                               manual: bool = False,
+                               period_type: Optional[str] = None) -> Optional[DigestReport]:
+    """生成并发送一份任务报告（指定周期轨）。返回 DigestReport；判重命中且非手动时返回 None。
+
+    v1.11.0 period_type：目标周期（daily/weekly/monthly）；None = 最高频已选周期。
+    多周期任务每轨独立判重（UNIQUE(period_type, biz_date, plan_id) 天然支持多轨并存）。
+    """
     now = now or datetime.now()
+    if not period_type:
+        from app.services.plan_service import normalize_periods
+        _pts = normalize_periods(plan)
+        period_type = _pts[0]["type"] if _pts else "daily"
     if not manual:
         # 评审 M3② 方案1：下次触发时补发历史 send_failed 期（复用全局轨自愈语义）
         await _resend_failed_reports(db, plan)
-    start, end, biz = window_for(plan, now)
+    start, end, biz = window_for(plan, now, period_type)
 
     existing = db.query(DigestReport).filter(
-        DigestReport.period_type == plan.period_type,
+        DigestReport.period_type == period_type,
         DigestReport.biz_date == biz,
         DigestReport.plan_id == plan.id,
     ).first()
@@ -499,7 +513,8 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         db.flush()
 
     if getattr(plan, "target_type", "templates") == "chain":
-        return await _generate_chain_plan_report(db, plan, now, start, end, biz, manual)
+        return await _generate_chain_plan_report(db, plan, now, start, end, biz, manual,
+                                                 period_type)
 
     snap = _collect(db, plan, start, end)
     task_ids = snap["task_ids"]
@@ -524,7 +539,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         ai_overview = _fallback_plan_overview(ai_input)
 
     digest = DigestReport(
-        period_type=plan.period_type,
+        period_type=period_type,
         plan_id=plan.id,
         date_start=start, date_end=end, biz_date=biz,
         child_ids=[],
@@ -551,7 +566,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     except IntegrityError:
         db.rollback()
         dup = db.query(DigestReport).filter(
-            DigestReport.period_type == plan.period_type,
+            DigestReport.period_type == period_type,
             DigestReport.biz_date == biz,
             DigestReport.plan_id == plan.id,
         ).first()
@@ -715,7 +730,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     chain = data["chain"]
     t = data["totals"]
     status = data["status"]
-    label = PERIOD_LABEL.get(plan.period_type, "")
+    label = PERIOD_LABEL.get(digest.period_type, "")
     win = (f"{digest.date_start.strftime('%Y-%m-%d %H:%M')} ~ "
            f"{digest.date_end.strftime('%Y-%m-%d %H:%M')}")
     title = f"{plan.name} · 业务链{label}"
@@ -839,7 +854,7 @@ def _chain_fallback_overview(data: dict) -> str:
 
 async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: datetime,
                                       start: datetime, end: datetime, biz,
-                                      manual: bool) -> Optional[DigestReport]:
+                                      manual: bool, period_type: str) -> Optional[DigestReport]:
     """chain 计划分支：到点先执行业务巡检再出报告（同一发送 job，无独立执行 job）。
 
     手动触发重新执行巡检（覆盖重建）；调度触发复用窗口内最新 business 任务，
@@ -890,7 +905,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         ai_overview = _chain_fallback_overview(data)
 
     digest = DigestReport(
-        period_type=plan.period_type,
+        period_type=period_type,
         plan_id=plan.id,
         date_start=start, date_end=end, biz_date=biz,
         child_ids=[],
@@ -911,7 +926,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     except IntegrityError:
         db.rollback()
         dup = db.query(DigestReport).filter(
-            DigestReport.period_type == plan.period_type,
+            DigestReport.period_type == period_type,
             DigestReport.biz_date == biz,
             DigestReport.plan_id == plan.id,
         ).first()
@@ -947,7 +962,7 @@ async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestR
     if not channels:
         logger.info(f"[plan] 计划 {plan.id} 未配置通知渠道，仅生成不发送")
         return [], []
-    label = PERIOD_LABEL.get(plan.period_type, "")
+    label = PERIOD_LABEL.get(digest.period_type, "")
     status = data["status"]
     t = data["totals"]
     st = status.get("status", "unknown")

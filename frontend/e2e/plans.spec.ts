@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 
 /**
- * v1.5.0 汇总分析计划 E2E（Plans 页 / 报告页计划段 / 执行任务明细页）
+ * 巡检计划页任务 E2E（Plans 页 / 报告页计划段 / 执行任务明细页）
+ * v1.11.0：periods 多选 + 任务分组 + 计划→任务措辞。
  * 全部 /api/v1/** 桩化，脱机确定性运行。
  */
 
@@ -14,18 +15,24 @@ const TPLS = [
 const PLANS = [
   {
     id: 12, name: '基础平台周报', description: '', template_ids: [3], enabled: true,
-    period_type: 'weekly', send_time: '09:00', day_of_week: [2, 4], day_of_month: [1],
+    periods: [{ type: 'weekly', send_time: '09:00', days: [2, 4] }],
+    group_id: null, group_name: null,
     exec_lead_minutes: 30, notify_method: 'wechat', notify_target: '',
     template_names: ['网络巡检'], shared_templates: [],
     created_at: '2026-09-08T10:00:00', updated_at: null,
   },
   {
     id: 11, name: '核心交易日报', description: '', template_ids: [1, 2], enabled: true,
-    period_type: 'daily', send_time: '18:30', day_of_week: 0, day_of_month: 1,
+    periods: [{ type: 'daily', send_time: '18:30', days: [] }],
+    group_id: 1, group_name: '核心组',
     exec_lead_minutes: 60, notify_method: 'email', notify_target: 'ops@a.com',
     template_names: ['交易巡检', 'DB巡检'], shared_templates: [],
     created_at: '2026-09-08T10:00:00', updated_at: null,
   },
+]
+
+const GROUPS = [
+  { id: 1, name: '核心组', description: '重点业务', task_count: 1 },
 ]
 
 const PLAN_RUNS = {
@@ -58,6 +65,7 @@ function mockApi(page: Page, seen: { putPlan?: any; putJob?: any }) {
     if (method === 'POST' && path === '/api/v1/auth/login')
       return json({ access_token: 't', username: 'admin', role: 'admin' })
     if (path === '/api/v1/report-plans' && method === 'GET') return json(PLANS)
+    if (path === '/api/v1/plan-groups' && method === 'GET') return json(GROUPS)
     if (path === '/api/v1/report-plans/11' && method === 'GET') return json(PLANS[0])
     if (path === '/api/v1/report-plans/11' && method === 'PUT') {
       seen.putPlan = route.request().postDataJSON()
@@ -85,33 +93,36 @@ async function login(page: Page) {
   await page.waitForURL('**/dashboard')
 }
 
-test('PL1 计划列表：模板标签/周期/发送/自动巡检时刻/共享提示图标', async ({ page }) => {
+test('PL1 任务列表：模板标签/分组标签/周期/发送/自动执行时刻/共享提示图标', async ({ page }) => {
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
-  // 计划名精确匹配定位主表行（任务行名含「计划名·模板名」不会误配）
+  // 任务名精确匹配定位主表行（执行任务行名含「任务名·模板名」不会误配）
   const main = page.locator('.el-table').first()
   const row = main.getByText('核心交易日报', { exact: true }).locator('xpath=ancestor::tr[1]')
   await expect(row.getByText('交易巡检')).toBeVisible()
   await expect(row.getByText('DB巡检')).toBeVisible()
-  await expect(row.getByText('每日')).toBeVisible()
-  await expect(row.getByText('18:30')).toBeVisible()
+  await expect(row.getByText('核心组')).toBeVisible()          // v1.11.0 分组名标签
+  await expect(row.getByText('每日 18:30')).toBeVisible()      // 周期文案含发送时刻
   // 发送 18:30 - 提前 60min，两模板错峰 → 17:30 / 17:32
   await expect(row.getByText('17:30 / 17:32')).toBeVisible()
+  // 分组过滤 chips：全部/未分组/核心组
+  await expect(page.locator('.group-chips').getByText('未分组')).toBeVisible()
+  await expect(page.locator('.group-chips').getByText('核心组')).toBeVisible()
 })
 
-test('PL2 编辑计划：改提前量 PUT 提交并回显', async ({ page }) => {
+test('PL2 编辑任务：改提前量 PUT 提交并回显', async ({ page }) => {
   const seen: any = {}
   await mockApi(page, seen)
   await login(page)
   await page.goto('/plans')
   await page.locator('.el-table__row', { hasText: '核心交易日报' }).getByRole('button', { name: '编辑' }).click()
   const drawer = page.locator('.el-drawer')
-  await expect(drawer.getByText('编辑计划')).toBeVisible()
+  await expect(drawer.getByText('编辑任务')).toBeVisible()
   await drawer.locator('.el-form-item', { hasText: '执行提前量' }).locator('input').fill('90')
   await drawer.getByRole('button', { name: '保存' }).click()
   await expect.poll(() => seen.putPlan?.exec_lead_minutes).toBe(90)
-  await expect(page.getByText(/计划已更新/)).toBeVisible()
+  await expect(page.getByText(/任务已更新/)).toBeVisible()
 })
 
 test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', async ({ page }) => {
@@ -126,19 +137,18 @@ test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', as
   await expect(row.locator('.type-daily')).toBeVisible()
 })
 
-test('PL5 发送日多选：每周三、五 渲染 + 行内展开默认可见', async ({ page }) => {
+test('PL5 发送日多选：每周三、五 09:00 渲染 + 行内展开默认可见', async ({ page }) => {
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
   const row = page.locator('.el-table__row', { hasText: '基础平台周报' })
-  await expect(row.getByText('每周三、五')).toBeVisible()
-  await expect(row.getByText('09:00')).toBeVisible()
-  // v1.6.2 行内展开：默认展开状态下即可看到各计划关联任务；
-  // 周报计划无任务 → 展开区显示「尚未编排」警示
-  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '计划尚未编排到执行任务' }).first()).toBeVisible()
-  // 计划行展开区内的编排说明引用多选周期文案（核心交易日报有 1 个任务）
-  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '本计划自动编排 1 个执行任务' })
-    .getByText('每日 18:30 发送')).toBeVisible()
+  await expect(row.getByText('每周三、五 09:00')).toBeVisible()
+  // v1.6.2 行内展开：默认展开状态下即可看到各任务关联执行任务；
+  // 周报任务无执行任务 → 展开区显示「尚未编排」警示
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '任务尚未编排到执行任务' }).first()).toBeVisible()
+  // 任务行展开区内的编排说明引用最高频汇总周期文案（核心交易日报有 1 个执行任务）
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '执行任务按最高频汇总周期编排' })
+    .getByText('每日 18:30')).toBeVisible()
 })
 
 test('PL4 行内展开执行任务：默认展开/人话调度/启停 PUT/收起/旧路由重定向', async ({ page }) => {
@@ -154,10 +164,10 @@ test('PL4 行内展开执行任务：默认展开/人话调度/启停 PUT/收起
   await expect(jobRow.getByText('每天 17:30')).toBeVisible()   // cron 人话化
   await jobRow.locator('.el-switch').click()
   await expect.poll(() => seen.putJob?.enabled).toBe(false)
-  // 「执行任务」按钮可收起展开
+  // 「展开/收起执行任务」菜单项可收起展开
   await page.locator('.el-table__row', { hasText: '核心交易日报' }).first()
     .getByRole('button', { name: '更多操作' }).click()
-  await page.getByRole('menuitem', { name: /收起任务/ }).click()
+  await page.getByRole('menuitem', { name: /收起执行任务/ }).click()
   await expect(page.locator('.el-table__expanded-cell .el-table__row', { hasText: '核心交易日报·交易巡检' })).toHaveCount(0)
 })
 

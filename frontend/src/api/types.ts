@@ -311,8 +311,24 @@ export interface BizChainStatusOut extends BizChainStatus {
   nodes: Record<number, BizNodeState>
 }
 
-/** 巡检计划（v1.7 P2：target_type=templates 设备模板组 / chain 业务链） */
+/** 巡检计划页任务（v1.11.0：target_type=templates 设备模板组 / chain 业务链） */
 export type PlanTargetType = 'templates' | 'chain'
+export type PlanPeriodType = 'daily' | 'weekly' | 'monthly'
+
+/** 单个汇总周期配置（v1.11.0：periods JSON，每类型至多一条） */
+export interface PeriodConfig {
+  type: PlanPeriodType
+  send_time: string        // HH:MM，该周期到点的汇总发送时刻
+  days: number[]           // weekly: 0-6（周一=0）；monthly: 1-28；daily: []
+}
+
+/** 任务分组（v1.11.0：纯组织概念，不影响执行与报告发送） */
+export interface PlanGroup {
+  id: number
+  name: string
+  description: string
+  task_count: number       // 组内任务数（>0 时后端拒绝删除）
+}
 
 export interface ReportPlan {
   id: number
@@ -321,33 +337,30 @@ export interface ReportPlan {
   template_ids: number[]
   target_type: PlanTargetType
   chain_id: number | null
-  period_type: string
-  send_time: string
-  day_of_week: number[]
-  day_of_month: number[]
+  periods: PeriodConfig[]
+  group_id: number | null
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
   enabled: boolean
   created_at?: string | null
   updated_at?: string | null
-  /** 路由层附带：模板名列表 / 跨计划引用提示 / 业务链名 */
+  /** 路由层附带：模板名列表 / 跨任务引用提示 / 业务链名 / 分组名 */
   template_names: string[]
   shared_templates: { template_id: number; template_name: string; other_plans: string[] }[]
   chain_name: string
+  group_name?: string | null
 }
 
-/** 计划创建/更新载荷（chain 计划 template_ids=[]、chain_id 必填） */
+/** 任务创建/更新载荷（chain 任务 template_ids=[]、chain_id 必填；periods 传入即整体替换） */
 export interface ReportPlanForm {
   name: string
   description?: string
   template_ids: number[]
   target_type: PlanTargetType
   chain_id?: number | null
-  period_type: string
-  send_time: string
-  day_of_week: number[]
-  day_of_month: number[]
+  group_id?: number | null
+  periods: PeriodConfig[]
   exec_lead_minutes: number
   notify_method: string
   notify_target: string

@@ -44,9 +44,14 @@ def db():
     s.close()
 
 
+def _p(ptype, t="18:30", days=None):
+    """周期配置便捷构造：weekly/monthly 缺省 days 时由 normalize_periods 回落默认 [0]/[1]。"""
+    return {"type": ptype, "send_time": t, "days": days or []}
+
+
 def _plan(**kw):
-    base = dict(name="核心日报", template_ids=[1], period_type="daily",
-                send_time="18:30", exec_lead_minutes=60, enabled=True,
+    base = dict(name="核心日报", template_ids=[1], periods=[_p("daily")],
+                exec_lead_minutes=60, enabled=True,
                 notify_method="", notify_target="")
     base.update(kw)
     return ReportPlan(**base)
@@ -74,89 +79,89 @@ def _task(db, tid, finished, score=90, status=TaskStatus.COMPLETED, warn=0, err=
 # ─── cron / 窗口 ────────────────────────────────────────
 
 def test_exec_cron_lead_and_stagger():
-    p = _plan(send_time="18:30", exec_lead_minutes=60)
+    p = _plan(periods=[_p("daily", "18:30")], exec_lead_minutes=60)
     assert exec_cron_for(p, 0) == "30 17 * * *"
     assert exec_cron_for(p, 1) == "32 17 * * *"
     assert exec_cron_for(p, 2) == "34 17 * * *"
     # 跨零点回绕：00:30 发送、提前 60 分钟 → 前一日 23:30（daily 无星期概念，仅取时刻）
-    p2 = _plan(send_time="00:30", exec_lead_minutes=60)
+    p2 = _plan(periods=[_p("daily", "00:30")], exec_lead_minutes=60)
     assert exec_cron_for(p2, 0) == "30 23 * * *"
 
 
 def test_exec_cron_weekly_monthly():
-    w = _plan(period_type="weekly", day_of_week=0)   # 周一
+    w = _plan(periods=[_p("weekly")])                # days 缺省 → 回落 [0] 周一
     assert exec_cron_for(w, 0).endswith("* * mon")
-    m = _plan(period_type="monthly", day_of_month=5)
+    m = _plan(periods=[_p("monthly", days=[5])])
     assert exec_cron_for(m, 0).startswith("30 17 5 * *")
 
 
 def test_exec_cron_cross_midnight_shifts_day():
     """评审 M2：跨零点执行落在前一日——weekly 星期前移一天、monthly 日期前移一天。"""
-    kw = dict(send_time="00:30", exec_lead_minutes=60)
-    w = _plan(period_type="weekly", day_of_week=0, **kw)      # 周一发送 → 周日 23:30 执行
+    lead = dict(exec_lead_minutes=60)
+    w = _plan(periods=[_p("weekly", "00:30")], **lead)        # 周一发送 → 周日 23:30 执行
     assert exec_cron_for(w, 0) == "30 23 * * sun"
-    w2 = _plan(period_type="weekly", day_of_week=6, **kw)     # 周日发送 → 周六 23:30 执行
+    w2 = _plan(periods=[_p("weekly", "00:30", [6])], **lead)  # 周日发送 → 周六 23:30 执行
     assert exec_cron_for(w2, 0) == "30 23 * * sat"
-    m = _plan(period_type="monthly", day_of_month=5, **kw)    # 5 号发送 → 4 号 23:30 执行
+    m = _plan(periods=[_p("monthly", "00:30", [5])], **lead)  # 5 号发送 → 4 号 23:30 执行
     assert exec_cron_for(m, 0) == "30 23 4 * *"
     # 不回绕不移位
-    w3 = _plan(period_type="weekly", day_of_week=2, send_time="18:30", exec_lead_minutes=60)
+    w3 = _plan(periods=[_p("weekly", "18:30", [2])], **lead)
     assert exec_cron_for(w3, 0) == "30 17 * * wed"
 
 
 def test_validate_plan_schedule_rejects_unschedulable():
     """评审 M2：monthly 1 号 + 跨零点需执行于上月最后一天，cron 无法表达 → 保存拒绝。"""
     from app.services.plan_service import validate_plan_schedule
-    base = dict(target_type="templates", send_time="00:30", exec_lead_minutes=60)
-    err = validate_plan_schedule(period_type="monthly", day_of_month=[1, 15], **base)
+    v = lambda periods, target="templates", lead=60: validate_plan_schedule(periods, target, lead)
+    err = v([_p("monthly", "00:30", [1, 15])])
     assert err and "跨零点" in err
-    assert validate_plan_schedule(period_type="monthly", day_of_month=[2, 15], **base) is None
-    # day_of_month 缺省默认 [1] → 同样拒绝
-    assert validate_plan_schedule(period_type="monthly", day_of_month=None, **base)
+    assert v([_p("monthly", "00:30", [2, 15])]) is None
+    # days 缺省 → monthly 回落默认 [1] → 同样拒绝
+    assert v([_p("monthly", "00:30")])
     # daily/weekly 跨零点已被窗口与 cron 正确处理 → 放行
-    assert validate_plan_schedule(period_type="daily", day_of_month=None, **base) is None
-    assert validate_plan_schedule(period_type="weekly", day_of_month=None, **base) is None
+    assert v([_p("daily", "00:30")]) is None
+    assert v([_p("weekly", "00:30", [0])]) is None
     # 不回绕 → 放行
-    ok = dict(target_type="templates", send_time="08:00", exec_lead_minutes=60)
-    assert validate_plan_schedule(period_type="monthly", day_of_month=[1], **ok) is None
+    assert v([_p("monthly", "08:00", [1])]) is None
     # chain 无独立执行任务（巡检内联触发）→ 不受限
-    assert validate_plan_schedule(period_type="monthly", day_of_month=[1],
-                                  **dict(base, target_type="chain")) is None
+    assert v([_p("monthly", "00:30", [1])], target="chain") is None
+    # v1.11.0 多周期：逐个已选 monthly 周期检查（daily 放行不豁免 monthly）
+    assert v([_p("daily", "08:00"), _p("monthly", "00:30", [1])])
 
 
 def test_window_for_periods():
     now = datetime(2026, 9, 8, 18, 30)          # 周二
     # v1.10.1 M2：daily=前一自然日（需求语义“日报出前一天”），biz_date 仍=发送日
-    s, e, b = window_for(_plan(period_type="daily"), now)
+    s, e, b = window_for(_plan(periods=[_p("daily")]), now)
     assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 8, 0, 0), date(2026, 9, 8))
     # v1.6.0：计划报告 biz_date 统一=发送日（多发送日各出一份周期累计报告）
-    s, e, b = window_for(_plan(period_type="weekly"), now)
+    s, e, b = window_for(_plan(periods=[_p("weekly")]), now)
     assert s == datetime(2026, 9, 7, 0, 0) and e == now and b == date(2026, 9, 8)   # 窗口本周一，判重发送日
-    s, e, b = window_for(_plan(period_type="monthly"), now)
+    s, e, b = window_for(_plan(periods=[_p("monthly")]), now)
     assert s == datetime(2026, 9, 1, 0, 0) and e == now and b == date(2026, 9, 8)
 
 
 def test_window_for_cross_midnight():
     """评审 M2：跨零点执行（00:30 发送 / lead 60 → 前一日 23:30 执行）窗口锚定执行所属周期。"""
     # weekly：周一 00:30 发送 → 锚点周日 23:30 属上周 → 完整周期 [上周一, 本周一)
-    s, e, b = window_for(_plan(period_type="weekly"), datetime(2026, 9, 14, 0, 30))
+    s, e, b = window_for(_plan(periods=[_p("weekly")]), datetime(2026, 9, 14, 0, 30))
     assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 14, 0, 0), date(2026, 9, 14))
     # monthly：1 号 00:30 发送 → 锚点上月末 → 完整上月
-    s, e, b = window_for(_plan(period_type="monthly"), datetime(2026, 10, 1, 0, 30))
+    s, e, b = window_for(_plan(periods=[_p("monthly")]), datetime(2026, 10, 1, 0, 30))
     assert (s, e, b) == (datetime(2026, 9, 1, 0, 0), datetime(2026, 10, 1, 0, 0), date(2026, 10, 1))
     # daily：前一自然日恒正确（23:30 执行天然落入窗口）
-    s, e, b = window_for(_plan(period_type="daily"), datetime(2026, 9, 15, 0, 30))
+    s, e, b = window_for(_plan(periods=[_p("daily")]), datetime(2026, 9, 15, 0, 30))
     assert (s, e) == (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 15, 0, 0))
 
 
 def test_exec_cron_multi_send_days():
     """v1.6.0 多发送日：每周三、五 → cron dow=wed,fri。"""
-    from app.services.plan_service import plan_send_trigger
-    w = _plan(period_type="weekly", day_of_week=[2, 4])
+    from app.services.plan_service import cycle_send_trigger
+    w = _plan(periods=[_p("weekly", days=[2, 4])])
     assert exec_cron_for(w, 0) == "30 17 * * wed,fri"
-    trig = plan_send_trigger(w)
+    trig = cycle_send_trigger({"type": "weekly", "send_time": "18:30", "days": [2, 4]})
     assert "wed,fri" in str(trig)
-    m = _plan(period_type="monthly", day_of_month=[1, 15])
+    m = _plan(periods=[_p("monthly", days=[1, 15])])
     assert exec_cron_for(m, 1) == "32 17 1,15 * *"
 
 
@@ -167,7 +172,7 @@ def test_multi_day_same_period_two_reports(db):
     now_fri = datetime(2026, 9, 11, 18, 30)     # 周五（同周）
     _task(db, 1, datetime(2026, 9, 9, 17, 30), score=90)
     _task(db, 1, datetime(2026, 9, 11, 17, 30), score=85)
-    p = _plan(period_type="weekly", day_of_week=[2, 4])
+    p = _plan(periods=[_p("weekly", days=[2, 4])])
     db.add(p); db.commit()
     d1 = asyncio.run(generate_plan_report(db, p, now=now_wed))
     d2 = asyncio.run(generate_plan_report(db, p, now=now_fri))
@@ -308,8 +313,8 @@ def test_delete_plan_detaches_jobs(db):
     from app.routers import report_plans as rp
     user = type("TP", (), {"sub": "admin", "role": "admin", "pv": 0})()
     _tpl(db, 1)
-    p = ReportPlan(name="删除测试", template_ids=[1], period_type="daily",
-                   send_time="18:30", enabled=True)
+    p = ReportPlan(name="删除测试", template_ids=[1], periods=[_p("daily")],
+                   enabled=True)
     db.add(p)
     db.commit()
     job = ScheduleJob(name="删除测试·模板1", template_id=1, plan_id=p.id,
@@ -363,3 +368,77 @@ def test_digest_schedule_validation_on_put():
         _validate_digest_schedule({"digest_weekly_day": "7"})
     with _pt.raises(HTTPException, match="monthly_day"):
         _validate_digest_schedule({"digest_monthly_day": "31"})
+
+# ─── v1.11.0 汇总周期多选 ─────────────────────────────────
+
+def test_normalize_periods_tolerant_and_priority():
+    """脏/历史数据输出面宽容：非法类型丢弃、缺字段取默认、按优先级 daily>weekly>monthly 排序。"""
+    from app.services.plan_service import normalize_periods, effective_period
+    p = _plan(periods=[
+        {"type": "monthly", "days": [15, 15]},
+        {"type": "bogus"},
+        "junk",
+        {"type": "weekly", "send_time": "09:00", "days": [2, 9, 4]},
+        {"type": "daily", "send_time": "bad"},
+    ])
+    pts = normalize_periods(p)
+    assert [x["type"] for x in pts] == ["daily", "weekly", "monthly"]   # 优先级排序、非法项丢弃
+    assert pts[0]["send_time"] == "18:30"                               # 非法时刻回落默认
+    assert pts[1]["days"] == [2, 4]                                     # 越界发送日过滤
+    assert pts[2]["days"] == [15]                                       # 去重
+    assert effective_period(p)["type"] == "daily"                       # 最高频周期
+    # 空 periods → 回落 daily/18:30（输出面永不 500）
+    assert effective_period(_plan(periods=[])) == {"type": "daily", "send_time": "18:30", "days": []}
+
+
+def test_exec_cron_prefers_highest_frequency_period():
+    """多周期并存时执行任务（ScheduleJob）按最高频周期编排。"""
+    p = _plan(periods=[{"type": "monthly", "send_time": "09:00", "days": [15]},
+                       {"type": "daily", "send_time": "18:30", "days": []}])
+    assert exec_cron_for(p, 0) == "30 17 * * *"
+    p2 = _plan(periods=[{"type": "monthly", "send_time": "09:00", "days": [15]},
+                        {"type": "weekly", "send_time": "08:00", "days": [2, 4]}])
+    assert exec_cron_for(p2, 0) == "0 7 * * wed,fri"
+
+
+def test_multi_period_reports_coexist_and_dedupe(db):
+    """多周期同 biz_date 并存不冲突（判重键含 period_type）；重跑同周期轨判重跳过。"""
+    _tpl(db, 1)
+    now = datetime(2026, 9, 8, 18, 30)
+    _task(db, 1, datetime(2026, 9, 7, 10, 0), score=88)
+    p = _plan(periods=[{"type": "weekly", "send_time": "18:30", "days": [1]},
+                       {"type": "monthly", "send_time": "18:30", "days": [8]},
+                       {"type": "daily", "send_time": "18:30", "days": []}])
+    db.add(p); db.commit(); db.refresh(p)
+    d_daily = asyncio.run(generate_plan_report(db, p, now=now, period_type="daily"))
+    d_weekly = asyncio.run(generate_plan_report(db, p, now=now, period_type="weekly"))
+    d_monthly = asyncio.run(generate_plan_report(db, p, now=now, period_type="monthly"))
+    assert d_daily is not None and d_weekly is not None and d_monthly is not None
+    assert d_daily.biz_date == d_weekly.biz_date == d_monthly.biz_date == date(2026, 9, 8)
+    # 不带 period_type 重跑 → 取最高频（daily）轨 → 判重跳过；其余轨不受影响
+    assert asyncio.run(generate_plan_report(db, p, now=now)) is None
+    assert db.query(DigestReport).filter(DigestReport.plan_id == p.id).count() == 3
+
+
+def test_register_send_jobs_per_period(monkeypatch):
+    """发送 job 按周期注册：每个已选周期一个 job（id 带周期后缀）；历史单 job id 先清理。"""
+    from app.services import plan_service
+    calls = {"added": [], "removed": []}
+
+    class _FakeSched:
+        def add_job(self, **kw):
+            calls["added"].append(kw["id"])
+
+        def remove_job(self, jid, **kw):
+            calls["removed"].append(jid)
+
+    monkeypatch.setattr("app.services.scheduler_service.get_scheduler",
+                        lambda: _FakeSched())
+    p = _plan(id=7, periods=[{"type": "weekly", "send_time": "09:00", "days": [0]},
+                             {"type": "daily", "send_time": "18:30", "days": []}])
+    n = plan_service.register_plan_send_job(p)
+    assert n == 2 and set(calls["added"]) == {"plan_report_7_daily", "plan_report_7_weekly"}
+    assert set(calls["removed"]) == {"plan_report_7", "plan_report_7_daily",
+                                     "plan_report_7_weekly", "plan_report_7_monthly"}
+    plan_service.unregister_plan_send_job(7)
+    assert len(calls["removed"]) == 8   # 4 个 id 全量清理

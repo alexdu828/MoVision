@@ -96,22 +96,29 @@ def digests_overview(
 ):
     """今日报告发送状态总览（巡检概览页专用，v1.8.0；v1.9.0 起仅计划轨）。
 
-    计划报告「今日应发」按启用计划的发送日规则判定（daily 每天；weekly/monthly
-    命中今日发送日列表）；实发按 DigestReport(biz_date=今天, plan_id>0) 去重计数。
+    计划报告「今日应发」按启用任务的已选周期判定（v1.11.0 多周期：任一已选周期
+    今日命中即应发——daily 每天；weekly/monthly 命中各自发送日列表）；
+    实发按 DigestReport(biz_date=今天, plan_id>0) 去重计数。
     全局综合报告仅周/月报（由调度按周期触发，不在此逐日总览内）。
     """
     from app.models.models import ReportPlan, ScheduleJob
+    from app.services.plan_service import normalize_periods
     today = _today()
 
-    def _sends_today(p: ReportPlan) -> bool:
-        if p.period_type == "weekly":
-            return today.weekday() in [d % 7 for d in (p.day_of_week or [0])]
-        if p.period_type == "monthly":
-            return today.day in list(p.day_of_month or [1])
+    def _period_sends_today(pt: dict) -> bool:
+        # normalize_periods 保证 weekly/monthly 的 days 非空（回落默认）
+        if pt["type"] == "weekly":
+            return today.weekday() in pt["days"]
+        if pt["type"] == "monthly":
+            return today.day in pt["days"]
         return True
 
+    def _times_today(p: ReportPlan) -> list:
+        """今日应发周期的发送时刻列表（空 = 今日不应发）。"""
+        return [pt["send_time"] for pt in normalize_periods(p) if _period_sends_today(pt)]
+
     plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
-    expected = [p for p in plans if _sends_today(p)]
+    expected = [(p, times) for p in plans if (times := _times_today(p))]
     sent_rows = (
         db.query(DigestReport.plan_id)
         .filter(DigestReport.plan_id > 0, DigestReport.biz_date == today)
@@ -123,10 +130,11 @@ def digests_overview(
         "plans_enabled": len(plans),
         "jobs_enabled": db.query(ScheduleJob).filter(ScheduleJob.enabled == True).count(),
         "expected_today": [
-            {"plan_id": p.id, "name": p.name, "time": p.send_time, "sent": p.id in sent_ids}
-            for p in expected
+            {"plan_id": p.id, "name": p.name, "time": "、".join(times),
+             "sent": p.id in sent_ids}
+            for p, times in expected
         ],
-        "sent_today": len([p for p in expected if p.id in sent_ids]),
+        "sent_today": len([p for p, _ in expected if p.id in sent_ids]),
     }
 
 

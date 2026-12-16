@@ -12,16 +12,19 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import BizChain, InspectionTemplate, ReportPlan
+from app.models.models import BizChain, InspectionTemplate, PlanGroup, ReportPlan
 from app.routers.auth import get_current_user, require_role, TokenPayload
-from app.schemas.schemas import ReportPlanCreate, ReportPlanUpdate, ReportPlanOut
+from app.services import plan_service
+from app.schemas.schemas import (PeriodConfig, ReportPlanCreate, ReportPlanUpdate,
+                                 ReportPlanOut, check_periods_strict)
 
 router = APIRouter()
 
 
 def _plan_out(db: Session, plan: ReportPlan) -> dict:
     """组装输出：补模板名与跨计划引用提示（允许引用，仅提醒不互斥）；
-    chain 计划模板列表恒为空，附带业务链名。"""
+    chain 计划模板列表恒为空，附带业务链名；周期归一输出（v1.11.0 多选）
+    与所属分组名（未分组/组已不存在=None）。"""
     target_type = plan.target_type or "templates"
     ids = (plan.template_ids or []) if target_type == "templates" else []
     names = {}
@@ -54,10 +57,9 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
         "template_ids": ids,
         "target_type": target_type,
         "chain_id": plan.chain_id,
-        "period_type": plan.period_type,
-        "send_time": plan.send_time,
-        "day_of_week": plan.day_of_week or [0],
-        "day_of_month": plan.day_of_month or [1],
+        "group_id": plan.group_id,
+        "group_name": _group_name(db, plan.group_id),
+        "periods": plan_service.normalize_periods(plan),
         "exec_lead_minutes": plan.exec_lead_minutes if plan.exec_lead_minutes is not None else 60,
         "notify_method": plan.notify_method or "",
         "notify_target": plan.notify_target or "",
@@ -96,8 +98,24 @@ def _validate_notify(db: Session, notify_method: str, notify_target: str) -> Non
 def _get_plan_or_404(db: Session, plan_id: int) -> ReportPlan:
     plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
     if not plan:
-        raise HTTPException(status_code=404, detail="计划不存在")
+        raise HTTPException(status_code=404, detail="任务不存在")
     return plan
+
+
+def _validate_group(db: Session, group_id: int | None) -> None:
+    """任务分组校验：未分组放行；分组必须存在（纯组织概念，不影响执行语义）。"""
+    if not group_id:
+        return
+    if not db.query(PlanGroup.id).filter(PlanGroup.id == group_id).first():
+        raise HTTPException(status_code=400, detail=f"任务分组不存在: {group_id}")
+
+
+def _group_name(db: Session, group_id: int | None) -> str | None:
+    """所属分组名；未分组=None。组行被外部直删（绕过 409 守卫）时同样回落 None，不 500。"""
+    if not group_id:
+        return None
+    row = db.query(PlanGroup.name).filter(PlanGroup.id == group_id).first()
+    return row.name if row else None
 
 
 @router.get("", response_model=list[ReportPlanOut])
@@ -127,19 +145,19 @@ async def create_plan(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """创建计划。重名拒绝；模板 ID / 业务链必须存在（按巡检对象分支校验）。"""
+    """创建任务。重名拒绝；模板 ID / 业务链 / 任务分组必须存在（按巡检对象分支校验）。"""
     if db.query(ReportPlan).filter(ReportPlan.name == data.name).first():
-        raise HTTPException(status_code=400, detail="计划名称已存在")
+        raise HTTPException(status_code=400, detail="任务名称已存在")
     if data.target_type == "chain":
         _validate_chain(db, data.chain_id)
     else:
         _validate_templates(db, data.template_ids)
     _validate_notify(db, data.notify_method, data.notify_target)
-    # 评审 M2：跨零点调度预校验（monthly 1 号 + 跨零点不可调度，直接拒绝）
-    from app.services import plan_service
+    _validate_group(db, data.group_id)
+    # 评审 M2：跨零点调度预校验（monthly 1 号 + 跨零点不可调度，直接拒绝；
+    # v1.11.0 对每个已选 monthly 周期逐一检查）
     sched_err = plan_service.validate_plan_schedule(
-        data.period_type, data.target_type, data.send_time,
-        data.exec_lead_minutes, data.day_of_month)
+        [p.model_dump() for p in data.periods], data.target_type, data.exec_lead_minutes)
     if sched_err:
         raise HTTPException(status_code=400, detail=sched_err)
 
@@ -148,9 +166,9 @@ async def create_plan(
         template_ids=data.template_ids if data.target_type == "templates" else [],
         target_type=data.target_type,
         chain_id=data.chain_id if data.target_type == "chain" else None,
+        group_id=data.group_id,
         enabled=data.enabled,
-        period_type=data.period_type, send_time=data.send_time,
-        day_of_week=data.day_of_week, day_of_month=data.day_of_month,
+        periods=[p.model_dump() for p in data.periods],
         exec_lead_minutes=data.exec_lead_minutes,
         notify_method=data.notify_method, notify_target=data.notify_target,
     )
@@ -172,14 +190,14 @@ async def update_plan(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """更新计划（部分字段）。"""
+    """更新任务（部分字段）。periods 传入即整体替换；group_id 显式 null = 移出分组。"""
     plan = _get_plan_or_404(db, plan_id)
     patch = data.model_dump(exclude_unset=True)
 
     if "name" in patch and patch["name"] != plan.name:
         if db.query(ReportPlan).filter(ReportPlan.name == patch["name"],
                                        ReportPlan.id != plan_id).first():
-            raise HTTPException(status_code=400, detail="计划名称已存在")
+            raise HTTPException(status_code=400, detail="任务名称已存在")
     # 巡检对象切换：按合并后的 target_type 分支校验（chain 校验链存在，模板组校验模板存在）
     merged_target = patch.get("target_type", plan.target_type) or "templates"
     if merged_target == "chain":
@@ -197,13 +215,18 @@ async def update_plan(
     merged_method = patch.get("notify_method", plan.notify_method) or ""
     merged_target_notify = patch.get("notify_target", plan.notify_target) or ""
     _validate_notify(db, merged_method, merged_target_notify)
-    # 评审 M2：按合并后生效配置预校验（含跨零点不可调度组合）
-    from app.services import plan_service
+    # v1.11.0 周期整体替换：入参强校验（至少 1 个/类型去重/weekly、monthly 发送日）
+    if "periods" in patch:
+        try:
+            check_periods_strict([PeriodConfig(**p) for p in (patch["periods"] or [])])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    if "group_id" in patch:
+        _validate_group(db, patch["group_id"])
+    # 评审 M2：按合并后生效配置预校验（含跨零点不可调度组合；逐 monthly 周期检查）
     sched_err = plan_service.validate_plan_schedule(
-        patch.get("period_type", plan.period_type), merged_target,
-        patch.get("send_time", plan.send_time),
-        patch.get("exec_lead_minutes", plan.exec_lead_minutes),
-        patch.get("day_of_month", plan.day_of_month))
+        patch.get("periods", plan.periods), merged_target,
+        patch.get("exec_lead_minutes", plan.exec_lead_minutes))
     if sched_err:
         raise HTTPException(status_code=400, detail=sched_err)
 
@@ -234,7 +257,6 @@ async def delete_plan(
     """
     plan = _get_plan_or_404(db, plan_id)
     # P2 联动：先摘离（plan_id 置空并禁用作废任务、移出调度器）再删除计划行
-    from app.services import plan_service
     await plan_service.unregister_plan_jobs(db, plan_id)
     plan_service.unregister_plan_send_job(plan_id)
     db.delete(plan)
@@ -249,13 +271,18 @@ async def run_plan_now(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """立即生成并发送计划报告（手动触发，覆盖重建同业务日旧报告）。"""
+    """立即生成并发送任务报告（手动触发；v1.11.0 为每个已选周期各生成一份，
+    覆盖重建同业务日同周期旧报告）。"""
     plan = _get_plan_or_404(db, plan_id)
     from app.services.plan_report_service import generate_plan_report
-    digest = await generate_plan_report(db, plan, manual=True)
+    digests = []
+    for p in plan_service.normalize_periods(plan):
+        digest = await generate_plan_report(db, plan, manual=True, period_type=p["type"])
+        if digest:
+            digests.append({"period_type": p["type"], "digest_id": digest.id,
+                            "status": digest.status,
+                            "sent_to": digest.notify_snapshot or []})
     return {
-        "message": "已生成" if digest else "未生成",
-        "digest_id": digest.id if digest else None,
-        "status": digest.status if digest else "skipped",
-        "sent_to": digest.notify_snapshot if digest else [],
+        "message": f"已生成 {len(digests)} 份报告" if digests else "未生成",
+        "digests": digests,
     }

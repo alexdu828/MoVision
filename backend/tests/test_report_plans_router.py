@@ -57,8 +57,9 @@ def client(db):
 
 def _seed_plan(db, name, target_type, chain_id=None, template_ids=None):
     plan = ReportPlan(name=name, target_type=target_type, chain_id=chain_id,
-                      template_ids=template_ids or [], period_type="daily",
-                      send_time="18:30", exec_lead_minutes=60,
+                      template_ids=template_ids or [],
+                      periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                      exec_lead_minutes=60,
                       notify_method="", notify_target="", enabled=True)
     db.add(plan)
     db.commit()
@@ -101,13 +102,14 @@ def test_templates_plan_shows_template_names(client, db):
 
 def test_create_schema_rejects_inconsistent_targets():
     """跨字段校验下移 Create 后语义不变：chain 缺 chain_id / templates 缺模板均拒绝。"""
+    _p = [{"type": "daily", "send_time": "18:30", "days": []}]
     with pytest.raises(ValidationError):
-        ReportPlanCreate(name="x", target_type="chain", template_ids=[])
+        ReportPlanCreate(name="x", target_type="chain", template_ids=[], periods=_p)
     with pytest.raises(ValidationError):
-        ReportPlanCreate(name="x", target_type="templates", template_ids=[])
+        ReportPlanCreate(name="x", target_type="templates", template_ids=[], periods=_p)
     # 合法组合照常通过
-    ReportPlanCreate(name="x", target_type="chain", chain_id=1, template_ids=[])
-    ReportPlanCreate(name="x", target_type="templates", template_ids=[2, 1])
+    ReportPlanCreate(name="x", target_type="chain", chain_id=1, template_ids=[], periods=_p)
+    ReportPlanCreate(name="x", target_type="templates", template_ids=[2, 1], periods=_p)
 
 
 def test_create_endpoint_422_for_chain_without_chain_id(client):

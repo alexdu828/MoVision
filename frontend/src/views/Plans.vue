@@ -1,45 +1,49 @@
-<!-- 汇总分析计划（v1.5.0）：模板组 × 汇总周期/发送时刻 × 收件人；保存后自动编排巡检执行 -->
+<!-- 巡检计划页（v1.11.0）：任务 × 汇总周期多选 × 收件人 × 任务分组；保存后自动编排执行任务 -->
 <template>
   <div class="page-container plans-page">
-    <PageHeader title="巡检计划" desc="计划相当于一个分组，按巡检对象归集多个巡检任务：每个任务单独设置执行节奏、执行时刻与通知方式，结果汇总为本计划报告并完成一次 AI 整体分析。">
+    <PageHeader title="巡检计划" desc="按巡检对象创建任务：每个任务单独设置执行节奏、汇总周期与通知方式，结果汇总为任务报告并完成一次 AI 整体分析；任务分组仅用于归类管理。">
       <template #actions>
         <el-button v-if="orphanJobs.length" size="small" plain @click="openTasks()">独立任务（{{ orphanJobs.length }}）</el-button>
         <el-button type="primary" size="small" @click="openCreate">
-          <el-icon><Plus /></el-icon>新建计划
+          <el-icon><Plus /></el-icon>新建任务
         </el-button>
       </template>
     </PageHeader>
 
-    <!-- 统计条：计划分组 / 巡检任务 / 启用任务 -->
+    <!-- 统计条：任务分组 / 任务 / 启用任务 / 执行任务 -->
     <div class="stat-strip">
       <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ groups.length }}</div>
+        <div class="stat-strip-label">任务分组</div>
+      </div>
+      <div class="stat-strip-item">
         <div class="stat-strip-value">{{ plans.length }}</div>
-        <div class="stat-strip-label">计划分组</div>
+        <div class="stat-strip-label">任务</div>
+      </div>
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ plansEnabledCount }}</div>
+        <div class="stat-strip-label">启用任务</div>
       </div>
       <div class="stat-strip-item">
         <div class="stat-strip-value">{{ planJobsCount }}</div>
-        <div class="stat-strip-label">巡检任务</div>
-      </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ planJobsEnabled }}</div>
-        <div class="stat-strip-label">启用任务</div>
+        <div class="stat-strip-label">执行任务</div>
       </div>
       <div class="stat-strip-aside">
-        <el-tooltip content="计划到点自动执行并汇总报告；停用计划后，其巡检任务同步暂停，下次保存时按计划配置恢复。" placement="top">
-          <span class="remind-link"><el-icon><Bell /></el-icon>计划到期提醒</span>
+        <el-tooltip content="任务到点自动执行并汇总报告；停用任务后，其执行任务同步暂停，下次保存时按任务配置恢复。" placement="top">
+          <span class="remind-link"><el-icon><Bell /></el-icon>任务到期提醒</span>
         </el-tooltip>
       </div>
     </div>
 
-    <!-- 计划列表卡片 -->
+    <!-- 任务列表卡片 -->
     <div class="panel-card">
       <div class="panel-card-head">
         <div class="panel-card-title">
-          <h2>计划列表</h2>
-          <span>{{ filteredPlans.length }} 个计划</span>
+          <h2>任务列表</h2>
+          <span>{{ filteredPlans.length }} 个任务</span>
         </div>
         <div class="panel-card-tools">
-          <el-input v-model="planKeyword" size="small" clearable placeholder="搜索计划、巡检对象或业务链" style="width:230px">
+          <el-input v-model="planKeyword" size="small" clearable placeholder="搜索任务、巡检对象或业务链" style="width:230px">
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
           <div class="seg-group">
@@ -51,40 +55,48 @@
         </div>
       </div>
 
+      <!-- 分组过滤 chips：分组是纯组织概念，仅用于筛选展示 -->
+      <div class="seg-group group-chips">
+        <button type="button" class="seg-btn" :class="{ 'is-active': groupFilter === 'all' }" @click="groupFilter = 'all'">全部 <small>{{ plans.length }}</small></button>
+        <button type="button" class="seg-btn" :class="{ 'is-active': groupFilter === 'none' }" @click="groupFilter = 'none'">未分组 <small>{{ ungroupedCount }}</small></button>
+        <button v-for="g in groups" :key="g.id" type="button" class="seg-btn" :class="{ 'is-active': groupFilter === g.id }" @click="groupFilter = g.id">{{ g.name }} <small>{{ g.task_count }}</small></button>
+        <el-button size="small" plain @click="openGroups">分组管理</el-button>
+      </div>
+
       <el-table ref="tableRef" :data="filteredPlans" v-loading="loading" style="width:100%" row-key="id"
         :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
         <el-table-column type="expand" width="44">
           <template #default="{ row }">
             <div class="group-panel">
               <div class="group-panel-head">
-                <div class="group-panel-title">组内巡检任务 <span class="count">{{ tasksOf(row.id).length }}</span></div>
+                <div class="group-panel-title">组内执行任务 <span class="count">{{ tasksOf(row.id).length }}</span></div>
                 <div class="group-panel-tools">
-                  <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><Plus /></el-icon>添加任务</el-button>
-                  <el-button size="small" plain :loading="runningId === row.id" @click="runNow(row)"><el-icon><VideoPlay /></el-icon>执行计划</el-button>
+                  <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><EditPen /></el-icon>编辑任务</el-button>
+                  <el-button size="small" plain :loading="runningId === row.id" @click="runNow(row)"><el-icon><VideoPlay /></el-icon>立即发送</el-button>
                   <el-button size="small" plain @click="viewReports(row)"><el-icon><Document /></el-icon>查看报告</el-button>
                 </div>
               </div>
               <p class="group-panel-desc">
                 <template v-if="row.target_type === 'chain'">
-                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个任务，将在 {{ row.send_time }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析）；临时停用后，下次保存计划会按计划配置恢复。</span>
-                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。</span>
+                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个执行任务，将在 {{ effectiveSendTime(row) }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析）；临时停用后，下次保存任务会按任务配置恢复。</span>
+                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>任务尚未编排到执行任务（保存任务时自动生成；若刚删除过执行任务，重新保存一次任务即可恢复）。</span>
                 </template>
                 <template v-else>
-                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个巡检任务，{{ tasksOf(row.id).filter(j => j.enabled).length }} 个已启用。每个任务独立设置执行节奏、执行时刻与通知方式，执行结果汇总为本计划报告。本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）。</span>
-                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。</span>
+                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个执行任务，{{ tasksOf(row.id).filter(j => j.enabled).length }} 个已启用。每个执行任务独立设置执行节奏、执行时刻与通知方式，执行结果汇总为任务报告。执行任务按最高频汇总周期编排（{{ periodText(row) }}，发送前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）。</span>
+                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>任务尚未编排到执行任务（保存任务时自动生成；若刚删除过执行任务，重新保存一次任务即可恢复）。</span>
                 </template>
               </p>
               <PlanTasksTable v-if="tasksOf(row.id).length" :jobs="tasksOf(row.id)" :running="jobRunning"
                 @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
-              <div class="group-panel-foot">{{ row.target_type === 'chain' ? '执行历史可在巡检报告中查看' : '停用或删除任务后，下次保存计划会按计划配置恢复编排' }}</div>
+              <div class="group-panel-foot">{{ row.target_type === 'chain' ? '执行历史可在巡检报告中查看' : '停用或删除执行任务后，下次保存任务会按任务配置恢复编排' }}</div>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="计划" min-width="240">
+        <el-table-column label="任务" min-width="240">
           <template #default="{ row }">
             <div class="plan-name-cell">
               <span class="plan-name">{{ row.name }}</span>
-              <el-tag size="small" type="info" style="margin-left:8px">分组</el-tag>
+              <el-tag v-if="row.group_name" size="small" type="info" style="margin-left:8px">{{ row.group_name }}</el-tag>
               <el-tag v-if="!row.enabled" size="small" type="warning" style="margin-left:4px">已停用</el-tag>
             </div>
             <div v-if="row.description" class="plan-desc">{{ row.description }}</div>
@@ -112,12 +124,12 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="巡检任务" min-width="250">
+        <el-table-column label="执行任务" min-width="250">
           <template #default="{ row }">
             <div class="task-cell">
-              <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个任务' : '未编排任务' }}</span>
-              <span class="task-sub">{{ periodText(row) }} {{ row.send_time }} 发送 · 提前 {{ row.exec_lead_minutes }} 分钟{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
-              <span class="task-sub" v-if="tasksOf(row.id).length">自动巡检时刻 {{ execTimes(row) }}</span>
+              <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务' }}</span>
+              <span class="task-sub">{{ periodText(row) }} 发送 · 提前 {{ row.exec_lead_minutes }} 分钟{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
+              <span class="task-sub" v-if="tasksOf(row.id).length">自动执行时刻 {{ execTimes(row) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -134,11 +146,11 @@
                 <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="toggleExpand">{{ expandedKeys.includes(row.id) ? '收起任务' : '执行任务' }}（{{ tasksOf(row.id).length }}）</el-dropdown-item>
+                    <el-dropdown-item command="toggleExpand">{{ expandedKeys.includes(row.id) ? '收起执行任务' : '展开执行任务' }}（{{ tasksOf(row.id).length }}）</el-dropdown-item>
                     <el-dropdown-item command="run" :disabled="runningId === row.id">立即发送</el-dropdown-item>
                     <el-dropdown-item command="reports">查看报告</el-dropdown-item>
-                    <el-dropdown-item command="toggle">{{ row.enabled ? '停用计划' : '启用计划' }}</el-dropdown-item>
-                    <el-dropdown-item command="remove" divided>删除计划</el-dropdown-item>
+                    <el-dropdown-item command="toggle">{{ row.enabled ? '停用任务' : '启用任务' }}</el-dropdown-item>
+                    <el-dropdown-item command="remove" divided>删除任务</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -146,15 +158,21 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !plans.length" description="还没有计划，点击右上角「新建计划」开始" :image-size="72" style="padding: 24px 0" />
-      <el-empty v-else-if="!loading && plans.length && !filteredPlans.length" description="没有符合筛选条件的计划" :image-size="60" style="padding: 24px 0" />
+      <el-empty v-if="!loading && !plans.length" description="还没有任务，点击右上角「新建任务」开始" :image-size="72" style="padding: 24px 0" />
+      <el-empty v-else-if="!loading && plans.length && !filteredPlans.length" description="没有符合筛选条件的任务" :image-size="60" style="padding: 24px 0" />
     </div>
 
     <!-- 编辑抽屉 -->
-    <el-drawer v-model="drawer" :title="form.id ? '编辑计划' : '新建计划'" :size="'min(520px, 96vw)'" direction="rtl">
+    <el-drawer v-model="drawer" :title="form.id ? '编辑任务' : '新建任务'" :size="'min(520px, 96vw)'" direction="rtl">
       <el-form label-width="96px" label-position="left">
-        <el-form-item label="计划名称" required>
+        <el-form-item label="任务名称" required>
           <el-input v-model="form.name" maxlength="200" placeholder="如：核心交易系统日报" />
+        </el-form-item>
+        <el-form-item label="任务分组">
+          <el-select v-model="form.group_id" clearable filterable placeholder="不分组" style="width:100%">
+            <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
+          </el-select>
+          <div class="tip" style="margin-left:0;margin-top:4px">仅用于归类管理任务，可在「分组管理」中增改删</div>
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="form.description" type="textarea" :rows="1" maxlength="500" />
@@ -166,7 +184,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="form.target_type === 'chain'" label="业务链" required>
-          <el-select v-model="form.chain_id" filterable clearable style="width:100%" placeholder="选择本计划要巡检的业务链" :loading="chainsLoading">
+          <el-select v-model="form.chain_id" filterable clearable style="width:100%" placeholder="选择本任务要巡检的业务链" :loading="chainsLoading">
             <el-option v-for="c in chains" :key="c.id" :label="c.name" :value="c.id">
               <span>{{ c.name }}</span>
               <el-tag v-if="c.critical" size="small" type="danger" style="float:right;margin-top:4px">核心</el-tag>
@@ -176,7 +194,7 @@
           <div v-if="!chainsLoading && !chains.length" class="tip" style="margin-left:0;margin-top:4px">暂无业务链，请先在「业务视图」创建</div>
         </el-form-item>
         <el-form-item v-else label="关联模板" required>
-          <el-select v-model="form.template_ids" multiple filterable style="width:100%" placeholder="选择本计划要汇总的巡检模板">
+          <el-select v-model="form.template_ids" multiple filterable style="width:100%" placeholder="选择本任务要汇总的巡检模板">
             <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
               <span>{{ t.name }}</span>
               <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:12px">已禁用</span>
@@ -184,25 +202,29 @@
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="汇总周期">
-          <el-radio-group v-model="form.period_type">
-            <el-radio value="daily">每日</el-radio>
-            <el-radio value="weekly">每周</el-radio>
-            <el-radio value="monthly">每月</el-radio>
-          </el-radio-group>
+        <el-form-item label="汇总周期" required>
+          <el-checkbox-group v-model="periodTypes">
+            <el-checkbox value="daily">每日</el-checkbox>
+            <el-checkbox value="weekly">每周</el-checkbox>
+            <el-checkbox value="monthly">每月</el-checkbox>
+          </el-checkbox-group>
+          <div class="tip" style="margin-left:0;margin-top:4px">可多选，各周期到点分别汇总发送一份报告</div>
         </el-form-item>
-        <el-form-item v-if="form.period_type === 'weekly'" label="发送日">
-          <el-select v-model="form.day_of_week" multiple style="width:100%" placeholder="可多选，如周三、周五">
-            <el-option v-for="(n, i) in ['周一','周二','周三','周四','周五','周六','周日']" :key="i" :value="i" :label="n" />
+        <el-form-item v-if="periodTypes.includes('daily')" label="每日">
+          <el-time-picker v-model="periodCfg.daily.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px" />
+          <span class="tip">每天的发送时刻</span>
+        </el-form-item>
+        <el-form-item v-if="periodTypes.includes('weekly')" label="每周">
+          <el-select v-model="periodCfg.weekly.days" multiple style="width:210px" placeholder="每周发送日，可多选">
+            <el-option v-for="(n, i) in DOW_NAMES" :key="i" :value="i" :label="n" />
           </el-select>
+          <el-time-picker v-model="periodCfg.weekly.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px;margin-left:8px" />
         </el-form-item>
-        <el-form-item v-if="form.period_type === 'monthly'" label="发送日">
-          <el-select v-model="form.day_of_month" multiple style="width:100%" placeholder="可多选，如 1、15 号">
+        <el-form-item v-if="periodTypes.includes('monthly')" label="每月">
+          <el-select v-model="periodCfg.monthly.days" multiple style="width:210px" placeholder="每月发送日，可多选">
             <el-option v-for="d in 28" :key="d" :value="d" :label="`${d} 号`" />
           </el-select>
-        </el-form-item>
-        <el-form-item label="发送时刻" required>
-          <el-time-picker v-model="form.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px" />
+          <el-time-picker v-model="periodCfg.monthly.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px;margin-left:8px" />
         </el-form-item>
         <el-form-item label="执行提前量">
           <el-input-number v-model="form.exec_lead_minutes" :min="5" :max="720" :step="15" /> <span class="tip">分钟（巡检自动安排在发送前）</span>
@@ -217,7 +239,7 @@
         <el-form-item v-if="notifyChannels.includes('email')" label="收件邮箱">
           <el-input v-model="emailTargets" placeholder="逗号分隔多个，如 ops@a.com, db@a.com" />
         </el-form-item>
-        <el-form-item label="启用计划">
+        <el-form-item label="启用任务">
           <el-switch v-model="form.enabled" />
         </el-form-item>
 
@@ -225,14 +247,14 @@
           <div class="pv-title">⚙ 保存后自动编排</div>
           <div v-if="form.target_type === 'chain'" class="pv-body">
             <template v-if="form.chain_id">
-              {{ periodPreview }}发送前 {{ form.exec_lead_minutes }} 分钟执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无逐模板错峰），{{ form.send_time }} 汇总生成业务报告并发送。
+              {{ periodsPreviewText }}发送前 {{ form.exec_lead_minutes }} 分钟执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无逐模板错峰），各周期到点分别汇总生成业务报告并发送。
             </template>
             <span v-else style="color:var(--c-text-muted)">尚未选择业务链</span>
           </div>
           <div v-else-if="form.template_ids.length" class="pv-body">
-            {{ periodPreview }}将巡检 {{ form.template_ids.length }} 个模板：
-            <span class="mono">{{ execTimes({ send_time: form.send_time, exec_lead_minutes: form.exec_lead_minutes, period_type: form.period_type, day_of_week: form.day_of_week, day_of_month: form.day_of_month, template_ids: form.template_ids }) }}</span>
-            起依次执行（间隔 2 分钟错峰），{{ form.send_time }} 汇总生成计划报告并发送。
+            {{ periodsPreviewText }}将巡检 {{ form.template_ids.length }} 个模板：
+            <span class="mono">{{ execTimes({ periods: formPeriods, template_ids: form.template_ids, exec_lead_minutes: form.exec_lead_minutes }) }}</span>
+            起依次执行（间隔 2 分钟错峰），各周期到点分别汇总生成任务报告并发送。
           </div>
           <div v-else class="pv-body" style="color:var(--c-text-muted)">尚未选择模板</div>
         </div>
@@ -243,9 +265,53 @@
       </template>
     </el-drawer>
 
-    <!-- 独立任务抽屉（手工/存量兜底；计划关联任务已改为行内展开 v1.6.2） -->
+    <!-- 分组管理对话框（v1.11.0）：纯组织概念，组内有任务时禁止删除 -->
+    <el-dialog v-model="groupsVisible" title="任务分组" :width="'min(600px, 94vw)'">
+      <p class="tip" style="margin:0 0 10px">分组仅用于归类管理任务，不影响执行与报告发送；组内还有任务时不能删除（需先将任务移出分组）。</p>
+      <div class="group-add">
+        <el-input v-model="newGroupName" size="small" placeholder="分组名称" maxlength="100" style="width:150px" @keyup.enter="addGroup" />
+        <el-input v-model="newGroupDesc" size="small" placeholder="描述（可选）" maxlength="500" style="flex:1" @keyup.enter="addGroup" />
+        <el-button size="small" type="primary" :loading="groupSaving" @click="addGroup">添加</el-button>
+      </div>
+      <el-table :data="groups" size="small" style="width:100%;margin-top:10px">
+        <el-table-column label="名称" min-width="130">
+          <template #default="{ row }">
+            <el-input v-if="editingGroupId === row.id" v-model="editGroupName" size="small" maxlength="100" />
+            <span v-else style="font-weight:600">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="描述" min-width="130">
+          <template #default="{ row }">
+            <el-input v-if="editingGroupId === row.id" v-model="editGroupDesc" size="small" maxlength="500" />
+            <span v-else class="task-sub">{{ row.description || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="任务数" width="70" align="center">
+          <template #default="{ row }">{{ row.task_count }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <template v-if="editingGroupId === row.id">
+              <el-button size="small" link type="primary" @click="saveGroup(row)">保存</el-button>
+              <el-button size="small" link @click="editingGroupId = 0">取消</el-button>
+            </template>
+            <template v-else>
+              <el-button size="small" link type="primary" @click="startEditGroup(row)">编辑</el-button>
+              <el-tooltip :content="row.task_count ? `组内还有 ${row.task_count} 个任务，请先将其移出分组` : '删除分组'" placement="top">
+                <span style="margin-left:8px">
+                  <el-button size="small" link type="danger" :disabled="row.task_count > 0" @click="removeGroup(row)">删除</el-button>
+                </span>
+              </el-tooltip>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!groups.length" :image-size="40" description="还没有分组" />
+    </el-dialog>
+
+    <!-- 独立任务抽屉（手工/存量兜底；任务关联执行任务已改为行内展开 v1.6.2） -->
     <el-drawer v-model="tasksVisible" title="独立执行任务（手工/存量）" :size="'min(720px, 96vw)'" direction="rtl">
-      <div class="tasks-tip">未归属任何计划的手工/存量执行任务。建议尽快迁移到「巡检计划」管理：新建计划关联对应模板后，删除这里的旧任务。</div>
+      <div class="tasks-tip">未归属任何任务的手工/存量执行任务。建议尽快迁移：新建任务并关联对应模板后，删除这里的旧任务。</div>
       <PlanTasksTable :jobs="orphanJobs" :running="jobRunning"
         @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
       <el-empty v-if="!orphanJobs.length" :image-size="50" description="没有独立任务" />
@@ -285,7 +351,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled, Search, Refresh, EditPen, MoreFilled, VideoPlay, Document, Bell } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { inspectionAPI, bizAPI } from '@/api'
-import type { BizChainListItem, ReportPlanForm, PlanTargetType } from '@/api/types'
+import type { BizChainListItem, ReportPlanForm, PlanTargetType, PeriodConfig, PlanPeriodType } from '@/api/types'
 import PlanTasksTable from '@/components/PlanTasksTable.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -293,22 +359,68 @@ const router = useRouter()
 const { formatShort: fmtShort } = useTimeFormat()
 const planKeyword = ref('')
 const planFilter = ref<'all' | 'enabled' | 'disabled'>('all')
+const groupFilter = ref<'all' | 'none' | number>('all')
 const loading = ref(false)
 const saving = ref(false)
 const runningId = ref<number | null>(null)
 const plans = ref<any[]>([])
 const templates = ref<any[]>([])
+const groups = ref<any[]>([])
 const drawer = ref(false)
 
 const emptyForm = () => ({
   id: 0, name: '', description: '', template_ids: [] as number[],
   target_type: 'templates' as PlanTargetType, chain_id: null as number | null,
-  period_type: 'daily', send_time: '18:30', day_of_week: [0] as number[], day_of_month: [1] as number[],
+  group_id: null as number | null,
   exec_lead_minutes: 60, notify_method: 'email', notify_target: '', enabled: true,
 })
 const form = ref(emptyForm())
 
-// 业务链列表（chain 计划选择器；与 load 同口径分段捕获）
+// ─── 汇总周期多选（v1.11.0）：每类型一份配置，保存时按 daily>weekly>monthly 组装 periods ───
+const PERIOD_ORDER: PlanPeriodType[] = ['daily', 'weekly', 'monthly']
+const DOW = ['一', '二', '三', '四', '五', '六', '日']
+const DOW_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const periodTypes = ref<PlanPeriodType[]>(['daily'])
+const defaultCfg = () => ({
+  daily: { send_time: '18:30', days: [] as number[] },
+  weekly: { send_time: '18:30', days: [] as number[] },
+  monthly: { send_time: '18:30', days: [1] as number[] },
+})
+const periodCfg = ref(defaultCfg())
+const formPeriods = computed<PeriodConfig[]>(() =>
+  PERIOD_ORDER.filter(t => periodTypes.value.includes(t))
+    .map(t => ({ type: t, send_time: periodCfg.value[t].send_time || '18:30', days: [...periodCfg.value[t].days] })))
+// 有效周期 = 后端 periods 首个（normalize_periods 已按 daily>weekly>monthly 排序）
+function effectivePeriod(row: any): PeriodConfig {
+  return row?.periods?.[0] || { type: 'daily', send_time: '18:30', days: [] }
+}
+function effectiveSendTime(row: any): string { return effectivePeriod(row).send_time || '18:30' }
+function periodLabel(p: PeriodConfig): string {
+  if (p.type === 'weekly') return '每周' + (p.days || []).map(d => DOW[d]).join('、') + ' ' + p.send_time
+  if (p.type === 'monthly') return '每月' + (p.days || []).join('、') + '号 ' + p.send_time
+  return '每日 ' + p.send_time
+}
+function periodText(row: any): string {
+  const ps: PeriodConfig[] = row?.periods || []
+  return ps.length ? ps.map(periodLabel).join('、') : '—'
+}
+const periodsPreviewText = computed(() => {
+  const ps = formPeriods.value
+  if (!ps.length) return '尚未选择汇总周期（至少选择 1 个）；'
+  return ps.map(periodLabel).join('、') + ' 汇总；'
+})
+
+// 与后端 plan_service.exec_cron_for 同口径的预览计算（按最高频周期的发送时刻 - 提前量 + 2*idx，回绕取当日时刻）
+function execTimes(row: any): string {
+  const n = Array.isArray(row.template_ids) ? row.template_ids.length : 1
+  const [h, m] = effectiveSendTime(row).split(':').map(Number)
+  const base = ((h * 60 + m - (row.exec_lead_minutes ?? 60)) % 1440 + 1440) % 1440
+  const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
+  const times = Array.from({ length: Math.min(n, 4) }, (_, i) => fmt((base + i * 2) % 1440))
+  return times.join(' / ') + (n > 4 ? ` …共${n}个` : '')
+}
+
+// 业务链列表（chain 任务选择器；与 load 同口径分段捕获）
 const chains = ref<BizChainListItem[]>([])
 const chainsLoading = ref(false)
 async function loadChains() {
@@ -321,31 +433,8 @@ const notifyChannels = ref<string[]>(['email'])
 const emailTargets = ref('')
 
 const chName = (m: string) => ({ email: '邮件', wechat: '企微', dingtalk: '钉钉' } as any)[m] || m
-const DOW = ['一', '二', '三', '四', '五', '六', '日']
-const toDays = (v: any, def: number[]) =>
-  Array.isArray(v) ? (v.length ? [...v].sort((a, b) => a - b) : def) : (v == null ? def : [Number(v)])
-function periodText(row: any) {
-  if (row.period_type === 'weekly') return '每周' + toDays(row.day_of_week, [0]).map((d: number) => DOW[d]).join('、')
-  if (row.period_type === 'monthly') return '每月' + toDays(row.day_of_month, [1]).join('、') + '号'
-  return '每日'
-}
-const periodPreview = computed(() => {
-  if (form.value.period_type === 'weekly') return periodText(form.value) + '将'
-  if (form.value.period_type === 'monthly') return periodText(form.value) + '将'
-  return '每天将'
-})
 
-// 与后端 plan_service.exec_cron_for 同口径的预览计算（发送 - 提前量 + 2*idx，回绕取当日时刻）
-function execTimes(row: any): string {
-  const n = Array.isArray(row.template_ids) ? row.template_ids.length : 1
-  const [h, m] = (row.send_time || '18:30').split(':').map(Number)
-  const base = ((h * 60 + m - (row.exec_lead_minutes ?? 60)) % 1440 + 1440) % 1440
-  const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
-  const times = Array.from({ length: Math.min(n, 4) }, (_, i) => fmt((base + i * 2) % 1440))
-  return times.join(' / ') + (n > 4 ? ` …共${n}个` : '')
-}
-
-// 模板 → 其他计划的引用映射（编辑提示用；排除自身）
+// 模板 → 其他任务的引用映射（编辑提示用；排除自身）
 const sharedMap = computed(() => {
   const map: Record<number, string> = {}
   for (const p of plans.value) {
@@ -356,6 +445,10 @@ const sharedMap = computed(() => {
   return map
 })
 
+async function loadGroups() {
+  try { groups.value = (await http.get('/plan-groups') as any) || [] } catch { /* 保留已加载数据 */ }
+}
+
 async function load() {
   loading.value = true
   // 分段捕获：任一请求失败保留其余已加载数据，不再清空 plans（错误 toast 由拦截器统一弹）
@@ -363,6 +456,7 @@ async function load() {
     plans.value = await http.get('/report-plans') as any
     expandedKeys.value = (plans.value as any[]).map((p: any) => p.id)
   } catch { /* 保留已加载数据 */ }
+  loadGroups()
   try {
     const tpls: any = await http.get('/templates')
     templates.value = Array.isArray(tpls) ? tpls : (tpls.items || [])
@@ -381,14 +475,20 @@ function tasksOf(pid: number) { return jobs.value.filter((j: any) => j.plan_id =
 const orphanJobs = computed(() => jobs.value.filter((j: any) => !j.plan_id))
 function openTasks() { tasksVisible.value = true }
 
+const plansEnabledCount = computed(() => plans.value.filter((p: any) => p.enabled).length)
 const planJobsCount = computed(() => jobs.value.filter((j: any) => j.plan_id).length)
 const planJobsEnabled = computed(() => jobs.value.filter((j: any) => j.plan_id && j.enabled).length)
+const ungroupedCount = computed(() => plans.value.filter((p: any) => !p.group_id).length)
 const filteredPlans = computed(() => plans.value.filter((p: any) => {
   if (planFilter.value === 'enabled' && !p.enabled) return false
   if (planFilter.value === 'disabled' && p.enabled) return false
+  if (groupFilter.value !== 'all') {
+    if (groupFilter.value === 'none') { if (p.group_id) return false }
+    else if (p.group_id !== groupFilter.value) return false
+  }
   const q = planKeyword.value.trim().toLowerCase()
   if (!q) return true
-  const hay = [p.name, p.description, p.chain_name, ...(p.template_names || [])].filter(Boolean).join(' ').toLowerCase()
+  const hay = [p.name, p.description, p.group_name, p.chain_name, ...(p.template_names || [])].filter(Boolean).join(' ').toLowerCase()
   return hay.includes(q)
 }))
 function planMore(cmd: string, row: any) {
@@ -400,7 +500,7 @@ function planMore(cmd: string, row: any) {
 }
 
 const tableRef = ref<any>(null)
-const expandedKeys = ref<number[]>([])    // 默认全展开：一眼看到各计划关联任务
+const expandedKeys = ref<number[]>([])    // 默认全展开：一眼看到各任务关联执行任务
 function onExpandChange(row: any, rows: any[]) { expandedKeys.value = rows.map((r: any) => r.id) }
 function toggleExpand(row: any) { tableRef.value?.toggleRowExpansion(row, !expandedKeys.value.includes(row.id)) }
 
@@ -409,7 +509,7 @@ async function toggleJob(row: any, v: boolean) {
   try {
     await http.put(`/scheduler/${row.id}`, { enabled: v })
     row.enabled = v
-    ElMessage.success(v ? '已启用' : '已暂停（下次保存计划时会按计划配置恢复）')
+    ElMessage.success(v ? '已启用' : '已暂停（下次保存任务时会按任务配置恢复）')
   } catch { /* 拦截器已统一提示 */ }
 }
 
@@ -427,7 +527,7 @@ async function runJob(row: any) {
 async function removeJob(row: any) {
   try {
     await http.delete(`/scheduler/${row.id}`)
-    ElMessage.success('已删除（不影响计划：保存计划时会自动重建编排）')
+    ElMessage.success('已删除（不影响任务：保存任务时会自动重建编排）')
     load()
   } catch { /* 拦截器已统一提示 */ }
 }
@@ -448,6 +548,8 @@ async function showHistory(row: any) {
 
 function openCreate() {
   form.value = emptyForm()
+  periodTypes.value = ['daily']
+  periodCfg.value = defaultCfg()
   notifyChannels.value = ['email']
   emailTargets.value = ''
   drawer.value = true
@@ -458,9 +560,18 @@ function openEdit(row: any) {
     ...emptyForm(), ...row,
     target_type: row.target_type === 'chain' ? 'chain' : 'templates',
     chain_id: row.chain_id ?? null,
-    day_of_week: toDays(row.day_of_week, [0]),
-    day_of_month: toDays(row.day_of_month, [1]),
+    group_id: row.group_id ?? null,
   }
+  // 拆解 periods → 勾选状态 + 各类型独立配置（后端保证每类型至多一条）
+  const ps: PeriodConfig[] = Array.isArray(row.periods) ? row.periods : []
+  periodTypes.value = PERIOD_ORDER.filter(t => ps.some(p => p?.type === t))
+  const pick = (t: PlanPeriodType, defDays: number[]) => {
+    const p = ps.find(x => x?.type === t)
+    return p
+      ? { send_time: p.send_time || '18:30', days: Array.isArray(p.days) && p.days.length ? [...p.days] : [...defDays] }
+      : { send_time: '18:30', days: [...defDays] }
+  }
+  periodCfg.value = { daily: pick('daily', []), weekly: pick('weekly', [0]), monthly: pick('monthly', [1]) }
   notifyChannels.value = (row.notify_method || '').split(',').filter(Boolean)
   emailTargets.value = notifyChannels.value.includes('email') ? row.notify_target : ''
   drawer.value = true
@@ -468,29 +579,28 @@ function openEdit(row: any) {
 
 async function save() {
   const f = form.value
-  if (!f.name.trim()) { ElMessage.warning('请填写计划名称'); return }
+  if (!f.name.trim()) { ElMessage.warning('请填写任务名称'); return }
   if (f.target_type === 'chain') {
     if (!f.chain_id) { ElMessage.warning('请选择业务链'); return }
   } else if (!f.template_ids.length) { ElMessage.warning('请至少选择一个巡检模板'); return }
+  const periods = formPeriods.value
+  if (!periods.length) { ElMessage.warning('请至少选择一个汇总周期'); return }
+  if (periodTypes.value.includes('weekly') && !periodCfg.value.weekly.days.length) {
+    ElMessage.warning('请至少选择一个每周发送日'); return
+  }
+  if (periodTypes.value.includes('monthly') && !periodCfg.value.monthly.days.length) {
+    ElMessage.warning('请至少选择一个每月发送日'); return }
   const method = notifyChannels.value.join(',')
   const target = notifyChannels.value.includes('email') ? emailTargets.value.trim() : ''
   if (method && !target && notifyChannels.value.includes('email')) {
     ElMessage.warning('邮件渠道需要填写收件地址'); return
-  }
-  // 发送日判空须在 toDays 兑底之前对原始值按周期校验，避免清空选择被静默替换为默认值
-  if (f.period_type === 'weekly' && !(Array.isArray(f.day_of_week) && f.day_of_week.length)) {
-    ElMessage.warning('请至少选择一个发送日（每周）'); return
-  }
-  if (f.period_type === 'monthly' && !(Array.isArray(f.day_of_month) && f.day_of_month.length)) {
-    ElMessage.warning('请至少选择一个发送日（每月）'); return
   }
   const body: ReportPlanForm = {
     name: f.name.trim(), description: f.description || '',
     target_type: f.target_type,
     template_ids: f.target_type === 'chain' ? [] : f.template_ids,
     chain_id: f.target_type === 'chain' ? f.chain_id : null,
-    period_type: f.period_type, send_time: f.send_time,
-    day_of_week: toDays(f.day_of_week, [0]), day_of_month: toDays(f.day_of_month, [1]),
+    group_id: f.group_id ?? null, periods,
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
     notify_method: method, notify_target: target, enabled: f.enabled,
   }
@@ -498,7 +608,7 @@ async function save() {
   try {
     if (f.id) await http.put(`/report-plans/${f.id}`, body)
     else await http.post('/report-plans', body)
-    ElMessage.success(f.id ? '计划已更新，执行编排已同步' : '计划已创建，巡检执行已自动编排')
+    ElMessage.success(f.id ? '任务已更新，执行编排已同步' : '任务已创建，巡检执行已自动编排')
     drawer.value = false
     load()
   } catch { /* 拦截器已统一提示 */ }
@@ -516,11 +626,16 @@ async function toggle(row: any, v: boolean) {
 async function runNow(row: any) {
   runningId.value = row.id
   try {
+    // v1.11.0：多周期任务一次为每个已选周期各生成一份报告，跳转第一份
     const res: any = await http.post(`/report-plans/${row.id}/run`)
-    if (res.digest_id) {
-      ElMessage.success(`已生成并发送（收件 ${res.sent_to?.length || 0} 路）`)
-      router.push(`/reports/digest/${res.digest_id}`)
-    } else ElMessage.warning(res.message || '未生成报告')
+    const list: any[] = res?.digests || []
+    if (list.length) {
+      const d0 = list[0]
+      ElMessage.success(list.length > 1
+        ? `已生成 ${list.length} 份报告（首份收件 ${d0.sent_to?.length || 0} 路）`
+        : `已生成并发送（收件 ${d0.sent_to?.length || 0} 路）`)
+      router.push(`/reports/digest/${d0.digest_id}`)
+    } else ElMessage.warning(res?.message || '未生成报告')
   } catch { /* 拦截器已统一提示 */ }
   finally { runningId.value = null }
 }
@@ -530,13 +645,62 @@ function viewReports(row: any) { router.push({ path: '/reports', query: { plan: 
 async function remove(row: any) {
   try {
     await ElMessageBox.confirm(
-      `删除计划「${row.name}」？其自动编排的执行任务将被禁用，已生成的报告保留。`, '删除计划', { type: 'warning' })
+      `删除任务「${row.name}」？其自动编排的执行任务将被禁用，已生成的报告保留。`, '删除任务', { type: 'warning' })
   } catch { return /* 取消 */ }
   try {
     await http.delete(`/report-plans/${row.id}`)
     ElMessage.success('已删除')
     load()
   } catch { /* 删除失败由拦截器提示，不再被当作取消吞掉 */ }
+}
+
+// ─── 分组管理（v1.11.0）：增改删；组内有任务时后端 409，前端删除按钮置灰 ───
+const groupsVisible = ref(false)
+const groupSaving = ref(false)
+const newGroupName = ref('')
+const newGroupDesc = ref('')
+const editingGroupId = ref(0)
+const editGroupName = ref('')
+const editGroupDesc = ref('')
+
+function openGroups() { groupsVisible.value = true; loadGroups() }
+
+async function addGroup() {
+  const name = newGroupName.value.trim()
+  if (!name) { ElMessage.warning('请填写分组名称'); return }
+  groupSaving.value = true
+  try {
+    await http.post('/plan-groups', { name, description: newGroupDesc.value.trim() })
+    newGroupName.value = ''; newGroupDesc.value = ''
+    ElMessage.success('分组已添加')
+    await loadGroups(); load()
+  } catch { /* 拦截器已统一提示 */ }
+  finally { groupSaving.value = false }
+}
+
+function startEditGroup(row: any) {
+  editingGroupId.value = row.id
+  editGroupName.value = row.name
+  editGroupDesc.value = row.description || ''
+}
+
+async function saveGroup(row: any) {
+  const name = editGroupName.value.trim()
+  if (!name) { ElMessage.warning('请填写分组名称'); return }
+  try {
+    await http.put(`/plan-groups/${row.id}`, { name, description: editGroupDesc.value.trim() })
+    editingGroupId.value = 0
+    ElMessage.success('分组已更新')
+    await loadGroups(); load()
+  } catch { /* 拦截器已统一提示 */ }
+}
+
+async function removeGroup(row: any) {
+  try {
+    await http.delete(`/plan-groups/${row.id}`)
+    ElMessage.success('分组已删除')
+    await loadGroups(); load()
+  } catch { /* 拦截器已统一提示（组内有任务时后端返回 409） */ }
 }
 
 onMounted(load)
@@ -553,6 +717,8 @@ onMounted(load)
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--c-blue-deep); cursor: default;
 }
+.group-chips { margin: 0 0 10px; flex-wrap: wrap; }
+.group-add { display: flex; gap: 8px; align-items: center; }
 .plan-name-cell { display: flex; align-items: center; flex-wrap: wrap; }
 .plan-name { font-weight: 600; color: var(--c-heading); }
 .plan-desc {

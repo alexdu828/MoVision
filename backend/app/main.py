@@ -12,6 +12,7 @@ from app.routers import auth, templates, inspections, scheduler, reports, period
 from app.routers import settings as settings_router
 from app.routers import users as users_router
 from app.routers import report_plans as report_plans_router
+from app.routers import plan_groups as plan_groups_router
 from app.routers import business as business_router
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ app.include_router(scheduler.router, prefix="/api/v1/scheduler", tags=["定时�
 app.include_router(reports.router, prefix="/api/v1/reports", tags=["报告"])
 app.include_router(periodic_reports.router, prefix="/api/v1/digests", tags=["综合报告"])
 app.include_router(report_plans_router.router, prefix="/api/v1/report-plans", tags=["汇总分析计划"])
+app.include_router(plan_groups_router.router, prefix="/api/v1/plan-groups", tags=["任务分组"])
 app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["系统设置"])
 app.include_router(business_router.router, prefix="/api/v1/business", tags=["业务链"])
 

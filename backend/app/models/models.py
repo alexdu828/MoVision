@@ -273,12 +273,29 @@ class LoginLog(Base):
     fail_reason = Column(String(200), default="", comment="失败原因")
 
 
-class ReportPlan(Base):
-    """汇总分析计划（v1.5.0）：面向汇报的计划实体。
+class PlanGroup(Base):
+    """任务分组（v1.11.0）：纯组织概念，仅用于任务的归类展示。
 
-    一个计划 = 一组巡检模板 + 汇总周期/发送时刻 + 收件人/渠道；
-    保存时自动为每个关联模板维护执行任务（ScheduleJob.plan_id 回填），
-    到点汇总范围内模板的当天数据生成一份计划报告（DigestReport.plan_id=本计划），
+    与执行/报告语义完全无关：组下任务数仅统计展示；组内有任务时删除被路由
+    409 拒绝（前端按钮同步置灰）。任务删除/移出分组走 FK SET NULL，组不受影响。
+    """
+    __tablename__ = "patrol_plan_groups"
+    __table_args__ = {"schema": "public", "comment": "任务分组（组织概念）"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False, unique=True, comment="分组名称（唯一）")
+    description = Column(Text, default="", comment="分组描述")
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class ReportPlan(Base):
+    """汇总分析计划（v1.5.0；v1.11.0 起 UI 措辞为「任务」）：面向汇报的实体。
+
+    一个任务 = 一组巡检模板 + 多选汇总周期（每周期独立发送时刻/发送日）+ 收件人/渠道，
+    可选归属一个任务分组（group_id，纯组织概念）；
+    保存时自动为每个关联模板维护执行任务（ScheduleJob.plan_id 回填，按最高频
+    已选周期编排），到点按周期轨汇总生成报告（DigestReport.plan_id=本任务），
     AI 整体分析仅发生在这顶层一次。设计见 docs/汇总分析计划改造方案.md。
     """
     __tablename__ = "patrol_report_plans"
@@ -291,14 +308,15 @@ class ReportPlan(Base):
     target_type = Column(String(20), nullable=False, default="templates", comment="巡检对象类型：templates=设备模板组 / chain=业务链")
     chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="SET NULL"),
                       nullable=True, comment="业务链ID（target_type=chain 时有效）")
+    group_id = Column(Integer, ForeignKey("public.patrol_plan_groups.id", ondelete="SET NULL"),
+                      nullable=True, index=True, comment="所属任务分组ID（纯组织概念；NULL=未分组）")
     enabled = Column(Boolean, default=True, comment="是否启用")
-    # 汇总与发送：daily 每天 send_time；weekly=day_of_week 多选日子各发一次；
-    # monthly=day_of_month 多选日子各发一次（同一周期内多日发送为周期累计口径，
-    # 判重按发送日：每计划每天至多一份）
-    period_type = Column(String(20), nullable=False, default="daily", comment="daily/weekly/monthly")
-    send_time = Column(String(5), nullable=False, default="18:30", comment="发送时刻 HH:MM")
-    day_of_week = Column(JSON, nullable=False, default=lambda: [0], comment="weekly：周几发送列表 0~6（0=周一），如 [2,4]=周三、周五")
-    day_of_month = Column(JSON, nullable=False, default=lambda: [1], comment="monthly：几号发送列表 1~28")
+    # v1.11.0 汇总周期多选：每选中的周期类型一条，各自独立发送时刻/发送日：
+    # [{"type": "daily|weekly|monthly", "send_time": "HH:MM", "days": [...]}]
+    # daily：days 恒空（每天）；weekly：days=0~6（0=周一）；monthly：days=1~28。
+    # 各周期独立生成报告，判重仍按 UNIQUE(period_type, biz_date, plan_id)（每轨每天至多一份）；
+    # 执行任务（ScheduleJob）按最高频已选周期编排（plan_service.effective_period）。
+    periods = Column(JSON, nullable=False, default=list, comment="汇总周期多选 [{type,send_time,days}]")
     exec_lead_minutes = Column(Integer, default=60, comment="执行提前量（分钟）：自动排巡检 = 发送时刻 - N 分钟，多模板逐 +2min 错峰")
     notify_method = Column(String(60), default="", comment="通知渠道，逗号分隔 email/wechat/dingtalk")
     notify_target = Column(String(500), default="", comment="收件人（邮箱/群机器人目标）")

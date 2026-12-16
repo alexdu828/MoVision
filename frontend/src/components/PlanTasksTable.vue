@@ -1,7 +1,7 @@
 <!-- 计划关联执行任务表（v1.6.2）：行内展开与独立任务抽屉共用 -->
 <template>
   <el-table :data="jobs" size="small" stripe style="width:100%">
-    <el-table-column label="任务" min-width="160">
+    <el-table-column label="执行任务" min-width="170">
       <template #default="{ row }">
         <span style="font-weight: 400">{{ row.name }}</span>
         <div v-if="!row.plan_id" class="mono sub">模板：{{ row.template_name || '#' + row.template_id }}</div>

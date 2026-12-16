@@ -53,7 +53,7 @@ def _isolate_scheduler(monkeypatch):
 
     monkeypatch.setattr(plan_service, "reschedule_plan", _noop)
     monkeypatch.setattr(plan_service, "unregister_plan_jobs", _noop)
-    monkeypatch.setattr(plan_service, "register_plan_send_job", lambda p: True)
+    monkeypatch.setattr(plan_service, "register_plan_send_job", lambda p: 1)
     monkeypatch.setattr(plan_service, "unregister_plan_send_job", lambda i: None)
 
 
@@ -71,9 +71,10 @@ def _mk_tpl(db, tid=1, name="交易巡检", enabled=True):
 
 
 def _create(name="核心日报", tids=(1,), period="daily", send="18:30",
-            method="email", target="a@b.com"):
+            method="email", target="a@b.com", days=None):
     return ReportPlanCreate(name=name, template_ids=list(tids),
-                            period_type=period, send_time=send,
+                            periods=[{"type": period, "send_time": send,
+                                      "days": days or []}],
                             notify_method=method, notify_target=target)
 
 
@@ -82,7 +83,7 @@ def _create(name="核心日报", tids=(1,), period="daily", send="18:30",
 def test_schema_validates_fields():
     with pytest.raises(ValidationError, match="HH:MM"):
         _create(send="18点30")
-    with pytest.raises(ValidationError, match="period_type"):
+    with pytest.raises(ValidationError, match="周期类型"):
         _create(period="hourly")
     with pytest.raises(ValidationError, match="通知渠道"):
         _create(method="email,ftp")
@@ -97,18 +98,25 @@ def test_schema_dedups_and_sorts_template_ids():
     assert p.template_ids == [1, 2, 3]
 
 
-def test_schema_send_days_normalization():
-    """v1.6.0：发送日支持标量兼容与列表去重排序。"""
-    mk = lambda **kw: ReportPlanCreate(name="x", template_ids=[1],
-                                       period_type="weekly", **kw)
-    assert mk(day_of_week=3).day_of_week == [3]           # 旧标量入参兼容
-    assert mk(day_of_week=[4, 2, 4]).day_of_week == [2, 4]
-    assert mk().day_of_week == [0] and mk().day_of_month == [1]
+def test_schema_periods_strict():
+    """v1.11.0 periods 多选：标量 days 兼容、去重排序；强约束（非空/范围/类型去重）创建即校验。"""
+    mk = lambda **kw: ReportPlanCreate(
+        name="x", template_ids=[1], periods=[{"type": "weekly", **kw}])
+    assert mk(days=3).periods[0].days == [3]              # 旧标量入参兼容
+    assert mk(days=[4, 2, 4]).periods[0].days == [2, 4]  # 去重 + 排序
+    # weekly 未选发送日 → 拒绝（v1.6.0 的隐式默认 [0] 改为显式必选）
+    with pytest.raises(ValidationError, match="发送日"):
+        ReportPlanCreate(name="x", template_ids=[1], periods=[{"type": "weekly"}])
+    with pytest.raises(ValidationError, match="发送日"):
+        ReportPlanCreate(name="x", template_ids=[1],
+                         periods=[{"type": "monthly", "days": []}])
     with pytest.raises(ValidationError):
-        mk(day_of_week=7)
-    with pytest.raises(ValidationError):
-        ReportPlanCreate(name="x", template_ids=[1], period_type="monthly",
-                         day_of_month=[])
+        mk(days=7)
+    with pytest.raises(ValidationError, match="至少选择"):
+        ReportPlanCreate(name="x", template_ids=[1], periods=[])
+    with pytest.raises(ValidationError, match="重复"):
+        ReportPlanCreate(name="x", template_ids=[1],
+                         periods=[{"type": "daily"}, {"type": "daily"}])
 
 
 # ─── CRUD 行为 ──────────────────────────────────────────
@@ -118,7 +126,7 @@ def test_create_and_get(db):
     out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
     assert out["id"] > 0 and out["template_names"] == ["交易巡检"]
     got = _call(rp.get_plan, out["id"], db=db, user=ADMIN)
-    assert got["name"] == "核心日报" and got["send_time"] == "18:30"
+    assert got["name"] == "核心日报" and got["periods"][0]["send_time"] == "18:30"
 
 
 def test_create_rejects_bad_input(db):
@@ -140,13 +148,14 @@ def test_update_partial_fields(db):
     _mk_tpl(db, 2, name="DB巡检")
     out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
     upd = _call(rp.update_plan, out["id"],
-                ReportPlanUpdate(template_ids=[1, 2], send_time="09:00"),
+                ReportPlanUpdate(template_ids=[1, 2],
+                                 periods=[{"type": "daily", "send_time": "09:00", "days": []}]),
                 db=db, user=ADMIN, _r=ADMIN)
-    assert upd["template_ids"] == [1, 2] and upd["send_time"] == "09:00"
+    assert upd["template_ids"] == [1, 2] and upd["periods"][0]["send_time"] == "09:00"
     assert upd["name"] == "核心日报"          # 未传字段保持不变
-    assert upd["period_type"] == "daily"
+    assert upd["periods"][0]["type"] == "daily"
     with pytest.raises(ValidationError):     # 非法时间在建 schema 时即拦截（422 级）
-        ReportPlanUpdate(send_time="25:00")
+        ReportPlanUpdate(periods=[{"type": "daily", "send_time": "25:00", "days": []}])
 
 
 def test_shared_templates_hint(db):
@@ -169,15 +178,15 @@ def test_list_and_delete(db):
     assert [p["id"] for p in _call(rp.list_plans, db=db, user=ADMIN)] == [out["id"]]
     _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
     assert _call(rp.list_plans, db=db, user=ADMIN) == []
-    with pytest.raises(HTTPException, match="计划不存在"):
+    with pytest.raises(HTTPException, match="任务不存在"):
         _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
 
 
-# ─── 迁移链完整性（0001..0021 线性、可 import）──────────
+# ─── 迁移链完整性（0001..0022 线性、可 import）──────────
 # 链头哨兵：新增迁移文件后，必须同步把 head 断言推进到新的最大 revision
-# （另见 test_migration_smoke.py::test_chain_linear_head_0021 与 docs/生产部署手册.md §6）
+# （另见 test_migration_smoke.py::test_chain_linear_head_0022 与 docs/生产部署手册.md §6）
 
-def test_migration_chain_head_0021():
+def test_migration_chain_head_0022():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -189,7 +198,7 @@ def test_migration_chain_head_0021():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0021" and chain["0021"] == "0020", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
+    assert prev == "0022" and chain["0022"] == "0021", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────
@@ -223,7 +232,7 @@ def _mk_chain(db, name="支付服务"):
 
 def _chain_create(name="支付链日报", chain_id=1, method="email", target="a@b.com"):
     return ReportPlanCreate(name=name, target_type="chain", chain_id=chain_id,
-                            period_type="daily", send_time="18:30",
+                            periods=[{"type": "daily", "send_time": "18:30", "days": []}],
                             notify_method=method, notify_target=target)
 
 
@@ -279,9 +288,10 @@ def test_update_switch_target_type(db):
 def test_update_chain_plan_partial_keeps_chain(db):
     c = _mk_chain(db)
     out = _call(rp.create_plan, _chain_create(chain_id=c.id), db=db, user=ADMIN, _r=ADMIN)
-    upd = _call(rp.update_plan, out["id"], ReportPlanUpdate(send_time="09:00"),
+    upd = _call(rp.update_plan, out["id"],
+                ReportPlanUpdate(periods=[{"type": "daily", "send_time": "09:00", "days": []}]),
                 db=db, user=ADMIN, _r=ADMIN)
-    assert upd["send_time"] == "09:00" and upd["target_type"] == "chain"
+    assert upd["periods"][0]["send_time"] == "09:00" and upd["target_type"] == "chain"
     assert upd["chain_id"] == c.id and upd["chain_name"] == "支付服务"
 
 

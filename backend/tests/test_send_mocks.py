@@ -141,8 +141,9 @@ def test_plan_email_success_path(db, monkeypatch):
     monkeypatch.setattr(smtp_mod.smtplib, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
     _seed_smtp(db)
     _FakeSMTP._reset()
-    plan = ReportPlan(name="核心日报", template_ids=[1], period_type="daily",
-                      send_time="18:30", enabled=True, notify_method="email",
+    plan = ReportPlan(name="核心日报", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                      enabled=True, notify_method="email",
                       notify_target="team@x.com")
     db.add(plan)
     db.commit()

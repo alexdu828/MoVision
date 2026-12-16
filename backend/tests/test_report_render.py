@@ -41,8 +41,9 @@ def _result(**kw):
 
 
 def _plan(**kw):
-    base = dict(id=1, name="核心团队", template_ids=[1], period_type="daily",
-                send_time="18:30", enabled=True, notify_method="email",
+    base = dict(id=1, name="核心团队", template_ids=[1],
+                periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                enabled=True, notify_method="email",
                 notify_target="ops@x.com", description="")
     base.update(kw)
     return SimpleNamespace(**base)

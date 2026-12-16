@@ -140,8 +140,9 @@ def test_digest_auto_resend_when_previous_email_failed(db, monkeypatch):
         # SMTP 已配置 + 有收件人（启用 email 计划）
         for k, v in {"smtp_host": "smtp.test", "smtp_user": "u@test", "smtp_password": "p"}.items():
             db.add(SystemSetting(key=k, value=v))
-        db.add(ReportPlan(name="A", template_ids=[1], period_type="daily",
-                          send_time="18:00", enabled=True,
+        db.add(ReportPlan(name="A", template_ids=[1],
+                          periods=[{"type": "daily", "send_time": "18:00", "days": []}],
+                          enabled=True,
                           notify_method="email", notify_target="a@x.com"))
         db.commit()
         start, _e = ds._trend_window("weekly", now)

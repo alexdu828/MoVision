@@ -94,8 +94,9 @@ def _seed_smtp(db):
 
 
 def _plan(db, **kw):
-    base = dict(name="核心日报", template_ids=[1], period_type="daily",
-                send_time="18:30", exec_lead_minutes=60, enabled=True,
+    base = dict(name="核心日报", template_ids=[1],
+                periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                exec_lead_minutes=60, enabled=True,
                 notify_method="email", notify_target="ops@x.com")
     base.update(kw)
     p = ReportPlan(**base)
@@ -107,7 +108,7 @@ def _plan(db, **kw):
 
 def _digest(db, plan):
     now = datetime(2026, 9, 14, 18, 30)
-    d = DigestReport(period_type=plan.period_type, plan_id=plan.id,
+    d = DigestReport(period_type=plan.periods[0]["type"], plan_id=plan.id,
                      date_start=now, date_end=now, biz_date=now.date(),
                      total_reports=1, status="success")
     db.add(d)
@@ -249,8 +250,9 @@ def _freeze_ds_dt(monkeypatch, now):
 
 def _seed_recipient_plan(db):
     """种一个启用 email 计划，使 _collect_recipients 非空。"""
-    db.add(ReportPlan(name="运维日报", template_ids=[1], period_type="daily",
-                      send_time="08:00", enabled=True,
+    db.add(ReportPlan(name="运维日报", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "08:00", "days": []}],
+                      enabled=True,
                       notify_method="email", notify_target="ops@x.com"))
     db.commit()
 

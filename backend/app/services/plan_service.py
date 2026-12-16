@@ -4,13 +4,15 @@
 - ensure_plan_jobs：计划保存后，为其 template_ids 自动创建/更新执行任务
   （ScheduleJob.plan_id 回填），cron = 发送时刻 - exec_lead_minutes，
   多模板按 +2min 错峰；已移除的模板对应任务禁用（不删除，保执行历史）。
-- plan_send_trigger：计划到点生成并发送计划报告的调度入口。
+- normalize_periods / effective_period：多选汇总周期归一与最高频周期选取（v1.11.0）。
+- cycle_send_trigger / register_plan_send_job：按已选周期逐周期注册报告发送 job。
 - 调度注册/反注册辅助（供路由与启动装载复用）。
 
 设计文档：docs/汇总分析计划改造方案.md §4.1
 """
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -41,47 +43,100 @@ def _days(val, default: list[int]) -> list[int]:
     return sorted(set(days)) or default
 
 
+# v1.11.0 汇总周期多选：periods JSON 列的归一与选取
+_PERIOD_PRIORITY = {"daily": 0, "weekly": 1, "monthly": 2}
+_TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def normalize_periods(plan) -> list[dict]:
+    """把任务的 periods 字段归一为 [{type, send_time, days}]（按类型去重，先见优先）。
+
+    对历史/脏数据宽容（输出面永不 500）：非法类型丢弃、缺失字段取默认；
+    daily 的 days 恒空；weekly/monthly 空或全非法时回落旧单选默认 [0]/[1]。
+    返回按频率优先级排序（daily > weekly > monthly），首元素即最高频周期。
+    """
+    raw = getattr(plan, "periods", None) or []
+    if isinstance(raw, dict):
+        raw = [raw]
+    out: list[dict] = []
+    seen: set = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        ptype = item.get("type")
+        if ptype not in _PERIOD_PRIORITY or ptype in seen:
+            continue
+        seen.add(ptype)
+        send_time = str(item.get("send_time") or "18:30")
+        if not _TIME_RE.fullmatch(send_time):
+            send_time = "18:30"
+        days = _days(item.get("days"), [])
+        if ptype == "weekly":
+            days = [d for d in days if 0 <= d <= 6] or [0]
+        elif ptype == "monthly":
+            days = [d for d in days if 1 <= d <= 28] or [1]
+        else:
+            days = []
+        out.append({"type": ptype, "send_time": send_time, "days": days})
+    out.sort(key=lambda p: _PERIOD_PRIORITY[p["type"]])
+    return out
+
+
+def effective_period(plan) -> dict:
+    """最高频已选周期（daily > weekly > monthly），执行任务（ScheduleJob）据此编排。
+
+    多周期并存时执行任务只有一条 cron——按最高频周期执行即可覆盖低频周期的
+    数据窗口（周报/月报为周期累计口径，取窗口内最新数据仍然有效）；
+    报告发送 job 按周期逐个独立注册（register_plan_send_job），不受此收敛影响。
+    """
+    periods = normalize_periods(plan)
+    return periods[0] if periods else {"type": "daily", "send_time": "18:30", "days": []}
+
+
 def exec_cron_for(plan: ReportPlan, index: int) -> str:
     """第 index 个模板的执行 cron：发送时刻 - 提前量 + 2*index 分钟错峰。
 
-    daily    →  每天执行
-    weekly   →  发送日列表（可多选，如周三、周五）各自执行
-    monthly  →  发送日列表（几号，可多选）各自执行
+    v1.11.0 按最高频已选周期排程（effective_period：daily > weekly > monthly）：
+    daily → 每天执行；weekly → 各发送日执行；monthly → 各发送日执行。
     v1.10.1 M2 跨零点（raw < 0，即发送时刻 - 提前量 + 错峰 < 00:00）：执行落在
     前一日——weekly 星期几前移一天（周一发送 → 周日执行）、monthly 日期前移一天
     （1 号无法前移，由 validate_plan_schedule 在保存时拦截）；daily 无星期概念，
     仅取时刻（窗口语义已按“前一自然日”覆盖前一日执行）。
     """
-    raw = _send_time_minutes(plan.send_time) - (plan.exec_lead_minutes or 60) + 2 * index
+    period = effective_period(plan)
+    raw = _send_time_minutes(period["send_time"]) - (plan.exec_lead_minutes or 60) + 2 * index
     wrap = raw < 0
     hh, mm = divmod(raw % (24 * 60), 60)
-    if plan.period_type == "weekly":
-        dows = ",".join(_DOW_NAMES[(d - 1) % 7 if wrap else d]
-                        for d in _days(plan.day_of_week, [0]))
+    if period["type"] == "weekly":
+        dows = ",".join(_DOW_NAMES[(d - 1) % 7 if wrap else d] for d in period["days"])
         return f"{mm} {hh} * * {dows}"
-    if plan.period_type == "monthly":
-        doms = ",".join(str(d - 1 if wrap else d) for d in _days(plan.day_of_month, [1]))
+    if period["type"] == "monthly":
+        doms = ",".join(str(d - 1 if wrap else d) for d in period["days"])
         return f"{mm} {hh} {doms} * *"
     return f"{mm} {hh} * * *"
 
 
-def validate_plan_schedule(period_type: str, target_type: str, send_time: str,
-                           exec_lead_minutes: Optional[int], day_of_month) -> Optional[str]:
+def validate_plan_schedule(periods, target_type: str,
+                           exec_lead_minutes: Optional[int]) -> Optional[str]:
     """保存时调度配置预校验（评审 M2）。返回错误消息，通过返回 None。
 
+    periods：周期列表（原始 JSON / PeriodConfig dump 均可，只读 type/send_time/days）。
     跨零点执行（发送时刻 - 提前量 < 00:00）对 daily（窗口=前一自然日）/
     weekly（cron 星期前移一天）/ monthly 日期≥2（cron 日期前移一天）均已正确处理；
     唯一例外是 monthly 1 号 + 跨零点：执行应落在上月最后一天，cron 无法表达 →
-    明确拒绝，避免产生“看似正常却永远没数据”的计划。
-    chain 计划无独立执行任务（巡检由发送 job 内联触发），不受此限制。
+    明确拒绝（v1.11.0：对每个已选 monthly 周期逐一检查）。
+    chain 任务无独立执行任务（巡检由发送 job 内联触发），不受此限制。
     """
     if target_type == "chain":
         return None
-    if period_type != "monthly" or _send_time_minutes(send_time) - (exec_lead_minutes or 60) >= 0:
-        return None
-    if 1 in _days(day_of_month, [1]):
-        return ("发送时刻减执行提前量跨零点，且月报发送日含 1 号——执行需落在上月最后一天，"
-                "cron 无法表达；请调整发送时刻（不早于执行提前量）或移除 1 号发送日")
+    for p in periods or []:
+        if not isinstance(p, dict) or p.get("type") != "monthly":
+            continue
+        if _send_time_minutes(p.get("send_time") or "18:30") - (exec_lead_minutes or 60) >= 0:
+            continue
+        if 1 in _days(p.get("days"), [1]):
+            return ("发送时刻减执行提前量跨零点，且月报发送日含 1 号——执行需落在上月最后一天，"
+                    "cron 无法表达；请调整该周期的发送时刻（不早于执行提前量）或移除 1 号发送日")
     return None
 
 
@@ -168,72 +223,96 @@ async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
         await svc.remove_job(jid)
 
 
-def plan_send_trigger(plan: ReportPlan):
-    """计划报告发送 job 的 CronTrigger（多发送日逗号列表）。"""
+def cycle_send_trigger(period: dict):
+    """单个周期的报告发送 job CronTrigger（v1.11.0 多周期：每周期一个 job）。"""
     from apscheduler.triggers.cron import CronTrigger
-    hh, mm = divmod(_send_time_minutes(plan.send_time), 60)
-    if plan.period_type == "weekly":
-        dows = ",".join(_DOW_NAMES[d] for d in _days(plan.day_of_week, [0]))
+    hh, mm = divmod(_send_time_minutes(period.get("send_time") or "18:30"), 60)
+    if period.get("type") == "weekly":
+        dows = ",".join(_DOW_NAMES[d] for d in _days(period.get("days"), [0]))
         return CronTrigger(day_of_week=dows, hour=hh, minute=mm)
-    if plan.period_type == "monthly":
-        doms = ",".join(str(d) for d in _days(plan.day_of_month, [1]))
+    if period.get("type") == "monthly":
+        doms = ",".join(str(d) for d in _days(period.get("days"), [1]))
         return CronTrigger(day=doms, hour=hh, minute=mm)
     return CronTrigger(hour=hh, minute=mm)
 
 
-def register_plan_send_job(plan: ReportPlan) -> bool:
-    """注册（或替换）计划的发送 job。"""
-    from apscheduler.jobstores.base import ConflictingIdError
+def _send_job_id(plan_id: int, ptype: str = "") -> str:
+    """发送 job 的调度器 id：历史单 job（plan_report_{id}）与按周期 id 并存，清理用。"""
+    return f"plan_report_{plan_id}" + (f"_{ptype}" if ptype else "")
+
+
+def register_plan_send_job(plan: ReportPlan) -> int:
+    """按已选周期逐个注册报告发送 job（v1.11.0 多周期），返回成功注册数。
+
+    注册前先移除历史单 job id 与全部周期 id，周期缩减/切换后不残留旧调度。
+    """
+    from app.services.report_style import PERIOD_LABEL
     from app.services.scheduler_service import get_scheduler
-    try:
-        get_scheduler().add_job(
-            func=_run_plan_safe,
-            trigger=plan_send_trigger(plan),
-            id=f"plan_report_{plan.id}",
-            name=f"计划报告-{plan.name}",
-            replace_existing=True,
-            kwargs={"plan_id": plan.id},
-            max_instances=1,
-            coalesce=True,
-            misfire_grace_time=3600,
-        )
-        return True
-    except Exception as e:
-        logger.error(f"计划报告调度注册失败 plan={plan.id}: {e}")
-        return False
+    svc = get_scheduler()
+    for ptype in ("", "daily", "weekly", "monthly"):
+        try:
+            svc.remove_job(_send_job_id(plan.id, ptype))
+        except Exception:
+            pass
+    n = 0
+    for p in normalize_periods(plan):
+        try:
+            svc.add_job(
+                func=_run_plan_safe,
+                trigger=cycle_send_trigger(p),
+                id=_send_job_id(plan.id, p["type"]),
+                name=f"任务报告-{plan.name}·{PERIOD_LABEL.get(p['type'], p['type'])}",
+                replace_existing=True,
+                kwargs={"plan_id": plan.id, "period_type": p["type"]},
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=3600,
+            )
+            n += 1
+        except Exception as e:
+            logger.error(f"任务报告调度注册失败 plan={plan.id} period={p['type']}: {e}")
+    return n
 
 
 def unregister_plan_send_job(plan_id: int) -> None:
-    """从调度器移除该计划的报告发送 job（计划停用/删除时调用；报告历史保留）。"""
+    """从调度器移除该任务的全部报告发送 job（含历史单 job id；停用/删除时调用）。"""
     from app.services.scheduler_service import get_scheduler
-    try:
-        get_scheduler().remove_job(f"plan_report_{plan_id}")
-    except Exception:
-        pass
+    svc = get_scheduler()
+    for ptype in ("", "daily", "weekly", "monthly"):
+        try:
+            svc.remove_job(_send_job_id(plan_id, ptype))
+        except Exception:
+            pass
 
 
-async def _run_plan_safe(plan_id: int):
-    """调度安全包装：独立 Session + 异常兜底，与综合报告同风格。"""
+async def _run_plan_safe(plan_id: int, period_type: Optional[str] = None):
+    """调度安全包装：独立 Session + 异常兜底，与综合报告同风格。
+
+    period_type：本 job 负责的周期轨（v1.11.0 每周期一个发送 job）；
+    None（历史 id 兜底）时由 generate_plan_report 取最高频已选周期。
+    """
     from app.database import SessionLocal
     from app.services.plan_report_service import generate_plan_report
-    logger.info(f"计划报告调度触发: plan_id={plan_id}")
+    logger.info(f"任务报告调度触发: plan_id={plan_id} period={period_type or 'auto'}")
     db = SessionLocal()
     try:
         plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
         if not plan or not plan.enabled:
             return
-        await generate_plan_report(db, plan, manual=False)
+        await generate_plan_report(db, plan, manual=False, period_type=period_type)
     except Exception as e:
         db.rollback()
-        logger.error(f"计划报告({plan_id})生成失败: {e}")
+        logger.error(f"任务报告({plan_id})生成失败: {e}")
     finally:
         db.close()
 
 
 def load_all_plan_jobs(db: Session) -> int:
-    """启动装载：注册所有启用计划的发送 job。返回注册数。"""
+    """启动装载：为所有启用任务按其已选周期注册发送 job。返回注册 job 数。"""
     plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
-    n = sum(1 for p in plans if register_plan_send_job(p))
+    n = 0
+    for p in plans:
+        n += register_plan_send_job(p)
     if n:
-        logger.info(f"计划报告调度已加载: {n} 个计划")
+        logger.info(f"任务报告调度已加载: {n} 个 job（{len(plans)} 个任务）")
     return n

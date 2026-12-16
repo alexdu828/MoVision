@@ -158,17 +158,21 @@ def test_category_aggregation_excludes_business_tasks(db):
 # ─── 收件人并集 ─────────────────────────────────────────
 
 def test_collect_recipients_union_dedupe(db):
-    db.add(ReportPlan(name="A", template_ids=[1], period_type="daily",
-                      send_time="18:00", enabled=True,
+    db.add(ReportPlan(name="A", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "18:00", "days": []}],
+                      enabled=True,
                       notify_method="email", notify_target="ops1@x.com, shared@x.com"))
-    db.add(ReportPlan(name="B", template_ids=[2], period_type="daily",
-                      send_time="19:00", enabled=True,
+    db.add(ReportPlan(name="B", template_ids=[2],
+                      periods=[{"type": "daily", "send_time": "19:00", "days": []}],
+                      enabled=True,
                       notify_method="email", notify_target="shared@x.com, ops2@x.com"))
-    db.add(ReportPlan(name="C-禁用", template_ids=[3], period_type="daily",
-                      send_time="19:00", enabled=False,
+    db.add(ReportPlan(name="C-禁用", template_ids=[3],
+                      periods=[{"type": "daily", "send_time": "19:00", "days": []}],
+                      enabled=False,
                       notify_method="email", notify_target="off@x.com"))
-    db.add(ReportPlan(name="D-仅IM", template_ids=[4], period_type="daily",
-                      send_time="19:00", enabled=True,
+    db.add(ReportPlan(name="D-仅IM", template_ids=[4],
+                      periods=[{"type": "daily", "send_time": "19:00", "days": []}],
+                      enabled=True,
                       notify_method="wechat", notify_target="boss@x.com"))
     db.add(SystemSetting(key="global_digest_recipients", value="cto@x.com, shared@x.com"))
     db.commit()
@@ -293,12 +297,15 @@ def test_digests_overview_no_global_daily(db, monkeypatch):
     today = periodic_reports._today()
     assert today == fixed
     dow = today.weekday()                       # 0=周一
-    db.add(ReportPlan(name="每天发", template_ids=[1], period_type="daily",
-                      send_time="18:30", enabled=True))
-    db.add(ReportPlan(name="周头发", template_ids=[2], period_type="weekly",
-                      send_time="09:00", day_of_week=[(dow + 1) % 7], enabled=True))   # 明天发，今天不应发
-    db.add(ReportPlan(name="停用", template_ids=[3], period_type="daily",
-                      send_time="10:00", enabled=False))
+    db.add(ReportPlan(name="每天发", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                      enabled=True))
+    db.add(ReportPlan(name="周头发", template_ids=[2],
+                      periods=[{"type": "weekly", "send_time": "09:00",
+                                "days": [(dow + 1) % 7]}], enabled=True))   # 明天发，今天不应发
+    db.add(ReportPlan(name="停用", template_ids=[3],
+                      periods=[{"type": "daily", "send_time": "10:00", "days": []}],
+                      enabled=False))
     db.add(ScheduleJob(name="j1", template_id=1, enabled=True))
     db.add(DigestReport(period_type="daily", plan_id=1, date_start=datetime.now(),
                         date_end=datetime.now(), biz_date=today, status="success"))

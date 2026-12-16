@@ -81,10 +81,7 @@
       <div class="rail-foot">
         <el-tooltip v-if="authStore.isAdmin" content="系统设置" placement="right" :show-after="300">
           <router-link to="/settings" class="rail-item" :class="{ 'is-active': route.path.startsWith('/settings') }" aria-label="系统设置">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <circle cx="8.5" cy="8.5" r="2.2" stroke="currentColor" stroke-width="1.4"/>
-              <path d="M8.5 1v2M8.5 14v2M1 8.5h2M14 8.5h2M3.1 3.1l1.4 1.4M12.5 12.5l1.4 1.4M3.1 13.9l1.4-1.4M12.5 4.5l1.4-1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.75"/>
-            </svg>
+            <el-icon :size="18"><Setting /></el-icon>
           </router-link>
         </el-tooltip>
         <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300">
@@ -163,7 +160,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Moon, Sunny } from '@element-plus/icons-vue'
+import { Moon, Sunny, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'

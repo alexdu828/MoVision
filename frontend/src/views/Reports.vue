@@ -181,6 +181,7 @@
 
     <!-- ─── 汇总报告列表 ─── -->
     <el-table :data="digests" v-loading="loading" stripe style="width:100%"
+      empty-text="暂无符合条件的全局综合报告（周报/月报）"
       highlight-current-row @row-click="openDrawer" :row-class-name="() => 'clickable-row'">
       <el-table-column label="类型" width="80" align="center">
         <template #default="{ row }">
@@ -236,14 +237,6 @@
       </el-table-column>
     </el-table>
     <div v-if="digestTruncated" class="list-trunc">仅显示最近 {{ digests.length }} 条，请缩小日期范围或按类型筛选查看更早记录</div>
-
-    <!-- baseline-ui：空态给出明确下一步动作 -->
-    <el-empty v-if="!loading && !digests.length" :image-size="72" description="暂无符合条件的全局综合报告（周报/月报）">
-      <div style="display:flex;justify-content:center;gap:8px;margin-top:12px">
-        <el-button size="small" @click="onReset">重置筛选</el-button>
-        <el-button size="small" type="primary" plain @click="router.push('/plans')">前往巡检计划</el-button>
-      </div>
-    </el-empty>
 
     <!-- ─── 子报告抽屉 ─── -->
     <el-drawer v-model="drawerVisible" :title="drawerTitle" :size="'min(540px, 96vw)'" direction="rtl" :destroy-on-close="false">

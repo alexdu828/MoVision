@@ -54,8 +54,9 @@ async function login(page: Page) {
 }
 
 async function gotoReports(page: Page) {
-  await page.goto('/reports')
-  await expect(page.locator('.el-table__row').first()).toBeVisible()
+  // v2.2：Zabbix 当前问题面板已迁至「故障分析」页
+  await page.goto('/faults')
+  await expect(page.locator('.zbx-panel .el-table__row').first()).toBeVisible()
 }
 
 test.beforeEach(async ({ page }) => {
@@ -79,18 +80,18 @@ async function openAndAnalyzeRow(page: Page, row: ReturnType<Page['locator']>) {
 test('F1 噪音默认折叠，全显后出现噪音行', async ({ page }) => {
   await gotoReports(page)
   // 折叠提示可见（唯一 .zbx-noise-fold）
-  await expect(page.locator('.zbx-noise-fold')).toBeVisible()
+  await expect(page.locator('.zbx-panel .zbx-noise-fold')).toBeVisible()
   // 噪音行不在主表（默认 noiseFold=true）
-  await expect(page.locator('.el-table__row', { hasText: '虚拟机未运行' })).toHaveCount(0)
+  await expect(page.locator('.zbx-panel .el-table__row', { hasText: '虚拟机未运行' })).toHaveCount(0)
   // 切「全显」：点击带 inline-prompt 文本的噪音开关
-  await page.locator('.el-switch:has-text("折叠噪音")').click()
-  await expect(page.locator('.el-table__row', { hasText: '虚拟机未运行' })).toHaveCount(1)
+  await page.locator('.zbx-panel .el-switch:has-text("折叠噪音")').click()
+  await expect(page.locator('.zbx-panel .el-table__row', { hasText: '虚拟机未运行' })).toHaveCount(1)
 })
 
 // ── F2：批量只分析真实告警，噪音被跳过 ──────────────────────────
 test('F2 批量「全部分析（真实告警）」只分析真实告警并跳过噪音', async ({ page }) => {
   await gotoReports(page)
-  await page.getByTitle(/仅对未被识别为噪音/).click()
+  await page.locator('.zbx-panel').getByTitle(/仅对未被识别为噪音/).click()
   // 成功 toast 提示跳过噪音
   // 成功 toast 提示跳过噪音（聚合组级口径：「组」）
   await expect(page.getByText(/已跳过/).and(page.getByText(/组噪音/))).toBeVisible()
@@ -102,7 +103,7 @@ test('F2 批量「全部分析（真实告警）」只分析真实告警并跳�
 // ── F3：汇总抽屉分母与跳过提示 ──────────────────────────────────
 test('F3 汇总抽屉显示「已分析 X / Y 条真实告警（已忽略噪音 N 条）」', async ({ page }) => {
   await gotoReports(page)
-  await page.getByTitle(/仅对未被识别为噪音/).click()
+  await page.locator('.zbx-panel').getByTitle(/仅对未被识别为噪音/).click()
   await expect(page.getByText(/已跳过/)).toBeVisible()
   // 抽屉已自动打开；断言头部文案
   await expect(page.locator('.el-drawer').getByText(/已分析 2 \/ 2 组真实告警（已忽略噪音 1 组）/)).toBeVisible()
@@ -112,8 +113,8 @@ test('F3 汇总抽屉显示「已分析 X / Y 条真实告警（已忽略噪音 
 test('F4 逐条「AI 分析」对噪音告警也按需可用', async ({ page }) => {
   await gotoReports(page)
   // 切全显，让噪音行进入主表
-  await page.locator('.el-switch:has-text("折叠噪音")').click()
-  const noiseRow = page.locator('.el-table__row', { hasText: '虚拟机未运行' })
+  await page.locator('.zbx-panel .el-switch:has-text("折叠噪音")').click()
+  const noiseRow = page.locator('.zbx-panel .el-table__row', { hasText: '虚拟机未运行' })
   await expect(noiseRow).toHaveCount(1)
   // 打开该行 popover（首次展开即自动按需分析该噪音告警）
   await openAndAnalyzeRow(page, noiseRow)
@@ -127,7 +128,7 @@ test('F6 自动分析（autoTrigger）只分析真实告警，排除噪音', asy
   // 开启「自动分析」开关
   await page.locator('label.ai-config-item', { hasText: '自动分析' }).locator('.el-switch').click()
   // 触发问题刷新 → loadProblems → maybeAutoTrigger（仅真实告警）
-  await page.getByRole('button', { name: '刷新' }).first().click()
+  await page.locator('.zbx-panel').getByRole('button', { name: '刷新' }).click()
   await expect.poll(() => [...analyzedOf(page)].sort()).toEqual(['CPU 使用率过高', '磁盘空间不足'].sort())
 })
 
@@ -139,7 +140,7 @@ test('F10 AI 端点 500 时显示友好错误提示', async ({ page }) => {
     route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({}) }),
   )
   await gotoReports(page)
-  const realRow = page.locator('.el-table__row', { hasText: 'CPU 使用率过高' })
+  const realRow = page.locator('.zbx-panel .el-table__row', { hasText: 'CPU 使用率过高' })
   // 单次点击引用按钮即触发分析（首次展开自动 runAi），500 返回后弹层显示友好错误
   await openAndAnalyzeRow(page, realRow)
   await expect(page.locator('.el-popper').getByText(/AI 分析失败，请检查系统设置中的 AI 模型配置/)).toBeVisible()
@@ -171,7 +172,8 @@ test('R1 勾选多份巡检报告后批量导出 zip（HTML + PDF）', async ({ 
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) }),
   )
 
-  await gotoReports(page)
+  await page.goto('/reports')
+  await expect(page.locator('.el-table__row').first()).toBeVisible()
 
   // 巡检记录列表 = 页面中第一个 el-table（巡检报告页顶部「巡检记录」卡片）
   const reportTable = page.locator('.el-table').first()

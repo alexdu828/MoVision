@@ -80,7 +80,7 @@ test('FA1 故障分析：菜单入口 + 巡检/Zabbix 问题统一归集与折�
   // 来源分段筛选
   await page.getByRole('button', { name: /巡检报告/ }).click()
   await expect(rows).toHaveCount(2)
-  await page.getByRole('button', { name: /^全部/ }).click()
+  await page.locator('.seg-btn').filter({ hasText: /^全部/ }).click()
   // 关键词搜索
   await page.getByPlaceholder('搜索问题、主机或指标').fill('erp-app-01')
   await expect(rows).toHaveCount(2)

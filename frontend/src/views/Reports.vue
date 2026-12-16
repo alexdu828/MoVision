@@ -355,9 +355,6 @@
 
     
 
-    <!-- ─── Zabbix 当前问题面板 ─── -->
-    <ZabbixProblemsPanel />
-
     <!-- ─── 原始巡检记录钻取抽屉（v1.6.1 方案A：报告↔记录双向贯通） ─── -->
     <el-drawer v-model="recVisible" :title="recTitle" :size="'min(620px, 96vw)'" direction="rtl" append-to-body>
       <div class="rec-tip">

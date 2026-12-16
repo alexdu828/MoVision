@@ -168,6 +168,15 @@
         </el-table-column>
       </el-table>
     </div>
+
+    <!-- Zabbix 当前问题明细：主机组筛选、噪音规则配置、批量 AI 分析与汇总 -->
+    <div class="zbx-section">
+      <div class="zbx-section-head">
+        <h2 class="zbx-section-title">Zabbix 当前问题明细</h2>
+        <span class="zbx-section-sub">按问题名聚合 · 支持主机组筛选、噪音规则配置、AI 批量分析与汇总</span>
+      </div>
+      <ZabbixProblemsPanel />
+    </div>
   </div>
 </template>
 
@@ -178,6 +187,7 @@ import { Refresh, Search, MagicStick, Document } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
+import ZabbixProblemsPanel from '@/components/ZabbixProblemsPanel.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const router = useRouter()
@@ -378,6 +388,13 @@ onMounted(loadAll)
 .stat-strip-value.is-danger { color: var(--c-danger); }
 .strip-note { font-size: 12px; color: var(--c-text-muted); }
 .source-warn { margin-bottom: 14px; }
+.zbx-section { margin-top: 20px; }
+.zbx-section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.zbx-section-title {
+  margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 15px; font-weight: 500; line-height: 22px; color: var(--c-heading);
+}
+.zbx-section-sub { font-size: 12px; color: var(--c-text-muted); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }

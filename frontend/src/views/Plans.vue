@@ -100,8 +100,8 @@
           <template #default="{ row }">
             <div class="task-cell">
               <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务' }}</span>
-              <span class="task-sub">{{ periodText(row) }} 发送 · 提前 {{ row.exec_lead_minutes }} 分钟{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
-              <span class="task-sub" v-if="tasksOf(row.id).length">自动执行时刻 {{ execTimes(row) }}</span>
+              <span class="task-sub" v-if="periodsOf(row).length">{{ periodsLine(row) }} 发送</span>
+              <span class="task-sub">提前 {{ row.exec_lead_minutes }} 分钟执行巡检{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
             </div>
           </template>
         </el-table-column>
@@ -366,14 +366,23 @@ function effectivePeriod(row: any): PeriodConfig {
   return row?.periods?.[0] || { type: 'daily', send_time: '18:30', days: [] }
 }
 function effectiveSendTime(row: any): string { return effectivePeriod(row).send_time || '18:30' }
-function periodLabel(p: PeriodConfig): string {
-  if (p.type === 'weekly') return '每周' + (p.days || []).map(d => DOW[d]).join('、') + ' ' + p.send_time
-  if (p.type === 'monthly') return '每月' + (p.days || []).join('、') + '号 ' + p.send_time
-  return '每日 ' + p.send_time
+// 周期调度（不含类型前缀）：daily→"18:30"、weekly→"周三、五 09:00"、monthly→"1号 10:00"
+function periodSchedule(p: PeriodConfig): string {
+  if (p.type === 'weekly') return (p.days || []).map(d => DOW[d]).join('、') + ' ' + (p.send_time || '')
+  if (p.type === 'monthly') return (p.days || []).join('、') + '号 ' + (p.send_time || '')
+  return p.send_time || ''
 }
-function periodText(row: any): string {
-  const ps: PeriodConfig[] = row?.periods || []
-  return ps.length ? ps.map(periodLabel).join('、') : '—'
+function periodLabel(p: PeriodConfig): string {
+  if (p.type === 'weekly') return '每周' + periodSchedule(p)
+  if (p.type === 'monthly') return '每月' + periodSchedule(p)
+  return '每日 ' + periodSchedule(p)
+}
+// 报表类型标签（执行任务列用）：daily→日报、weekly→周报、monthly→月报，便于区分各周期时刻
+function reportTypeLabel(t: string): string { return t === 'weekly' ? '周报' : t === 'monthly' ? '月报' : '日报' }
+function periodsOf(row: any): PeriodConfig[] { return Array.isArray(row?.periods) ? row.periods : [] }
+// 执行任务列周期行：每个周期带 日报/周报/月报 前缀，如「日报 18:30 · 周报 周三、五 09:00 · 月报 1号 10:00」
+function periodsLine(row: any): string {
+  return periodsOf(row).map(p => reportTypeLabel(p.type) + ' ' + periodSchedule(p)).join(' · ')
 }
 const periodsPreviewText = computed(() => {
   const ps = formPeriods.value
@@ -679,7 +688,8 @@ onMounted(load)
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--c-blue-deep); cursor: default;
 }
-.group-chips { margin: 0 0 10px; flex-wrap: wrap; }
+/* 分组过滤行：与卡片头内容对齐（左右 20px），并与头部分隔线留出间距，避免贴边/贴线 */
+.group-chips { margin: 0 0 10px; padding: 12px 20px 0; flex-wrap: wrap; }
 .group-add { display: flex; gap: 8px; align-items: center; }
 .plan-name-cell { display: flex; align-items: center; flex-wrap: wrap; }
 .plan-name { font-weight: 600; color: var(--c-heading); }

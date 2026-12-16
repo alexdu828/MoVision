@@ -47,7 +47,7 @@ const crumb = computed(() => (route.meta?.title as string | undefined) || '')
 .crumb-cur { color: var(--c-text-muted); }
 .page-title {
   margin: 0;
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 26px;
   font-weight: 600;
   color: var(--c-heading);

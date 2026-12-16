@@ -63,35 +63,7 @@
         <el-button size="small" plain @click="openGroups">分组管理</el-button>
       </div>
 
-      <el-table ref="tableRef" :data="filteredPlans" v-loading="loading" style="width:100%" row-key="id"
-        :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
-        <el-table-column type="expand" width="44">
-          <template #default="{ row }">
-            <div class="group-panel">
-              <div class="group-panel-head">
-                <div class="group-panel-title">组内执行任务 <span class="count">{{ tasksOf(row.id).length }}</span></div>
-                <div class="group-panel-tools">
-                  <el-button size="small" type="primary" plain @click="openEdit(row)"><el-icon><EditPen /></el-icon>编辑任务</el-button>
-                  <el-button size="small" plain :loading="runningId === row.id" @click="runNow(row)"><el-icon><VideoPlay /></el-icon>立即发送</el-button>
-                  <el-button size="small" plain @click="viewReports(row)"><el-icon><Document /></el-icon>查看报告</el-button>
-                </div>
-              </div>
-              <p class="group-panel-desc">
-                <template v-if="row.target_type === 'chain'">
-                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个执行任务，将在 {{ effectiveSendTime(row) }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析）；临时停用后，下次保存任务会按任务配置恢复。</span>
-                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>任务尚未编排到执行任务（保存任务时自动生成；若刚删除过执行任务，重新保存一次任务即可恢复）。</span>
-                </template>
-                <template v-else>
-                  <span v-if="tasksOf(row.id).length">共 {{ tasksOf(row.id).length }} 个执行任务，{{ tasksOf(row.id).filter(j => j.enabled).length }} 个已启用。每个执行任务独立设置执行节奏、执行时刻与通知方式，执行结果汇总为任务报告。执行任务按最高频汇总周期编排（{{ periodText(row) }}，发送前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）。</span>
-                  <span v-else class="warn-line"><el-icon><WarningFilled /></el-icon>任务尚未编排到执行任务（保存任务时自动生成；若刚删除过执行任务，重新保存一次任务即可恢复）。</span>
-                </template>
-              </p>
-              <PlanTasksTable v-if="tasksOf(row.id).length" :jobs="tasksOf(row.id)" :running="jobRunning"
-                @toggle="toggleJob" @run="runJob" @history="showHistory" @remove="removeJob" />
-              <div class="group-panel-foot">{{ row.target_type === 'chain' ? '执行历史可在巡检报告中查看' : '停用或删除执行任务后，下次保存任务会按任务配置恢复编排' }}</div>
-            </div>
-          </template>
-        </el-table-column>
+      <el-table :data="filteredPlans" v-loading="loading" style="width:100%" row-key="id">
         <el-table-column label="任务" min-width="240">
           <template #default="{ row }">
             <div class="plan-name-cell">
@@ -146,7 +118,6 @@
                 <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="toggleExpand">{{ expandedKeys.includes(row.id) ? '收起执行任务' : '展开执行任务' }}（{{ tasksOf(row.id).length }}）</el-dropdown-item>
                     <el-dropdown-item command="run" :disabled="runningId === row.id">立即发送</el-dropdown-item>
                     <el-dropdown-item command="reports">查看报告</el-dropdown-item>
                     <el-dropdown-item command="toggle">{{ row.enabled ? '停用任务' : '启用任务' }}</el-dropdown-item>
@@ -309,7 +280,7 @@
       <el-empty v-if="!groups.length" :image-size="40" description="还没有分组" />
     </el-dialog>
 
-    <!-- 独立任务抽屉（手工/存量兜底；任务关联执行任务已改为行内展开 v1.6.2） -->
+    <!-- 独立任务抽屉（手工/存量执行任务兜底管理） -->
     <el-drawer v-model="tasksVisible" title="独立执行任务（手工/存量）" :size="'min(720px, 96vw)'" direction="rtl">
       <div class="tasks-tip">未归属任何任务的手工/存量执行任务。建议尽快迁移：新建任务并关联对应模板后，删除这里的旧任务。</div>
       <PlanTasksTable :jobs="orphanJobs" :running="jobRunning"
@@ -454,7 +425,6 @@ async function load() {
   // 分段捕获：任一请求失败保留其余已加载数据，不再清空 plans（错误 toast 由拦截器统一弹）
   try {
     plans.value = await http.get('/report-plans') as any
-    expandedKeys.value = (plans.value as any[]).map((p: any) => p.id)
   } catch { /* 保留已加载数据 */ }
   loadGroups()
   try {
@@ -492,17 +462,11 @@ const filteredPlans = computed(() => plans.value.filter((p: any) => {
   return hay.includes(q)
 }))
 function planMore(cmd: string, row: any) {
-  if (cmd === 'toggleExpand') toggleExpand(row)
-  else if (cmd === 'run') runNow(row)
+  if (cmd === 'run') runNow(row)
   else if (cmd === 'reports') viewReports(row)
   else if (cmd === 'toggle') toggle(row, !row.enabled)
   else if (cmd === 'remove') remove(row)
 }
-
-const tableRef = ref<any>(null)
-const expandedKeys = ref<number[]>([])    // 默认全展开：一眼看到各任务关联执行任务
-function onExpandChange(row: any, rows: any[]) { expandedKeys.value = rows.map((r: any) => r.id) }
-function toggleExpand(row: any) { tableRef.value?.toggleRowExpansion(row, !expandedKeys.value.includes(row.id)) }
 
 const jobRunning = ref<Record<number, boolean>>({})
 async function toggleJob(row: any, v: boolean) {
@@ -711,8 +675,6 @@ onMounted(load)
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:6px }
-.warn-line { display:inline-flex; align-items:flex-start; gap:6px; color:var(--c-warning-text) }
-.warn-line .el-icon { margin-top:3px; flex-shrink:0; }
 .remind-link {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--c-blue-deep); cursor: default;

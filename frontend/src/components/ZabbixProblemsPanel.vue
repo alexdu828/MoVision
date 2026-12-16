@@ -4,8 +4,8 @@
     <template #header>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <div style="display:flex;align-items:center;gap:12px">
-          <span style="font-weight: 600;font-size:13px">Zabbix 当前问题</span>
-          <span style="font-size:11px;color:var(--c-text-muted)">实时只读 · 直接取自 Zabbix 活跃告警</span>
+          <span style="font-weight: 600;font-size:16px;line-height:24px">Zabbix 当前问题</span>
+          <span style="font-size:12px;color:var(--c-text-muted)">实时只读 · 直接取自 Zabbix 活跃告警</span>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags
@@ -30,7 +30,7 @@
           <el-button size="small" plain @click="aiDrawerVisible = true">
             <el-icon><Document /></el-icon> 查看汇总
           </el-button>
-          <span v-if="aiAllLoading" style="font-size:11px;color:var(--c-purple)">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
+          <span v-if="aiAllLoading" style="font-size:12px;color:var(--c-purple)">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
       </div>
     </template>
@@ -54,7 +54,7 @@
       <span class="ai-config-hint">AI 分析结果与过期时间可被配置</span>
     </div>
 
-    <div v-if="problems.length" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:11px">
+    <div v-if="problems.length" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:12px">
       <span>共 <b>{{ problemsTotal }}</b> 条活跃问题：</span>
       <span v-for="(cnt, k) in sevCounts" :key="k" :style="{color: sevColor(k), fontWeight:'600'}">
         {{ sevLabel(k) }} {{ cnt }}
@@ -69,7 +69,7 @@
       <el-table-column type="expand">
         <template #default="{ row }">
           <div style="padding:4px 8px 8px 48px">
-            <div v-for="ev in row.events" :key="ev.eventid" style="display:flex;align-items:center;gap:12px;padding:4px 0;border-bottom:1px dashed var(--c-border);font-size:11px">
+            <div v-for="ev in row.events" :key="ev.eventid" style="display:flex;align-items:center;gap:12px;padding:4px 0;border-bottom:1px dashed var(--c-border);font-size:12px">
               <span style="font-family:'IBM Plex Mono',monospace;color:var(--c-text-sub)">{{ formatTs(ev.clock) }}</span>
               <span v-if="ev.acknowledged" style="color:var(--c-ok);font-weight:600">已确认</span>
               <span v-else style="color:var(--c-danger);font-weight:600">未确认</span>
@@ -92,18 +92,18 @@
       </el-table-column>
       <el-table-column label="次数" width="70" align="center">
         <template #default="{ row }">
-          <span style="font-weight: 600;font-size:13px;color:var(--c-heading)">×{{ row.count }}</span>
+          <span style="font-weight: 600;font-size:14px;color:var(--c-heading)">×{{ row.count }}</span>
         </template>
       </el-table-column>
       <el-table-column label="影响主机" min-width="180">
         <template #default="{ row }">
           <span v-for="h in row.hosts" :key="h.hostid"
-            style="display:inline-block;margin:0 4px 2px 0;padding:1px 6px;border-radius: 0;font-size:10px;background:var(--c-tag-bg);color:var(--c-text-sub)">{{ h.name }}</span>
+            style="display:inline-block;margin:0 4px 2px 0;padding:0 6px;height:20px;line-height:20px;border-radius: 0;font-size:12px;background:var(--c-tag-bg);color:var(--c-text-sub)">{{ h.name }}</span>
         </template>
       </el-table-column>
       <el-table-column label="发生时间" width="160">
         <template #default="{ row }">
-          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--c-text-sub)">
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub)">
             <div>{{ formatTs(row.firstClock) }}</div>
             <div v-if="row.lastClock !== row.firstClock" style="color:var(--c-text-muted)">~ {{ formatTs(row.lastClock) }}</div>
           </div>
@@ -111,7 +111,7 @@
       </el-table-column>
       <el-table-column label="确认" width="80" align="center">
         <template #default="{ row }">
-          <span style="font-size:11px;font-weight:600" :style="{ color: row.acknowledgedCount === row.count ? 'var(--c-ok)' : row.acknowledgedCount > 0 ? 'var(--c-warn)' : 'var(--c-danger)' }">
+          <span style="font-size:12px;font-weight:600;font-family:'IBM Plex Mono',Menlo,monospace" :style="{ color: row.acknowledgedCount === row.count ? 'var(--c-ok)' : row.acknowledgedCount > 0 ? 'var(--c-warning-text)' : 'var(--c-danger)' }">
             {{ row.acknowledgedCount }}/{{ row.count }}
           </span>
         </template>
@@ -148,16 +148,16 @@
 
     <!-- 噪音折叠区 -->
     <div v-if="noiseFold && noisyAggregated.length" class="zbx-noise-fold" @click="noiseExpanded = !noiseExpanded">
-      <span class="zbx-noise-ico">⚠️</span>
+      <el-icon class="zbx-noise-ico"><WarningFilled /></el-icon>
       <span>已折叠 {{ noisyAggregated.length }} 组疑似噪音</span>
-      <span class="zbx-noise-toggle">{{ noiseExpanded ? '收起 ▲' : '展开 ▼' }}</span>
+      <span class="zbx-noise-toggle"><template v-if="noiseExpanded">收起<el-icon><ArrowUp /></el-icon></template><template v-else>展开<el-icon><ArrowDown /></el-icon></template></span>
     </div>
     <div v-if="noiseFold && noiseExpanded" class="zbx-noise-detail">
       <div v-for="g in noisyAggregated" :key="g.name" class="zbx-noise-item">
         <div class="zbx-noise-head">
           <span :class="['zbx-sev','zbx-sev-'+g.severity]">{{ g.severity_label }}</span>
           <span class="zbx-noise-name" :title="g.name">{{ g.name }}</span>
-          <span style="font-size:10px;color:var(--c-text-muted);flex:none">×{{ g.count }}</span>
+          <span style="font-size:12px;color:var(--c-text-muted);flex:none">×{{ g.count }}</span>
         </div>
         <div v-if="g.hosts && g.hosts.length" class="zbx-noise-hosts">
           <span v-for="h in g.hosts" :key="h.hostid" class="zbx-noise-host">{{ h.name }}</span>
@@ -169,7 +169,7 @@
     <el-drawer v-model="aiDrawerVisible" title="AI 分析汇总" size="46%" direction="rtl" append-to-body>
       <template #header>
         <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-weight: 600;font-size:14px">AI 分析汇总</span>
+          <span style="font-weight: 600;font-size:16px">AI 分析汇总</span>
           <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ nonNoiseAggregated.length }} 组真实告警{{ noisyAggregated.length ? `（已忽略噪音 ${noisyAggregated.length} 组）` : '' }}</span>
           <el-button size="small" plain type="primary" :loading="aiAllLoading"
             style="margin-left:auto" @click="runAiAll({ staleOnly: true })">
@@ -181,15 +181,15 @@
           style="border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;background:var(--c-card)">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
             <span :class="['zbx-sev','zbx-sev-'+g.severity]">{{ g.severity_label }}</span>
-            <span style="font-size:13px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
-            <span style="font-size:11px;color:var(--c-text-muted)">×{{ g.count }}</span>
+            <span style="font-size:14px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
+            <span style="font-size:12px;color:var(--c-text-muted)">×{{ g.count }}</span>
             <el-button v-if="zabbixAiCache[g.name]" size="small" link type="primary"
               :loading="aiLoading[g.name]" @click="runAi(g)">
               <el-icon><Refresh /></el-icon> 刷新</el-button>
             <el-button v-else size="small" link type="primary" :loading="aiLoading[g.name]"
               @click="runAi(g)"><el-icon><MagicStick /></el-icon> AI 分析</el-button>
           </div>
-          <div v-if="g.hosts && g.hosts.length" style="font-size:11px;color:var(--c-text-muted);margin-bottom:8px">
+          <div v-if="g.hosts && g.hosts.length" style="font-size:12px;color:var(--c-text-muted);margin-bottom:8px">
             影响主机：{{ g.hosts.map((h: any) => h.name).join('、') }}
           </div>
           <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
@@ -452,31 +452,31 @@ onMounted(() => { loadProblems(); loadNoiseRules(); loadProblemGroups() })
 
 <style scoped>
 .zbx-panel { border: 1px solid var(--c-border) !important; border-radius: 0 !important; }
-.zbx-sev { display:inline-block;padding:2px 8px;border-radius: 0;font-size:10px;font-weight:600;font-family:'IBM Plex Mono',monospace }
+.zbx-sev { display:inline-block;height:22px;line-height:20px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;font-family:'IBM Plex Mono',Menlo,monospace;letter-spacing:0.32px }
 .zbx-sev-0 { background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
 .zbx-sev-1 { background:var(--sev-info-bg);color:var(--sev-info-fg);border:1px solid var(--sev-info-bd) }
 .zbx-sev-2 { background:var(--sev-warn-bg);color:var(--sev-warn-fg);border:1px solid var(--sev-warn-bd) }
 .zbx-sev-3 { background:var(--sev-high-bg);color:var(--sev-high-fg);border:1px solid var(--sev-high-bd) }
 .zbx-sev-4 { background:var(--sev-dis-bg);color:var(--sev-dis-fg);border:1px solid var(--sev-dis-bd) }
 .zbx-sev-5 { background:var(--sev-crit-bg);color:var(--sev-crit-fg);border:1px solid var(--sev-crit-bd);font-weight: 600 }
-.zbx-agg-hfbadge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-danger-soft);color:var(--c-danger);border:1px solid var(--c-danger) }
-.zbx-agg-noisebadge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-soft-bg);color:var(--c-text-sub);border:1px solid var(--c-border) }
+.zbx-agg-hfbadge { display:inline-block;height:20px;line-height:20px;padding:0 6px;border-radius: 0;font-size:12px;font-weight:400;background:var(--c-danger-soft);color:var(--c-danger) }
+.zbx-agg-noisebadge { display:inline-block;height:20px;line-height:20px;padding:0 6px;border-radius: 0;font-size:12px;font-weight:400;background:var(--c-tag-bg);color:var(--c-text-sub) }
 :deep(.zbx-agg-row-noise) { opacity:0.6 }
-.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:8px 0;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0;font-size:11px;color:var(--c-text-sub);cursor:pointer }
+.zbx-noise-fold { display:flex;align-items:center;gap:6px;margin:8px 0;padding:8px 12px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;font-size:12px;color:var(--c-text-sub);cursor:pointer }
 .zbx-noise-fold:hover { background:var(--c-hover-bg) }
-.zbx-noise-ico { font-size:12px }
-.zbx-noise-toggle { margin-left:auto;color:var(--c-blue);font-weight:600 }
+.zbx-noise-ico { font-size:14px;color:var(--c-warning-text) }
+.zbx-noise-toggle { margin-left:auto;display:inline-flex;align-items:center;gap:4px;color:var(--c-blue-deep);font-weight:400 }
 .zbx-noise-detail { margin-bottom:8px;padding:6px 10px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
-.zbx-noise-item { padding:4px 0;font-size:11px;color:var(--c-text-sub);border-bottom:1px dashed var(--c-border) }
+.zbx-noise-item { padding:4px 0;font-size:12px;color:var(--c-text-sub);border-bottom:1px dashed var(--c-border) }
 .zbx-noise-item:last-child { border-bottom:none }
 .zbx-noise-head { display:flex;align-items:center;gap:6px }
 .zbx-noise-name { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .zbx-noise-hosts { display:flex;flex-wrap:wrap;gap:4px;margin-top:4px }
-.zbx-noise-host { font-size:10px;background:var(--c-card);color:var(--c-text-sub);padding:1px 6px;border-radius: 0;border:1px solid var(--c-border) }
-.ai-config-bar { display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;background:rgba(124,58,237,0.04);border:1px solid rgba(124,58,237,0.14);border-radius: 0;font-size:12px;color:var(--c-text-sub) }
+.zbx-noise-host { font-size:12px;background:var(--c-card);color:var(--c-text-sub);padding:0 6px;height:20px;line-height:18px;border-radius: 0;border:1px solid var(--c-border) }
+.ai-config-bar { display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 12px;padding:8px 12px;background:var(--c-purple-soft);border:1px solid var(--c-border);border-left:3px solid var(--c-purple);border-radius: 0;font-size:12px;color:var(--c-text-sub) }
 .ai-config-title { font-weight: 600;color:var(--c-purple);font-size:12px }
 .ai-config-item { display:inline-flex;align-items:center;gap:6px;cursor:pointer }
-.ai-config-hint { margin-left:auto;font-size:11px;color:var(--c-text-muted) }
-.ai-stale-hint { display:inline-block;margin-top:6px;padding:1px 8px;border-radius: 0;font-size:11px;font-weight:600;color:var(--c-text);background:var(--c-warn-soft);border:1px solid var(--c-warning) }
-.ai-badge { display:inline-block;margin-right:6px;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);vertical-align:middle }
+.ai-config-hint { margin-left:auto;font-size:12px;color:var(--c-text-muted) }
+.ai-stale-hint { display:inline-block;margin-top:6px;height:24px;line-height:24px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;color:var(--c-text);background:var(--c-warn-soft) }
+.ai-badge { margin-right:6px;vertical-align:middle }
 </style>

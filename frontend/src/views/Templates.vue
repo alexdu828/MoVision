@@ -54,7 +54,7 @@
           <template v-if="row.schedule_names?.length">
             <el-tag v-for="(name, i) in row.schedule_names" :key="i" size="small" type="info" style="margin:1px 2px">{{ name }}</el-tag>
           </template>
-          <span v-else style="color:var(--c-text-muted);font-size:11px">—</span>
+          <span v-else style="color:var(--c-text-muted);font-size:12px">—</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="210" fixed="right">

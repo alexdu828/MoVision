@@ -15,7 +15,7 @@
     </el-table-column>
     <el-table-column label="上次执行" width="110">
       <template #default="{ row }">
-        <span class="mono" style="font-size:11px">{{ fmtShort(row.last_run_at) }}</span>
+        <span class="mono" style="font-size:12px">{{ fmtShort(row.last_run_at) }}</span>
         <el-tooltip v-if="row.last_run_status === 'failed' && row.last_run_error" :content="row.last_run_error" placement="top">
           <div><el-tag size="small" type="danger">失败</el-tag></div>
         </el-tooltip>
@@ -24,7 +24,7 @@
       </template>
     </el-table-column>
     <el-table-column label="下次执行" width="90">
-      <template #default="{ row }"><span class="mono" style="font-size:11px">{{ row.enabled ? fmtShort(row.next_run_at) : '—' }}</span></template>
+      <template #default="{ row }"><span class="mono" style="font-size:12px">{{ row.enabled ? fmtShort(row.next_run_at) : '—' }}</span></template>
     </el-table-column>
     <el-table-column label="启用" width="55" align="center">
       <template #default="{ row }">
@@ -84,5 +84,5 @@ function cronText(row: any) {
 
 <style scoped>
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace }
-.sub { font-size:10px;color:var(--c-text-muted) }
+.sub { font-size:12px;color:var(--c-text-muted) }
 </style>

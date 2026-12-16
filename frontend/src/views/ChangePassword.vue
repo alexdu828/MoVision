@@ -82,21 +82,29 @@ function logout() {
 
 <style scoped>
 .cp-container {
-  height: 100dvh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--c-bg, #f0f4f9);
+  padding: 24px;
+  background: var(--c-bg);
 }
 .cp-card {
   width: 420px;
-  padding: 40px;
+  max-width: 100%;
+  padding: 40px 32px;
   background: var(--c-card);
   border-radius: 0;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.06);
-  border: 1px solid var(--c-border, #e4eaf3);
+  border: 1px solid var(--c-border);
 }
-.cp-header { text-align: center; margin-bottom: 24px; }
-.cp-header h1 { font-size: 20px; font-weight: 600; color: var(--c-text, #1a2332); margin-bottom: 8px; }
-.subtitle { color: var(--c-text-muted, #96aabf); font-size: 13px; }
+.cp-header { text-align: center; margin-bottom: 28px; }
+.cp-header h1 {
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--c-heading);
+  margin: 0 0 8px;
+}
+.subtitle { color: var(--c-text-muted); font-size: 14px; line-height: 20px; margin: 0; }
 </style>

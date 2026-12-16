@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page-container">
     <PageHeader title="用户管理" desc="管理巡检系统本地账号、角色与密码">
       <template #actions>
         <el-button type="primary" @click="openCreate">新增用户</el-button>
@@ -271,6 +271,5 @@ onMounted(load)
 </script>
 
 <style scoped>
-.page { padding: 20px; }
 .table-card { border: 1px solid var(--c-border); }
 </style>

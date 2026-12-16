@@ -111,7 +111,9 @@
   --c-soft-bg:   #F4F4F4;
   --c-tag-bg:    #E0E0E0;
   --c-stripe-bg: #F4F4F4;
-  --c-table-head-bg:#F4F4F4; /* 表头 Gray 10（DESIGN-NOTES） */
+  --c-table-head-bg:#E0E0E0; /* 表头 Gray 20（Carbon DataTable 标准头底色） */
+  --c-table-head-border:#8D8D8D; /* 表头下分隔线 Gray 50（Carbon DataTable） */
+  --shadow-overlay: 0 2px 6px rgba(0,0,0,0.3); /* Carbon 浮层阴影（下拉/弹出/对话框） */
 
   /* 滚动条 */
   --c-scrollbar: #C6C6C6;  /* Gray 30 */
@@ -185,6 +187,7 @@
   --el-border-radius-small: 0 !important;
   --el-border-radius-round: 0 !important;
   --el-component-size: 40px !important;  /* Carbon 控件高度 40px：--el-input-height 等随之（输入/选择/日期） */
+  --el-component-size-small: 32px !important;  /* Carbon xs 控件高度 32px（小号按钮/输入框） */
   --el-input-border-radius: 0 !important;
   /* Carbon 产品式输入框: Gray 10 底 + 1px Gray 50 边框 */
   --el-input-bg-color: #F4F4F4 !important;
@@ -243,7 +246,9 @@
   --c-soft-bg:   #333333;
   --c-tag-bg:    #393939;  /* g80 */
   --c-stripe-bg: #1E1E1E;
-  --c-table-head-bg:#333333;
+  --c-table-head-bg:#393939; /* g80 表头（Carbon dark DataTable） */
+  --c-table-head-border:#6F6F6F; /* g60 表头下分隔线 */
+  --shadow-overlay: 0 2px 6px rgba(0,0,0,0.5); /* Carbon 浮层阴影（dark） */
 
   /* 滚动条 */
   --c-scrollbar: #393939;  /* g80 */
@@ -298,11 +303,11 @@
 html, body, #app {
   height: 100%;
   font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 13px;
+  font-size: 14px;  /* Carbon body-01：14px / 20px */
   color: var(--c-text);
   background: var(--c-bg);
   -webkit-font-smoothing: antialiased;
-  line-height: 1.5;
+  line-height: 1.4286;
 }
 
 a { color: var(--c-blue); text-decoration: none; }
@@ -329,15 +334,16 @@ a:hover { opacity: 0.85; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 52px;
+  min-height: 56px;
   border-bottom: 1px solid var(--c-border) !important;
-  padding: 14px 20px !important;
+  padding: 16px 20px !important;
   font-weight: 600;
-  font-size: 15px;  /* 统一 PanelHeader 15/600（与 :796 span 规则、Dashboard panel-title 一致；P4 裁决） */
+  font-size: 16px;  /* Carbon heading-compact 16/600，与 PageHeader 20/600 构成层级 */
 }
-.el-button { font-weight: 400 !important; font-size: 14px !important; }
-.el-button--small { font-size: 12px !important; }
-/* Carbon 默认控件高度 40px；small 保持 24px、large 40px、link 随文本 */
+.el-button { font-weight: 400 !important; font-size: 14px !important; letter-spacing: 0.16px; }
+/* Carbon 按钮：默认 40px / small 32px / large 48px / link 随文本 */
+.el-button--small { font-size: 12px !important; height: 32px; padding: 0 12px; letter-spacing: 0.32px; }
+.el-button--large { height: 48px; }
 .el-button:not(.el-button--small):not(.el-button--large):not(.is-link) {
   height: 40px;
 }
@@ -356,14 +362,14 @@ a:hover { opacity: 0.85; }
   --el-button-active-text-color: #161616 !important;
 }
 .el-table th.el-table__cell {
-  background: var(--c-table-head-bg) !important;
+  background: var(--c-table-head-bg) !important;  /* Carbon DataTable 表头 Gray 20（dark g80） */
   color: var(--c-text) !important;
   font-weight: 600 !important;
   font-size: 14px !important;  /* Carbon 表头 14px/600（密度门控：用户已确认） */
   padding: 12px 0 !important;  /* 表头行高 48px = 12+23+12+1 */
   text-transform: none;
-  letter-spacing: 0;
-  border-bottom: 1px solid var(--c-border) !important;
+  letter-spacing: 0.16px;
+  border-bottom: 1px solid var(--c-table-head-border) !important;
 }
 .el-table td.el-table__cell {
   font-size: 12px !important;
@@ -384,29 +390,32 @@ a:hover { opacity: 0.85; }
   font-weight: 400 !important;
   font-size: 12px !important;
   letter-spacing: 0.32px;  /* Carbon 12px 微字距 */
-  border: 1px solid transparent !important;
-  font-family: 'IBM Plex Mono', monospace !important;
+  border: none !important;  /* Carbon Tag：无描边，仅浅色底 + 深色文字 */
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px;
+}
+.el-tag--small {
+  height: 20px !important;
+  line-height: 20px !important;
+  padding: 0 8px !important;
 }
 .el-tag .el-tag__close { font-size: 12px !important; }
 .el-tag--success {
   background: var(--c-ok-soft) !important;
   color: var(--c-ok-deep) !important;  /* Green 70 文字于 Green 10 底（AA 6.4:1） */
-  border-color: var(--c-tag-ok-border, rgba(36,161,72,0.35)) !important;
 }
 .el-tag--warning {
   background: var(--c-warn-soft) !important;
   color: var(--c-text) !important;  /* 黄底上 ink 文字（报表 warning pill 规范） */
-  border-color: var(--c-tag-warning-border, rgba(241,194,27,0.45)) !important;
 }
 .el-tag--danger {
   background: var(--c-danger-soft) !important;
   color: var(--c-danger) !important;
-  border-color: var(--c-tag-danger-border, rgba(218,30,40,0.35)) !important;
 }
 .el-tag--info {
   background: var(--c-blue-soft) !important;  /* info = 蓝色 pill（purple 退居 AI 装饰） */
   color: var(--c-blue-deep) !important;
-  border-color: var(--c-tag-info-border, rgba(15,98,254,0.30)) !important;
 }
 /* Carbon dark pill 文字（OD soft 实色底上提对比至 AA）：danger #FF8389 / warning 亮黄 */
 [data-theme="dark"] .el-tag--danger { color: #FF8389 !important; }
@@ -527,22 +536,47 @@ a:hover { opacity: 0.85; }
 }
 [data-theme="dark"] .el-pagination .el-pager li:hover { background: #393939 !important; }
 
-/* ─── Carbon 对话框: 标题 16px/600 + 头尾 hairline 分隔（文档 1.4）─── */
-.el-dialog__title {
+/* ─── Carbon 对话框 / 抽屉: 标题 16px/600 + 头尾 hairline 分隔 + 统一内边距（文档 1.4）─── */
+.el-dialog__title,
+.el-drawer__title {
   font-size: 16px !important;
   font-weight: 600 !important;
-  color: var(--c-text);
+  color: var(--c-heading);
 }
-.el-dialog__header { border-bottom: 1px solid var(--c-border); }
-.el-dialog__footer { border-top: 1px solid var(--c-border); }
+.el-dialog__header {
+  border-bottom: 1px solid var(--c-border);
+  padding: 16px 20px !important;
+  margin-right: 0 !important;
+}
+.el-dialog__headerbtn { top: 8px; right: 8px; width: 40px; height: 40px; }
+.el-dialog__body { padding: 20px !important; }
+.el-dialog__footer { border-top: 1px solid var(--c-border); padding: 12px 20px 16px !important; }
+.el-drawer__header {
+  margin-bottom: 0 !important;
+  padding: 16px 20px !important;
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-heading);
+}
+.el-drawer__body { padding: 20px !important; }
+.el-drawer__footer { padding: 12px 20px 16px !important; border-top: 1px solid var(--c-border); }
 
-/* ─── Carbon: 阴影仅浮动层（下拉/弹出/对话框） ─── */
+/* ─── Carbon: 阴影仅浮动层（下拉/弹出/对话框），亮/暗统一令牌 ─── */
 .el-popper.is-light,
 .el-dropdown__popper,
+.el-select__popper,
+.el-picker__popper,
+.el-popover.el-popper,
 .el-dialog {
-  box-shadow: 0 2px 6px rgba(0,0,0,0.3) !important;
+  box-shadow: var(--shadow-overlay) !important;
 }
-.el-dialog { border-radius: 0 !important; }
+.el-dialog { border-radius: 0 !important; padding: 0 !important; }
+.el-drawer { box-shadow: var(--shadow-overlay) !important; }
+
+/* ─── 表单标签 / 单选复选：Carbon 14px 标签、方形复选 ─── */
+.el-form-item__label { font-size: 14px !important; color: var(--c-text-sub) !important; }
+.el-checkbox__inner { border-radius: 0 !important; }
+.el-empty__description p { font-size: 14px; color: var(--c-text-muted); }
+.el-message { border-radius: 0 !important; box-shadow: var(--shadow-overlay) !important; }
 
 /* ─── 深色主题增强 ─── */
 
@@ -703,9 +737,41 @@ a:hover { opacity: 0.85; }
 
 /* v1.9.2：内容区随视口自适应全宽（移除 1680px 居中限制——宽屏下两侧留白被反馈为
    “中间区域不自适应”，且暗色下中央孤岛观感差）；仅表单类内部限宽保留可读性 */
-.page-container { padding: 24px 28px; width: 100%; }
-@media (max-width: 768px) { .page-container { padding: 14px 12px; } }
-.card-margin { margin-bottom: 14px; }
+.page-container { padding: 24px 28px 32px; width: 100%; }
+@media (max-width: 768px) { .page-container { padding: 16px 12px 24px; } }
+.card-margin { margin-bottom: 16px; }
+
+/* ─── 统一区块头（以巡检计划页为基准）：标题 16/600 + 说明 12 + 右侧工具条 ─── */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.section-head-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.section-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; color: var(--c-heading); letter-spacing: 0; }
+.section-sub { font-size: 12px; line-height: 20px; color: var(--c-text-muted); }
+.section-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.section-note { font-size: 12px; color: var(--c-warning-text); font-weight: 600; }
+/* 只读/次要文本 */
+.text-muted { color: var(--c-text-muted); }
+.text-sub { color: var(--c-text-sub); }
+/* AI 标识（Carbon Purple 浅底无描边，全站唯一来源） */
+.ai-badge {
+  display: inline-block;
+  vertical-align: middle;
+  padding: 0 8px;
+  height: 20px;
+  line-height: 20px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.32px;
+  background: var(--c-purple-soft);
+  color: var(--c-purple);
+}
 
 .stat-value {
   font-size: 28px;
@@ -715,11 +781,10 @@ a:hover { opacity: 0.85; }
   letter-spacing: -1px;
 }
 .stat-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--c-text-muted);
   margin-top: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.32px;
 }
 
 .color-healthy  { color: var(--c-ok); }
@@ -795,15 +860,15 @@ a:hover { opacity: 0.85; }
 .cell-ops {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   white-space: nowrap;
 }
 .cell-ops .el-button.is-link {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 400;
-  line-height: 1;  /* 锁行盒，防继承 .cell 的 23px 行高撑行 */
-  min-height: 23px;  /* ≤ 表行 line-box 23 保 48px 行高（26 实测会把行撑到 51） */
-  padding: 0 6px;
+  line-height: 1;
+  min-height: 24px;
+  padding: 0 8px;
   border-radius: 0;
   margin: 0 !important;
 }
@@ -826,14 +891,14 @@ a:hover { opacity: 0.85; }
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-weight: 600;
   font-size: 20px;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   color: var(--c-heading);
-  line-height: 1.3;
+  line-height: 28px;
 }
 
 /* 卡片头副标题（Reports 等 ch-sub） */
 .ch-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--c-text-muted);
   font-weight: 400;
   margin-left: 2px;
@@ -841,7 +906,7 @@ a:hover { opacity: 0.85; }
 
 .el-card__header > span {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--c-heading);
 }
@@ -878,6 +943,28 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
   /* border-card 标签头底色 → 深色 */
   --el-tabs-card-header-bg: #161616 !important;
 }
+.el-tabs--border-card {
+  border-color: var(--c-border) !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+.el-tabs--border-card > .el-tabs__header {
+  background: var(--c-soft-bg) !important;
+  border-bottom: 1px solid var(--c-border) !important;
+}
+.el-tabs--border-card > .el-tabs__header .el-tabs__item {
+  height: 48px;
+  line-height: 48px;
+  font-size: 14px;
+  color: var(--c-text-sub) !important;
+  border-right: 1px solid var(--c-border) !important;
+}
+.el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active {
+  color: var(--c-blue-deep) !important;
+  background: var(--c-card) !important;
+  font-weight: 600;
+}
+.el-tabs--border-card > .el-tabs__content { padding: 24px !important; }
 [data-theme="dark"] .el-tabs--border-card {
   background-color: #161616 !important;
   border-color: #393939 !important;
@@ -1047,7 +1134,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 [data-theme="dark"] .el-dialog {
   background: #262626 !important;
   border: 1px solid #393939 !important;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.6) !important;
+  box-shadow: var(--shadow-overlay) !important;
 }
 [data-theme="dark"] .el-dialog__header {
   border-bottom: 1px solid #393939 !important;
@@ -1082,14 +1169,14 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 
 /* --- el-form-item label --- */
 [data-theme="dark"] .el-form-item__label {
-  color: #8d8d8d !important;
+  color: #c6c6c6 !important;
 }
 
 /* --- el-dropdown-menu --- */
 [data-theme="dark"] .el-dropdown-menu {
   background: #262626 !important;
   border-color: #393939 !important;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.5) !important;
+  box-shadow: var(--shadow-overlay) !important;
 }
 [data-theme="dark"] .el-dropdown-menu__item {
   color: #f4f4f4 !important;
@@ -1297,7 +1384,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
 [data-theme="dark"] .el-message {
   background: #262626 !important;
   border-color: #393939 !important;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.5) !important;
+  box-shadow: var(--shadow-overlay) !important;
 }
 [data-theme="dark"] .el-message-box {
   background: #262626 !important;

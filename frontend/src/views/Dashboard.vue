@@ -1,14 +1,8 @@
 <template>
   <div class="page-container">
-    <!-- 页面标题（Figma: h1 + 说明） -->
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">巡检概览</h1>
-        <p class="page-sub">Zabbix 智能巡检平台 · 实时数据更新</p>
-      </div>
-    </div>
+    <PageHeader title="巡检概览" desc="Zabbix 智能巡检平台 · 实时数据更新" />
 
-    <!-- KPI 指标卡（Figma: 语义色光晕卡片 + IBM Plex Sans 大数字 + 状态徽章） -->
+    <!-- KPI 指标卡（Carbon tile：语义色顶条 + 大数字 + 浅底标签） -->
     <div class="kpi-grid">
       <div class="kpi" :class="kpi1.cls">
         <div class="kpi-label">{{ kpi1.label }}</div>
@@ -96,7 +90,7 @@
                 <span class="sp-num" :style="{ color: scoreColor(latestTask.overall_score) }">{{ latestTask.overall_score ?? '—' }}</span>
               </span>
             </div>
-            <button class="ghost-btn" @click="openReport(latestTask)">查看完整报告 →</button>
+            <el-button class="btn-block" @click="openReport(latestTask)">查看完整报告 →</el-button>
           </div>
           <div class="panel-body empty" v-else>暂无巡检记录</div>
         </div>
@@ -135,8 +129,8 @@
               <span class="ov-note">全局综合周/月报按周期调度另发</span>
             </div>
             <div class="ov-actions">
-              <button class="pill-btn" @click="$router.push('/reports')">报告中心 →</button>
-              <button class="pill-btn" @click="$router.push('/plans')">管理计划 →</button>
+              <el-button link type="primary" @click="$router.push('/reports')">报告中心 →</el-button>
+              <el-button link @click="$router.push('/plans')">管理计划 →</el-button>
             </div>
           </div>
         </div>
@@ -150,7 +144,7 @@
           <div class="panel-title">近期巡检与全局报告</div>
           <div class="panel-sub">巡检结果汇总</div>
         </div>
-        <button class="brand-btn" @click="$router.push('/templates')">+ 新建巡检</button>
+        <el-button type="primary" @click="$router.push('/templates')"><el-icon><Plus /></el-icon>新建巡检</el-button>
       </div>
       <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
         <el-table-column prop="template_name" label="任务名称" min-width="160">
@@ -213,9 +207,9 @@ import * as echarts from 'echarts/core'
 import { LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { graphic } from 'echarts/core'
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 import { inspectionAPI, reportAPI } from '@/api'
+import PageHeader from '@/components/PageHeader.vue'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
 import { useScoreColor } from '@/composables/useScoreColor'
@@ -354,7 +348,7 @@ function initTrendChart() {
         const c = v >= 80 ? (dark ? '#42BE65' : '#24A148') : v >= 60 ? (dark ? '#F1C21B' : '#8E6A00') : (dark ? '#FA4D56' : '#DA1E28')
         const lv = v >= 80 ? '正常' : v >= 60 ? '告警' : '严重'
         const color = dark ? '#C6C6C6' : '#525252'
-        return `<div style="font-size:11px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
+        return `<div style="font-size:12px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
           `<div style="font-size:13px;font-weight:600;color:${dark ? '#F4F4F4' : '#161616'}">健康度 ` +
           `<b style="color:${c};font-family:'IBM Plex Sans','MiSans',sans-serif;font-weight: 600">${v} 分</b> · ${lv}</div>`
       },
@@ -395,12 +389,7 @@ function initTrendChart() {
       data: scores,
       lineStyle: { width: 2, color: lineColor },
       itemStyle: { color: lineColor, borderColor: dark ? '#262626' : '#ffffff', borderWidth: 1.5 },
-      areaStyle: {
-        color: new graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: areaTop },
-          { offset: 1, color: dark ? 'rgba(69,137,255,0)' : 'rgba(15,98,254,0)' },
-        ]),
-      },
+      areaStyle: { color: areaTop, opacity: 0.6 },
       markLine: {
         silent: true,
         symbol: 'none',
@@ -516,23 +505,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-.page-title {
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--c-heading);
-  line-height: 1.2;
-}
-.page-sub { font-size: 14px; color: var(--c-text-sub); margin-top: 4px; }
-
-/* ─── KPI 指标卡 ─── */
+/* ─── KPI 指标卡（Carbon tile） ─── */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -543,12 +516,12 @@ onUnmounted(() => {
   position: relative;
   overflow: hidden;
   border-radius: 0;
-  padding: 18px 20px 14px;
+  padding: 20px 20px 16px;
   background: var(--c-card);
   border: 1px solid var(--c-border);
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.15s ease-out;
 }
-.kpi:hover { border-color: var(--c-active-border); }
+.kpi:hover { border-color: var(--c-blue); }
 /* Carbon KPI 卡：实色卡片 + 3px 语义顶条（OD 规格），无光晕装饰 */
 .kpi::before {
   content: '';
@@ -563,17 +536,17 @@ onUnmounted(() => {
 .kpi-muted::before { background: var(--c-text-muted); }
 
 .kpi-label {
-  font-size: 11px;
-  color: var(--c-text-muted);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--c-text-sub);
+  letter-spacing: 0.32px;
+  margin-bottom: 8px;
 }
 .kpi-value {
-  font-family: 'IBM Plex Mono', Menlo, monospace;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 34px;
-  font-weight: 500;
-  line-height: 1;
+  font-weight: 600;
+  line-height: 40px;
   letter-spacing: 0;
 }
 .kpi-ok .kpi-value    { color: var(--c-ok); }
@@ -581,31 +554,29 @@ onUnmounted(() => {
 .kpi-err .kpi-value   { color: var(--c-danger); }
 .kpi-muted .kpi-value { color: var(--c-text-muted); }
 
+/* 与全站 Carbon Tag 同语言：无描边、浅底深字、12px */
 .kpi-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  height: 24px;
   margin-top: 12px;
-  padding: 3px 10px;
+  padding: 0 8px;
   border-radius: 0;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  border: 1px solid currentColor;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+  border: none;
 }
-.kpi-ok .kpi-badge    { color: var(--c-ok-deep); background: color-mix(in srgb, var(--c-ok) 12%, transparent); }
-.kpi-warn .kpi-badge  { color: var(--c-text); background: color-mix(in srgb, var(--c-warning) 12%, transparent); border-color: var(--c-warning); }
-.kpi-warn .kpi-badge i { background: var(--c-warning); }
-.kpi-err .kpi-badge   { color: var(--c-danger);  background: color-mix(in srgb, var(--c-danger) 12%, transparent); }
-.kpi-muted .kpi-badge { color: var(--c-text-muted); background: transparent; }
-.kpi-badge i {
-  width: 5px; height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
+.kpi-ok .kpi-badge    { color: var(--c-ok-deep); background: var(--c-ok-soft); }
+.kpi-warn .kpi-badge  { color: var(--c-text); background: var(--c-warn-soft); }
+[data-theme="dark"] .kpi-warn .kpi-badge { color: var(--c-warning-text); }
+.kpi-err .kpi-badge   { color: var(--c-danger); background: var(--c-danger-soft); }
+.kpi-muted .kpi-badge { color: var(--c-text-muted); background: var(--c-tag-bg); }
+.kpi-badge i { display: none; }
 .kpi-sub {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--c-text-muted);
 }
 
@@ -638,13 +609,14 @@ onUnmounted(() => {
 }
 .panel-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
   color: var(--c-heading);
 }
-.panel-sub { font-size: 11px; color: var(--c-text-muted); margin-top: 2px; }
+.panel-sub { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-top: 2px; }
 .panel-body { padding: 16px 20px; }
-.panel-body.empty { text-align: center; color: var(--c-text-muted); font-size: 13px; padding: 28px; }
+.panel-body.empty { text-align: center; color: var(--c-text-muted); font-size: 14px; padding: 28px; }
 
 /* 左列：健康度趋势 + 问题数量（flex 填充，与右 rail 等高，消除趋势图下方空块） */
 .dash-left {
@@ -660,13 +632,16 @@ onUnmounted(() => {
 .issue-chart { flex: 1; width: 100%; min-height: 64px; }
 
 .live-chip {
-  padding: 3px 10px;
+  display: inline-block;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px;
   border-radius: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--c-blue);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.32px;
+  color: var(--c-blue-deep);
   background: var(--c-blue-soft);
-  border: 1px solid var(--c-blue-mid);
 }
 
 /* 趋势图例 */
@@ -675,13 +650,11 @@ onUnmounted(() => {
   gap: 16px;
   margin-top: 6px;
 }
-.lg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--c-text-muted); }
-.lg-line { width: 18px; height: 2px; border-radius: 0; display: inline-block; }
-.lg-actual { background: #0F62FE; }
-[data-theme="dark"] .lg-actual { background: #4589FF; }
-.lg-ok { background: #24A148; }
-[data-theme="dark"] .lg-ok { background: #42BE65; }
-.lg-warn { background: #F1C21B; }
+.lg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-muted); }
+.lg-line { width: 16px; height: 2px; border-radius: 0; display: inline-block; }
+.lg-actual { background: var(--c-blue); }
+.lg-ok { background: var(--c-ok); }
+.lg-warn { background: var(--c-warning); }
 
 /* 最新巡检 KV */
 .kv-row {
@@ -692,23 +665,8 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--c-border);
 }
 .kv-k { font-size: 12px; color: var(--c-text-muted); }
-.kv-v { font-size: 12px; color: var(--c-text); font-weight: 400; }
-
-.ghost-btn {
-  margin-top: 14px;
-  width: 100%;
-  padding: 9px 0;
-  border-radius: 0;
-  cursor: pointer;
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--c-blue-soft);
-  border: 1px solid var(--c-blue-mid);
-  color: var(--c-blue);
-  transition: all 0.15s;
-}
-.ghost-btn:hover { border-color: var(--c-blue); }
+.kv-v { font-size: 14px; color: var(--c-text); font-weight: 400; }
+.btn-block { width: 100%; margin-top: 16px; }
 
 /* 今日报告 */
 .mini-stats {
@@ -719,28 +677,28 @@ onUnmounted(() => {
 }
 .mini-stat {
   text-align: center;
-  padding: 10px 6px;
+  padding: 12px 6px 10px;
   border-radius: 0;
-  background: var(--c-blue-soft);
+  background: var(--c-soft-bg);
   border: 1px solid var(--c-border);
 }
 .mini-stat b {
   display: block;
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 600;
-  color: var(--c-blue);
-  line-height: 1.2;
+  color: var(--c-heading);
+  line-height: 28px;
 }
-.mini-stat span { font-size: 10px; color: var(--c-text-muted); }
+.mini-stat span { font-size: 12px; color: var(--c-text-muted); }
 .ov-lines { display: flex; flex-direction: column; gap: 2px; }
 .ov-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); }
 .ov-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-time { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--c-text-muted); }
-.ov-more { font-size: 11px; color: var(--c-text-muted); }
+.ov-time { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--c-text-muted); }
+.ov-more { font-size: 12px; color: var(--c-text-muted); }
 .ov-dot { font-weight: 600; }
-.ov-dot.ok { color: var(--c-ok); }
-.ov-dot.pending { color: var(--c-warning); }
+.ov-dot.ok { color: var(--c-ok-deep); }
+.ov-dot.pending { color: var(--c-warning-text); }
 .ov-foot {
   margin-top: 10px;
   font-size: 12px;
@@ -748,19 +706,8 @@ onUnmounted(() => {
   line-height: 1.8;
 }
 .ov-foot b { color: var(--c-text); }
-.ov-note { margin-left: 6px; font-weight: 400; font-size: 11px; color: var(--c-text-muted); }
-.ov-actions { display: flex; gap: 8px; margin-top: 10px; }
-.pill-btn {
-  flex: 1;
-  padding: 6px 0;
-  border-radius: 0;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 400;
-  background: var(--c-blue-soft);
-  border: 1px solid var(--c-blue-mid);
-  color: var(--c-blue);
-}
+.ov-note { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--c-text-muted); }
+.ov-actions { display: flex; gap: 4px; margin-top: 12px; margin-left: -8px; }
 
 /* ─── 近期巡检表格 ─── */
 .table-panel { margin-bottom: 4px; }
@@ -773,23 +720,24 @@ onUnmounted(() => {
 .mono-cell.num { font-weight: 600; color: var(--c-text-secondary); }
 /* .num.warn-num：与 .mono-cell.num 同特异性且靠后，确保语义色生效 */
 .num.warn-num { color: var(--c-warning-text); font-weight: 600; }
-.num.ok-num { color: var(--c-ok); font-weight: 600; }
-.dash { color: var(--c-ok); font-size: 12px; }
+.num.ok-num { color: var(--c-ok-deep); font-weight: 600; }
+.dash { color: var(--c-text-muted); font-size: 12px; }
 
+/* 与全站 Carbon Tag 同语言：无描边、浅底深字、12px、24px 高（保 48px 表行） */
 .src-tag {
   display: inline-block;
-  padding: 2px 10px;
+  vertical-align: top;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px;
   border-radius: 0;
-  vertical-align: top; /* 消除 inline-block 基线抬行：保 48px 行高（实测 A 方案） */
-  line-height: 17px; /* Carbon 表行 48px：芯片总高 23px = 17 + 2×2 padding + 2×1 border */
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.32px;
   background: var(--c-blue-soft);
-  border: 1px solid var(--c-blue-mid);
-  color: var(--c-blue);
+  color: var(--c-blue-deep);
 }
-.src-manual { background: var(--c-purple-soft); border-color: var(--c-purple); color: var(--c-purple); }
+.src-manual { background: var(--c-purple-soft); color: var(--c-purple); }
 
 /* 健康评分胶囊（Figma ScorePill） */
 .score-pill {
@@ -815,42 +763,25 @@ onUnmounted(() => {
   transition: width 0.3s ease;
 }
 .sp-num {
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Mono', Menlo, monospace;
   font-weight: 600;
-  font-size: 13px;
-  min-width: 22px;
+  font-size: 12px;
+  min-width: 26px;
   text-align: right;
 }
 .crit-chip {
   display: inline-block;
-  padding: 2px 10px;
+  vertical-align: top;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px;
   border-radius: 0;
-  vertical-align: top; /* 同 .src-tag：保 48px 行高 */
-  line-height: 17px; /* 同 .src-tag：芯片 23px 封顶，保 48px 行高 */
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-family: 'IBM Plex Mono', Menlo, monospace;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--c-danger);
   background: var(--c-danger-soft);
-  border: 1px solid var(--c-tag-danger-border, rgba(244,63,94,0.3));
 }
-
-.brand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 16px;
-  border: none;
-  border-radius: 0;
-  cursor: pointer;
-  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff;
-  background: var(--gradient-brand);
-  box-shadow: var(--shadow-glow-primary);
-}
-.brand-btn:hover { filter: brightness(1.06); }
 
 @media (max-width: 1180px) {
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }

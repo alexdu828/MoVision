@@ -104,7 +104,7 @@
           <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
             class="biz-node" :class="{ selected: isNodeSelected(n) }"
             @pointerdown="onNodePointerDown(n, $event)">
-            <rect :width="NODE_W" :height="NODE_H" rx="10" class="node-box"
+            <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
               :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
             <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
             <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
@@ -150,7 +150,7 @@
               <el-select v-model="selectedNode.template_ids" multiple filterable placeholder="业务巡检按此执行" style="width:100%" @change="dirty = true">
                 <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
                   <span>{{ t.name }}</span>
-                  <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:11px">已禁用</span>
+                  <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:12px">已禁用</span>
                 </el-option>
               </el-select>
             </el-form-item>
@@ -979,7 +979,7 @@ onBeforeUnmount(() => {
 .chain-card { cursor: pointer; border: 1px solid var(--c-border); border-radius: 0; position: relative; transition: border-color .15s; }
 .chain-card:hover { border-color: var(--c-blue); }
 .chain-card-head { display: flex; align-items: center; gap: 8px; }
-.chain-name { font-weight: 600; font-size: 15px; color: var(--c-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-name { font-weight: 600; font-size: 16px; line-height: 24px; color: var(--c-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chain-desc { font-size: 12px; color: var(--c-text-muted); margin: 6px 0 10px; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chain-meta { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--c-text-sub); }
 .chain-nodes { color: var(--c-text-muted); }
@@ -992,7 +992,7 @@ onBeforeUnmount(() => {
 
 /* ===== 画布 ===== */
 .canvas-tip { font-size: 12px; color: var(--c-text-muted); margin-bottom: 10px; }
-.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background-color: var(--c-card); background-image: radial-gradient(circle, var(--c-canvas-dot) 1.5px, transparent 2px); background-size: 22px 22px; overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
+.canvas-wrap { position: relative; border: 1px solid var(--c-border); border-radius: 0; background-color: var(--c-card); overflow: auto; height: calc(100dvh - 250px); min-height: 420px; }
 .biz-canvas { display: block; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .biz-node { cursor: grab; }
@@ -1000,9 +1000,9 @@ onBeforeUnmount(() => {
 .node-box { fill: var(--c-card); stroke-width: 1.6; }
 .biz-node.selected .node-box { stroke-width: 2.4; }
 .node-name { font-size: 13px; font-weight: 600; fill: var(--c-text); }
-.node-sub { font-size: 11px; fill: var(--c-text-muted); }
+.node-sub { font-size: 12px; fill: var(--c-text-muted); }
 .node-score { font-size: 12px; font-weight: 600; }
-.node-root { font-size: 11px; font-weight: 600; fill: var(--c-blue); }
+.node-root { font-size: 12px; font-weight: 600; fill: var(--c-blue-deep); }
 .link-handle { fill: var(--c-blue-soft); stroke: var(--c-blue); stroke-width: 1.4; cursor: crosshair; }
 .link-handle:hover { fill: var(--c-blue-mid); }
 .biz-edge { stroke: var(--c-text-sub); stroke-width: 1.6; }
@@ -1023,13 +1023,13 @@ onBeforeUnmount(() => {
 .pv-name { color: var(--c-text-sub); }
 .pv-key { color: var(--c-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-empty { font-size: 12px; color: var(--c-text-muted); }
-.mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; }
+.mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .app-checks { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-soft-bg); }
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 0; padding: 3px 8px; font-size: 13px; }
 .edge-arrow { font-size: 12px; color: var(--c-text-muted); }
-.item-opt-key { float: right; color: var(--c-text-muted); font-size: 11px; margin-left: 8px; }
+.item-opt-key { float: right; color: var(--c-text-muted); font-size: 12px; margin-left: 8px; }
 .advanced-checks { width: 100%; margin-top: 4px; border-top: none; }
 .item-links { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .item-link-row { display: flex; align-items: center; gap: 6px; }

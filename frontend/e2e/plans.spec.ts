@@ -79,8 +79,8 @@ function mockApi(page: Page, seen: { putPlan?: any; putJob?: any }) {
 
 async function login(page: Page) {
   await page.goto('/login')
-  await page.getByLabel('账号').fill('admin')
-  await page.getByLabel('密码').fill('admin')
+  await page.locator('#account').fill('admin')
+  await page.locator('#password').fill('admin')
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await page.waitForURL('**/dashboard')
 }
@@ -135,7 +135,7 @@ test('PL5 发送日多选：每周三、五 渲染 + 行内展开默认可见', 
   await expect(row.getByText('09:00')).toBeVisible()
   // v1.6.2 行内展开：默认展开状态下即可看到各计划关联任务；
   // 周报计划无任务 → 展开区显示「尚未编排」警示
-  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '计划尚未编排到执行任务' })).toBeVisible()
+  await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '计划尚未编排到执行任务' }).first()).toBeVisible()
   // 计划行展开区内的编排说明引用多选周期文案（核心交易日报有 1 个任务）
   await expect(page.locator('.el-table__expanded-cell').filter({ hasText: '本计划自动编排 1 个执行任务' })
     .getByText('每日 18:30 发送')).toBeVisible()

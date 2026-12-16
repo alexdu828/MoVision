@@ -285,7 +285,7 @@ async function skip() {
   <div class="wizard-wrap">
     <el-card class="wizard-card" shadow="never" v-loading="loading">
       <div class="wizard-header">
-        <h2>欢迎使用 Zabbix 智能巡检</h2>
+        <h1>欢迎使用 Zabbix 智能巡检</h1>
         <p class="sub">首次使用，请完成基础配置后开始使用系统。Zabbix 连接与邮箱为推荐配置，AI 为可选项。</p>
       </div>
 
@@ -433,7 +433,7 @@ async function skip() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--el-bg-color-page, #f5f7fa);
+  background: var(--c-bg);
   padding: 24px;
 }
 .wizard-card {
@@ -441,13 +441,19 @@ async function skip() {
   max-width: 100%;
   border-radius: 0;
 }
-.wizard-header h2 {
+.wizard-header h1 {
   margin: 0 0 6px;
+  font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--c-heading);
 }
 .wizard-header .sub {
   margin: 0 0 8px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  color: var(--c-text-sub);
+  font-size: 14px;
 }
 .wizard-steps {
   margin: 16px 0 8px;
@@ -464,7 +470,7 @@ async function skip() {
   align-items: center;
   justify-content: space-between;
   margin-top: 16px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--c-border);
   padding-top: 16px;
 }
 .footer-right {

@@ -43,13 +43,13 @@
             </div>
             <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
               <el-input v-model="hostSearch" placeholder="搜索主机名..." prefix-icon="Search" clearable size="small" style="flex:1" />
-              <el-button size="small" text @click="addAllToChecklist" :disabled="!availableHosts.length" style="font-size:11px;color:var(--c-blue);flex-shrink:0">全选</el-button>
+              <el-button size="small" text @click="addAllToChecklist" :disabled="!availableHosts.length" style="color:var(--c-blue-deep);flex-shrink:0">全选</el-button>
             </div>
             <div style="flex: 1; overflow-y: auto; padding: 4px 0">
               <div v-for="host in availableHosts" :key="host.hostid" class="host-item" :class="{ 'host-item-selected': _selectedHostSet.has(Number(host.hostid)) }" @click="addToChecklist(host)">
                 <div style="display: flex; align-items: center; gap: 8px">
                   <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
-                  <span style="font-size: 11px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                  <span style="font-size: 12px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
                 </div>
                 <el-tag :type="host.status === '0' ? 'success' : 'danger'" size="small">&#9679;</el-tag>
               </div>
@@ -67,13 +67,13 @@
             </div>
             <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
               <el-input v-model="checklistSearch" placeholder="搜索已选设备..." prefix-icon="Search" clearable size="small" style="flex:1" />
-              <el-button size="small" text @click="removeAllFromChecklist" :disabled="!checklist.length" style="font-size:11px;color:var(--c-red);flex-shrink:0">清空</el-button>
+              <el-button size="small" text @click="removeAllFromChecklist" :disabled="!checklist.length" style="color:var(--c-danger);flex-shrink:0">清空</el-button>
             </div>
             <div style="flex: 1; overflow-y: auto; padding: 4px 0">
               <div v-for="host in filteredChecklist" :key="host.hostid" class="host-item host-item-checked" @click="removeFromChecklist(host)">
                 <div style="display: flex; align-items: center; gap: 8px">
                   <span style="font-weight: 600; font-size: 13px">{{ host.name || host.host }}</span>
-                  <span style="font-size: 11px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
+                  <span style="font-size: 12px; color: var(--c-text-muted)">{{ host.interfaces?.[0]?.ip || '' }}</span>
                 </div>
                 <el-tag type="success" size="small">&#10003;</el-tag>
               </div>
@@ -204,9 +204,9 @@
                   <el-tooltip content="将 Zabbix 返回的原始数值映射为报表中显示的文字，如在线状态 1→在线、0→离线" placement="top">
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                       <template v-for="(m, mi) in (check.value_map || [])" :key="mi">
-                        <span style="font-size:11px;color:var(--c-text-sub)">值</span>
+                        <span style="font-size:12px;color:var(--c-text-sub)">值</span>
                         <el-input v-model="m.value" size="small" placeholder="值" style="width:60px" />
-                        <span style="font-size:11px;color:var(--c-text-sub)">→</span>
+                        <span style="font-size:12px;color:var(--c-text-sub)">→</span>
                         <el-input v-model="m.label" size="small" placeholder="显示" style="width:80px" />
                         <el-button size="small" type="danger" link @click="check.value_map.splice(mi,1)">✕</el-button>
                       </template>
@@ -553,5 +553,5 @@ onMounted(async () => {
 .drag-handle { cursor: grab; opacity: 0.5; transition: opacity 0.15s }
 .drag-handle:hover { opacity: 1 }
 .dragging { opacity: 0.3 }
-.drag-over .el-card { border-color: var(--c-blue) !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.15) !important }
+.drag-over .el-card { border-color: var(--c-blue) !important; outline: 2px solid var(--c-blue); outline-offset: -2px; background: var(--c-blue-soft) !important }
 </style>

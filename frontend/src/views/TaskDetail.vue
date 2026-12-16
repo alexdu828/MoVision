@@ -1,9 +1,9 @@
 <template>
   <div class="page-container">
-    <div class="card-margin" style="display: flex; align-items: center; justify-content: space-between">
-      <div style="display: flex; align-items: center; gap: 12px">
-        <el-button @click="$router.push('/tasks')">← 返回</el-button>
-        <h2>巡检详情 #{{ taskId }}</h2>
+    <div class="detail-head">
+      <div class="detail-head-main">
+        <el-button @click="$router.push('/tasks')"><el-icon><ArrowLeft /></el-icon>返回</el-button>
+        <h1 class="detail-title">巡检详情 #{{ taskId }}</h1>
       </div>
       <el-button type="primary" @click="exportReport">
         <el-icon><Download /></el-icon> 导出报告
@@ -14,7 +14,7 @@
     <el-card shadow="hover" class="card-margin" v-if="task">
       <div style="display: flex; gap: 24px; flex-wrap: wrap">
         <div style="text-align: center; min-width: 80px">
-          <div style="font-size: 36px; font-weight: bold; color: v-bind('taskScoreColor')">
+          <div style="font-family:'IBM Plex Sans','MiSans',sans-serif; font-size: 34px; line-height: 40px; font-weight: 600; color: v-bind('taskScoreColor')">
             {{ task.overall_score ?? '—' }}
           </div>
           <div style="font-size: 12px; color: var(--c-text-muted)">综合健康度</div>
@@ -73,7 +73,7 @@
             <el-icon style="margin-right:4px"><Monitor /></el-icon><span class="device-name">{{ host.name }}</span>
             <span v-if="host.ip" class="device-ip">{{ host.ip }}</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 12px; font-size: 13px">
+          <div style="display: flex; align-items: center; gap: 12px; font-size: 14px">
             <span style="color:var(--c-ok);font-weight:600">{{ host.healthy }} 健康</span>
             <span style="color:var(--c-warning);font-weight:600">{{ host.warning }} 告警</span>
             <span style="color:var(--c-danger);font-weight:600">{{ host.error }} 错误</span>
@@ -197,6 +197,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.detail-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+.detail-head-main { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.detail-title { font-family:'IBM Plex Sans','MiSans',sans-serif; font-size:20px; line-height:28px; font-weight:600; letter-spacing:0; color:var(--c-heading); margin:0; }
 .device-list {
   display: flex;
   flex-direction: column;
@@ -206,7 +209,6 @@ onMounted(async () => {
 .device-card {
   background: var(--c-card);
   border-radius: 0;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   overflow: hidden;
   border: 1px solid var(--c-border);
 }
@@ -239,7 +241,8 @@ onMounted(async () => {
   text-align: center;
   border-radius: 0;
   color: #fff;
-  font-weight: bold;
+  font-weight: 600;
+  font-family: 'IBM Plex Mono', Menlo, monospace;
   font-size: 12px;
   padding: 0 8px;
 }

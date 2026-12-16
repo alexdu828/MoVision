@@ -6,7 +6,7 @@
       <!-- ⚙ 系统配置 -->
       <el-tab-pane name="config"><template #label><el-icon><Setting /></el-icon> 系统配置</template>
         <el-form label-width="140px" style="max-width: 700px">
-          <h3 style="margin: 16px 0 8px; font-size: 15px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
+          <h3 style="margin: 16px 0 8px; font-size: 16px; line-height: 24px; color: var(--c-heading)">Zabbix 系统凭据（后台任务）</h3>
           <div class="form-hint">
             此处配置<b>系统级 Zabbix 凭据</b>（API Token 或 用户名/密码），供<b>全部 Zabbix 操作</b>使用——包括手动新建巡检、查看报告等交互操作，以及定时巡检、计划报告、全局周/月报等后台任务（v1.9.0 起全局日报已下线）。
             后端所有调用均从此处读取凭据（API Token 优先，其次用户名/密码），与用户登录状态无关。
@@ -45,7 +45,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">显示设置</h3>
+          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">显示设置</h3>
           <el-form-item label="系统名称">
             <el-input v-model="form.system_title" placeholder="Sentinel" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">显示在侧边栏顶部的系统品牌名称</div>
@@ -129,7 +129,7 @@
       <!-- 🔔 通知配置 -->
       <el-tab-pane name="notify"><template #label><el-icon><Bell /></el-icon> 通知配置</template>
         <el-form label-width="140px" style="max-width: 600px">
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">消息推送</h3>
+          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">消息推送</h3>
           <el-form-item label="企业微信 Webhook">
             <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
           </el-form-item>
@@ -138,7 +138,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">邮件服务器</h3>
+          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">邮件服务器</h3>
           <el-form-item label="SMTP 服务器">
             <el-input v-model="notify.smtp_host" placeholder="smtp.example.com" />
           </el-form-item>
@@ -165,7 +165,7 @@
               <el-option label="强制 TLS（推荐）" value="required" />
               <el-option label="关闭（内网明文网关）" value="off" />
             </el-select>
-            <div style="font-size:11px;color:var(--c-text-muted);margin-top:2px">465 恒为 SSL；其它端口默认强制 STARTTLS 并校验证书。自签证书内网网关可选「关闭」。</div>
+            <div style="font-size:12px;color:var(--c-text-muted);margin-top:2px">465 恒为 SSL；其它端口默认强制 STARTTLS 并校验证书。自签证书内网网关可选「关闭」。</div>
           </el-form-item>
           <el-form-item label="接收测试邮件">
             <el-input v-model="notify.test_email" placeholder="test@example.com" />
@@ -187,7 +187,7 @@
       <!-- 🪄 AI 分析 -->
       <el-tab-pane name="ai"><template #label><el-icon><MagicStick /></el-icon> AI 分析</template>
         <el-form label-width="150px" style="max-width: 760px">
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">基础配置</h3>
+          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">基础配置</h3>
           <el-form-item label="启用 AI 分析">
             <el-switch v-model="ai.ai_enabled" active-value="true" inactive-value="false" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告将调用 AI 模型生成分析内容</div>
@@ -237,7 +237,7 @@
           </el-form-item>
 
           <el-divider />
-          <h3 style="margin: 0 0 12px; font-size: 15px; color: var(--c-heading)">参数与提示词</h3>
+          <h3 style="margin: 0 0 12px; font-size: 16px; line-height: 24px; color: var(--c-heading)">参数与提示词</h3>
           <el-form-item label="温度 (temperature)">
             <el-slider v-model="ai.ai_temperature" :min="0" :max="1" :step="0.1" style="width: 320px" show-input />
           </el-form-item>

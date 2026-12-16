@@ -8,7 +8,7 @@
 <template>
   <div class="page-head">
     <div class="page-head-text">
-      <h2 class="page-title">{{ title }}</h2>
+      <h1 class="page-title">{{ title }}</h1>
       <p v-if="desc" class="page-desc">{{ desc }}</p>
     </div>
     <div v-if="$slots.actions" class="page-head-actions">

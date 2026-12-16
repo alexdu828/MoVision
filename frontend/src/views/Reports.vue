@@ -10,10 +10,10 @@
             <span class="ch-title">巡检记录</span>
             <span class="ch-sub">{{ taskCountText }}</span>
             <span v-if="taskTruncated" class="ch-trunc">仅显示最近 {{ tasks.length }} 条，请缩小日期范围或使用筛选</span>
-            <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" style="font-size:11px">
+            <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" >
               <el-icon><Download /></el-icon> 批量导出 ({{ taskSelected.length }})
             </el-button>
-            <el-button v-if="taskSelected.length" size="small" type="danger" :loading="deleting" @click="batchDelete" style="font-size:11px">
+            <el-button v-if="taskSelected.length" size="small" type="danger" :loading="deleting" @click="batchDelete" >
               <el-icon><Delete /></el-icon> 批量删除 ({{ taskSelected.length }})
             </el-button>
           </div>
@@ -73,23 +73,23 @@
             <span :style="{ color: row.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">{{ row.critical_count || 0 }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
             <div class="cell-ops">
-              <el-button size="small" @click="viewTaskReport(row)">查看</el-button>
+              <el-button link type="primary" @click="viewTaskReport(row)">查看</el-button>
               <el-dropdown trigger="click" @command="(cmd:string) => exportTask(row, cmd)">
-                <el-button size="small">导出 <el-icon><ArrowDown /></el-icon></el-button>
+                <el-button link>导出 <el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="html">HTML</el-dropdown-item>
-                    <el-dropdown-item command="pdf">PDF</el-dropdown-item>
-                    <el-dropdown-item command="json">JSON</el-dropdown-item>
+                    <el-dropdown-item command="html">导出 HTML</el-dropdown-item>
+                    <el-dropdown-item command="pdf">导出 PDF</el-dropdown-item>
+                    <el-dropdown-item command="json">导出 JSON</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
               <el-popconfirm title="确定删除此报告？" @confirm="deleteTask(row)">
                 <template #reference>
-                  <el-button size="small" type="danger" aria-label="删除此报告"><el-icon><Delete /></el-icon></el-button>
+                  <el-button link type="danger" aria-label="删除此报告">删除</el-button>
                 </template>
               </el-popconfirm>
             </div>
@@ -102,7 +102,7 @@
     </el-card>
 
     <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
-    <div style="font-weight: 600;font-size:14px;margin-bottom:10px">计划报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
+    <div style="font-weight: 600;font-size:16px;line-height:24px;margin-bottom:12px">计划报告<span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:8px">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span></div>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
       <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
         <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
@@ -150,7 +150,7 @@
     </el-table>
     <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
 
-    <div style="font-weight: 600;font-size:14px;margin-bottom:10px">全局综合报告<span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
+    <div style="font-weight: 600;font-size:16px;line-height:24px;margin-bottom:12px">全局综合报告<span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:8px">面向管理层 · 周/月逐日趋势直聚（v1.9.0 起全局日报下线，每日报告由各计划发送）</span></div>
 
     <!-- ─── 筛选栏 ─── -->
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
@@ -285,8 +285,8 @@
 
         <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
         <div v-if="drawerIsGlobal && drawerTrend.length" style="margin-top:16px">
-          <div style="font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
-            逐日趋势 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">窗口内逐日统计</span>
+          <div style="font-size:14px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
+            逐日趋势 <span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:6px">窗口内逐日统计</span>
           </div>
           <el-table :data="drawerTrend" size="small" stripe style="width:100%">
             <el-table-column label="日期" min-width="110">
@@ -307,8 +307,8 @@
 
         <!-- 子报告明细：仅存量周/月报（v1.9.0 前落库的每日全局日报子项）展示，空则隐藏表头 -->
         <div v-if="drawerData.children?.length" style="margin-top:16px">
-          <div style="font-size:13px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
-            子报告明细 <span style="font-size:11px;font-weight:400;color:var(--c-text-muted);margin-left:6px">点击行查看子报告</span>
+          <div style="font-size:14px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
+            子报告明细 <span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:6px">点击行查看子报告</span>
           </div>
           <el-table :data="drawerData.children || []" size="small" stripe style="width:100%"
             @row-click="openChildReport" :row-class-name="() => 'clickable-row'">
@@ -322,10 +322,10 @@
             </el-table-column>
             <el-table-column label="环比" width="70" align="center">
               <template #default="{ row }">
-                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
+                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
                   {{ row.score_delta > 0 ? '+' : '' }}{{ row.score_delta }}
                 </span>
-                <span v-else style="color:#ccc">—</span>
+                <span v-else class="mono">—</span>
               </template>
             </el-table-column>
             <el-table-column label="主机" width="55" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
@@ -371,7 +371,7 @@
         </el-table-column>
         <el-table-column label="变化/状态" width="80" align="center">
           <template #default="{ row }">
-            <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? 'var(--c-ok)' : (row.badge ?? 0) < 0 ? 'var(--c-danger)' : '#999', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
+            <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? 'var(--c-ok)' : (row.badge ?? 0) < 0 ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
             <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
@@ -642,38 +642,41 @@ onMounted(() => {
 
 <style scoped>
 :deep(.clickable-row) { cursor: pointer; }
-.rec-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
+.rec-tip { font-size:14px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .card-head { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px }
 .ch-left { display:flex;align-items:center;gap:12px }
-.ch-title { font-weight: 600;font-size:15px } /* 与 el-card__header 15/600 统一（P4 裁决） */
-.ch-sub { font-size:11px;color:var(--c-text-muted) }
-.ch-trunc { font-size:11px;color:var(--c-warning);font-weight:600 }
-.list-trunc { margin-top:6px;font-size:11px;color:var(--c-warning);font-weight:600 }
+.ch-title { font-weight: 600;font-size:16px;line-height:24px }
+.ch-sub { font-size:12px;color:var(--c-text-muted) }
+.ch-trunc { font-size:12px;color:var(--c-warning-text);font-weight:400 }
+.list-trunc { margin-top:8px;font-size:12px;color:var(--c-warning-text);font-weight:400 }
 .ch-right { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
 .task-card { border:1px solid var(--c-border) !important;border-radius: 0 !important }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }
-.type-tag { display:inline-block;padding:1px 8px;border-radius: 0;font-size:10px;font-weight:600;line-height:17px;vertical-align:top } /* 同 Dashboard 芯片：19px 封顶保 48px 行高 */
-.type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) } /* Green 70 文字于 Green 10 底（AA 6.4:1） */
-.type-weekly { background:var(--c-blue-soft);color:var(--c-blue) }
+.type-tag { display:inline-block;height:24px;line-height:24px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;letter-spacing:0.32px;vertical-align:top }
+.type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) }
+.type-weekly { background:var(--c-blue-soft);color:var(--c-blue-deep) }
 .type-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
 .score-cell { display:flex;align-items:center;gap:8px }
-.score-bar-bg { flex:1;height:5px;background:var(--c-tag-bg,var(--c-border));border-radius: 0;overflow:hidden }
+.cell-ops { display:flex;align-items:center;gap:4px;flex-wrap:nowrap }
+.score-bar-bg { flex:1;height:4px;background:var(--c-tag-bg,var(--c-border));border-radius: 0;overflow:hidden }
 .score-bar-fill { height:100%;border-radius: 0;transition:width 0.3s }
 .score-num { font-weight: 600;font-size:12px;font-family:'IBM Plex Mono',monospace;min-width:28px;text-align:right }
 .mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
 
 .drawer-kpi { display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px }
-.dkpi-item { text-align:center;padding:12px 8px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
-.dkpi-num { font-size:22px;font-weight:900;font-family:'IBM Plex Mono',monospace;line-height:1.2 }
-.dkpi-label { font-size:10px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
+.dkpi-item { text-align:center;padding:16px 8px 12px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
+.dkpi-num { font-size:24px;font-weight:600;font-family:'IBM Plex Sans','MiSans',sans-serif;line-height:28px }
+.dkpi-label { font-size:12px;color:var(--c-text-muted);margin-top:4px;letter-spacing:0.32px }
 
 .drawer-ai { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;margin-bottom:4px }
 .drawer-ai-head { display:flex;align-items:center;gap:6px;margin-bottom:8px }
-.drawer-ai-title { font-size:13px;font-weight:600;color:var(--c-heading) }
-.drawer-ai-body { font-size:12px;line-height:1.7;color:var(--c-text-sub) }
+.drawer-ai-title { font-size:14px;font-weight:600;color:var(--c-heading) }
+.drawer-ai-body { font-size:14px;line-height:22px;color:var(--c-text-sub) }
+.drawer-ai-body :deep(h1),.drawer-ai-body :deep(h2),.drawer-ai-body :deep(h3),.drawer-ai-body :deep(h4) { font-weight:600; color:var(--c-heading); margin:12px 0 6px; line-height:1.4 }
+.drawer-ai-body :deep(h1) { font-size:16px } .drawer-ai-body :deep(h2) { font-size:16px } .drawer-ai-body :deep(h3),.drawer-ai-body :deep(h4) { font-size:14px }
+.drawer-ai-body :deep(p) { margin:0 0 8px } .drawer-ai-body :deep(ul),.drawer-ai-body :deep(ol) { margin:0 0 8px; padding-left:20px }
 .drawer-ai-body.collapsed { max-height:80px;overflow:hidden;mask-image:linear-gradient(to bottom,#000 50%,transparent 100%);-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent 100%) }
-.drawer-ai-empty { text-align:center;font-size:12px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
-.ai-badge { display:inline-block;padding:0 5px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);letter-spacing:0.5px;vertical-align:middle }
+.drawer-ai-empty { text-align:center;font-size:14px;color:var(--c-text-muted);padding:16px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
 
 
 @media (max-width:768px) { .page-container { padding:0 8px } .drawer-kpi { grid-template-columns:repeat(2,1fr) } }

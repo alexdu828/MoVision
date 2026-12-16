@@ -6,8 +6,8 @@
       <div class="detail-head">
         <div class="detail-head-main">
           <div class="detail-head-line">
-            <el-button @click="$router.push('/reports')">← 返回列表</el-button>
-            <h2 class="detail-title">{{ digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}` }}</h2>
+            <el-button @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
+            <h1 class="detail-title">{{ digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}` }}</h1>
           </div>
           <p class="detail-meta">
             统计周期 <b>{{ formatRange(digest, true) }}</b>
@@ -15,7 +15,7 @@
             <span v-if="isGlobalDigest" class="meta-sep">·</span><span v-if="isGlobalDigest" class="meta-note">口径：窗口逐日直聚，含手动巡检</span>
           </p>
         </div>
-        <el-button type="primary" size="small" @click="exportHTML">导出 HTML</el-button>
+        <el-button type="primary" @click="exportHTML">导出 HTML</el-button>
       </div>
 
       <!-- ─── 两栏：主内容 + 右侧 AI 结论（大屏 sticky） ─── -->
@@ -101,7 +101,7 @@
           <div class="ai-card">
             <div class="ai-card-head">
               <span class="ai-badge">AI</span>
-              <span style="font-weight: 600;font-size:13px">整体结论</span>
+              <span style="font-weight: 600;font-size:16px;line-height:24px">整体结论</span>
             </div>
             <div class="ai-card-body" v-html="digest.ai_overview || fallbackText" />
           </div>
@@ -140,7 +140,7 @@ const trendEntries = computed(() => {
   return Array.isArray(t) ? t.filter((r: any) => r && typeof r.date === 'string') : []
 })
 
-const fallbackText = '<p style="color:#999">AI 分析暂不可用，以下为静态汇总数据。请查看各分类维度了解详情。</p>'
+const fallbackText = '<p style="color:var(--c-text-muted)">AI 分析暂不可用，以下为静态汇总数据。请查看各分类维度了解详情。</p>'
 
 // 导出改用 downloadWithAuth：尊重后端 Content-Disposition 文件名（window.open(blob) 会丢文件名）
 function exportHTML() {
@@ -164,20 +164,15 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.ai-conclusion { background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:16px 20px;margin-bottom:16px }
-.ai-conclusion-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
-.ai-conclusion-body { font-size:13px;line-height:1.8;color:var(--c-text-sub) }
-.ai-badge { display:inline-block;padding:1px 6px;border-radius: 0;font-size:9px;font-weight:600;background:var(--c-purple-soft);color:var(--c-purple);border:1px solid var(--c-purple);letter-spacing:0.5px;vertical-align:middle }
-
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
+.kpi-label { font-size:12px;line-height:18px;color:var(--c-text-muted);margin-top:4px;letter-spacing:0.32px }
 .kpi-card { text-align:center;padding:16px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }
-.kpi-num { font-size:28px;font-weight:500;font-family:'IBM Plex Mono',monospace;line-height:1.2 } /* 字重上限 600 → 500（对齐 OD mini-value / Dashboard kpi-value） */
-.kpi-label { font-size:11px;color:var(--c-text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px }
+.kpi-num { font-size:28px;font-weight:600;font-family:'IBM Plex Sans','MiSans',sans-serif;line-height:36px }
 
 .section { margin-top:16px }
-.section-title { font-size:14px;font-weight: 600;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
+.section-title { font-size:16px;line-height:24px;font-weight: 600;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
 .mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
-.empty-note { font-size:12px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
+.empty-note { font-size:14px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
 
 
 @media (max-width:768px) { .kpi-row { grid-template-columns:repeat(2,1fr) } }
@@ -189,7 +184,7 @@ onMounted(async () => {
 .detail-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px }
 .detail-head-main { min-width:0 }
 .detail-head-line { display:flex;align-items:center;gap:12px }
-.detail-title { margin:0;font-family:'IBM Plex Sans','MiSans',sans-serif;font-size:19px;font-weight: 600;letter-spacing:-0.01em;color:var(--c-heading) }
+.detail-title { margin:0;font-family:'IBM Plex Sans','MiSans',sans-serif;font-size:20px;line-height:28px;font-weight: 600;letter-spacing:0;color:var(--c-heading) }
 .detail-meta { margin:6px 0 0;font-size:12px;color:var(--c-text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap }
 .meta-sep { color:var(--c-border); }
 .detail-grid { display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start }
@@ -197,15 +192,19 @@ onMounted(async () => {
 .detail-side { position:sticky;top:16px; }
 .panel { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px }
 .panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:14px;font-weight: 600;color:var(--c-heading) }
-.panel-note { font-size:11px;color:var(--c-text-muted) }
+.panel-title { margin:0;font-size:16px;line-height:24px;font-weight: 600;color:var(--c-heading) }
+.panel-note { font-size:12px;color:var(--c-text-muted) }
 .ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
 .ai-card-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
-.ai-card-body { font-size:12.5px;line-height:1.8;color:var(--c-text-sub) }
+.ai-card-body { font-size:14px;line-height:22px;color:var(--c-text-sub) }
+.ai-card-body :deep(h1),.ai-card-body :deep(h2),.ai-card-body :deep(h3),.ai-card-body :deep(h4) { font-weight:600;color:var(--c-heading);margin:12px 0 6px;line-height:1.4 }
+.ai-card-body :deep(h1) { font-size:16px } .ai-card-body :deep(h2) { font-size:16px } .ai-card-body :deep(h3),.ai-card-body :deep(h4) { font-size:14px }
+.ai-card-body :deep(p) { margin:0 0 8px } .ai-card-body :deep(ul),.ai-card-body :deep(ol) { margin:0 0 8px; padding-left:20px }
 .kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
-.kpi-card { text-align:center;padding:14px 10px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
+.kpi-label { font-size:12px;line-height:18px;color:var(--c-text-muted);margin-top:4px;letter-spacing:0.32px }
+.kpi-card { text-align:center;padding:16px 12px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }
 .section { margin-bottom:16px }
-.empty-note { font-size:12px;color:var(--c-text-muted);text-align:center;padding:20px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
+.empty-note { font-size:14px;color:var(--c-text-muted);text-align:center;padding:20px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
 @media (max-width: 1180px) {
   .detail-grid { grid-template-columns:1fr; }
   .detail-side { position:static; order:-1; }   /* 窄屏 AI 结论回到内容上方 */

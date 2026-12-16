@@ -342,9 +342,9 @@ async function handleCommand(command: string) {
   white-space: nowrap;
 }
 .logo-sub {
-  font-size: 9.5px;
+  font-size: 12px;
   color: #8D8D8D;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.32px;
   margin-top: 1px;
   white-space: nowrap;
 }

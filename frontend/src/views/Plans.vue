@@ -25,8 +25,8 @@
                   本计划发送任务将在 {{ row.send_time }} 发送前 {{ row.exec_lead_minutes }} 分钟执行业务巡检「{{ row.chain_name || ('链 #' + row.chain_id) }}」（链状态判定 + 根因分析），随后汇总生成业务报告并发送；
                   临时停用后，下次保存计划会按计划配置恢复。
                 </span>
-                <span v-else style="color:var(--c-warning)">
-                  ⚠ 计划尚未编排到发送任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
+                <span v-else class="warn-line">
+                  <el-icon><WarningFilled /></el-icon>计划尚未编排到发送任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
                 </span>
               </template>
               <template v-else>
@@ -34,8 +34,8 @@
                   本计划自动编排 {{ tasksOf(row.id).length }} 个执行任务（{{ periodText(row) }} {{ row.send_time }} 发送，提前 {{ row.exec_lead_minutes }} 分钟起逐个错峰巡检）；
                   临时停用后，下次保存计划会按计划配置恢复。
                 </span>
-                <span v-else style="color:var(--c-warning)">
-                  ⚠ 计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
+                <span v-else class="warn-line">
+                  <el-icon><WarningFilled /></el-icon>计划尚未编排到执行任务（保存计划时自动生成；若刚删除过任务，重新保存一次计划即可恢复）。
                 </span>
               </template>
             </div>
@@ -80,8 +80,8 @@
       </el-table-column>
       <el-table-column label="自动巡检时刻" width="150">
         <template #default="{ row }">
-          <span v-if="row.target_type === 'chain'" class="mono" style="font-size:11px">发送前 {{ row.exec_lead_minutes }} 分钟</span>
-          <span v-else class="mono" style="font-size:11px">{{ execTimes(row) }}</span>
+          <span v-if="row.target_type === 'chain'" class="mono" style="font-size:12px">发送前 {{ row.exec_lead_minutes }} 分钟</span>
+          <span v-else class="mono" style="font-size:12px">{{ execTimes(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="通知" min-width="140">
@@ -102,7 +102,7 @@
         <template #default="{ row }">
           <div class="cell-ops">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link @click="toggleExpand(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template><span style="margin-left:2px">{{ expandedKeys.includes(row.id) ? '▴' : '▾' }}</span></el-button>
+            <el-button link @click="toggleExpand(row)">执行任务<template v-if="tasksOf(row.id).length">（{{ tasksOf(row.id).length }}）</template><el-icon style="margin-left:2px"><ArrowUp v-if="expandedKeys.includes(row.id)" /><ArrowDown v-else /></el-icon></el-button>
             <el-button link type="primary" :loading="runningId === row.id" @click="runNow(row)">立即发送</el-button>
             <el-button link @click="viewReports(row)">报告</el-button>
             <el-button link type="danger" @click="remove(row)">删除</el-button>
@@ -132,7 +132,7 @@
             <el-option v-for="c in chains" :key="c.id" :label="c.name" :value="c.id">
               <span>{{ c.name }}</span>
               <el-tag v-if="c.critical" size="small" type="danger" style="float:right;margin-top:4px">核心</el-tag>
-              <span style="float:right;color:var(--c-text-muted);font-size:11px;margin-right:6px">{{ c.node_count }} 节点</span>
+              <span style="float:right;color:var(--c-text-muted);font-size:12px;margin-right:6px">{{ c.node_count }} 节点</span>
             </el-option>
           </el-select>
           <div v-if="!chainsLoading && !chains.length" class="tip" style="margin-left:0;margin-top:4px">暂无业务链，请先在「业务视图」创建</div>
@@ -141,8 +141,8 @@
           <el-select v-model="form.template_ids" multiple filterable style="width:100%" placeholder="选择本计划要汇总的巡检模板">
             <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
               <span>{{ t.name }}</span>
-              <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:11px">已禁用</span>
-              <span v-else-if="sharedMap[t.id]" style="float:right;color:var(--c-warning);font-size:11px">也在「{{ sharedMap[t.id] }}」</span>
+              <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:12px">已禁用</span>
+              <span v-else-if="sharedMap[t.id]" style="float:right;color:var(--c-warning-text);font-size:12px">也在「{{ sharedMap[t.id] }}」</span>
             </el-option>
           </el-select>
         </el-form-item>
@@ -486,10 +486,12 @@ onMounted(load)
 
 <style scoped>
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
-.notify-target { font-size:11px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.notify-target { font-size:12px;color:var(--c-text-sub);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
 .preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius: 0 }
-.expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg,#f8fafc);max-width:960px }
+.expand-wrap { padding:4px 12px 12px 48px;background:var(--c-soft-bg);max-width:960px }
+.warn-line { display:inline-flex; align-items:flex-start; gap:6px; color:var(--c-warning-text) }
+.warn-line .el-icon { margin-top:2px; flex-shrink:0; }
 .cell-ops { gap:2px }
 .cell-ops .el-button.is-link { padding:0 4px }
 .tasks-tip { font-size:12px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }

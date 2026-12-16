@@ -339,7 +339,8 @@ class DigestReport(Base):
     trend_json = Column(JSON, default=list, comment="结构化快照（全局周/月报=逐日趋势序列；计划报告=模板行快照）")
     ai_overview = Column(Text, nullable=True, comment="报告层AI分析（HTML片段；计划报告/全局周月报）")
     report_html = Column(Text, nullable=True, comment="完整综合报告HTML（查看/导出/邮件正文）")
-    status = Column(String(20), default="success", comment="状态: generating/success/failed")
+    status = Column(String(20), default="success",
+                    comment="状态: success/send_failed（评审 M3：报告已生成但投递失败）")
     notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")
     # Phase 2：分类聚合数据（按 infra/service/capacity 维度，跨计划汇总）
     category_json = Column(JSON, nullable=True, comment="分类分析数据 {infra:{score,host_stats,...}, service:{...}, capacity:{...}}")

@@ -87,8 +87,11 @@ def aggregate_by_category(
           "capacity": { ... },
         }
     """
-    # 查询窗口内所有已完成的巡检任务
+    # 查询窗口内所有已完成的设备巡检任务（M11：与 _period_entries 同口径——
+    # 业务链结果 check_type="app_item" 会按未知类型兜底归入 service 分类，
+    # 混入其得分/主机统计将扭曲全局报告分类分析；唯一调用方为全局报告链路）
     q = db.query(InspectionTask).filter(
+        InspectionTask.scope == "device",
         InspectionTask.finished_at >= date_start,
         InspectionTask.finished_at <= date_end,
         InspectionTask.status == TaskStatus.COMPLETED,

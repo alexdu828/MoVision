@@ -86,6 +86,8 @@ bash deploy.sh            # 从仓库拉取镜像，不再本地构建
 > **v1.9.1/v1.9.2 评审修复批次**：迁移 `0016_review_hardening` 将 `patrol_inspection_tasks.template_id` 放开 NOT NULL 并改外键 ON DELETE SET NULL（删模板保留全部历史任务）、新增 (status, finished_at) 复合索引、清理下线设置键；迁移 `0017_digest_biz_date_not_null` 将综合报告判重键 `biz_date` 收紧为 NOT NULL（兜底回填存量 NULL 行）。两者随 entrypoint 自动应用，升级前照常备份。
 >
 > **v1.9.2 升级注意**：① SMTP 投递现校验服务器证书，自签证书内网网关请在「系统设置 → 通知配置 → TLS 模式」选「关闭」；② 旧「跳过 SSL 验证」开关语义反转为「启用 SSL 校验」，存量部署升级后请核对该开关；③ 后端容器改非 root（uid 1001）运行。
+>
+> **v1.10.1 安全收紧升级注意**：① Zabbix SSL 校验默认开启——自签证书的 Zabbix 升级后二选一：将 CA 证书 bundle 只读挂载进后端容器并设 `PATROL_ZABBIX_CA_BUNDLE`（推荐，挂载方式见 docker-compose.yml 注释），或显式设 `PATROL_ZABBIX_VERIFY_SSL=false`（风险：失去中间人防护，仅限内网自签场景）；DB 已存「false」的存量部署不强制迁移，升级后请核对「系统设置 → 连接配置」开关。② Zabbix 连接建议使用专用只读账号或 API Token，而非 Zabbix 内置 Admin 账号（最小权限原则）。③ 登录页「初始账密提示」公开端点默认关闭，需要时显式设 `PATROL_EXPOSE_DEFAULT_CREDENTIALS=true`（公开暴露管理员明文密码，风险自负）。
 
 ### 本地开发
 

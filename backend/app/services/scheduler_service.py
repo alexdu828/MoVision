@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -73,6 +74,33 @@ def digest_job_specs(cfg: dict) -> list:
     ]
 
 
+def validate_schedule_input(schedule_type: str, cron_expression: str | None,
+                            interval_seconds: int | None) -> str | None:
+    """调度参数预校验（评审 M5）：返回错误信息，None 表示合法。
+
+    cron 用与注册路径完全相同的 CronTrigger.from_crontab 解析，保证校验口径与
+    实际注册行为一致；调度类型仅支持 cron/interval（与 SchedulerService.add_job
+    的分支一致），其余（含遗留枚举值 once）一律拒绝——此前非法输入可入库，
+    注册时才抛错，产出"列表里有、永不触发"的僵尸任务。
+    interval 仅拦负数（0/None 沿用注册路径的 3600 兜底语义）。
+    """
+    st = getattr(schedule_type, "value", schedule_type)
+    if st not in ("cron", "interval"):
+        return f"不支持的调度类型 {st!r}（仅支持 cron / interval）"
+    if st == "cron":
+        expr = (cron_expression or "").strip()
+        if not expr:
+            return "cron 调度必须提供 cron_expression"
+        try:
+            CronTrigger.from_crontab(expr)
+        except Exception as e:
+            return f"非法 cron 表达式 {expr!r}：{e}"
+    else:
+        if interval_seconds is not None and interval_seconds < 0:
+            return f"interval_seconds 不能为负数（当前 {interval_seconds}）"
+    return None
+
+
 def _persist_next_run(job_id: int) -> None:
     """将 APScheduler 内存中的 next_run_time 同步回 DB，供前端展示"""
     try:
@@ -111,11 +139,20 @@ async def _resolve_zabbix_conn(db: Session) -> tuple[str, str, int, bool]:
 _scheduler: AsyncIOScheduler | None = None
 
 
+def _build_scheduler() -> AsyncIOScheduler:
+    """构造调度器；时区显式绑定 settings.APP_TIMEZONE（评审 C2）。
+
+    APS 默认取系统本地时区——容器缺 tzdata 时静默漂移到 UTC，CronTrigger 触发时刻整体
+    错位 8 小时。显式绑定后触发时区与应用时区契约（biz_date/报告窗口）恒一致。
+    """
+    return AsyncIOScheduler(timezone=ZoneInfo(settings.APP_TIMEZONE))
+
+
 def get_scheduler() -> AsyncIOScheduler:
     """获取进程级 AsyncIOScheduler 单例（首次调用即启动）。"""
     global _scheduler
     if _scheduler is None:
-        _scheduler = AsyncIOScheduler()
+        _scheduler = _build_scheduler()
         _scheduler.start()
     return _scheduler
 
@@ -127,22 +164,29 @@ class SchedulerService:
         self.scheduler = get_scheduler()
 
     async def add_job(self, job: ScheduleJobModel):
-        """按 DB 行注册巡检执行 job（仅支持 cron/interval）；冲突/异常已兜底记录。"""
+        """按 DB 行注册巡检执行 job（仅支持 cron/interval）。
+
+        评审 M5：注册失败不再静默吞掉——触发器构建与 add_job 的异常统一包装为
+        RuntimeError 上抛，由调用方处置（路由层回滚并报 5xx；启动重放循环与计划
+        重排循环逐任务捕获，避免单条坏数据拖垮整体）。ID 冲突仍按警告处理
+        （replace_existing 下不应发生，属既有判定）。
+        """
         if not job.enabled:
             return
 
         job_id = str(job.id)
         # schedule_type 在 DB 中存为枚举成员（如 ScheduleType.CRON），需取 .value 转为字符串再比较
         st = job.schedule_type.value if isinstance(job.schedule_type, ScheduleType) else job.schedule_type
-        if st == "cron" and job.cron_expression:
-            trigger = CronTrigger.from_crontab(job.cron_expression)
-        elif st == "interval":
-            trigger = IntervalTrigger(seconds=job.interval_seconds or 3600)
-        else:
-            logger.warning(f"不支持的调度类型: {job.schedule_type}")
-            return
-
         try:
+            if st == "cron" and job.cron_expression:
+                trigger = CronTrigger.from_crontab(job.cron_expression)
+            elif st == "interval":
+                trigger = IntervalTrigger(seconds=job.interval_seconds or 3600)
+            else:
+                raise ValueError(
+                    f"无法构建调度触发器: schedule_type={st!r}, "
+                    f"cron_expression={job.cron_expression!r}"
+                )
             self.scheduler.add_job(
                 func=_execute_inspection,
                 trigger=trigger, id=job_id, name=job.name,
@@ -159,6 +203,7 @@ class SchedulerService:
             logger.warning(f"调度任务 ID 冲突: {job_id}")
         except Exception as e:
             logger.error(f"注册调度任务失败: {e}")
+            raise RuntimeError(f"调度任务 {job.name}(id={job_id}) 注册失败: {e}") from e
 
     async def remove_job(self, job_id: int):
         """按 id 从调度器移除 job。"""

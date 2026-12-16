@@ -324,13 +324,19 @@ async def logout(user: TokenPayload = Depends(get_current_user)):
 
 @router.get("/default-credentials")
 async def default_credentials(db: Session = Depends(get_db)):
-    """登录页初始账密提示（公开接口）。
+    """登录页初始账密提示（公开接口，默认关闭）。
 
+    M8 安全收紧：本端点无鉴权公开，直接暴露管理员明文密码等于全网广播
+    （首登改密前任何人可取走），故由 PATROL_EXPOSE_DEFAULT_CREDENTIALS
+    开关控制（默认 false=关，恒返回 available:false，登录页提示条随之隐藏）；
+    仅演示/内网等受控环境显式开启。开启后规则同前：
     仅当种子管理员仍持有初始密码（未首登改密）时返回账号密码，
     供登录页展示；一旦改密（must_change_password 置 false 或哈希不再匹配），
     自动不再返回，提示随之消失。管理员重置/禁用账号同样使提示消失。
     """
     empty = {"available": False}
+    if not settings.EXPOSE_DEFAULT_CREDENTIALS:
+        return empty
     if not settings.ADMIN_PASSWORD:
         return empty
     row = db.query(PatrolUser).filter(

@@ -47,19 +47,33 @@ def _user(must_change=True, is_active=True, pwd=SEED):
     )
 
 
-def _run(row, admin_password=SEED, monkeypatch_pwd=SEED):
-    """在 patch 掉 settings.ADMIN_PASSWORD 后执行 default_credentials。"""
+def _run(row, admin_password=SEED, monkeypatch_pwd=SEED, expose=True):
+    """在 patch 掉 settings.ADMIN_PASSWORD / EXPOSE_DEFAULT_CREDENTIALS 后执行 default_credentials。"""
     original = auth_mod.settings.ADMIN_PASSWORD
+    original_expose = auth_mod.settings.EXPOSE_DEFAULT_CREDENTIALS
     auth_mod.settings.ADMIN_PASSWORD = admin_password
+    auth_mod.settings.EXPOSE_DEFAULT_CREDENTIALS = expose
     try:
         return asyncio.run(auth_mod.default_credentials(FakeDB(row)))
     finally:
         auth_mod.settings.ADMIN_PASSWORD = original
+        auth_mod.settings.EXPOSE_DEFAULT_CREDENTIALS = original_expose
 
 
 def test_returns_creds_when_seed_password_still_active():
     res = _run(_user())
     assert res == {"available": True, "username": "admin", "password": SEED}
+
+
+def test_hidden_by_default_switch():
+    """M8：开关默认关——即使种子密码仍有效，公开端点也不得返回明文密码。"""
+    assert _run(_user(), expose=False) == {"available": False}
+
+
+def test_switch_defaults_off():
+    """M8：字段默认值必须为 False（安全默认），不受环境变量/测试进程影响。"""
+    from app.config import Settings
+    assert Settings.model_fields["EXPOSE_DEFAULT_CREDENTIALS"].default is False
 
 
 def test_hidden_after_password_changed():

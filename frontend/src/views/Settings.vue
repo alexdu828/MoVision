@@ -22,11 +22,14 @@
           </el-form-item>
           <el-form-item label="启用 SSL 校验">
             <el-switch v-model="form.zabbix_verify_ssl" :active-value="'true'" :inactive-value="'false'" />
+            <div style="font-size:12px;color:var(--el-text-color-secondary);line-height:1.5;margin-top:2px">
+              自签证书请先在服务端配置 CA 证书 bundle（PATROL_ZABBIX_CA_BUNDLE，见部署 .env.example），否则开启后会因证书校验失败无法连接
+            </div>
           </el-form-item>
           <el-divider style="margin:8px 0" />
           <h3 class="section-title settings-h3">认证方式</h3>
           <el-form-item label="用户名">
-            <el-input v-model="form.zabbix_username" placeholder="Admin" />
+            <el-input v-model="form.zabbix_username" placeholder="专用只读账号（不建议内置 Admin）" />
           </el-form-item>
           <el-form-item label="密码">
             <template v-if="!editingPass">
@@ -340,7 +343,7 @@ function clearLogo() {
 const form = reactive({
   zabbix_api_url: '',
   zabbix_api_timeout: 30,
-  zabbix_verify_ssl: 'false',
+  zabbix_verify_ssl: 'true',
   zabbix_username: '',
   zabbix_password: '',
   zabbix_api_token: '',

@@ -78,7 +78,7 @@ def test_exec_cron_lead_and_stagger():
     assert exec_cron_for(p, 0) == "30 17 * * *"
     assert exec_cron_for(p, 1) == "32 17 * * *"
     assert exec_cron_for(p, 2) == "34 17 * * *"
-    # 跨零点回绕：00:30 发送、提前 60 分钟 → 23:30
+    # 跨零点回绕：00:30 发送、提前 60 分钟 → 前一日 23:30（daily 无星期概念，仅取时刻）
     p2 = _plan(send_time="00:30", exec_lead_minutes=60)
     assert exec_cron_for(p2, 0) == "30 23 * * *"
 
@@ -90,15 +90,63 @@ def test_exec_cron_weekly_monthly():
     assert exec_cron_for(m, 0).startswith("30 17 5 * *")
 
 
+def test_exec_cron_cross_midnight_shifts_day():
+    """评审 M2：跨零点执行落在前一日——weekly 星期前移一天、monthly 日期前移一天。"""
+    kw = dict(send_time="00:30", exec_lead_minutes=60)
+    w = _plan(period_type="weekly", day_of_week=0, **kw)      # 周一发送 → 周日 23:30 执行
+    assert exec_cron_for(w, 0) == "30 23 * * sun"
+    w2 = _plan(period_type="weekly", day_of_week=6, **kw)     # 周日发送 → 周六 23:30 执行
+    assert exec_cron_for(w2, 0) == "30 23 * * sat"
+    m = _plan(period_type="monthly", day_of_month=5, **kw)    # 5 号发送 → 4 号 23:30 执行
+    assert exec_cron_for(m, 0) == "30 23 4 * *"
+    # 不回绕不移位
+    w3 = _plan(period_type="weekly", day_of_week=2, send_time="18:30", exec_lead_minutes=60)
+    assert exec_cron_for(w3, 0) == "30 17 * * wed"
+
+
+def test_validate_plan_schedule_rejects_unschedulable():
+    """评审 M2：monthly 1 号 + 跨零点需执行于上月最后一天，cron 无法表达 → 保存拒绝。"""
+    from app.services.plan_service import validate_plan_schedule
+    base = dict(target_type="templates", send_time="00:30", exec_lead_minutes=60)
+    err = validate_plan_schedule(period_type="monthly", day_of_month=[1, 15], **base)
+    assert err and "跨零点" in err
+    assert validate_plan_schedule(period_type="monthly", day_of_month=[2, 15], **base) is None
+    # day_of_month 缺省默认 [1] → 同样拒绝
+    assert validate_plan_schedule(period_type="monthly", day_of_month=None, **base)
+    # daily/weekly 跨零点已被窗口与 cron 正确处理 → 放行
+    assert validate_plan_schedule(period_type="daily", day_of_month=None, **base) is None
+    assert validate_plan_schedule(period_type="weekly", day_of_month=None, **base) is None
+    # 不回绕 → 放行
+    ok = dict(target_type="templates", send_time="08:00", exec_lead_minutes=60)
+    assert validate_plan_schedule(period_type="monthly", day_of_month=[1], **ok) is None
+    # chain 无独立执行任务（巡检内联触发）→ 不受限
+    assert validate_plan_schedule(period_type="monthly", day_of_month=[1],
+                                  **dict(base, target_type="chain")) is None
+
+
 def test_window_for_periods():
     now = datetime(2026, 9, 8, 18, 30)          # 周二
+    # v1.10.1 M2：daily=前一自然日（需求语义“日报出前一天”），biz_date 仍=发送日
     s, e, b = window_for(_plan(period_type="daily"), now)
-    assert (s, e, b) == (datetime(2026, 9, 8, 0, 0), now, date(2026, 9, 8))
+    assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 8, 0, 0), date(2026, 9, 8))
     # v1.6.0：计划报告 biz_date 统一=发送日（多发送日各出一份周期累计报告）
     s, e, b = window_for(_plan(period_type="weekly"), now)
-    assert s == datetime(2026, 9, 7, 0, 0) and b == date(2026, 9, 8)   # 窗口本周一，判重发送日
+    assert s == datetime(2026, 9, 7, 0, 0) and e == now and b == date(2026, 9, 8)   # 窗口本周一，判重发送日
     s, e, b = window_for(_plan(period_type="monthly"), now)
-    assert s == datetime(2026, 9, 1, 0, 0) and b == date(2026, 9, 8)
+    assert s == datetime(2026, 9, 1, 0, 0) and e == now and b == date(2026, 9, 8)
+
+
+def test_window_for_cross_midnight():
+    """评审 M2：跨零点执行（00:30 发送 / lead 60 → 前一日 23:30 执行）窗口锚定执行所属周期。"""
+    # weekly：周一 00:30 发送 → 锚点周日 23:30 属上周 → 完整周期 [上周一, 本周一)
+    s, e, b = window_for(_plan(period_type="weekly"), datetime(2026, 9, 14, 0, 30))
+    assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 14, 0, 0), date(2026, 9, 14))
+    # monthly：1 号 00:30 发送 → 锚点上月末 → 完整上月
+    s, e, b = window_for(_plan(period_type="monthly"), datetime(2026, 10, 1, 0, 30))
+    assert (s, e, b) == (datetime(2026, 9, 1, 0, 0), datetime(2026, 10, 1, 0, 0), date(2026, 10, 1))
+    # daily：前一自然日恒正确（23:30 执行天然落入窗口）
+    s, e, b = window_for(_plan(period_type="daily"), datetime(2026, 9, 15, 0, 30))
+    assert (s, e) == (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 15, 0, 0))
 
 
 def test_exec_cron_multi_send_days():
@@ -193,7 +241,8 @@ def _gen(db, p, now=None, manual=False):
 
 def test_generate_skip_duplicate_and_manual_override(db):
     _tpl(db, 1)
-    _task(db, 1, datetime(2026, 9, 8, 10, 0), score=88, warn=1, crit=1)
+    # v1.10.1 M2：daily 窗口=前一自然日 → 任务种在 9/7（now=9/8 18:30 发送）
+    _task(db, 1, datetime(2026, 9, 7, 10, 0), score=88, warn=1, crit=1)
     p = _plan()
     db.add(p); db.commit(); db.refresh(p)
     now = datetime(2026, 9, 8, 18, 30)
@@ -211,7 +260,7 @@ def test_generate_skip_duplicate_and_manual_override(db):
 
 def test_generate_fallback_ai_and_no_channel(db):
     _tpl(db, 1)
-    _task(db, 1, datetime(2026, 9, 8, 10, 0))
+    _task(db, 1, datetime(2026, 9, 7, 10, 0))
     p = _plan()
     db.add(p); db.commit()
     d = _gen(db, p, datetime(2026, 9, 8, 18, 30))
@@ -236,12 +285,13 @@ def test_generate_all_missing_still_produces(db):
 
 def test_generate_send_email_failure_not_blocking(db, monkeypatch):
     _tpl(db, 1)
-    _task(db, 1, datetime(2026, 9, 8, 10, 0))
+    _task(db, 1, datetime(2026, 9, 7, 10, 0))
     p = _plan(notify_method="email", notify_target="ops@a.com")
     db.add(p); db.commit()
-    # SMTP 未配置（SystemSetting 空）→ 发送返回 False，报告照常落库
+    # SMTP 未配置（SystemSetting 空）→ 发送失败不阻断落库；M3：标记 send_failed
     d = _gen(db, p, datetime(2026, 9, 8, 18, 30))
     assert d is not None and d.notify_snapshot == []
+    assert d.status == "send_failed"
 
 
 # ─── v1.6.3 回归：删除计划外键阻塞 / ScheduleOut 缺 plan_id ───

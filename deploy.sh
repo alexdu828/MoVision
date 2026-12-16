@@ -298,16 +298,23 @@ if [ -z "$_JWT_EXISTING" ] || [ "${#_JWT_EXISTING}" -lt 16 ] || echo "$_JWT_EXIS
     echo "     已生成随机 PATROL_JWT_SECRET。"
   fi
 fi
-# 首次部署若未设置初始管理员密码，则生成随机强密码并打印，
+# 首次部署若未设置初始管理员密码，则生成随机强密码，
 # 避免仓库种子逻辑（仅在 patrol_users 为空时创建管理员）建出一个空密码、无法登录的账号。
+# M8：密码只写入 .env（权限收紧 600）；仅在部署终端（TTY）一次性回显，
+# 非交互环境（CI/日志采集/管道重定向）不回显，避免密码进入构建日志。
 if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
    [ -z "$(grep -E '^PATROL_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)" ]; then
   ADMIN_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
   [ -z "$ADMIN_PASS" ] && ADMIN_PASS=$(head -c 12 /dev/urandom | xxd -p | tr -d '\n')
   ADMIN_PASS_GENERATED="$ADMIN_PASS"
   env_set PATROL_ADMIN_PASSWORD "$ADMIN_PASS"
-  echo "     已生成随机初始管理员密码（请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
+  if [ -t 1 ]; then
+    echo "     已生成随机初始管理员密码（仅本次回显，请妥善保存，首次登录需强制改密）: ${ADMIN_PASS}"
+  else
+    echo "     已生成随机初始管理员密码，写入 .env（PATROL_ADMIN_PASSWORD），首次登录需强制改密。"
+  fi
 fi
+chmod 600 .env 2>/dev/null || true   # M8：.env 含 JWT 密钥/库密码/管理员密码，收紧为仅属主可读写
 # POSTGRES_PASSWORD：决定后端连接 Zabbix 库的密码。
 # 候选值优先级：① 运行中 zabbix74-postgres 容器环境变量（最准）→ ② Zabbix 栈 .env 文件
 #             → ③ .env 已显式配置且非占位默认值 'zabbix' → ④ 默认 'zabbix'。
@@ -469,7 +476,8 @@ SERVER_IP=$(detect_host_ip)
 echo ""
 echo "部署完成 ✅"
 echo "  前端访问: http://${SERVER_IP}:${PORT}"
-if [ -n "${ADMIN_PASS_GENERATED:-}" ]; then
+# M8：密码仅在部署终端（TTY）回显一次；非交互环境落到 .env 指引，不进日志
+if [ -n "${ADMIN_PASS_GENERATED:-}" ] && [ -t 1 ]; then
   echo "  初始管理员账号: ${ADMIN_USER} / 密码: ${ADMIN_PASS_GENERATED}（请妥善保存，首次登录需强制改密）"
 else
   echo "  初始管理员账号: ${ADMIN_USER}（密码见 .env 中 PATROL_ADMIN_PASSWORD，首次登录需强制改密）"

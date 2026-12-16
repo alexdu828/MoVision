@@ -10,6 +10,7 @@
 import asyncio
 import logging
 import math
+import re
 from datetime import datetime
 from typing import Any
 
@@ -64,6 +65,12 @@ CHECK_ITEM_FALLBACK = {
         "vfs.fs.size[/opt,pused]",
     ],
 }
+
+
+# Zabbix delay 单位表（评审 C1）：新鲜度判定窗口 = max(2×采集间隔, 宽限下限)
+_DELAY_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+# 灵活间隔（如 "1/30s"、"0/1-5,1h"）取尾段单位近似；"0"（默认采集间隔）不匹配→回落宽限
+_DELAY_TAIL_RE = re.compile(r"(\d+)\s*([smhd])\s*$")
 
 
 class InspectionEngine:
@@ -167,6 +174,20 @@ class InspectionEngine:
             hosts = await host_svc.get_hosts(host_ids=host_ids or None, group_ids=host_group_ids)
             if not hosts:
                 logger.warning(f"模板 {template.id} 未匹配到任何主机")
+                return []
+
+            # 评审 C1：status≠1（已禁用等）主机不参与监控，其 lastvalue 冻结在历史值，
+            # 纳入评估会产生假"健康"；过滤并记名日志（任务日志可审计）
+            skipped = [h for h in hosts if str(h.get("status", "1")) != "1"]
+            if skipped:
+                names = ", ".join(str(h.get("name") or h.get("host", "?")) for h in skipped[:5])
+                logger.info(
+                    f"模板 {template.id} 跳过 {len(skipped)}/{len(hosts)} 台非启用状态主机"
+                    f"（status≠1，数据冻结不参评）: {names}"
+                )
+                hosts = [h for h in hosts if str(h.get("status", "1")) == "1"]
+            if not hosts:
+                logger.warning(f"模板 {template.id} 匹配的主机均已禁用，无巡检结果")
                 return []
 
             # 为每台主机展开巡检指标
@@ -299,6 +320,29 @@ class InspectionEngine:
                 inst = m.get("instance") or ""
                 item_key = item["key_"]
                 try:
+                    # 评审 C1：新鲜度/支持状态闸门——主机失联或监控项停更时 lastvalue 冻结旧值，
+                    # 直接判阈值会产出系统性假"健康"（评审实证：3 天未上报仍 HEALTHY）。
+                    # 陈旧/不受支持 → UNKNOWN，原因入 current_value、机读元数据入 detail.freshness
+                    issue = self._freshness_issue(item)
+                    if issue is not None:
+                        display_name = base_name or item.get("name", item_key)
+                        if inst:
+                            display_name = f"{display_name} · {inst}"
+                        results.append(InspectionResult(
+                            task_id=task.id,
+                            host_id=host_id,
+                            host_name=host_name,
+                            host_ip=host_ip,
+                            check_type=ctype,
+                            check_name=display_name,
+                            item_key=item_key,
+                            item_id=int(item["itemid"]),
+                            instance=inst or None,
+                            current_value=f"N/A ({issue['reason']})",
+                            severity=Severity.UNKNOWN,
+                            detail={"freshness": issue},
+                        ))
+                        continue
                     # 获取最新值（pfree 等按需归一为使用率，保证阈值方向一致）
                     last_value = item.get("lastvalue", "")
                     raw_value = normalize_value(
@@ -524,6 +568,61 @@ class InspectionEngine:
             return float(value)
         except (ValueError, TypeError):
             return None
+
+    def _parse_delay_seconds(self, delay: Any) -> float | None:
+        """解析 Zabbix 监控项 delay（评审 C1）。
+
+        简单形式 "30s"/"5m"/"1h"/"1d" 直接解析；灵活间隔（如 "1/30s"、"0/1-5,1h"）
+        取尾段单位近似；"0"（默认采集间隔）或无法识别返回 None，新鲜度判定回落宽限窗口下限。
+        """
+        if delay is None:
+            return None
+        m = _DELAY_TAIL_RE.search(str(delay).strip())
+        if not m:
+            return None
+        return float(m.group(1)) * _DELAY_UNIT_SECONDS[m.group(2)]
+
+    def _freshness_issue(self, item: dict) -> dict | None:
+        """数据新鲜度/支持状态判定（评审 C1）：正常返回 None，否则返回问题信息 dict。
+
+        - state=1（不受支持）：lastvalue 为历史错误串，不再反映现状，不参与阈值判定；
+        - 末次上报超过 max(2×采集间隔, ITEM_STALE_GRACE_SECONDS)：数据陈旧。主机失联后
+          Zabbix 保留旧 lastvalue，无此判定会拿冻结值误判健康；
+        - lastclock 为 0/缺失（从未采集）：不重复判定，走既有空值 UNKNOWN 路径。
+        """
+        if str(item.get("state", "0")) == "1":
+            return {"kind": "unsupported", "reason": "监控项不受支持（Zabbix state=1）"}
+        lastclock = self._parse_float(item.get("lastclock"))
+        if not lastclock or lastclock <= 0:
+            return None
+        age = datetime.now().timestamp() - lastclock
+        grace = float(settings.ITEM_STALE_GRACE_SECONDS)
+        delay_sec = self._parse_delay_seconds(item.get("delay"))
+        stale_after = max(2 * delay_sec, grace) if delay_sec else grace
+        if age <= stale_after:
+            return None
+        last_str = datetime.fromtimestamp(int(lastclock)).strftime("%Y-%m-%d %H:%M:%S")
+        return {
+            "kind": "stale",
+            "lastclock": int(lastclock),
+            "age_seconds": round(age),
+            "stale_after_seconds": round(stale_after),
+            "reason": (
+                f"数据陈旧：末次上报 {last_str}，距今 {self._humanize_delta(age)}，"
+                f"超出窗口 {self._humanize_delta(stale_after)}"
+            ),
+        }
+
+    @staticmethod
+    def _humanize_delta(seconds: float) -> str:
+        """时长人性化（秒→中文可读，用于陈旧原因文案）。"""
+        if seconds < 60:
+            return f"{int(seconds)}秒"
+        if seconds < 3600:
+            return f"{seconds / 60:.0f}分钟"
+        if seconds < 86400:
+            return f"{seconds / 3600:.1f}小时"
+        return f"{seconds / 86400:.1f}天"
 
     async def _fetch_trends(self, client: ZabbixClient, item_ids: list[int]) -> dict[int, list[dict]]:
         """一次 trend.get 批量取回本主机全部趋势项（替代逐项串行 RTT），按 itemid 分组。"""

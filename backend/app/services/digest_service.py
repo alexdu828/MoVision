@@ -106,6 +106,11 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
 
     v1.9.1 实现：不再按自然日逐日循环（月报最多 ~186 次 SQL），改为窗口内
     一次性取任务 + 按日 GROUP BY 两条聚合计数，共 3 次 SQL，语义不变。
+
+    v1.10.1 M11：聚合口径仅设备任务（scope="device"）——业务链任务
+    （scope="business"）评分量纲不同（节点 trigger/严重度映射 vs 设备
+    40/40/20），混入逐日均值会令全局“综合健康分”失真；任务查询与结果
+    join 查询两处同滤。
     """
     rows = (
         db.query(
@@ -115,6 +120,7 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
             InspectionTask.finished_at,
         )
         .filter(
+            InspectionTask.scope == "device",          # M11：排除业务链任务
             InspectionTask.status == TaskStatus.COMPLETED,
             InspectionTask.finished_at >= start,
             InspectionTask.finished_at < end,
@@ -148,6 +154,7 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
             db.query(sa_func.date(InspectionTask.finished_at).label("d"), col)
             .join(InspectionResult, InspectionResult.task_id == InspectionTask.id)
             .filter(
+                InspectionTask.scope == "device",      # M11：排除业务链任务
                 InspectionTask.status == TaskStatus.COMPLETED,
                 InspectionTask.finished_at >= start,
                 InspectionTask.finished_at < end,
@@ -391,6 +398,21 @@ def _send_digest_email(db, digest: DigestReport,
         return []
 
 
+async def _alert_global_send_failure(digest: DigestReport, to_list: List[str]) -> None:
+    """评审 M3：全局报告邮件未送达告警——走系统 IM Webhook（不依赖 SMTP，
+    故障场景下仍可触达）；IM 均未配置/失败时 logger.error 兜底，绝不静默。"""
+    from app.services.notify_service import NotifyService
+    label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
+    title = f"📮 投递失败: 全局综合{label}"
+    content = (f"> **报告**: id={digest.id}，统计周期 {digest.date_start:%m-%d} ~ {digest.date_end:%m-%d}\n\n"
+               f"> **收件人**: {len(to_list)} 人未收到\n\n"
+               f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
+               f"> **原因**: SMTP 未配置或投递异常（详见后端日志）")
+    results = await NotifyService().send_delivery_failure(title, content, ["wechat", "dingtalk"])
+    if not any(results.values()):
+        logger.error(f"[digest] 综合{label}邮件未送达且 IM 提醒不可用: id={digest.id}")
+
+
 # ─── 主流水线 ────────────────────────────────────────────────────────
 
 
@@ -523,10 +545,17 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     # 同步 SMTP 投递移入线程池：SMTP 黑洞/慢链路时不再阻塞单 worker 事件循环
     sent_to = await asyncio.to_thread(_send_digest_email, db, digest, to_list)
     digest.notify_snapshot = sent_to
+    undelivered = bool(to_list) and not sent_to
+    if undelivered:
+        # 评审 M3：有收件人但一封未达 → 如实标记，不再显示假 success
+        # （自愈机制仍以 notify_snapshot 为空为判据，与该标记一致）
+        digest.status = "send_failed"
     db.commit()
+    if undelivered:
+        await _alert_global_send_failure(digest, to_list)
     logger.info(
         f"[digest] 综合{label}生成成功 id={digest.id} 有数据天数={digest.total_reports} "
-        f"收件人={len(sent_to)}"
+        f"收件人={len(sent_to)}" + ("（未送达，已标记 send_failed）" if undelivered else "")
     )
     return digest
 

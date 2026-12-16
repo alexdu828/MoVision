@@ -142,6 +142,12 @@
       <el-table-column label="生成时间" width="130">
         <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
       </el-table-column>
+      <el-table-column label="投递" width="80" align="center">
+        <template #default="{ row }">
+          <span v-if="row.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-else class="mono">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="170" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
@@ -223,6 +229,12 @@
       <el-table-column label="统计天数" width="90" align="center">
         <template #default="{ row }">
           <span class="mono">{{ row.total_reports || 0 }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="投递" width="80" align="center">
+        <template #default="{ row }">
+          <span v-if="row.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-else class="mono">—</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="220" fixed="right">

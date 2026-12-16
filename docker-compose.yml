@@ -10,6 +10,8 @@ services:
     container_name: zabbix-patrol-backend
     environment:
       - TZ=Asia/Shanghai
+      # 应用时区唯一来源（调度触发/biz_date/报告窗口）；须与 TZ 一致，非法值后端拒绝启动（评审 C2）
+      - PATROL_APP_TIMEZONE=${PATROL_APP_TIMEZONE:-Asia/Shanghai}
       # 数据库连接（复用 Zabbix PostgreSQL）：未显式设置时回落同机默认，
       # 跨机部署时设 PATROL_DB_HOST=<远程PG IP/DNS> 即可，详见 .env.example。
       - PATROL_DB_HOST=${PATROL_DB_HOST:-zabbix74-postgres}
@@ -21,12 +23,21 @@ services:
       - PATROL_DB_SSLMODE=${PATROL_DB_SSLMODE:-}
       - PATROL_ZABBIX_API_URL=${PATROL_ZABBIX_API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
       - PATROL_ZABBIX_API_TIMEOUT=30
-      - PATROL_ZABBIX_VERIFY_SSL=false
+      # M7：SSL 校验默认开启（可经 .env 覆盖）。自签证书二选一：
+      #   ① 只读挂载 CA 证书目录进容器（取消下方注释并把证书放 ./certs/）：
+      #      volumes:
+      #        - ./certs:/certs:ro
+      #      再设 PATROL_ZABBIX_CA_BUNDLE=/certs/ca.pem
+      #   ② 或显式关闭校验（风险：失去中间人防护，仅限内网自签场景）
+      - PATROL_ZABBIX_VERIFY_SSL=${PATROL_ZABBIX_VERIFY_SSL:-true}
+      - PATROL_ZABBIX_CA_BUNDLE=${PATROL_ZABBIX_CA_BUNDLE:-}
       - PATROL_JWT_SECRET=${PATROL_JWT_SECRET:-}
       - PATROL_CORS_ORIGINS=${PATROL_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
       # 初始管理员种子（仅在 patrol_users 为空时创建，首登强制改密）
       - PATROL_ADMIN_USER=${PATROL_ADMIN_USER:-admin}
       - PATROL_ADMIN_PASSWORD=${PATROL_ADMIN_PASSWORD:-}
+      # M8：登录页初始账密提示公开端点开关（默认关；仅受控演示/内网环境显式开启）
+      - PATROL_EXPOSE_DEFAULT_CREDENTIALS=${PATROL_EXPOSE_DEFAULT_CREDENTIALS:-false}
     restart: unless-stopped
     networks:
       - zabbix74-net

@@ -4,6 +4,68 @@
 新增功能 → 次版本号 +1；仅修复 → 修订号 +1；不兼容变更 → 主版本号 +1。
 
 
+## v1.10.1 (2026-12-16)
+
+### 时区契约修复（评审必修项 C2）
+
+- **容器缺时区数据**：`backend.Dockerfile` 运行阶段补装 `tzdata`——`python:3.12-slim` 默认不含，缺失时 `TZ=Asia/Shanghai` 被 glibc 静默忽略，容器按 UTC 运行（"每天 18:30 发日报"实际 02:30 发送，biz_date/周月窗口/last_run 全部错位 8 小时且全程无报错）。
+- **时区成为应用内显式契约**：新增 `PATROL_APP_TIMEZONE` 配置（默认 `Asia/Shanghai`），非法 IANA 时区名启动即拒绝（fail-fast，与 JWT_SECRET 同机制；运行时缺 tzdata 同样在此拦截）。
+- **调度器显式绑定时区**：`AsyncIOScheduler(timezone=...)`，CronTrigger 触发时刻不再依赖容器系统时区（APS 默认取系统本地时区）。
+- **进程本地时间对齐**：lifespan 启动即 `apply_app_timezone()`（TZ + tzset）对齐 APP_TIMEZONE，全应用 naive `datetime.now()` 与调度触发时区恒一致；启动日志输出生效时区，可审计。
+- **部署链同步**：`docker-compose.yml` 透传 `PATROL_APP_TIMEZONE`（默认与 TZ 一致）；根/后端 `.env.example` 补说明。
+- **测试**：新增 `tests/test_timezone_config.py`（默认值/非法值 fail-fast/进程对齐/调度器绑定）。
+
+### 巡检引擎数据新鲜度校验（评审必修项 C1）
+
+- **修复系统性假"健康"**：主机失联/监控项停更时 Zabbix 冻结 `lastvalue` 为历史值，引擎此前直接判阈值（评审实证：3 天未上报仍 HEALTHY）。item.get 输出补 `lastclock`/`state`/`delay`，判定前校验新鲜度：末次上报超过 `max(2×采集间隔, PATROL_ITEM_STALE_GRACE_SECONDS)`（默认 600 秒）判 UNKNOWN，`current_value` 呈现"N/A (数据陈旧：末次上报 …，距今 …，超出窗口 …)"，`detail.freshness` 存机读元数据。
+- **不受支持监控项**：`state=1`（Zabbix 不受支持，lastvalue 为历史错误串）直接判 UNKNOWN，不再混入阈值判定。
+- **禁用主机过滤**：`status≠1` 主机展开时跳过（数据冻结不参评），日志记名可审计；全部禁用时任务按无数据完成（overall_score=None，不拖垮均分）。
+- **采集间隔感知**：delay 简单形式（30s/5m/1h/1d）与灵活间隔（取尾段）解析后参与窗口计算；无法解析回落宽限下限，低频采集项不误杀。
+- **测试**：新增 `tests/test_inspection_freshness.py`（delay 解析/新鲜度闸门/陈旧→UNKNOWN 端到端/禁用主机过滤）。
+
+### 调度参数预校验与注册失败可见（评审必修项 M5）
+
+- **cron 预校验**：创建/更新调度任务时以与注册路径完全相同的 `CronTrigger.from_crontab` 预校验（新增 `validate_schedule_input` 纯函数），非法/空 cron、不支持的调度类型（含遗留枚举值 `once`）直接 400——此前非法输入可入库，注册时才抛错，产出"列表里有、永不触发"的僵尸任务。更新校验合并后的生效配置，遗留坏行在任何编辑时都会被要求修正。
+- **注册失败不吞**：`SchedulerService.add_job` 触发器构建与注册的异常统一包装 `RuntimeError` 上抛；创建路由失败时撤销 DB 行并报 5xx，更新路由如实报 5xx（配置已存、重启重放自愈）。`interval_seconds` 负数预校验拦截（0/缺省沿用 3600 兜底语义）。
+- **启动重放逐任务隔离**：启动加载循环逐任务捕获注册异常并计数（"已加载 N/M"），单条遗留坏数据记日志跳过，不再拖垮其余计划。
+- **测试**：新增 `tests/test_scheduler_validation.py`（预校验分支/失败上抛/正常注册/禁用跳过）。
+
+### 报告投递失败标记与告警触达（评审必修项 M3）
+
+- **消除假 success**：`DigestReport.status` 新增 `send_failed` 态——计划/业务链/全局三轨投递全部渠道失败（该期实际丢失）时如实标记，报告列表不再显示假 `success`（病灶：行构建时硬编码 `status="success"` 与投递结果无关，失败仅 log 后静默）。API `status` 字段原已暴露，前端报告列表新增"投递"列，未送达红色高亮。
+- **失败告警不静默**：新增 `NotifyService.send_delivery_failure`（仿 `send_exec_failure`，但不受 `exec_fail_notify` 开关约束——"失败须告警"是一票否决条款）——计划/业务链轨按计划自身渠道发一行提醒（IM 渠道不依赖 SMTP，email 故障时仍可触达），全局轨走系统 IM Webhook；全部渠道不可用时 `logger.error` 兜底（含计划名/报告 id/失败原因）。
+- **口径**：部分成功（如 email 败但 IM 触达）保持 `success`，`notify_snapshot` 记录实际触达，仍对失败渠道告警；未配置渠道属有意"仅生成不发送"，不计失败；计划轨 email 渠道未配置收件人计投递失败（此前静默跳过，没人收到却零痕迹）；全局轨自愈机制（下次触发重建重发）以 `notify_snapshot` 为空为判据，与该标记一致。
+- **补发机制（评审建议②·方案1）**：计划/业务链轨下次触发时自动补发全部历史 `send_failed` 期——只补发通知、不重新生成内容（`report_html` 已落库，补发保持原期数据），使用当前渠道配置（收件人改对后补发即发到新收件人）；成功回写 `notify_snapshot` 并清除标记，仍失败保持标记等下次触发、不重复告警（原始失败已告警过，防刷屏）。全局轨保持既有自愈（`notify_snapshot` 为空判据）。
+- **测试**：新增 `tests/test_report_send_failure.py`（成败归类/三轨端到端标记/告警触达/成功路径零告警/无收件人不标记/补发清标与去重）。
+
+### 跨零点窗口与日报前一日语义（评审必修项 M2）
+
+- **日报=前一自然日**：daily 窗口由“发送日 00:00 ~ now”改为“前一自然日 00:00 ~ 24:00”，满足需求文档“每天 08:00 出前一天日报”语义；`biz_date` 仍取发送日，“每计划每天至多一份”判重不变式不变。
+- **跨零点执行不再永久没数据**：发送时刻 - 提前量 < 00:00 时（如 00:30 发送 / lead 60min → 前一日 23:30 执行），weekly/monthly 窗口锚点改为**执行时刻所属周期**——锚点与发送时刻不在同一周期时窗口 = 该完整周期（如周一 00:30 发周报 = [上周一, 本周一)），daily 前一自然日语义天然覆盖 23:30 执行；此前“周期之初发送”窗口几乎为空，前一日执行的任务永远落在窗外 → 报告“模板缺失”且污染环比。
+- **执行 cron 跨零点日移**：weekly 星期前移一天（周一发送 → 周日 23:30 执行）、monthly 日期前移一天（5 号发送 → 4 号执行）；此前仅时刻取模回绕而日不动，执行恒落在发送之后 23.5 小时，喂不上任何一期报告。
+- **保存时拒绝不可调度组合**：monthly 1 号 + 跨零点需执行于上月最后一天，cron 无法表达——创建/更新返回 400 并提示调整发送时刻或发送日（chain 计划无独立执行任务，巡检内联触发，不受限）；存量坏行由启动重放逐任务隔离（见 M5）记日志跳过。
+- **测试**：`tests/test_plan_report.py` 新增跨零点窗口/执行 cron 日移/保存校验用例，daily 窗口与判重/降级/发信用例的任务种子同步移至前一日；`tests/test_report_send_failure.py` 覆盖补发（见 M3）。
+
+### 凭据端点收紧与部署密码分发（评审必修项 M8）
+
+- **公开端点默认关闭**：`GET /api/v1/auth/default-credentials` 无鉴权公开，种子管理员首登改密前任何人可取走明文密码（评审实证）。新增 `PATROL_EXPOSE_DEFAULT_CREDENTIALS` 开关（默认 **false**），关闭时端点恒返回 `available: false`——登录页初始账密提示条随之隐藏（前端已按 available 分支处理，零改动）；仅演示/内网等受控环境显式开启，风险自负。docker-compose 透传该变量，backend/.env.example 补说明。
+- **部署密码分发收紧**：deploy.sh 随机管理员密码仍写入 `.env`（后端取密的唯一通道，用户操作手册同口径），但 `.env` 权限收紧为 600；密码回显改为**仅部署终端（TTY）一次性打印**——非交互环境（CI/日志采集/管道重定向）不再回显密码，避免其进入构建日志，汇总处引导从 `.env` 读取。
+- **测试**：`tests/test_auth_default_creds.py` 新增开关关闭不返回/字段默认值断言，既有用例在显式开启（expose=True）下保持原语义。
+
+### Zabbix SSL 校验默认开启与连接账号最小权限（评审必修项 M7）
+
+- **默认开启**：`DEFAULT_SETTINGS["zabbix_verify_ssl"]` 由 `"false"` 改 `"true"`——env 默认 `PATROL_ZABBIX_VERIFY_SSL` 虽已为 true，但 DB 兜底默认与前端表单初值均为 false，管理员保存任一项设置即把 false 写入 DB 污染生效值；前端表单初值同步改 `'true'`。`docker-compose.yml` 硬编码 `PATROL_ZABBIX_VERIFY_SSL=false` 改 `${PATROL_ZABBIX_VERIFY_SSL:-true}`（此前连 .env 都无法覆盖）；`backend/.env.example` 同步 true 并补自签指引。
+- **自签 CA bundle 配置项**：新增 `PATROL_ZABBIX_CA_BUNDLE`（证书路径，httpx 原生支持）——校验开启且配置 bundle 时，`ZabbixClient` 全部运行时路径与设置页「测试连接」均按 bundle 校验；compose/.env.example 给出 `./certs:/certs:ro` 只读挂载指引；设置页 SSL 开关下补自签提示文案。DB 已存 false 的存量部署**不强制迁移**（避免静默断自签内网连通），README 升级注意明示两条合规路径。
+- **连接账号最小权限**：`DEFAULT_SETTINGS["zabbix_username"]` 由 Zabbix 出厂 `"Admin"` 改空——不再内置出厂账号为系统默认（密码默认本就为空、实际无法登录，属纯误导）；设置页用户名占位符与 README 指引改用专用只读账号 / API Token；client 用法示例同步。
+- **测试**：新增 `tests/test_zabbix_ssl_defaults.py`（DB/env 安全默认、verify 与 CA bundle 解析组合）。
+
+### 业务链任务不再污染全局聚合口径（评审必修项 M11）
+
+- **`_period_entries` 增加 `scope == "device"` 过滤**：业务链任务以 `scope="business"`（`template_id=None`，评分为节点 trigger/严重度映射）写入同一张任务表，与设备维度 40/40/20 量纲不同——此前全局周/月报的“综合健康分”将其一并平均、逐日问题数/主机数也计入业务结果行，全局分失真。任务查询与结果 join 查询两处同滤（评审批注“一行”，实际需函数内两处才闭合口径）。
+- **分类分析同源过滤（超出评审批注字面的同类扩展）**：全局报告 `category_json` 来自 `category_aggregator.aggregate_by_category`（窗口内全量任务、原无 scope 过滤），业务结果 `check_type="app_item"` 按未知类型兜底归入「服务可用性」分类，混入其得分/主机/top 问题统计——该查询同加 `scope == "device"`。依据与 M11 问题陈述一致（业务链任务不得扭曲全局综合报告聚合口径）；该函数唯一调用方即全局报告链路，业务链明细仍由业务链页面独立呈现。
+- **存量数据安全**：`scope` 列 `NOT NULL + server_default='device'`（迁移 0020 已回填存量行），等值过滤不会误伤历史设备任务。
+- **测试**：`tests/test_digest_global.py` 新增 2 回归用例——同窗口业务任务不进均值/问题数/主机数/模板数；业务结果不混入分类分析（infra 计分不变、service 兜底桶为空）。
+
 ## v1.10.0 (2026-12-15)
 
 ### 登录页改版（设计稿 zabbix-login-design-kit 全量移植）

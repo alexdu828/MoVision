@@ -100,6 +100,61 @@ def test_period_entries_day_latest_and_aggregates(db):
     assert entries[1]["total_hosts"] == 1
 
 
+def test_period_entries_excludes_business_scope(db):
+    """M11：业务链任务（scope=business）不污染全局聚合口径——量纲不同、无模板归属。"""
+    start, end = datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 9, 0, 0)
+    t1 = _task(db, 1, "交易", datetime(2026, 9, 8, 10, 0), 90, warn=1)
+    _add_results(db, t1, [(1, "h1")])
+    # 业务链任务：同窗口同自然日，得分 30（业务量纲），结果行归 host 9
+    biz = InspectionTask(
+        template_id=None, template_name="核心业务链", scope="business",
+        status=TaskStatus.COMPLETED, started_at=datetime(2026, 9, 8, 10, 55),
+        finished_at=datetime(2026, 9, 8, 11, 0), overall_score=30,
+    )
+    db.add(biz)
+    db.commit()
+    db.refresh(biz)
+    _add_results(db, biz, [(9, "h9")], sev=Severity.ERROR)
+
+    entries = ds._period_entries(db, start, end)
+    assert len(entries) == 1                        # 业务任务不另立逐日项
+    e = entries[0]
+    assert e["avg_score"] == 90.0                   # 业务分 30 不混入均值
+    assert e["total_reports"] == 1                  # 仅计有模板归属的任务
+    assert e["total_issues"] == 1                   # 业务 ERROR 结果不计
+    assert e["total_hosts"] == 1                    # 业务结果主机不计
+
+
+def test_category_aggregation_excludes_business_tasks(db):
+    """M11：分类分析同源过滤——业务结果（app_item 未知类型兜底归 service）不得混入。"""
+    from app.services.category_aggregator import aggregate_by_category
+
+    t1 = _task(db, 1, "交易", datetime(2026, 9, 8, 10, 0), 90)
+    _add_results(db, t1, [(1, "web-01")], sev=Severity.ERROR)   # cpu_usage → infra
+    biz = InspectionTask(
+        template_id=None, template_name="核心业务链", scope="business",
+        status=TaskStatus.COMPLETED, started_at=datetime(2026, 9, 8, 10, 55),
+        finished_at=datetime(2026, 9, 8, 11, 0), overall_score=30,
+    )
+    db.add(biz)
+    db.commit()
+    db.refresh(biz)
+    db.add(InspectionResult(
+        task_id=biz.id, host_id=9, host_name="biz-node-01",
+        check_type="app_item", check_name="订单链路",
+        current_value="unavailable", unit="", severity=Severity.CRITICAL,
+    ))
+    db.commit()
+
+    cats = aggregate_by_category(db, datetime(2026, 9, 7), datetime(2026, 9, 9))
+    assert cats["infra"]["total_checks"] == 1       # 仅设备结果
+    assert cats["infra"]["error"] == 1
+    assert cats["infra"]["score"] == 30.0           # SEV_SCORE[error]，业务分不混入
+    svc = cats["service"]
+    assert svc["total_checks"] == 0                 # 业务 app_item 不兜底进 service
+    assert svc["host_stats"] == [] and svc["top_issues"] == []
+
+
 # ─── 收件人并集 ─────────────────────────────────────────
 
 def test_collect_recipients_union_dedupe(db):

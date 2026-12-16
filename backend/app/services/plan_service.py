@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 _DOW_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
-def _send_minutes(plan: ReportPlan) -> int:
-    h, m = (int(x) for x in (plan.send_time or "18:30").split(":"))
+def _send_time_minutes(send_time: str) -> int:
+    h, m = (int(x) for x in (send_time or "18:30").split(":"))
     return h * 60 + m
 
 
@@ -47,18 +47,42 @@ def exec_cron_for(plan: ReportPlan, index: int) -> str:
     daily    →  每天执行
     weekly   →  发送日列表（可多选，如周三、周五）各自执行
     monthly  →  发送日列表（几号，可多选）各自执行
-    跨零点回绕按“同一 daily cron 时刻”处理（取模到当日时刻）。
+    v1.10.1 M2 跨零点（raw < 0，即发送时刻 - 提前量 + 错峰 < 00:00）：执行落在
+    前一日——weekly 星期几前移一天（周一发送 → 周日执行）、monthly 日期前移一天
+    （1 号无法前移，由 validate_plan_schedule 在保存时拦截）；daily 无星期概念，
+    仅取时刻（窗口语义已按“前一自然日”覆盖前一日执行）。
     """
-    total = _send_minutes(plan) - (plan.exec_lead_minutes or 60) + 2 * index
-    total %= 24 * 60
-    hh, mm = divmod(total, 60)
+    raw = _send_time_minutes(plan.send_time) - (plan.exec_lead_minutes or 60) + 2 * index
+    wrap = raw < 0
+    hh, mm = divmod(raw % (24 * 60), 60)
     if plan.period_type == "weekly":
-        dows = ",".join(_DOW_NAMES[d] for d in _days(plan.day_of_week, [0]))
+        dows = ",".join(_DOW_NAMES[(d - 1) % 7 if wrap else d]
+                        for d in _days(plan.day_of_week, [0]))
         return f"{mm} {hh} * * {dows}"
     if plan.period_type == "monthly":
-        doms = ",".join(str(d) for d in _days(plan.day_of_month, [1]))
+        doms = ",".join(str(d - 1 if wrap else d) for d in _days(plan.day_of_month, [1]))
         return f"{mm} {hh} {doms} * *"
     return f"{mm} {hh} * * *"
+
+
+def validate_plan_schedule(period_type: str, target_type: str, send_time: str,
+                           exec_lead_minutes: Optional[int], day_of_month) -> Optional[str]:
+    """保存时调度配置预校验（评审 M2）。返回错误消息，通过返回 None。
+
+    跨零点执行（发送时刻 - 提前量 < 00:00）对 daily（窗口=前一自然日）/
+    weekly（cron 星期前移一天）/ monthly 日期≥2（cron 日期前移一天）均已正确处理；
+    唯一例外是 monthly 1 号 + 跨零点：执行应落在上月最后一天，cron 无法表达 →
+    明确拒绝，避免产生“看似正常却永远没数据”的计划。
+    chain 计划无独立执行任务（巡检由发送 job 内联触发），不受此限制。
+    """
+    if target_type == "chain":
+        return None
+    if period_type != "monthly" or _send_time_minutes(send_time) - (exec_lead_minutes or 60) >= 0:
+        return None
+    if 1 in _days(day_of_month, [1]):
+        return ("发送时刻减执行提前量跨零点，且月报发送日含 1 号——执行需落在上月最后一天，"
+                "cron 无法表达；请调整发送时刻（不早于执行提前量）或移除 1 号发送日")
+    return None
 
 
 def ensure_plan_jobs(db: Session, plan: ReportPlan) -> List[ScheduleJob]:
@@ -147,7 +171,7 @@ async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
 def plan_send_trigger(plan: ReportPlan):
     """计划报告发送 job 的 CronTrigger（多发送日逗号列表）。"""
     from apscheduler.triggers.cron import CronTrigger
-    hh, mm = divmod(_send_minutes(plan), 60)
+    hh, mm = divmod(_send_time_minutes(plan.send_time), 60)
     if plan.period_type == "weekly":
         dows = ",".join(_DOW_NAMES[d] for d in _days(plan.day_of_week, [0]))
         return CronTrigger(day_of_week=dows, hour=hh, minute=mm)

@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models.models import ScheduleJob, InspectionTemplate
 from app.schemas.schemas import ScheduleCreate, ScheduleUpdate, ScheduleOut
 from app.routers.auth import get_current_user, TokenPayload
-from app.services.scheduler_service import SchedulerService
+from app.services.scheduler_service import SchedulerService, validate_schedule_input
 
 router = APIRouter()
 
@@ -62,6 +62,11 @@ async def create_schedule(
     if not template.enabled:
         raise HTTPException(status_code=400, detail="所选巡检模板已禁用，请先启用模板或更换其他模板")
 
+    # 评审 M5：预校验调度参数（与注册路径同一解析器），非法直接 400，不留僵尸 DB 行
+    err = validate_schedule_input(data.schedule_type, data.cron_expression, data.interval_seconds)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+
     job = ScheduleJob(
         name=data.name,
         template_id=data.template_id,
@@ -74,9 +79,15 @@ async def create_schedule(
     db.commit()
     db.refresh(job)
 
-    # 注册到 APScheduler
+    # 注册到 APScheduler（评审 M5：注册失败不吞——撤销 DB 行并报 5xx，
+    # 避免"列表里有、实际永不触发"的僵尸任务）
     scheduler = get_scheduler()
-    await scheduler.add_job(job)
+    try:
+        await scheduler.add_job(job)
+    except Exception as e:
+        db.delete(job)
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"调度注册失败，任务已撤销: {e}")
 
     return job
 
@@ -106,16 +117,33 @@ async def update_schedule(
         if not tmpl.enabled:
             raise HTTPException(status_code=400, detail="所选巡检模板已禁用，请先启用模板或更换其他模板")
 
+    # 评审 M5：更新后的调度配置预校验（与注册路径同一解析器），非法 400。
+    # 校验合并后的生效配置：遗留坏行在任何编辑时都会被要求修正，僵尸任务无法续命
+    err = validate_schedule_input(
+        job.schedule_type,
+        update_data.get("cron_expression", job.cron_expression),
+        update_data.get("interval_seconds", job.interval_seconds),
+    )
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+
     for key, value in update_data.items():
         setattr(job, key, value)
     db.commit()
     db.refresh(job)
 
-    # 重新注册调度
+    # 重新注册调度（评审 M5：注册失败不吞——配置已入库但调度器未生效时如实报 5xx，
+    # 重启后端会按 DB 重放注册自愈）
     scheduler = get_scheduler()
     await scheduler.remove_job(job.id)
     if job.enabled:
-        await scheduler.add_job(job)
+        try:
+            await scheduler.add_job(job)
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"配置已保存，但调度重新注册失败（重启后端可恢复）: {e}",
+            )
 
     return job
 

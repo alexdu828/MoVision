@@ -2,11 +2,12 @@
 
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import settings
+from app.config import apply_app_timezone, settings
 from app.routers import auth, templates, inspections, scheduler, reports, periodic_reports
 from app.routers import settings as settings_router
 from app.routers import users as users_router
@@ -46,6 +47,15 @@ def _seed_admin() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
+    # 时区契约（评审 C2）：先于种子/调度把进程本地时间对齐 APP_TIMEZONE，使 naive
+    # datetime.now()（biz_date/窗口/last_run）与 APScheduler 触发时区一致；
+    # 启动日志输出生效时区，使时区配置可审计（此前缺 tzdata 静默漂移、全程无报错）
+    apply_app_timezone()
+    logger.info(
+        "应用时区=%s，进程本地时间=%s",
+        settings.APP_TIMEZONE,
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
     # 表结构由 Alembic 迁移接管（部署时执行: alembic upgrade head）
     # 启动时种子管理员（空表 + 配置了 PATROL_ADMIN_PASSWORD 时）
     _seed_admin()
@@ -60,9 +70,16 @@ async def lifespan(app: FastAPI):
             jobs = db.query(ScheduleJob).filter(ScheduleJob.enabled == True).all()
             if jobs:
                 svc = SchedulerService()
+                loaded = 0
                 for job in jobs:
-                    await svc.add_job(job)
-                logger.info(f"已加载 {len(jobs)} 个定时巡检计划")
+                    # 评审 M5：逐任务隔离——add_job 现已上抛注册失败，单条遗留坏数据
+                    # （非法 cron 等）记日志跳过，不拖垮其余计划的加载
+                    try:
+                        await svc.add_job(job)
+                        loaded += 1
+                    except Exception as e:
+                        logger.error(f"启动注册调度任务失败 id={job.id} {job.name}: {e}")
+                logger.info(f"已加载 {loaded}/{len(jobs)} 个定时巡检计划")
             else:
                 logger.warning("无启用的定时巡检计划")
             # 注册全局综合报告调度（v1.9.0 起仅周报/月报；全局日报已下线，日报由计划轨承担）

@@ -24,8 +24,12 @@ router = APIRouter()
 DEFAULT_SETTINGS = {
     "zabbix_api_url": "https://zabbix74-web:8443/api_jsonrpc.php",
     "zabbix_api_timeout": "30",
-    "zabbix_verify_ssl": "false",
-    "zabbix_username": "Admin",
+    # M7 安全收紧：校验默认开启（此前 false，且前端保存会把 false 写入 DB 污染生效值）；
+    # 自签证书配 PATROL_ZABBIX_CA_BUNDLE 或显式关闭，见 .env.example / README 升级注意
+    "zabbix_verify_ssl": "true",
+    # M7 最小权限：不再内置 Zabbix 出厂 Admin（密码默认本就为空、无法登录），
+    # 引导配置专用只读账号或 API Token
+    "zabbix_username": "",
     "zabbix_password": "",
     "zabbix_api_token": "",
     "system_title": "Sentinel",
@@ -300,6 +304,8 @@ async def test_zabbix_connection(
         if _v in (None, ""):
             _v = _stored("zabbix_verify_ssl")
         verify = (str(_v).strip().lower() == "true") if _v not in (None, "") else settings.ZABBIX_VERIFY_SSL
+        # M7：校验开启且配置了 CA bundle（自签证书）时，httpx 直接支持证书路径
+        verify = settings.ZABBIX_CA_BUNDLE if (verify and settings.ZABBIX_CA_BUNDLE) else verify
         import httpx
         from app.zabbix.client import normalize_api_url
         url = normalize_api_url(api_url)

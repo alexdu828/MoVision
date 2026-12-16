@@ -367,7 +367,8 @@ def test_chain_report_scheduled_reuses_window_task(db, fake_zx):
     """调度触发：窗口内已有 completed business 任务 → 复用不重跑。"""
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
-    _biz_task(db, chain, datetime(2026, 9, 8, 17, 30), [
+    # v1.10.1 M2：daily 窗口=前一自然日 → 任务种在 9/7（now=9/8 18:30 发送）
+    _biz_task(db, chain, datetime(2026, 9, 7, 17, 30), [
         (dev, 10, Severity.CRITICAL, CPU_KEY),
         (app, 20, Severity.CRITICAL, APP_KEY),
     ])

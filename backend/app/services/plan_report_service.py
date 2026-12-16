@@ -39,22 +39,35 @@ _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
 def window_for(plan: ReportPlan, now: datetime):
     """返回 (date_start, date_end, biz_date)。
 
-    daily  : 当天 00:00 ~ now，biz_date=发送日
-    weekly : 本自然周（周一起）~ now，biz_date=发送日
-    monthly: 本月 1 号 ~ now，biz_date=发送日
+    daily  : 前一自然日 00:00 ~ 24:00，biz_date=发送日（v1.10.1 M2：需求语义“日报出前一天”）
+    weekly : 执行时刻所属自然周（周一起）~ 周期终点或 now，biz_date=发送日
+    monthly: 执行时刻所属月份 1 号 ~ 周期终点或 now，biz_date=发送日
 
     v1.6.0 多发送日：计划报告 biz_date 统一取**发送日**（每计划每天至多一份，
     同一周期内多个发送日各出一份周期累计报告，互不判重冲突）。
     注：全局综合报告的 biz_date 仍为既有语义（周/月=周期起始日），不受影响。
+
+    v1.10.1 M2 跨零点：执行时刻 = 发送时刻 - lead 可能落在前一日（如 00:30 发送 /
+    lead 60 → 前一日 23:30 执行）。weekly/monthly 以**执行时刻所属周期**为窗口锚点：
+    锚点与发送时刻不在同一周期时，窗口 = 该完整周期（周期起点 ~ 周期终点），避免
+    “周期之初发送”拿到空窗口；daily 恒取前一自然日，跨零点执行天然落入窗口。
     """
+    anchor = now - timedelta(minutes=plan.exec_lead_minutes or 60)
     if plan.period_type == "weekly":
-        start = (now - timedelta(days=(now.weekday()))).replace(
+        start = (anchor - timedelta(days=(anchor.weekday()))).replace(
             hour=0, minute=0, second=0, microsecond=0)
-    elif plan.period_type == "monthly":
-        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    else:
-        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    return start, now, now.date()
+        if start != (now - timedelta(days=(now.weekday()))).replace(
+                hour=0, minute=0, second=0, microsecond=0):
+            return start, start + timedelta(days=7), now.date()   # 锚点跨周期 → 完整周期
+        return start, now, now.date()
+    if plan.period_type == "monthly":
+        start = anchor.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if start != now.replace(day=1, hour=0, minute=0, second=0, microsecond=0):
+            return start, (start + timedelta(days=32)).replace(day=1), now.date()   # 完整周期 → 次月 1 号
+        return start, now, now.date()
+    # daily：前一自然日（biz_date 仍取发送日，“每计划每天至多一份”判重不变式不变）
+    start = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1), now.date()
 
 
 def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):
@@ -309,20 +322,29 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
 # ─── 发送 ───────────────────────────────────────────────
 
 async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
-                            snap: dict) -> List[str]:
-    """按 plan.notify_method 多渠道发送；email=HTML 正文，IM=文本摘要。返回触达描述。"""
+                            snap: dict) -> tuple[List[str], List[str]]:
+    """按 plan.notify_method 多渠道发送；email=HTML 正文，IM=文本摘要。
+
+    返回 (触达描述, 失败原因)——评审 M3：失败原因交调用方做状态标记与告警，
+    不再只 log 后静默。未配置渠道属有意"仅生成不发送"，不计失败。
+    """
     from app.services.notify_service import NotifyService
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
     if not channels:
         logger.info(f"[plan] 计划 {plan.id} 未配置通知渠道，仅生成不发送")
-        return []
+        return [], []
     label = PERIOD_LABEL.get(plan.period_type, "")
     t = snap["totals"]
     sent: List[str] = []
+    failed: List[str] = []
     if "email" in channels:
         to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
-        if to_list and await _send_plan_email(db, plan, digest, label):
+        if not to_list:
+            failed.append("email: 未配置收件人")
+        elif await _send_plan_email(db, plan, digest, label):
             sent += [f"email:{x}" for x in to_list]
+        else:
+            failed.append("email: SMTP 未配置或投递失败（详见后端日志）")
     im_text = (f"> **计划**: {plan.name}\n\n"
                f"> **平均得分**: {t['avg_score'] if t['avg_score'] is not None else '—'}/100\n\n"
                f"> **模板覆盖**: {t['covered']}/{t['template_count']}\n\n"
@@ -331,18 +353,81 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
                + f"> **窗口**: {digest.date_start:%m-%d %H:%M} ~ {digest.date_end:%m-%d %H:%M}")
     notify = NotifyService()
     for ch in channels:
+        if ch not in ("wechat", "dingtalk"):
+            continue
         try:
             if ch == "wechat":
                 ok = await notify.send_wechat(f"📋 计划{label}: {plan.name}", im_text)
-            elif ch == "dingtalk":
-                ok = await notify.send_dingtalk(f"📋 计划{label}: {plan.name}", im_text)
             else:
-                continue
+                ok = await notify.send_dingtalk(f"📋 计划{label}: {plan.name}", im_text)
             if ok:
                 sent.append(f"{ch}:ok")
+            else:
+                failed.append(f"{ch}: 发送失败或未配置 Webhook")
         except Exception as e:
             logger.error(f"[plan] 渠道 {ch} 发送异常: {e}")
-    return sent
+            failed.append(f"{ch}: {e}")
+    return sent, failed
+
+
+async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
+                                   failed: List[str]) -> None:
+    """评审 M3：投递失败告警——按计划自身渠道发一行提醒（IM 渠道不依赖 SMTP，
+    email 故障时仍可触达）；全部渠道不可用时 logger.error 兜底，绝不静默。"""
+    from app.services.notify_service import NotifyService
+    label = PERIOD_LABEL.get(plan.period_type, plan.period_type)
+    title = f"📮 投递失败: {plan.name}·计划{label}"
+    content = (f"> **计划**: {plan.name}\n\n> **报告**: id={digest.id}，期次 {digest.date_end:%Y-%m-%d}\n\n"
+               f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
+               f"> **失败**: {'；'.join(failed)[:200]}")
+    channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
+    results = await NotifyService().send_delivery_failure(
+        title, content, channels, plan.notify_target or "")
+    if not any(results.values()):
+        logger.error(f"[plan] 计划报告投递失败且提醒未送达（渠道不可用）: "
+                     f"{plan.name} id={digest.id} {failed}")
+
+
+async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
+    """评审 M3② 方案1：计划下次触发时补发全部历史 send_failed 期。
+
+    复用全局轨自愈语义（digest_service 以 notify_snapshot 为空判据重发），但这里
+    只补发通知、不重新生成内容——report_html 已落库，补发保持原期数据。
+    使用当前渠道配置（收件人改对后，补发即发到新收件人）；成功回写 snapshot 并
+    清除标记；仍失败 → 保持 send_failed 等下次触发，不重复告警（原始失败已按
+    M3① 告警过，防止刷屏）。chain 计划的行也经此补发：邮件正文为原落库 HTML，
+    IM 摘要为计划口径文案（chain 专属摘要字段未持久化，无法逐字重建）。
+    """
+    failed_rows = (
+        db.query(DigestReport)
+        .filter(DigestReport.plan_id == plan.id,
+                DigestReport.status == "send_failed")
+        .order_by(DigestReport.biz_date.asc())
+        .all()
+    )
+    for digest in failed_rows:
+        snap = {
+            "totals": {
+                "avg_score": digest.overall_avg_score,
+                "covered": digest.total_reports or 0,
+                "template_count": len(plan.template_ids or []),
+                "total_hosts": digest.total_hosts or 0,
+                "total_issues": digest.total_issues or 0,
+            },
+            "missing": [],           # 原期缺失清单未持久化，补发摘要不含
+            "task_ids": [],
+            "rows": digest.trend_json or [],
+        }
+        sent, failed = await _send_plan_report(db, plan, digest, snap)
+        if sent:
+            digest.notify_snapshot = sent
+            digest.status = "success"
+            logger.warning("[plan] 计划 %s 期 %s 补发成功（原 send_failed）: %s",
+                           plan.name, digest.biz_date, sent)
+        else:
+            logger.warning("[plan] 计划 %s 期 %s 补发仍失败，保持 send_failed: %s",
+                           plan.name, digest.biz_date, failed)
+        db.commit()
 
 
 def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,
@@ -396,6 +481,9 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
                                manual: bool = False) -> Optional[DigestReport]:
     """生成并发送一份计划报告。返回 DigestReport；判重命中且非手动时返回 None。"""
     now = now or datetime.now()
+    if not manual:
+        # 评审 M3② 方案1：下次触发时补发历史 send_failed 期（复用全局轨自愈语义）
+        await _resend_failed_reports(db, plan)
     start, end, biz = window_for(plan, now)
 
     existing = db.query(DigestReport).filter(
@@ -474,10 +562,17 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         raise
     db.refresh(digest)
 
-    digest.notify_snapshot = await _send_plan_report(db, plan, digest, snap)
+    sent, failed = await _send_plan_report(db, plan, digest, snap)
+    digest.notify_snapshot = sent
+    if failed and not sent:
+        # 评审 M3：全部渠道失败 = 该期实际丢失，如实标记，页面不再显示假 success
+        digest.status = "send_failed"
     db.commit()
+    if failed:
+        await _alert_plan_send_failure(plan, digest, failed)
     logger.info(f"[plan] 计划报告完成: {plan.name} {biz} score={digest.overall_avg_score} "
-                f"covered={digest.total_reports}/{len(plan.template_ids or [])} sent={len(digest.notify_snapshot)}")
+                f"covered={digest.total_reports}/{len(plan.template_ids or [])} sent={len(sent)}"
+                + (f" failed={len(failed)}渠道" if failed else ""))
     return digest
 
 
@@ -827,30 +922,45 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         raise
     db.refresh(digest)
 
-    digest.notify_snapshot = await _send_chain_plan_report(db, plan, digest, data)
+    sent, failed = await _send_chain_plan_report(db, plan, digest, data)
+    digest.notify_snapshot = sent
+    if failed and not sent:
+        # 评审 M3：全部渠道失败 = 该期实际丢失，如实标记（与计划轨同口径）
+        digest.status = "send_failed"
     db.commit()
+    if failed:
+        await _alert_plan_send_failure(plan, digest, failed)
     logger.info(f"[plan] 业务链计划报告完成: {plan.name} {biz} status={status.get('status')} "
-                f"score={status.get('score')} sent={len(digest.notify_snapshot)}")
+                f"score={status.get('score')} sent={len(sent)}"
+                + (f" failed={len(failed)}渠道" if failed else ""))
     return digest
 
 
 async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
-                                  data: dict) -> List[str]:
-    """业务链计划报告多渠道发送：email=HTML 正文，IM=链状态文本摘要。"""
+                                  data: dict) -> tuple[List[str], List[str]]:
+    """业务链计划报告多渠道发送：email=HTML 正文，IM=链状态文本摘要。
+
+    返回 (触达描述, 失败原因)——评审 M3，与 _send_plan_report 同口径。
+    """
     from app.services.notify_service import NotifyService
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
     if not channels:
         logger.info(f"[plan] 计划 {plan.id} 未配置通知渠道，仅生成不发送")
-        return []
+        return [], []
     label = PERIOD_LABEL.get(plan.period_type, "")
     status = data["status"]
     t = data["totals"]
     st = status.get("status", "unknown")
     sent: List[str] = []
+    failed: List[str] = []
     if "email" in channels:
         to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
-        if to_list and await _send_plan_email(db, plan, digest, label):
+        if not to_list:
+            failed.append("email: 未配置收件人")
+        elif await _send_plan_email(db, plan, digest, label):
             sent += [f"email:{x}" for x in to_list]
+        else:
+            failed.append("email: SMTP 未配置或投递失败（详见后端日志）")
     names = {r["node_id"]: r["name"] for r in data["node_rows"]}
     path_txt = (" → ".join(names.get(i, f"#{i}") for i in (status.get("blame_path") or []))
                 if st in ("warning", "error", "critical") else "")
@@ -864,15 +974,18 @@ async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestR
                + f"> **窗口**: {digest.date_start:%m-%d %H:%M} ~ {digest.date_end:%m-%d %H:%M}")
     notify = NotifyService()
     for ch in channels:
+        if ch not in ("wechat", "dingtalk"):
+            continue
         try:
             if ch == "wechat":
                 ok = await notify.send_wechat(f"🔗 业务链{label}: {plan.name}", im_text)
-            elif ch == "dingtalk":
-                ok = await notify.send_dingtalk(f"🔗 业务链{label}: {plan.name}", im_text)
             else:
-                continue
+                ok = await notify.send_dingtalk(f"🔗 业务链{label}: {plan.name}", im_text)
             if ok:
                 sent.append(f"{ch}:ok")
+            else:
+                failed.append(f"{ch}: 发送失败或未配置 Webhook")
         except Exception as e:
             logger.error(f"[plan] 渠道 {ch} 发送异常: {e}")
-    return sent
+            failed.append(f"{ch}: {e}")
+    return sent, failed

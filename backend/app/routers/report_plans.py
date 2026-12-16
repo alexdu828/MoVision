@@ -131,6 +131,13 @@ async def create_plan(
     else:
         _validate_templates(db, data.template_ids)
     _validate_notify(db, data.notify_method, data.notify_target)
+    # 评审 M2：跨零点调度预校验（monthly 1 号 + 跨零点不可调度，直接拒绝）
+    from app.services import plan_service
+    sched_err = plan_service.validate_plan_schedule(
+        data.period_type, data.target_type, data.send_time,
+        data.exec_lead_minutes, data.day_of_month)
+    if sched_err:
+        raise HTTPException(status_code=400, detail=sched_err)
 
     plan = ReportPlan(
         name=data.name, description=data.description,
@@ -148,7 +155,6 @@ async def create_plan(
     db.refresh(plan)
     # P2 联动：自动编排执行任务（错峰 cron）+ 注册计划报告发送调度
     # （chain 计划无 per-template 执行任务，巡检由发送 job 内联触发）
-    from app.services import plan_service
     await plan_service.reschedule_plan(db, plan)
     plan_service.register_plan_send_job(plan)
     return _plan_out(db, plan)
@@ -187,13 +193,21 @@ async def update_plan(
     merged_method = patch.get("notify_method", plan.notify_method) or ""
     merged_target_notify = patch.get("notify_target", plan.notify_target) or ""
     _validate_notify(db, merged_method, merged_target_notify)
+    # 评审 M2：按合并后生效配置预校验（含跨零点不可调度组合）
+    from app.services import plan_service
+    sched_err = plan_service.validate_plan_schedule(
+        patch.get("period_type", plan.period_type), merged_target,
+        patch.get("send_time", plan.send_time),
+        patch.get("exec_lead_minutes", plan.exec_lead_minutes),
+        patch.get("day_of_month", plan.day_of_month))
+    if sched_err:
+        raise HTTPException(status_code=400, detail=sched_err)
 
     for k, v in patch.items():
         setattr(plan, k, v)
     db.commit()
     db.refresh(plan)
     # P2 联动：模板/时间/开关变更 → 重排执行任务；发送调度同步替换或移除
-    from app.services import plan_service
     await plan_service.reschedule_plan(db, plan)
     if plan.enabled:
         plan_service.register_plan_send_job(plan)

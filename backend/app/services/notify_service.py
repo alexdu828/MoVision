@@ -188,3 +188,28 @@ class NotifyService:
                 logger.error(f"执行失败提醒渠道 {ch} 异常: {e}")
                 results[ch] = False
         return results
+
+    async def send_delivery_failure(self, title: str, content: str,
+                                    channels: list[str], email_to: str = "") -> dict:
+        """报告投递失败一行提醒（评审 M3）。
+
+        与执行失败提醒不同，不受 exec_fail_notify 开关约束——"失败须告警不得
+        静默"是一票否决条款；email 渠道需 email_to 非空才尝试。返回 {渠道: 是否
+        触达}；全部未触达时由调用方 logger.error 兜底。
+        """
+        results: dict[str, bool] = {}
+        for ch in channels:
+            try:
+                if ch == "email":
+                    if not email_to:
+                        continue
+                    results[ch] = await self.send_mail(
+                        title, f"<p>{content.replace(chr(10), '<br>')}</p>", email_to)
+                elif ch == "wechat":
+                    results[ch] = await self.send_wechat(title, content)
+                elif ch == "dingtalk":
+                    results[ch] = await self.send_dingtalk(title, content)
+            except Exception as e:
+                logger.error(f"投递失败提醒渠道 {ch} 异常: {e}")
+                results[ch] = False
+        return results

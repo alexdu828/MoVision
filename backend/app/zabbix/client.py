@@ -40,7 +40,7 @@ class ZabbixClient:
 
     用法:
         client = ZabbixClient()
-        await client.login("Admin", "zabbix")
+        await client.login("patrol_ro", "<专用只读账号密码>")
         hosts = await client.host.get(...)
     """
 
@@ -48,7 +48,9 @@ class ZabbixClient:
         self.url = normalize_api_url(url or settings.ZABBIX_API_URL)
         self.timeout = timeout or settings.ZABBIX_API_TIMEOUT
         # verify=None 回退 env；调用方（get_zabbix_client）传入 DB 系统设置值
-        self.verify = settings.ZABBIX_VERIFY_SSL if verify is None else verify
+        verify = settings.ZABBIX_VERIFY_SSL if verify is None else verify
+        # M7：校验开启且配置 PATROL_ZABBIX_CA_BUNDLE（自签 CA）时以证书路径校验
+        self.verify = settings.ZABBIX_CA_BUNDLE if (verify and settings.ZABBIX_CA_BUNDLE) else verify
         self._auth_token: str | None = None
         self._client: httpx.AsyncClient | None = None
         self._request_id = 0
@@ -162,7 +164,9 @@ class ItemService:
     async def get_by_host(self, host_id: int, search: str = None) -> list[dict]:
         """获取主机的监控项"""
         params = {
-            "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue"],
+            # lastclock/state/delay：评审 C1——新鲜度判定（末次上报时间）、支持状态、采集间隔
+            "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue",
+                       "lastclock", "state", "delay"],
             "hostids": [host_id],
         }
         if search:
@@ -175,7 +179,9 @@ class ItemService:
         if not item_keys:
             return []
         items = await self._client.call("item.get", {
-            "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue"],
+            # 字段同 get_by_host（评审 C1：lastclock/state/delay 供新鲜度判定）
+            "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue",
+                       "lastclock", "state", "delay"],
             "hostids": [host_id],
             "filter": {"key_": item_keys},
         })

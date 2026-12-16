@@ -55,6 +55,8 @@ RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
     echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4
 
 # 运行时依赖（WeasyPrint 所需的图形库）
+# tzdata：时区数据库——python:3.12-slim 默认不含；缺失时 TZ=Asia/Shanghai 被 glibc
+# 静默忽略（容器按 UTC 运行，调度/biz_date/报告窗口整体错位 8 小时且无报错）。评审 C2。
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     libcairo2 \
@@ -62,6 +64,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpangocairo-1.0-0 \
     fonts-wqy-zenhei \
     shared-mime-info \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # 非 root 运行用户（weasyprint 所需系统库已装在镜像内，非 root 不影响）

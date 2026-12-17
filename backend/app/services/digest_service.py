@@ -122,6 +122,7 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
         .filter(
             InspectionTask.scope == "device",          # M11：排除业务链任务
             InspectionTask.status == TaskStatus.COMPLETED,
+            InspectionTask.trigger_type != "test",     # 模板测试不进入周期报告
             InspectionTask.finished_at >= start,
             InspectionTask.finished_at < end,
         )
@@ -156,6 +157,7 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
             .filter(
                 InspectionTask.scope == "device",      # M11：排除业务链任务
                 InspectionTask.status == TaskStatus.COMPLETED,
+                InspectionTask.trigger_type != "test", # 模板测试不进入周期报告
                 InspectionTask.finished_at >= start,
                 InspectionTask.finished_at < end,
             )
@@ -513,6 +515,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     from app.services.capacity_forecast import forecast_from_results
     _cap_task_ids = [t.id for t in db.query(InspectionTask.id).filter(
         InspectionTask.status == TaskStatus.COMPLETED,
+        InspectionTask.trigger_type != "test",
         InspectionTask.finished_at >= win_start,
         InspectionTask.finished_at < win_end).all()]
     _cap_results = db.query(InspectionResult).filter(

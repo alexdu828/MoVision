@@ -52,16 +52,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '编辑模板', roles: ['admin','operator'] },
       },
       {
-        path: 'tasks',
-        redirect: '/reports',
-      },
-      {
-        path: 'tasks/:id',
-        name: 'TaskDetail',
-        component: () => import('@/views/TaskDetail.vue'),
-        meta: { title: '巡检详情', roles: ['admin','operator','viewer'] },
-      },
-      {
         path: 'reports',
         name: 'Reports',
         component: () => import('@/views/Reports.vue'),

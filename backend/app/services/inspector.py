@@ -85,14 +85,15 @@ class InspectionEngine:
         self.timeout = timeout
         self.verify = verify
 
-    async def run(self, template: InspectionTemplate, db: Session) -> InspectionTask:
-        """执行一次巡检"""
+    async def run(self, template: InspectionTemplate, db: Session,
+                  trigger_type: str = "manual") -> InspectionTask:
+        """执行一次巡检。trigger_type=test 表示模板测试，不参与周期报告聚合。"""
         # 创建任务记录
         task = InspectionTask(
             template_id=template.id,
             template_name=template.name,
             status=TaskStatus.RUNNING,
-            trigger_type="manual",
+            trigger_type=trigger_type,
             started_at=datetime.now(),
         )
         db.add(task)

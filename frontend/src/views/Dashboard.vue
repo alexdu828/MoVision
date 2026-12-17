@@ -9,7 +9,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="汇总各模板巡检结果、健康度趋势与当前活跃问题；右侧展示最新一次巡检与今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
+      title="汇总模板巡检结果、健康度趋势与当前活跃问题；右侧展示今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
 
     <!-- KPI 指标卡（Carbon tile：语义色顶条 + 大数字 + 浅底标签） -->
     <div class="kpi-grid">
@@ -39,7 +39,7 @@
       </div>
     </div>
 
-    <!-- 图表行：左侧趋势 + 问题数量 / 右侧最新巡检 + 今日报告 -->
+    <!-- 图表行：左侧趋势 + 问题数量 / 右侧今日报告 -->
     <div class="dash-grid">
       <div class="dash-left">
         <div class="panel">
@@ -73,37 +73,6 @@
       </div>
 
       <div class="rail">
-        <!-- 最新巡检 -->
-        <div class="panel">
-          <div class="panel-head">
-            <div class="panel-title">最新巡检</div>
-            <span class="live-chip">实时</span>
-          </div>
-          <div class="panel-body" v-if="latestTask">
-            <div class="kv-row">
-              <span class="kv-k">任务名称</span>
-              <span class="kv-v">{{ latestTask.template_name }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-k">执行时间</span>
-              <span class="kv-v">{{ formatTime(latestTask._time || latestTask.finished_at) }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-k">巡检主机</span>
-              <span class="kv-v">{{ latestTask.total_hosts ?? 0 }} 台</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-k">评分</span>
-              <span class="score-pill">
-                <i class="sp-bar"><b :style="{ width: (latestTask.overall_score ?? 0) + '%', background: scoreHex(latestTask.overall_score) }" /></i>
-                <span class="sp-num" :style="{ color: scoreColor(latestTask.overall_score) }">{{ latestTask.overall_score ?? '—' }}</span>
-              </span>
-            </div>
-            <el-button class="btn-block" size="small" @click="openReport(latestTask)">查看完整报告 →</el-button>
-          </div>
-          <div class="panel-body empty" v-else>暂无巡检记录</div>
-        </div>
-
         <!-- 今日报告（v1.8.0 双轨总览） -->
         <div class="panel" v-if="overview">
           <div class="panel-head">
@@ -146,72 +115,63 @@
       </div>
     </div>
 
-    <!-- 近期巡检任务与全局报告（与巡检计划同构：区块头 + 全宽表格） -->
+    <!-- 近期综合报告（全局周报/月报） -->
     <div class="section-head" style="margin-top: 20px">
       <div class="section-head-main">
-        <h2 class="section-title">近期巡检与全局报告</h2>
-        <span class="section-sub">巡检结果汇总</span>
+        <h2 class="section-title">近期综合报告</h2>
+        <span class="section-sub">全局周报 / 月报汇总</span>
       </div>
       <div class="section-tools">
         <el-button size="small" @click="$router.push('/reports')">全部报告 →</el-button>
       </div>
     </div>
-    <el-table :data="recentTasks" stripe style="width: 100%" v-loading="loading">
-        <el-table-column prop="template_name" label="任务名称" min-width="160">
-          <template #default="{ row }">
-            <span class="task-name">{{ row.template_name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="类型" width="90" align="center">
-          <template #default="{ row }">
-            <span :class="['src-tag', 'src-' + row._type]">{{ ({ daily: '日报', weekly: '周报', monthly: '月报', manual: '手动' } as Record<string, string>)[row._type] }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="巡检时间" width="180">
-          <template #default="{ row }">
-            <span class="mono-cell">
-              {{ row._isPeriodic ? (formatDate(row._time) + ' ~ ' + formatDate(row.date_end, -1)) : formatDate(row._time) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="健康评分" width="150">
-          <template #default="{ row }">
-            <span class="score-pill">
-              <i class="sp-bar"><b :style="{ width: (row.overall_score ?? 0) + '%', background: scoreHex(row.overall_score) }" /></i>
-              <span class="sp-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="巡检主机" width="90" align="center">
-          <template #default="{ row }">
-            <span class="mono-cell num">{{ row.total_hosts || 0 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="发现问题" width="90" align="center">
-          <template #default="{ row }">
-            <span class="mono-cell num" :class="issueCountOf(row) ? 'warn-num' : 'ok-num'">{{ issueCountOf(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="严重问题" width="100" align="center">
-          <template #default="{ row }">
-            <span v-if="row.critical_count" class="crit-chip">{{ row.critical_count }}</span>
-            <span v-else class="dash">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="80" fixed="right">
-          <template #default="{ row }">
-            <div class="cell-ops">
-              <el-button link type="primary" @click="openReport(row)">查看</el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+    <el-table :data="recentReports" stripe style="width: 100%" v-loading="loading" empty-text="暂无全局综合报告（周报/月报）">
+      <el-table-column prop="template_name" label="报告名称" min-width="160">
+        <template #default="{ row }">
+          <span class="task-name">{{ row.template_name }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="类型" width="90" align="center">
+        <template #default="{ row }">
+          <span :class="['src-tag', 'src-' + row._type]">{{ ({ weekly: '周报', monthly: '月报' } as Record<string, string>)[row._type] || '综合报告' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="统计周期" width="180">
+        <template #default="{ row }">
+          <span class="mono-cell">{{ formatDate(row._time) }} ~ {{ formatDate(row.date_end, -1) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="综合评分" width="150">
+        <template #default="{ row }">
+          <span class="score-pill">
+            <i class="sp-bar"><b :style="{ width: (row.overall_score ?? 0) + '%', background: scoreHex(row.overall_score) }" /></i>
+            <span class="sp-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="主机数" width="90" align="center">
+        <template #default="{ row }">
+          <span class="mono-cell num">{{ row.total_hosts || 0 }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="问题数" width="90" align="center">
+        <template #default="{ row }">
+          <span class="mono-cell num" :class="row.issueCount ? 'warn-num' : 'ok-num'">{{ row.issueCount }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="80" fixed="right">
+        <template #default="{ row }">
+          <div class="cell-ops">
+            <el-button link type="primary" @click="router.push('/reports/digest/' + row._id)">查看</el-button>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { previewWithAuth } from '@/utils/download'
 import { useRouter } from 'vue-router'
 // echarts 按需引入（全量 import ~1MB → 仅折线图所需模块）
 import * as echarts from 'echarts/core'
@@ -219,7 +179,7 @@ import { LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
-import { inspectionAPI, reportAPI } from '@/api'
+import { reportAPI } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
@@ -227,22 +187,16 @@ import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import type { HealthScoreData } from '@/api/types'
 
-function openReport(row: any) {
-  // 综合报告跳详情页，巡检报告打开后端 HTML
-  if (row._isPeriodic) router.push(`/reports/digest/${row._id}`)
-  else previewWithAuth('/reports/export/' + row._id + '?fmt=html', localStorage.getItem('patrol_token') || '')
-}
-
 const router = useRouter()
 const { isDark } = useTheme()
 const { scoreHex, scoreColor, scoreLevel, scoreCls } = useScoreColor()
-const { formatLocale: formatTime, formatDate } = useTimeFormat()
+const { formatDate } = useTimeFormat()
 // Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
 const KPI_LABELS = { ok: '正常', none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
 const issueChartRef = ref<HTMLElement>()
-const recentTasks = ref<any[]>([])
+const recentReports = ref<any[]>([])
 // 今日报告发送状态（v1.8.0 双轨总览）
 const overview = ref<any>(null)
 const scoreData = ref<HealthScoreData>({
@@ -250,8 +204,6 @@ const scoreData = ref<HealthScoreData>({
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
   total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null, trend: [],
 })
-// 最新巡检只取巡检任务，不取综合报告（评分分级统一取自 useScoreColor）
-const latestTask = computed(() => recentTasks.value.find((t: any) => !t._isPeriodic) || null)
 
 const issueTotal = computed(() => (scoreData.value.warning_count || 0) + (scoreData.value.error_count || 0) + (scoreData.value.critical_count || 0))
 const kpi1 = computed(() => ({
@@ -283,40 +235,26 @@ const kpi4 = computed(() => ({
   sub: '需关注的异常指标',
 }))
 
-function issueCountOf(row: any): number {
-  return (row.warning_count || 0) + (row.error_count || 0) + (row.critical_count || 0) + (row.total_issues || 0) || 0
-}
-
 async function loadData() {
   loading.value = true
   try {
-    const [score, insp, periodicRaw, ov] = await Promise.all([
+    const [score, periodicRaw, ov] = await Promise.all([
       reportAPI.getHealthScore(7),
-      inspectionAPI.listTasks({ limit: 12 }),
       http.get<unknown, { items?: Record<string, unknown>[] }>('/digests?limit=10'),
       http.get('/digests/overview').catch(() => null),
     ])
     overview.value = ov
     scoreData.value = score
     const periodic = periodicRaw?.items ?? []
-    const inspectionRows = (insp || []).map((t: any) => ({
-      ...t,
-      _type: t.trigger_type ? (t.trigger_type.startsWith('scheduled_') ? t.trigger_type.slice(10) : 'manual') : 'manual',
-      _time: t.started_at, _id: t.id, _isPeriodic: false,
-    }))
-    const periodicRows = (periodic || []).map((t: any) => ({
+    recentReports.value = (periodic || []).map((t: any) => ({
       // v1.9.0：全局日报下线，综合报告仅周/月报
       template_name: ({ weekly: '综合周报', monthly: '综合月报' } as Record<string, string>)[t.period_type] || '综合报告',
       overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
-      warning_count: 0, error_count: 0, critical_count: 0,
-      total_issues: t.total_issues || 0,
-      // date_end 为排他边界 [start,end)：周期行展示收口到前一天（formatDate(row.date_end, -1)）
-      _type: t.period_type, _time: t.date_start, _id: t.id, _isPeriodic: true,
+      issueCount: t.total_issues || 0,
+      // date_end 为排他边界 [start,end)：展示收口到前一天（formatDate(row.date_end, -1)）
+      _type: t.period_type, _time: t.date_start, _id: t.id,
       period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
-    }))
-    recentTasks.value = [...inspectionRows, ...periodicRows]
-      .sort((a: any, b: any) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime())
-      .slice(0, 12)
+    })).sort((a: any, b: any) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime()).slice(0, 12)
   } catch {
     // 错误已在拦截器处理
   } finally {
@@ -411,12 +349,6 @@ function initTrendChart() {
         ],
       },
     }],
-  })
-  // 点击趋势数据点下钻到当次巡检任务详情（仅数据点触发，空白区不跳）
-  trendChart.on('click', (params: any) => {
-    if (params.componentType !== 'series' || params.dataIndex == null) return
-    const item = scoreData.value.trend[params.dataIndex]
-    if (item?.id != null) router.push(`/tasks/${item.id}`)
   })
   // 记录 resize handler 引用，onUnmounted 中移除
   const onResize = () => trendChart && trendChart.resize()

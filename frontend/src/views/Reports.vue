@@ -3,105 +3,10 @@
     <PageHeader title="巡检报告" />
 
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="巡检报告分三类：巡检记录为模板单次执行结果（可勾选批量导出/删除）；计划报告按巡检计划汇总模板组数据并附 AI 整体分析；全局综合报告面向管理层，按周/月逐日趋势直聚。" />
-
-    <!-- ─── 巡检记录列表（单次巡检，可勾选批量导出/删除） ─── -->
-    <div class="section-head">
-      <div class="section-head-main">
-        <h2 class="section-title">巡检记录</h2>
-        <span class="section-sub">{{ taskCountText }}</span>
-        <span v-if="taskTruncated" class="section-note">仅显示最近 {{ tasks.length }} 条，请缩小日期范围或使用筛选</span>
-      </div>
-      <div class="section-tools">
-        <el-button v-if="taskSelected.length" size="small" type="primary" :loading="exporting" @click="batchExport" >
-          <el-icon><Download /></el-icon> 批量导出 ({{ taskSelected.length }})
-        </el-button>
-        <el-button v-if="taskSelected.length" size="small" type="danger" :loading="deleting" @click="batchDelete" >
-          <el-icon><Delete /></el-icon> 批量删除 ({{ taskSelected.length }})
-        </el-button>
-        <el-input v-model="taskFilterName" size="small" placeholder="模板名称" clearable style="width:150px" @keyup.enter="loadTasks" />
-        <el-select v-model="taskFilterTrigger" size="small" clearable placeholder="触发方式" style="width:100px" @change="loadTasks">
-          <el-option label="手动" value="manual" />
-          <el-option label="定时" value="scheduled" />
-        </el-select>
-        <el-date-picker v-model="taskFilterDate" type="daterange" size="small"
-          range-separator="至" start-placeholder="开始" end-placeholder="结束"
-          value-format="YYYY-MM-DD" style="width:230px" :shortcuts="dateShortcuts" />
-        <el-button size="small" type="primary" @click="loadTasks"><el-icon><Search /></el-icon> 查询</el-button>
-        <el-button size="small" @click="loadTasks"><el-icon><Refresh /></el-icon> 刷新</el-button>
-      </div>
-    </div>
-    <el-table :data="pagedTasks" v-loading="tasksLoading" style="width:100%" @selection-change="(rows:any[]) => taskSelected = rows">
-        <el-table-column type="selection" width="42" />
-        <el-table-column label="任务名称" min-width="200">
-          <template #default="{ row }"><span style="font-weight: 400">{{ row.template_name }}</span></template>
-        </el-table-column>
-        <el-table-column label="类型" width="80" align="center">
-          <template #default="{ row }">
-            <el-tag :type="row.trigger_type?.startsWith('scheduled') ? 'success' : 'info'" size="small">
-              {{ row.trigger_type?.startsWith('scheduled') ? '定时' : '手动' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="巡检时间" min-width="150">
-          <template #default="{ row }">
-            <span class="mono">{{ formatShort(row.started_at) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="健康评分" width="140">
-          <template #default="{ row }">
-            <div class="score-cell">
-              <div class="score-bar-bg">
-                <div class="score-bar-fill" :style="{ width: (row.overall_score || 0) + '%', background: scoreColor(row.overall_score) }" />
-              </div>
-              <span class="score-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="巡检主机" width="90" align="center">
-          <template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template>
-        </el-table-column>
-        <el-table-column label="发现问题" width="90" align="center">
-          <template #default="{ row }">
-            <span :style="{ color: (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
-              {{ (row.warning_count||0)+(row.error_count||0)+(row.critical_count||0) || 0 }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="严重问题" width="90" align="center">
-          <template #default="{ row }">
-            <span :style="{ color: row.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">{{ row.critical_count || 0 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
-          <template #default="{ row }">
-            <div class="cell-ops">
-              <el-button link type="primary" @click="viewTaskReport(row)">查看</el-button>
-              <el-dropdown trigger="click" @command="(cmd:string) => exportTask(row, cmd)">
-                <el-button link>导出 <el-icon><ArrowDown /></el-icon></el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="html">导出 HTML</el-dropdown-item>
-                    <el-dropdown-item command="pdf">导出 PDF</el-dropdown-item>
-                    <el-dropdown-item command="json">导出 JSON</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-              <el-popconfirm title="确定删除此报告？" @confirm="deleteTask(row)">
-                <template #reference>
-                  <el-button link type="danger" aria-label="删除此报告">删除</el-button>
-                </template>
-              </el-popconfirm>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    <div v-if="tasks.length > taskPageSize" style="display:flex;justify-content:flex-end;margin-top:12px">
-      <el-pagination v-model:current-page="taskPage" :page-size="taskPageSize" :total="tasks.length" layout="total, prev, pager, next" size="small" background />
-    </div>
+      title="巡检报告分两类：计划报告按巡检计划汇总模板组数据并附 AI 整体分析；全局综合报告面向管理层，按周/月逐日趋势直聚。" />
 
     <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
-    <div class="section-head" style="margin-top:24px">
+    <div class="section-head">
       <div class="section-head-main">
         <h2 class="section-title">计划报告</h2>
         <span class="section-sub">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span>
@@ -360,16 +265,15 @@
 
     
 
-    <!-- ─── 原始巡检记录钻取抽屉（v1.6.1 方案A：报告↔记录双向贯通） ─── -->
+    <!-- ─── 报告数据明细抽屉（计划/全局报告统计来源） ─── -->
     <el-drawer v-model="recVisible" :title="recTitle" :size="'min(620px, 96vw)'" direction="rtl" append-to-body>
       <div class="rec-tip">
-        <template v-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」；点击行可直达该次单次报告。</template>
-        <template v-else>统计窗口内全部已完成巡检（含同模板多次）；点击行直达单次报告。</template>
+        <template v-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」。</template>
+        <template v-else>统计窗口内全部已完成巡检（含同模板多次）。</template>
       </div>
       <el-alert v-if="recMissing.length" type="error" :closable="false" show-icon style="margin-bottom:10px"
         :title="'本期缺失模板（窗口内无成功巡检）：' + recMissing.join('、') + '—— 建议到「巡检计划」页检查执行任务状态或手动补跑'" />
-      <el-table :data="recRows" v-loading="recLoading" size="small" stripe style="width:100%"
-        highlight-current-row @row-click="openTaskRow" :row-class-name="() => 'clickable-row'">
+      <el-table :data="recRows" v-loading="recLoading" size="small" stripe style="width:100%">
         <el-table-column label="模板/任务" min-width="130">
           <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
         </el-table-column>
@@ -389,11 +293,8 @@
         <el-table-column label="问题" width="60" align="center">
           <template #default="{ row }"><span :style="{ color: row.issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.issues }}</span></template>
         </el-table-column>
-        <el-table-column label="" width="50" align="center">
-          <template #default="{ row }"><span style="color:var(--c-text-muted)">→</span></template>
-        </el-table-column>
       </el-table>
-      <el-empty v-if="!recLoading && !recRows.length && !recMissing.length" :image-size="50" description="窗口内无巡检记录" />
+      <el-empty v-if="!recLoading && !recRows.length && !recMissing.length" :image-size="50" description="窗口内无巡检数据" />
     </el-drawer>
   </div>
 </template>
@@ -401,8 +302,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Loading, Download, Delete, ArrowDown } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Search, Refresh, Loading } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { sanitizeHtml } from '@/utils/sanitize'
@@ -437,7 +338,7 @@ async function loadPlanRuns() {
   finally { planLoading.value = false }
 }
 
-// ─── 原始巡检记录钻取（v1.6.1 方案A）───
+// ─── 报告数据明细钻取（计划/全局报告统计来源）───
 const recVisible = ref(false)
 const recLoading = ref(false)
 const recKind = ref<'plan' | 'global'>('plan')
@@ -447,7 +348,7 @@ const recMissing = ref<string[]>([])
 
 async function openRecords(row: any, kind: 'plan' | 'global') {
   recKind.value = kind
-  recTitle.value = kind === 'plan' ? `原始巡检记录 · ${planNameOf(row.plan_id)}` : '原始巡检记录 · 全局综合'
+  recTitle.value = kind === 'plan' ? `计划报告数据明细 · ${planNameOf(row.plan_id)}` : '全局综合报告数据明细'
   recVisible.value = true
   recLoading.value = true
   recRows.value = []
@@ -492,10 +393,6 @@ function endDateParam(v?: string | null): string {
   const [y, m, d] = raw.split('-').map(Number)
   const dt = new Date(y, m - 1, d - 1)
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-}
-
-function openTaskRow(r: any) {
-  if (r.task_id) router.push('/tasks/' + r.task_id)
 }
 
 // ─── 列表 ───
@@ -565,87 +462,8 @@ function exportDigest(row: any) {
   downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
 }
 
-// ─── 巡检记录（单次巡检报告列表 · 批量导出/删除）───
-const tasks = ref<any[]>([])
-const tasksLoading = ref(false)
-const taskSelected = ref<any[]>([])
-const taskFilterName = ref('')
-const taskFilterTrigger = ref('')
-const taskFilterDate = ref<[string, string] | null>(null)
-const taskPage = ref(1)
-const taskPageSize = 15
-const taskTotal = ref(0)
-// 列表接口按 limit=100 截断（后端协议不变）：total 大于已返回条数时提示缩小范围
-const taskCountText = computed(() => (taskTotal.value ? `共 ${taskTotal.value} 条` : `共 ${tasks.value.length} 条`))
-const taskTruncated = computed(() => taskTotal.value > tasks.value.length)
-const pagedTasks = computed(() => {
-  const start = (taskPage.value - 1) * taskPageSize
-  return tasks.value.slice(start, start + taskPageSize)
-})
-
-async function loadTasks() {
-  tasksLoading.value = true
-  try {
-    const params = new URLSearchParams({ limit: '100' })
-    if (taskFilterName.value.trim()) params.set('template_name', taskFilterName.value.trim())
-    if (taskFilterTrigger.value) params.set('trigger_type', taskFilterTrigger.value)
-    if (taskFilterDate.value) {
-      if (taskFilterDate.value[0]) params.set('start_date', taskFilterDate.value[0])
-      if (taskFilterDate.value[1]) params.set('end_date', taskFilterDate.value[1])
-    }
-    const res: any = await http.get(`/inspections/tasks?${params}`)
-    const items = res.items ?? res ?? []
-    tasks.value = Array.isArray(items) ? items : []
-    taskTotal.value = typeof res?.total === 'number' ? res.total : tasks.value.length
-    if (taskPage.value > 1 && (taskPage.value - 1) * taskPageSize >= tasks.value.length) taskPage.value = 1
-  } catch { tasks.value = [] }
-  finally { tasksLoading.value = false }
-}
-
-function viewTaskReport(row: any) {
-  previewWithAuth(`/reports/export/${row.id}?fmt=html`, localStorage.getItem('patrol_token') || '')
-}
-
-function exportTask(row: any, fmt: string) {
-  downloadWithAuth(`/reports/export/${row.id}?fmt=${fmt}`, localStorage.getItem('patrol_token') || '', '')
-}
-
-const exporting = ref(false)
-async function batchExport() {
-  if (!taskSelected.value.length) { ElMessage.warning('请先勾选要导出的报告'); return }
-  try {
-    exporting.value = true
-    const items = taskSelected.value.map((t: any) => ({ kind: 'task', id: t.id }))
-    await downloadWithAuth('/reports/export-batch', localStorage.getItem('patrol_token') || '', '', 'POST', { items })
-    ElMessage.success(`已导出 ${items.length} 份报告（HTML + PDF 压缩包）`)
-  } catch { ElMessage.error('批量导出失败') }
-  finally { exporting.value = false }
-}
-
-async function deleteTask(row: any) {
-  try {
-    await http.delete(`/reports/task/${row.id}`)
-    tasks.value = tasks.value.filter((t: any) => t.id !== row.id)
-    ElMessage.success('已删除')
-  } catch { ElMessage.error('删除失败') }
-}
-
-const deleting = ref(false)
-async function batchDelete() {
-  try {
-    await ElMessageBox.confirm(`确认删除选中的 ${taskSelected.value.length} 条报告？`, '批量删除', { type: 'warning' })
-    deleting.value = true
-    const ids = taskSelected.value.map((t: any) => t.id)
-    await http.post('/reports/tasks/batch-delete', ids)
-    tasks.value = tasks.value.filter((t: any) => !ids.includes(t.id))
-    taskSelected.value = []
-    ElMessage.success(`已删除 ${ids.length} 条`)
-  } catch { /* 取消 */ }
-  finally { deleting.value = false }
-}
-
 onMounted(() => {
-  loadData(); loadTasks()
+  loadData()
   if (route.query.plan) planFilter.value = Number(route.query.plan)   // 计划页「报告」入口带筛选
   loadPlanRuns()
 })

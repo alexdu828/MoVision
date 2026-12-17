@@ -67,6 +67,7 @@ def _latest_results_by_host(db: Session, host_ids: set[int]) -> dict[int, list[I
         db.query(InspectionResult.host_id, func.max(InspectionTask.id).label("task_id"))
         .join(InspectionTask, InspectionResult.task_id == InspectionTask.id)
         .filter(InspectionTask.status == TaskStatus.COMPLETED,
+                InspectionTask.trigger_type != "test",
                 InspectionResult.host_id.in_(host_ids))
         .group_by(InspectionResult.host_id)
         .subquery()
@@ -87,7 +88,8 @@ def _latest_app_results(db: Session) -> list[InspectionResult]:
     """旧版兼容：应用节点无 host_id 或 app_items 空时，取全局最近 completed 任务结果按 type+item_key 匹配。"""
     task = (
         db.query(InspectionTask)
-        .filter(InspectionTask.status == TaskStatus.COMPLETED)
+        .filter(InspectionTask.status == TaskStatus.COMPLETED,
+                InspectionTask.trigger_type != "test")
         .order_by(InspectionTask.id.desc())
         .first()
     )

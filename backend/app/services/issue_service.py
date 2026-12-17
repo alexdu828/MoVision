@@ -35,6 +35,7 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
     tasks = db.query(InspectionTask).filter(
         InspectionTask.finished_at >= time_from,
         InspectionTask.status == TaskStatus.COMPLETED,
+        InspectionTask.trigger_type != "test",   # 模板测试不进入故障分析
     ).all()
 
     severity_label = {"warning": "警告", "error": "错误", "critical": "严重"}

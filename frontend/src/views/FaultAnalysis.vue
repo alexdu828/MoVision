@@ -111,11 +111,6 @@
                   <span class="detail-label">处理建议</span>
                   <span>{{ row.raw.ai_suggestion || row.raw.suggestion || '暂无建议' }}</span>
                 </div>
-                <div class="detail-actions">
-                  <el-button size="small" type="primary" plain @click="goTask(row.raw.task_id)">
-                    <el-icon><Document /></el-icon>查看巡检报告
-                  </el-button>
-                </div>
               </template>
 
               <template v-else>
@@ -223,8 +218,7 @@
         </el-table-column>
         <el-table-column label="操作" width="116">
           <template #default="{ row }">
-            <el-button v-if="row.source === 'patrol'" size="small" link type="primary" @click="goTask(row.raw.task_id)">查看报告</el-button>
-            <el-button v-else size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">AI 分析</el-button>
+            <el-button v-if="row.source !== 'patrol'" size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">AI 分析</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -306,7 +300,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
@@ -314,7 +307,6 @@ import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
-const router = useRouter()
 const { formatTs } = useTimeFormat()
 
 const loading = ref(false)
@@ -550,10 +542,6 @@ const tableRef = ref<any>()
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
   runZabbixAi(row.raw)
-}
-
-function goTask(taskId: number) {
-  if (taskId) router.push(`/tasks/${taskId}`)
 }
 
 // ─── 加载 ───

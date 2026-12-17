@@ -8,7 +8,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="模板 = 目标主机组 + 巡检指标清单 + 告警阈值。启用模板后可立即执行巡检，保存巡检计划后系统会按发送时刻自动为该模板编排定时巡检。" />
+      title="模板 = 目标主机组 + 巡检指标清单 + 告警阈值。启用模板后可点击「测试」执行单次巡检并测试发送；保存巡检计划后系统会按发送时刻自动为该模板编排定时巡检。" />
 
     <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
       <el-table-column prop="name" label="模板名称" min-width="180" />
@@ -62,10 +62,10 @@
       <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
-            <el-button type="success" link :loading="runningRow === row.id" :disabled="!row.enabled"
-              :title="row.enabled ? '立即执行一次巡检' : '模板已禁用，启用后可执行'"
-              @click="runTemplate(row)">
-              巡检
+            <el-button type="success" link :disabled="!row.enabled"
+              :title="row.enabled ? '测试模板并查看本次巡检结果' : '模板已禁用，启用后可测试'"
+              @click="openTest(row)">
+              测试
             </el-button>
             <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
               编辑
@@ -86,6 +86,8 @@
       </el-table-column>
     </el-table>
     <el-empty v-if="!loading && !templates.length" description="还没有巡检模板，点击右上角「新建模板」开始" />
+
+    <TemplateTestDialog v-model="testVisible" :template="testTemplate" />
   </div>
 </template>
 
@@ -93,20 +95,15 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import { templateAPI, inspectionAPI } from '@/api'
-import { useRouter } from 'vue-router'
+import { templateAPI } from '@/api'
+import TemplateTestDialog from '@/components/TemplateTestDialog.vue'
 
-const router = useRouter()
-const runningRow = ref<number | null>(null)
+const testVisible = ref(false)
+const testTemplate = ref<{ id: number; name: string } | null>(null)
 
-async function runTemplate(row: any) {
-  runningRow.value = row.id
-  try {
-    const task: any = await inspectionAPI.run(row.id)
-    ElMessage.success(`「${row.name}」巡检完成，评分 ${task?.overall_score ?? '—'}`)
-    if (task?.id) router.push(`/tasks/${task.id}`)
-  } catch { /* 拦截器已提示 */ }
-  finally { runningRow.value = null }
+function openTest(row: any) {
+  testTemplate.value = { id: row.id, name: row.name }
+  testVisible.value = true
 }
 
 const loading = ref(false)

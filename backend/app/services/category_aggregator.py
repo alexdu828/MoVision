@@ -95,6 +95,7 @@ def aggregate_by_category(
         InspectionTask.finished_at >= date_start,
         InspectionTask.finished_at <= date_end,
         InspectionTask.status == TaskStatus.COMPLETED,
+        InspectionTask.trigger_type != "test",
     )
     if task_ids:
         q = q.filter(InspectionTask.id.in_(task_ids))

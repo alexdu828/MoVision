@@ -2,7 +2,7 @@
   <div class="page-container">
     <PageHeader :title="isEdit ? '编辑模板' : '创建巡检模板'" />
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="巡检模板分两步配置：先选择目标主机组并从组内勾选巡检设备，再为每台设备配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页立即执行巡检，或由巡检计划自动编排定时执行。" />
+      title="巡检模板分两步配置：先选择目标主机组并从组内勾选巡检设备，再为每台设备配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页点击「测试」执行单次巡检并测试发送，或由巡检计划自动编排定时执行。" />
 
     <el-steps :active="step" simple style="margin-bottom: 20px">
       <el-step title="选择巡检目标" icon="Monitor" />

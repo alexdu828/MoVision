@@ -158,6 +158,7 @@ async def get_health_score(
     time_from = datetime.now() - timedelta(days=days)
     tasks = db.query(InspectionTask).filter(
         InspectionTask.status == TaskStatus.COMPLETED,
+        InspectionTask.trigger_type != "test",
         InspectionTask.finished_at >= time_from,
     ).order_by(InspectionTask.finished_at.desc()).limit(50).all()
     if not tasks:

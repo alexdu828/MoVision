@@ -311,11 +311,6 @@
         <el-table-column label="问题(告/错/严)" width="120">
           <template #default="{ row }">{{ row.warning_count }} / {{ row.error_count }} / {{ row.critical_count }}</template>
         </el-table-column>
-        <el-table-column label="" width="70">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="router.push('/tasks/' + row.id)">报告 →</el-button>
-          </template>
-        </el-table-column>
       </el-table>
     </el-dialog>
   </div>

@@ -84,6 +84,7 @@ def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):
         .filter(
             InspectionTask.template_id.in_(tids),
             InspectionTask.status == TaskStatus.COMPLETED,
+            InspectionTask.trigger_type != "test",   # 模板测试不进入周期报告
             InspectionTask.finished_at >= start,
             InspectionTask.finished_at <= end,
         )
@@ -874,6 +875,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
                 .filter(InspectionTask.scope == "business",
                         InspectionTask.chain_id == chain.id,
                         InspectionTask.status == TaskStatus.COMPLETED,
+                        InspectionTask.trigger_type != "test",
                         InspectionTask.finished_at >= start,
                         InspectionTask.finished_at <= end)
                 .order_by(InspectionTask.finished_at.desc()).first())

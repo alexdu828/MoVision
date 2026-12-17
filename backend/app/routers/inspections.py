@@ -1,13 +1,15 @@
 """巡检执行路由 - 手动触发与结果查询"""
 
 from datetime import datetime, date, time
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTemplate, InspectionTask, InspectionResult
+from app.models.models import InspectionTemplate, InspectionTask, InspectionResult, SystemSetting
 from app.schemas.schemas import (
     InspectionTaskOut, InspectionResultOut, InspectionDetailOut,
 )
@@ -23,6 +25,7 @@ router = APIRouter()
 async def run_inspection(
     template_id: int,
     schedule_job_id: Optional[int] = Query(None),
+    test: bool = Query(False, description="模板测试：trigger_type=test，不进入周期报告聚合"),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
@@ -40,11 +43,12 @@ async def run_inspection(
     zx_client = await get_zabbix_client(user)
     engine = InspectionEngine(zx_client._auth_token, api_url=zx_client.url,
                               timeout=zx_client.timeout, verify=zx_client.verify)
-    task = await engine.run(template, db)
-    # 编排（周期报告生成发送 / 非周期一行摘要通知）下沉到 service 层，
-    # router 仅做校验、鉴权与执行触发。
-    from app.services.inspection_service import run_inspection_with_notify
-    await run_inspection_with_notify(db, user, template, task, schedule_job_id)
+    task = await engine.run(template, db, trigger_type="test" if test else "manual")
+    if not test:
+        # 编排（周期报告生成发送 / 非周期一行摘要通知）下沉到 service 层，
+        # router 仅做校验、鉴权与执行触发。
+        from app.services.inspection_service import run_inspection_with_notify
+        await run_inspection_with_notify(db, user, template, task, schedule_job_id)
     return task
 
 
@@ -57,6 +61,7 @@ async def list_tasks(
     template_name: Optional[str] = Query(None, description="模板名称(模糊搜索)"),
     start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
+    include_test: bool = Query(False, description="是否包含模板测试记录（默认排除）"),
     limit: int = Query(20, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -64,6 +69,9 @@ async def list_tasks(
 ):
     """查询巡检任务列表（支持分页、日期范围、触发方式、模板名称筛选）"""
     query = db.query(InspectionTask).order_by(InspectionTask.id.desc())
+    if not include_test:
+        query = query.filter(or_(InspectionTask.trigger_type.is_(None),
+                                 InspectionTask.trigger_type != "test"))
     if template_id:
         query = query.filter(InspectionTask.template_id == template_id)
     if schedule_job_id:
@@ -108,7 +116,9 @@ async def list_tasks_by_range(
     tasks = (
         db.query(InspectionTask)
         .filter(InspectionTask.started_at >= start_dt,
-                 InspectionTask.started_at <= end_dt)
+                 InspectionTask.started_at <= end_dt,
+                 or_(InspectionTask.trigger_type.is_(None),
+                     InspectionTask.trigger_type != "test"))
         .order_by(InspectionTask.started_at.asc())
         .all()
     )
@@ -132,6 +142,80 @@ async def get_task_detail(
         task=InspectionTaskOut.model_validate(task),
         results=[InspectionResultOut.model_validate(r) for r in results],
     )
+
+
+class TestSendRequest(BaseModel):
+    """模板测试弹窗：测试发送请求（邮件需 to_addr；IM 走系统 Webhook）"""
+    channel: Literal["email", "wechat", "dingtalk"] = "email"
+    to_addr: str = ""
+
+
+@router.post("/tasks/{task_id}/test-send")
+async def test_send_task_report(
+    task_id: int,
+    payload: TestSendRequest,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """模板测试弹窗的测试发送：邮件发完整巡检 HTML，IM 发摘要。"""
+    task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    from app.services.notify_service import NotifyService
+    notify = NotifyService()
+    score_text = f"{task.overall_score} 分" if task.overall_score is not None else "无评分"
+    title = f"【巡检模板测试】{task.template_name}（{score_text}）"
+    channel_label = {"email": "邮件", "wechat": "企业微信", "dingtalk": "钉钉"}[payload.channel]
+
+    try:
+        if payload.channel == "email":
+            to_addr = (payload.to_addr or "").strip()
+            if not to_addr:
+                row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_test_email").first()
+                to_addr = (row.value if row and row.value else "").strip()
+            if not to_addr:
+                raise HTTPException(status_code=400, detail="请填写收件邮箱，或先在系统设置配置测试邮箱")
+            if "@" not in to_addr:
+                raise HTTPException(status_code=400, detail="收件邮箱格式不正确")
+            from app.routers.reports import _render_inspection_html
+            _, html = await _render_inspection_html(db, user, task_id)
+            ok = await notify.send_mail(title, html, to_addr)
+            msg = "测试邮件已发送" if ok else "邮件发送失败，请检查系统设置的 SMTP 配置"
+        else:
+            results = db.query(InspectionResult).filter(
+                InspectionResult.task_id == task_id
+            ).all()
+            rank = {"critical": 0, "error": 1, "warning": 2}
+            bad = []
+            for r in results:
+                sev = r.severity.value if hasattr(r.severity, "value") else str(r.severity)
+                if sev in rank:
+                    bad.append((rank[sev], r))
+            bad.sort(key=lambda x: x[0])
+            lines = [
+                f"> **模板**: {task.template_name}",
+                f"> **评分**: {score_text}",
+                f"> **主机 / 指标**: {task.total_hosts or 0} 台 / {task.total_checks or 0} 项",
+                f"> **异常**: 告警 {task.warning_count or 0} / 错误 {task.error_count or 0} / 严重 {task.critical_count or 0}",
+            ]
+            if bad:
+                lines.append("> **主要异常**:")
+                for _, r in bad[:5]:
+                    val = f"{r.current_value}{r.unit or ''}"
+                    lines.append(f"> - {r.host_name} · {r.check_name}: {val}")
+            content = "\n".join(lines)
+            if payload.channel == "wechat":
+                ok = await notify.send_wechat(title, content)
+            else:
+                ok = await notify.send_dingtalk(title, content)
+            msg = f"测试消息已发送（{channel_label}）" if ok else f"{channel_label}发送失败，请检查系统设置的 Webhook 配置"
+    except HTTPException:
+        raise
+    except Exception as e:
+        return {"success": False, "message": f"{channel_label}发送异常：{str(e)[:160]}"}
+    return {"success": ok, "message": msg}
 
 
 @router.get("/tasks/{task_id}/summary")

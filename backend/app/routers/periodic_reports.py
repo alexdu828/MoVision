@@ -25,6 +25,7 @@ def _digest_item(d: DigestReport) -> dict:
         "id": d.id,
         "period_type": d.period_type,
         "plan_id": d.plan_id or 0,
+        "plan_name": d.plan_name or "",
         "date_start": d.date_start.isoformat() if d.date_start else None,
         "date_end": d.date_end.isoformat() if d.date_end else None,
         "total_reports": d.total_reports or 0,

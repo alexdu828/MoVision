@@ -345,6 +345,8 @@ class DigestReport(Base):
     period_type = Column(String(20), index=True, comment="daily/weekly/monthly")
     plan_id = Column(Integer, nullable=False, default=0, server_default="0", index=True,
                      comment="0=全局综合报告；>0=patrol_report_plans.id 计划报告")
+    plan_name = Column(String(200), nullable=True,
+                       comment="生成时的计划名称快照（计划删除后仍可展示归属）")
     date_start = Column(DateTime, nullable=False, comment="统计起始")
     date_end = Column(DateTime, nullable=False, comment="统计截止")
     # 业务日期（判重唯一键，由流水线启动时确定，不随落库时刻漂移）：

@@ -21,33 +21,36 @@
     </div>
     <el-table :data="planRuns" v-loading="planLoading" stripe style="width:100%"
       highlight-current-row @row-click="(row: DigestRow) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
-      <el-table-column label="计划" min-width="180">
-        <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row.plan_id) }}</span></template>
+      <el-table-column label="计划" min-width="180" sortable :sort-method="sortByPlan"
+        :filters="planFilterOptions" :filter-method="filterPlanName">
+        <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row) }}</span></template>
       </el-table-column>
-      <el-table-column label="类型" width="70" align="center">
+      <el-table-column label="类型" width="96" align="center" sortable :sort-method="sortByPeriodType"
+        :filters="PERIOD_FILTERS" :filter-method="filterPeriodType">
         <template #default="{ row }">
-          <span :class="'type-tag type-' + row.period_type">{{ ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] }}</span>
+          <span :class="'type-tag type-' + row.period_type">{{ PERIOD_LABELS[row.period_type] || row.period_type }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="统计周期" min-width="180">
+      <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
         <template #default="{ row }"><span class="mono">{{ formatRange(row) }}</span></template>
       </el-table-column>
-      <el-table-column label="覆盖模板" width="90" align="center">
+      <el-table-column label="覆盖模板" width="104" align="center" sortable :sort-method="sortByReports">
         <template #default="{ row }"><span class="mono">{{ row.total_reports || 0 }}</span></template>
       </el-table-column>
-      <el-table-column label="得分" width="80" align="center">
+      <el-table-column label="得分" width="96" align="center" sortable :sort-method="sortByScore">
         <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
       </el-table-column>
-      <el-table-column label="问题" width="70" align="center">
+      <el-table-column label="问题" width="88" align="center" sortable :sort-method="sortByIssues">
         <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.total_issues || 0 }}</span></template>
       </el-table-column>
-      <el-table-column label="主机" width="70" align="center">
+      <el-table-column label="主机" width="88" align="center" sortable :sort-method="sortByHosts">
         <template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template>
       </el-table-column>
-      <el-table-column label="生成时间" width="130">
+      <el-table-column label="生成时间" width="150" sortable :sort-method="sortByCreatedAt">
         <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
       </el-table-column>
-      <el-table-column label="投递" width="80" align="center">
+      <el-table-column label="投递" width="104" align="center" sortable :sort-method="sortByDelivery"
+        :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
         <template #default="{ row }">
           <span v-if="row.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
           <span v-else class="mono">—</span>
@@ -316,6 +319,7 @@ interface DigestChild {
 interface DigestRow {
   id: number
   plan_id?: number
+  plan_name?: string
   period_type: string
   date_start?: string
   date_end?: string
@@ -353,9 +357,55 @@ const planRuns = ref<DigestRow[]>([])
 const planLoading = ref(false)
 const planFilter = ref<number | undefined>(undefined)
 
-function planNameOf(pid: number) {
-  return plansList.value.find((p) => p.id === pid)?.name || `计划#${pid}`
+const PERIOD_LABELS: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月报' }
+const PERIOD_ORDER: Record<string, number> = { daily: 0, weekly: 1, monthly: 2 }
+const PERIOD_FILTERS = Object.entries(PERIOD_LABELS).map(([value, text]) => ({ text, value }))
+const DELIVERY_FILTERS = [
+  { text: '未送达', value: 'failed' },
+  { text: '正常', value: 'ok' },
+]
+
+function planNameOf(row: Pick<DigestRow, 'plan_id' | 'plan_name'>) {
+  if (row.plan_name) return row.plan_name
+  const pid = row.plan_id ?? 0
+  return plansList.value.find((p) => p.id === pid)?.name || (pid ? '历史计划' : '—')
 }
+const planFilterOptions = computed(() => {
+  const names = new Set<string>()
+  for (const r of planRuns.value) {
+    const name = planNameOf(r)
+    if (name && name !== '—') names.add(name)
+  }
+  return Array.from(names)
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    .map((name) => ({ text: name, value: name }))
+})
+const filterPlanName = (value: string, row: DigestRow) => planNameOf(row) === value
+const filterPeriodType = (value: string, row: DigestRow) => row.period_type === value
+const filterDelivery = (value: string, row: DigestRow) =>
+  value === 'failed' ? row.status === 'send_failed' : row.status !== 'send_failed'
+
+const sortByPlan = (a: DigestRow, b: DigestRow) => planNameOf(a).localeCompare(planNameOf(b), 'zh-CN')
+const sortByPeriodType = (a: DigestRow, b: DigestRow) =>
+  (PERIOD_ORDER[a.period_type] ?? 99) - (PERIOD_ORDER[b.period_type] ?? 99)
+const sortByRange = (a: DigestRow, b: DigestRow) =>
+  (a.date_start || '').localeCompare(b.date_start || '')
+  || (a.date_end || '').localeCompare(b.date_end || '')
+function sortByNumber(field: 'total_reports' | 'overall_avg_score' | 'total_issues' | 'total_hosts') {
+  return (a: DigestRow, b: DigestRow) => {
+    const av = a[field] == null ? -Infinity : Number(a[field])
+    const bv = b[field] == null ? -Infinity : Number(b[field])
+    return av === bv ? 0 : av < bv ? -1 : 1
+  }
+}
+const sortByReports = sortByNumber('total_reports')
+const sortByScore = sortByNumber('overall_avg_score')
+const sortByIssues = sortByNumber('total_issues')
+const sortByHosts = sortByNumber('total_hosts')
+const sortByCreatedAt = (a: DigestRow, b: DigestRow) =>
+  (a.created_at || '').localeCompare(b.created_at || '')
+const sortByDelivery = (a: DigestRow, b: DigestRow) =>
+  Number(a.status === 'send_failed') - Number(b.status === 'send_failed')
 
 async function loadPlanRuns() {
   planLoading.value = true
@@ -380,7 +430,7 @@ const recIsChain = ref(false)
 
 async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
   recKind.value = kind
-  recTitle.value = kind === 'plan' ? `计划报告数据明细 · ${planNameOf(row.plan_id ?? 0)}` : '全局综合报告数据明细'
+  recTitle.value = kind === 'plan' ? `计划报告数据明细 · ${planNameOf(row)}` : '全局综合报告数据明细'
   recVisible.value = true
   recLoading.value = true
   recRows.value = []

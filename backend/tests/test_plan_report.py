@@ -296,6 +296,7 @@ def test_generate_skip_duplicate_and_manual_override(db):
 
     d1 = _gen(db, p, now)
     assert d1 is not None and d1.plan_id == p.id and d1.biz_date == date(2026, 9, 8)
+    assert d1.plan_name == "核心日报"
     assert d1.status == "success" and d1.overall_avg_score == 88
     # 调度重入：同日判重跳过
     assert _gen(db, p, now) is None

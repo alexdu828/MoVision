@@ -38,7 +38,7 @@ const GROUPS = [
 const PLAN_RUNS = {
   total: 1,
   items: [{
-    id: 21, period_type: 'daily', plan_id: 11,
+    id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
     date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
     total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
     status: 'success', created_at: '2026-09-08T18:30:30',
@@ -151,6 +151,50 @@ test('PL4 旧路由重定向：/schedules 兼容跳转计划页', async ({ page 
   // 旧地址重定向到计划页（书签兼容）
   await page.goto('/schedules')
   await expect(page).toHaveURL(/\/plans/)
+})
+
+test('PL7 计划报告表：显示计划名快照，表头支持排序与筛选', async ({ page }) => {
+  await mockApi(page, {})
+  await page.route(/\/api\/v1\/digests\?scope=plan/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: 2,
+      items: [
+        {
+          id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
+          date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+          total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
+          status: 'success', created_at: '2026-09-08T18:30:30',
+        },
+        {
+          id: 22, period_type: 'weekly', plan_id: 99, plan_name: '已归档历史任务',
+          date_start: '2026-09-01T00:00:00', date_end: '2026-09-07T18:30:00',
+          total_reports: 1, total_hosts: 8, total_issues: 1, overall_avg_score: 70,
+          status: 'success', created_at: '2026-09-07T18:30:30',
+        },
+      ],
+    }) }),
+  )
+  await login(page)
+  await page.goto('/reports')
+  const table = page.locator('.el-table').first()
+  const rows = table.locator('.el-table__body-wrapper .el-table__row')
+  await expect(rows).toHaveCount(2)
+  // 已删除计划的历史报告显示生成时的计划名快照，而非「计划#99」
+  await expect(table.getByText('已归档历史任务')).toBeVisible()
+  await expect(page.getByText('计划#')).toHaveCount(0)
+
+  // 得分列点击两次 → 降序：86 在前，70 在后
+  await table.locator('th', { hasText: '得分' }).click()
+  await table.locator('th', { hasText: '得分' }).click()
+  await expect(rows.first()).toContainText('核心交易日报')
+
+  // 计划列表头筛选：仅保留「已归档历史任务」
+  await table.locator('th', { hasText: '计划' }).locator('.el-table__column-filter-trigger').click()
+  const filterPanel = page.locator('.el-table-filter').filter({ hasText: '已归档历史任务' })
+  await filterPanel.getByText('已归档历史任务').click()
+  await filterPanel.getByRole('button', { name: '筛选', exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('已归档历史任务')
 })
 
 test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单次报告', async ({ page }) => {

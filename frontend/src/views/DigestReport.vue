@@ -128,6 +128,7 @@ interface DigestDetail {
   id: number
   period_type: string
   plan_id: number
+  plan_name?: string
   created_at: string
   date_start?: string
   date_end?: string
@@ -151,9 +152,10 @@ const digest = ref<DigestDetail | null>(null)
 
 const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[digest.value?.period_type || ''] || '')
 
-// 计划报告（v1.5.0 双轨）：解析所属计划名作标题
+// 计划报告（v1.5.0 双轨）：优先用生成时快照的计划名，缺失时再查现存计划
 const planName = ref('')
-const planTitle = computed(() => planName.value || `计划#${digest.value?.plan_id ?? ''}`)
+const planTitle = computed(() =>
+  digest.value?.plan_name || planName.value || (digest.value?.plan_id ? '历史计划' : ''))
 const headDesc = computed(() => {
   const d = digest.value
   if (!d) return ''
@@ -186,12 +188,12 @@ onMounted(async () => {
   loading.value = true
   try {
     digest.value = await http.get<unknown, DigestDetail>(`/digests/${digestId}`)
-    if (digest.value?.plan_id) {
+    if (digest.value?.plan_id && !digest.value.plan_name) {
       try {
         const plan = await http.get<unknown, { name?: string }>(`/report-plans/${digest.value.plan_id}`)
         planName.value = plan.name || ''
       }
-      catch { /* 计划已删除时回落 #id */ }
+      catch { /* 计划已删除且无名称快照时显示「历史计划」 */ }
     }
   } finally { loading.value = false }
 })

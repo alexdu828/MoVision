@@ -551,6 +551,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     digest = DigestReport(
         period_type=period_type,
         plan_id=plan.id,
+        plan_name=plan.name,
         date_start=start, date_end=end, biz_date=biz,
         child_ids=[],
         total_reports=snap["totals"]["covered"],
@@ -908,6 +909,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     digest = DigestReport(
         period_type=period_type,
         plan_id=plan.id,
+        plan_name=plan.name,
         date_start=start, date_end=end, biz_date=biz,
         child_ids=[],
         total_reports=1,

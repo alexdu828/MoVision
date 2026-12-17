@@ -270,7 +270,8 @@ def test_list_digests_scope_and_daily_hidden(db):
                         biz_date=now.date(), status="success"))
     db.add(DigestReport(period_type="daily", plan_id=0, date_start=now, date_end=now,
                         biz_date=now.date(), status="success"))          # 存量全局日报
-    db.add(DigestReport(period_type="daily", plan_id=3, date_start=now, date_end=now,
+    db.add(DigestReport(period_type="daily", plan_id=3, plan_name="历史任务",
+                        date_start=now, date_end=now,
                         biz_date=now.date(), status="success"))          # 计划日报
     db.commit()
     g = list_digests(None, None, None, "global", None, 50, 0, db=db, _user=None)
@@ -280,6 +281,7 @@ def test_list_digests_scope_and_daily_hidden(db):
     assert gd["items"][0]["plan_id"] == 0
     p = list_digests(None, None, None, "plan", None, 50, 0, db=db, _user=None)
     assert [x["plan_id"] for x in p["items"]] == [3]                     # 计划日报不受影响
+    assert p["items"][0]["plan_name"] == "历史任务"                      # 计划删除后仍返回名称快照
     p3 = list_digests(None, None, None, "plan", 3, 50, 0, db=db, _user=None)
     assert [x["plan_id"] for x in p3["items"]] == [3]
     a = list_digests(None, None, None, "all", None, 50, 0, db=db, _user=None)

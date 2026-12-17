@@ -151,10 +151,6 @@ import type { InspectionResult, InspectionTask } from '@/api/types'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
-interface TaskDetail {
-  task?: InspectionTask | null
-  results?: InspectionResult[]
-}
 interface HostMetricGroup {
   name: string
   ip?: string
@@ -248,13 +244,13 @@ async function runTest() {
     const created = await inspectionAPI.runTest(props.template.id) as InspectionTask
     if (!created?.id) throw new Error('未返回测试任务')
     // M9：后端异步执行，轮询任务详情直到 completed/failed
-    let data = await inspectionAPI.getTaskDetail(created.id) as TaskDetail
+    let data = await inspectionAPI.getTaskDetail(created.id)
     let guard = 0
     while (props.modelValue && data.task && ['pending', 'running'].includes(data.task.status) && guard < 600) {
       await new Promise((r) => setTimeout(r, 1000))
       guard += 1
       if (!props.modelValue) return
-      data = await inspectionAPI.getTaskDetail(created.id) as TaskDetail
+      data = await inspectionAPI.getTaskDetail(created.id)
     }
     task.value = data.task ?? null
     results.value = data.results || []

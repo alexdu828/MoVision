@@ -79,6 +79,7 @@ async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
     方向B：凭据统一走系统设置，由 get_zabbix_client 解析（不再区分会话态）。
     """
     zabbix_alerts = []
+    client = None
     try:
         host_ids = list(set(int(r.host_id) for r in results if r.host_id))
         if not host_ids:
@@ -87,11 +88,15 @@ async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
         evt = EventService(client)
 
         # 获取问题列表
-        problems = await evt.get_problems(host_ids=host_ids, limit=50)
+        problems = await evt.get_problems(host_ids=host_ids, limit=50) or []
 
-        # 通过 trigger.get 获取关联主机名
+        # 通过 trigger.get 获取关联主机名（仅触发器问题，object=="0"）
         trigger_hosts: dict[str, str] = {}  # trigger_id -> host_name
-        trigger_ids = list(set(p.get("objectid", "") for p in problems if p.get("objectid")))
+        trigger_ids = list(set(
+            str(p.get("objectid"))
+            for p in problems
+            if str(p.get("object", "")) == "0" and p.get("objectid")
+        ))
         if trigger_ids:
             try:
                 tparams = {
@@ -99,7 +104,7 @@ async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
                     "triggerids": trigger_ids,
                     "selectHosts": ["hostid", "host", "name"],
                 }
-                triggers = await client.call("trigger.get", tparams)
+                triggers = await client.call("trigger.get", tparams) or []
                 for t in triggers:
                     tid = str(t.get("triggerid", ""))
                     hosts = t.get("hosts") or []
@@ -111,21 +116,34 @@ async def _build_zabbix_alerts(results, user: TokenPayload = None) -> list:
         for p in problems:
             tid = str(p.get("objectid", ""))
             za_host = trigger_hosts.get(tid, "—")
-            za_clock = p.get("clock", "0")
-            za_ack = int(p.get("acknowledged", 0))
+            try:
+                za_clock = int(float(p.get("clock", 0) or 0))
+            except (TypeError, ValueError):
+                za_clock = 0
+            try:
+                za_ack = bool(int(p.get("acknowledged", 0) or 0))
+            except (TypeError, ValueError):
+                za_ack = False
+            try:
+                za_sev = int(p.get("severity", 0) or 0)
+            except (TypeError, ValueError):
+                za_sev = 0
             zabbix_alerts.append({
                 "source": "zabbix",
                 "name": p.get("name", ""),
-                "severity": int(p.get("severity", 0)),
+                "severity": za_sev,
                 "host_name": za_host,
                 "clock": za_clock,
                 "acknowledged": za_ack,
             })
-
-        if getattr(client, "_client", None):
-            await client._client.aclose()
     except Exception as e:
         logger.warning(f"获取 Zabbix 告警失败: {e}")
+    finally:
+        if client is not None and getattr(client, "_client", None):
+            try:
+                await client._client.aclose()
+            except Exception as e:
+                logger.warning(f"关闭 Zabbix 客户端失败: {e}")
     return zabbix_alerts
 
 
@@ -186,14 +204,13 @@ async def export_report(
         raise HTTPException(status_code=404, detail="任务不存在")
     base = _inspection_filename(task)
 
-    if fmt == "json":
-        results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
-        data = report_service.generate_json(task, results)
-        return Response(content=data, media_type="application/json",
-                        headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
-
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
     zabbix_alerts = await _build_zabbix_alerts(results, user)
+
+    if fmt == "json":
+        data = report_service.generate_json(task, results, zabbix_alerts)
+        return Response(content=data, media_type="application/json",
+                        headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
 
     html = report_service.generate_html(task, results, zabbix_alerts)
 

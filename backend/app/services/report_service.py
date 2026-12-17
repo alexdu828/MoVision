@@ -1019,8 +1019,8 @@ function downloadReport(fmt) {{
 </html>"""
         return html
 
-    def generate_json(self, task: InspectionTask, results: list[InspectionResult]) -> str:
-        """生成 JSON 巡检报告"""
+    def generate_json(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None) -> str:
+        """生成 JSON 巡检报告（zabbix_alerts 与 HTML/PDF 报告同口径）"""
         host_map: dict[str, list] = {}
         for r in results:
             host_map.setdefault(r.host_name, []).append({
@@ -1060,6 +1060,17 @@ function downloadReport(fmt) {{
                 {"host": r.host_name, "check": r.check_name, "value": r.current_value,
                  "severity": r.severity, "warning": r.warning_threshold, "error": r.error_threshold}
                 for r in results if r.severity in ("warning", "error", "critical")
+            ],
+            "zabbix_alerts": [
+                {
+                    "source": a.get("source", "zabbix"),
+                    "name": a.get("name", ""),
+                    "severity": int(a.get("severity", 0) or 0),
+                    "host_name": a.get("host_name", "—"),
+                    "clock": a.get("clock", 0),
+                    "acknowledged": bool(int(a.get("acknowledged", 0) or 0)),
+                }
+                for a in (zabbix_alerts or [])
             ],
             "devices": devices,
         }

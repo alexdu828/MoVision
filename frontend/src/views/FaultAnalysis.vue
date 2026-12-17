@@ -345,7 +345,7 @@ interface UnifiedRaw {
 const patrolIssues = ref<PatrolIssue[]>([])
 const zabbixProblems = ref<ZabbixProblem[]>([])
 const problemGroups = ref<ZabbixProblemGroup[]>([])
-const selectedGroupIds = ref<number[]>([])
+const selectedGroupIds = ref<string[]>([])
 
 // ─── 噪音规则（巡检与 Zabbix 共用同一套规则与口径）───
 const NOISE_RULES_DEFAULT = ['虚拟机未运行', 'VMware Tools 未运行']

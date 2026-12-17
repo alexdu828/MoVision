@@ -115,6 +115,7 @@ export interface InspectionResult {
   check_type: string
   check_name: string
   item_key: string
+  instance?: string | null
   current_value: string
   raw_value?: number
   unit: string
@@ -126,6 +127,11 @@ export interface InspectionResult {
   has_anomaly: boolean
   anomaly_detail?: unknown
   checked_at: string
+}
+
+export interface InspectionDetailOut {
+  task: InspectionTask
+  results: InspectionResult[]
 }
 
 export interface HealthScoreData {
@@ -341,7 +347,7 @@ export interface ZabbixProblem {
   hosts?: ZabbixProblemHost[]
 }
 export interface ZabbixProblemGroup {
-  groupid: number
+  groupid: string
   name: string
   problem_count: number
 }

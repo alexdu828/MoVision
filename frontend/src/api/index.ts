@@ -5,11 +5,12 @@ import type {
   ScheduleJob, InspectionTask, HealthScoreData, BizChainListItem, BizChainDetail,
   BizChainSavePayload, BizChainStatusOut, BizHostItem,
   ZabbixProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, PatrolIssue,
+  InspectionDetailOut,
 } from './types'
 
 export const authAPI = {
   login: (data: LoginRequest) =>
-    http.post<any, LoginResponse>('/auth/login', data),
+    http.post<unknown, LoginResponse>('/auth/login', data),
 
   logout: () =>
     http.post('/auth/logout'),
@@ -18,28 +19,28 @@ export const authAPI = {
 /** 用户管理 API（本地账号） */
 export const userAPI = {
   list: () =>
-    http.get<any, PatrolUser[]>('/auth/users'),
+    http.get<unknown, PatrolUser[]>('/auth/users'),
 
   create: (data: { username: string; password: string; role: string }) =>
-    http.post<any, PatrolUser>('/auth/users', data),
+    http.post<unknown, PatrolUser>('/auth/users', data),
 
   updateRole: (username: string, role: string) =>
-    http.post<any, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/role`, { role }),
+    http.post<unknown, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/role`, { role }),
 
   resetPassword: (username: string, new_password: string) =>
-    http.post<any, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/password`, { new_password }),
+    http.post<unknown, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/password`, { new_password }),
 
   disable: (username: string) =>
-    http.post<any, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/disable`),
+    http.post<unknown, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/disable`),
 
   enable: (username: string) =>
-    http.post<any, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/enable`),
+    http.post<unknown, PatrolUser>(`/auth/users/${encodeURIComponent(username)}/enable`),
 
   remove: (username: string) =>
     http.delete<unknown, { ok?: boolean }>(`/auth/users/${encodeURIComponent(username)}`),
 
   changeMyPassword: (old_password: string, new_password: string) =>
-    http.post<any, { access_token: string; token_type: string }>(
+    http.post<unknown, { access_token: string; token_type: string }>(
       '/auth/users/me/password', { old_password, new_password }),
 }
 
@@ -105,7 +106,7 @@ export const inspectionAPI = {
     http.get<unknown, InspectionTask[]>('/inspections/tasks/by-range', { params: { start, end } }),
 
   getTaskDetail: (taskId: number) =>
-    http.get<unknown, InspectionTask>(`/inspections/tasks/${taskId}`),
+    http.get<unknown, InspectionDetailOut>(`/inspections/tasks/${taskId}`),
 
   getTaskSummary: (taskId: number) =>
     http.get<unknown, unknown>(`/inspections/tasks/${taskId}/summary`),
@@ -137,7 +138,7 @@ export const reportAPI = {
   exportReport: (taskId: number, fmt: 'html' | 'json' = 'html') =>
     http.get<unknown, unknown>(`/reports/export/${taskId}`, { params: { fmt } }),
 
-  getZabbixProblems: (hostGroupIds?: number[], limit: number = 100) =>
+  getZabbixProblems: (hostGroupIds?: string[], limit: number = 100) =>
     http.get<unknown, { items?: ZabbixProblem[] }>('/reports/zabbix-problems', {
       params: {
         host_group_ids: hostGroupIds && hostGroupIds.length ? hostGroupIds.join(',') : undefined,

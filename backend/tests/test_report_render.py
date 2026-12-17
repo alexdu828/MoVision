@@ -8,6 +8,7 @@
 布局重构（分类进邮件、趋势图、AI 上移）后本文件同步更新断言。
 """
 
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -183,6 +184,25 @@ def test_single_report_print_thead_repeat():
     assert "table-header-group" in html
     assert "break-inside: auto" in html
     assert "break-after: avoid-page" in html
+
+
+def test_single_report_json_includes_zabbix_alerts():
+    """JSON 导出与 HTML 同口径包含 Zabbix 当前告警。"""
+    rs = ReportService()
+    zabbix = [{
+        "source": "zabbix", "name": "磁盘空间不足", "severity": 4,
+        "host_name": "web-01", "clock": 1700000000, "acknowledged": True,
+    }]
+    data = json.loads(rs.generate_json(_task(), [_result()], zabbix))
+    assert data["zabbix_alerts"] == zabbix
+    # 既有字段保持兼容
+    assert "alerts" in data and "devices" in data and "summary" in data
+
+
+def test_single_report_json_zabbix_alerts_default_empty():
+    """未传 Zabbix 告警时输出空数组，兼容旧调用方。"""
+    data = json.loads(ReportService().generate_json(_task(), []))
+    assert data["zabbix_alerts"] == []
 
 # ─── 计划报告 ─────────────────────────────────────────────
 

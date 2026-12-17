@@ -693,6 +693,7 @@ onMounted(loadAll)
 .ev-id { margin-left: auto; color: var(--c-text-muted); }
 .detail-block-ai { min-width: 0; }
 .detail-block-ai .block-head { justify-content: space-between; }
+.detail-cols .block-head { min-height: 30px; }
 .ai-panel { padding: 10px 12px; background: var(--c-card); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); min-height: 76px; font-size: 13px; line-height: 22px; color: var(--c-text-sub); }
 .ai-panel .ai-badge { margin-right: 6px; }
 .ai-empty { color: var(--c-text-muted); font-size: 13px; }

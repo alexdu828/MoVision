@@ -1,6 +1,6 @@
 {
   "name": "zabbix-patrol-frontend",
-  "version": "1.10.0",
+  "version": "1.11.4",
   "private": true,
   "type": "module",
   "scripts": {

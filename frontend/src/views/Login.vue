@@ -117,7 +117,7 @@
 
       <footer class="login-foot">
         <span>© 2026 Zabbix 智能巡检系统</span>
-        <span class="mono">PATROL v1.10.0</span>
+        <span class="mono">PATROL v1.11.4</span>
       </footer>
     </div>
 

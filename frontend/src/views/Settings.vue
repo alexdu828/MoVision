@@ -482,7 +482,9 @@ async function testConnection() {
     }
   } catch (e: any) {
     testResult.value = 'fail'
-    testInfo.value = ''
+    const detail = e?.response?.data?.detail || e?.message || '请求异常'
+    testInfo.value = detail
+    ElMessage.error('Zabbix 连接失败：' + detail)
   } finally { testing.value = false }
 }
 

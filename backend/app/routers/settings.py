@@ -283,6 +283,9 @@ async def test_zabbix_connection(
     _r: TokenPayload = Depends(require_role("admin")),
 ):
     """测试 Zabbix API 连接（仅 admin；可对内网目标发起探测）"""
+    # 预初始化：异常处理分支需要引用 url/timeout（异常可能发生在赋值之前）
+    url = ""
+    timeout = 30
     try:
         api_url = config.get("api_url", ""); api_token = config.get("api_token", "")
         username = config.get("username", ""); password = config.get("password", "")
@@ -306,12 +309,19 @@ async def test_zabbix_connection(
         verify = (str(_v).strip().lower() == "true") if _v not in (None, "") else settings.ZABBIX_VERIFY_SSL
         # M7：校验开启且配置了 CA bundle（自签证书）时，httpx 直接支持证书路径
         verify = settings.ZABBIX_CA_BUNDLE if (verify and settings.ZABBIX_CA_BUNDLE) else verify
+        # 超时与真实业务客户端（get_zabbix_client）同口径：DB > env。
+        # 固定 10s 会在慢链路上误报「测试失败但业务正常」
+        _t = _stored("zabbix_api_timeout")
+        try:
+            timeout = int(_t) if _t else int(settings.ZABBIX_API_TIMEOUT)
+        except (TypeError, ValueError):
+            timeout = 30
         import httpx
         from app.zabbix.client import normalize_api_url
         url = normalize_api_url(api_url)
         if not url: return {"success": False, "message": "API 地址为空"}
         h = {"Content-Type": "application/json-rpc"}
-        async with httpx.AsyncClient(timeout=10, verify=verify) as client:
+        async with httpx.AsyncClient(timeout=timeout, verify=verify) as client:
             r = await client.post(url, json={"jsonrpc":"2.0","method":"apiinfo.version","params":{},"id":1}, headers=h)
             if r.status_code != 200: return {"success": False, "message": f"HTTP {r.status_code}"}
             d = r.json()
@@ -328,11 +338,36 @@ async def test_zabbix_connection(
                     ah = {**h, "Authorization": f"Bearer {r3.json()['result']}"}
                     r4 = await client.post(url, json={"jsonrpc":"2.0","method":"hostgroup.get","params":{"output":["groupid"],"limit":1},"id":2}, headers=ah)
                     if r4.status_code == 200 and "result" in r4.json(): authed = True
+                    # 探测会话用完即注销，避免 Zabbix 侧积累会话；注销失败不影响测试结果
+                    try:
+                        await client.post(url, json={"jsonrpc":"2.0","method":"user.logout","params":{},"id":3}, headers=ah)
+                    except Exception:
+                        pass
             if authed: return {"success": True, "message": f"Zabbix {ver} 连接成功", "version": ver}
             return {"success": False, "message": f"认证失败。{ver} 可达但凭据无效", "version": ver}
     except Exception as e:
-        logger.error(f"test zabbix err: {e}")
-        return {"success": False, "message": str(e)[:120]}
+        logger.error("test zabbix err: %s: %s", type(e).__name__, e)
+        # httpx 超时类异常 str() 可能为空，直接透出会让前端显示「未知错误」；
+        # 按类型映射为可操作的中文提示，兜底带异常类型名
+        detail = str(e).strip()
+        try:
+            import httpx as _hx
+            if isinstance(e, _hx.ConnectTimeout):
+                return {"success": False, "message": f"连接超时：{timeout}s 内无法建立到 {url} 的连接（请检查到目标主机的网络/防火墙）"}
+            if isinstance(e, _hx.ReadTimeout):
+                return {"success": False, "message": f"读取超时：{url} 在 {timeout}s 内未返回，可在系统设置调大「Zabbix 超时」"}
+            if isinstance(e, _hx.TimeoutException):
+                return {"success": False, "message": f"请求超时（{type(e).__name__}）：{detail or url}"}
+            if isinstance(e, _hx.ConnectError):
+                cause = (str(e.__cause__).strip() if e.__cause__ else "") or detail
+                low = cause.lower()
+                if "certificate" in low or "ssl" in low:
+                    return {"success": False, "message": f"SSL 证书校验失败：{cause[:100]}（自签名证书请关闭「校验 SSL 证书」）"}
+                return {"success": False, "message": f"无法连接 {url}：{cause[:100] or type(e).__name__}"}
+        except Exception:
+            pass
+        name = type(e).__name__
+        return {"success": False, "message": f"{name}: {detail[:110]}" if detail else name}
 
 
 @router.post("/test-smtp")

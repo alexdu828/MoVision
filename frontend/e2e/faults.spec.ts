@@ -29,7 +29,12 @@ const ZABBIX_PROBLEMS = [
   { eventid: 2001, name: '虚拟机未运行 on esxi-01', severity: 2, severity_label: '警告', clock: 1765898000, acknowledged: false, hosts: [{ hostid: 'd', name: 'esxi-01' }] },
 ]
 
-function mockApi(page: Page, seen: { ai?: any }) {
+const RESOLVED_PROBLEMS = [
+  { eventid: 3001, recovery_eventid: 4001, name: '磁盘空间不足', severity: 3, severity_label: '一般严重', clock: 1765900000, r_clock: 1765903600, duration_seconds: 3600, acknowledged: true, hosts: [{ hostid: 'c', name: 'db-master' }] },
+  { eventid: 3002, recovery_eventid: 4002, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765900000, r_clock: 1765907200, duration_seconds: 7200, acknowledged: false, hosts: [{ hostid: 'a', name: 'erp-app-01' }, { hostid: 'b', name: 'erp-app-02' }] },
+]
+
+function mockApi(page: Page, seen: { ai?: any }, resolved: typeof RESOLVED_PROBLEMS = RESOLVED_PROBLEMS) {
   return page.route('**/api/v1/**', (route) => {
     const url = route.request().url()
     const path = new URL(url).pathname
@@ -40,6 +45,7 @@ function mockApi(page: Page, seen: { ai?: any }) {
       return json({ access_token: 't', username: 'admin', role: 'admin' })
     if (path === '/api/v1/reports/recent-issues') return json(PATROL_ISSUES)
     if (path === '/api/v1/reports/zabbix-problems') return json({ items: ZABBIX_PROBLEMS, total: ZABBIX_PROBLEMS.length })
+    if (path === '/api/v1/reports/zabbix-resolved-problems') return json({ items: resolved, total: resolved.length, days: 7 })
     if (path === '/api/v1/reports/zabbix-problem-groups') return json({ items: [] })
     if (path === '/api/v1/reports/zabbix-problems/ai-analyze' && method === 'POST') {
       seen.ai = route.request().postDataJSON()
@@ -107,4 +113,43 @@ test('FA2 故障分析：展开 Zabbix 告警并执行 AI 分析', async ({ page
   await expect.poll(() => seen.ai?.name).toBe('CPU 使用率过高')
   expect(seen.ai?.hosts?.length).toBe(2)
   expect(seen.ai?.count).toBe(3)
+})
+
+test('FA3 故障分析：已处理故障独立 tab 展示恢复列表并支持筛选', async ({ page }) => {
+  await mockApi(page, {})
+  await login(page)
+  await page.goto('/faults')
+
+  await expect(page.getByRole('tab', { name: /现有问题/ })).toBeVisible()
+  await page.getByRole('tab', { name: /已处理故障/ }).click()
+  await expect(page.getByPlaceholder('搜索已处理故障或主机')).toBeVisible()
+
+  const rows = page.locator('.panel-card .el-table__body .el-table__row')
+  await expect(rows).toHaveCount(2)
+  const diskRow = rows.filter({ hasText: '磁盘空间不足' })
+  await expect(diskRow).toContainText('db-master')
+  await expect(diskRow).toContainText('已确认')
+  await expect(diskRow).toContainText('1.0 小时')
+  const cpuRow = rows.filter({ hasText: 'CPU 使用率过高' })
+  await expect(cpuRow).toContainText('未确认')
+  await expect(cpuRow).toContainText('严重')
+  await expect(cpuRow).toContainText('erp-app-01')
+
+  await page.getByPlaceholder('搜索已处理故障或主机').fill('db-master')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('磁盘空间不足')
+  await page.getByPlaceholder('搜索已处理故障或主机').fill('')
+
+  await page.getByRole('tab', { name: /现有问题/ }).click()
+  await expect(rows).toHaveCount(4)
+})
+
+test('FA4 故障分析：已处理故障空态提示', async ({ page }) => {
+  await mockApi(page, {}, [])
+  await login(page)
+  await page.goto('/faults')
+
+  await page.getByRole('tab', { name: /已处理故障/ }).click()
+  await expect(page.locator('.panel-card .el-table__empty-text')).toContainText('近 7 天无已处理故障')
+  await expect(page.locator('.panel-card .el-table__body .el-table__row')).toHaveCount(0)
 })

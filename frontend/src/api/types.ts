@@ -352,6 +352,18 @@ export interface ZabbixProblem {
   acknowledged?: boolean
   hosts?: ZabbixProblemHost[]
 }
+export interface ZabbixResolvedProblem {
+  eventid: string | number
+  recovery_eventid?: string | number
+  name: string
+  severity: string | number
+  severity_label?: string
+  clock: number
+  r_clock: number
+  duration_seconds?: number
+  acknowledged?: boolean
+  hosts?: ZabbixProblemHost[]
+}
 export interface ZabbixProblemGroup {
   groupid: string
   name: string

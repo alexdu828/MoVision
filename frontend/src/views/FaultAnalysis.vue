@@ -1,6 +1,6 @@
 <template>
   <div class="page-container faults-page">
-    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警：统一来源、级别与主机视图，支持筛选、勾选、排序、批量 AI 分析与整体汇总分析。">
+    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警，并可切换查看近 7 天已处理故障：统一来源、级别与主机视图，支持筛选、勾选、排序、批量 AI 分析与整体汇总分析。">
       <template #actions>
         <el-button size="small" :loading="loading" @click="loadAll"><el-icon><Refresh /></el-icon>刷新</el-button>
       </template>
@@ -54,11 +54,14 @@
       <div class="panel-card-head">
         <div class="panel-card-title">
           <h2>问题清单</h2>
-          <span>{{ filteredRows.length }} 项</span>
-          <span v-if="selectedRows.length" class="sel-info">已选 {{ selectedRows.length }} 条</span>
-          <el-button v-if="selectedRows.length" size="small" link type="primary" @click="clearSelection">清空选择</el-button>
+          <span v-if="activeTab === 'active'">{{ filteredRows.length }} 项</span>
+          <span v-else>{{ filteredResolvedRows.length }} 项</span>
+          <template v-if="activeTab === 'active'">
+            <span v-if="selectedRows.length" class="sel-info">已选 {{ selectedRows.length }} 条</span>
+            <el-button v-if="selectedRows.length" size="small" link type="primary" @click="clearSelection">清空选择</el-button>
+          </template>
         </div>
-        <div class="panel-card-tools">
+        <div v-if="activeTab === 'active'" class="panel-card-tools">
           <el-input v-model="keyword" size="small" clearable placeholder="搜索问题、主机或指标" style="width:220px">
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
@@ -75,7 +78,7 @@
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'zabbix' }" @click="sourceFilter = 'zabbix'">Zabbix <small>{{ zabbixActiveCount }}</small></button>
           </div>
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
-            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="loadZabbix">
+            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="onGroupChange">
             <el-option v-for="g in problemGroups" :key="g.groupid"
               :label="`${g.name} (${g.problem_count})`" :value="g.groupid" />
           </el-select>
@@ -95,10 +98,40 @@
           </el-button>
           <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
+        <div v-else class="panel-card-tools">
+          <el-input v-model="resolvedKeyword" size="small" clearable placeholder="搜索已处理故障或主机" style="width:220px">
+            <template #prefix><el-icon><Search /></el-icon></template>
+          </el-input>
+          <el-select v-model="resolvedLevelFilter" size="small" style="width:132px">
+            <el-option label="全部级别" value="all" />
+            <el-option label="严重" value="crit" />
+            <el-option label="错误 / 较高" value="high" />
+            <el-option label="警告" value="warn" />
+            <el-option label="信息" value="info" />
+          </el-select>
+          <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
+            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="onGroupChange">
+            <el-option v-for="g in problemGroups" :key="g.groupid"
+              :label="`${g.name} (${g.problem_count})`" :value="g.groupid" />
+          </el-select>
+          <span class="resolved-window-note">近 {{ resolvedDays }} 天已恢复</span>
+        </div>
       </div>
 
-      <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好"
-        @selection-change="onSelectionChange">
+      <div class="problem-tabbar">
+        <el-tabs v-model="activeTab">
+          <el-tab-pane name="active">
+            <template #label><span>现有问题 <small>{{ totalProblemCount }}</small></span></template>
+          </el-tab-pane>
+          <el-tab-pane name="resolved">
+            <template #label><span>已处理故障 <small>{{ resolvedProblems.length }}</small></span></template>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+
+      <template v-if="activeTab === 'active'">
+        <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好"
+          @selection-change="onSelectionChange">
         <el-table-column type="selection" width="44" />
         <el-table-column type="expand" width="44">
           <template #default="{ row }">
@@ -237,6 +270,43 @@
         <span>已折叠 {{ noisyGroups.length }} 组疑似噪音</span>
         <span class="zbx-noise-toggle">展开<el-icon><ArrowDown /></el-icon></span>
       </div>
+      </template>
+
+      <el-table v-else :data="filteredResolvedRows" v-loading="resolvedTableLoading" style="width:100%" row-key="key"
+        :empty-text="`近 ${resolvedDays} 天无已处理故障`">
+        <el-table-column label="级别" width="100">
+          <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
+        </el-table-column>
+        <el-table-column label="问题描述" min-width="320">
+          <template #default="{ row }">
+            <div class="issue-title">{{ row.title }}</div>
+            <div class="issue-sub">{{ row.subtitle }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="主机 / 对象" min-width="190">
+          <template #default="{ row }">
+            <span v-for="(h, i) in row.hosts.slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
+            <el-tooltip v-if="row.hosts.length > 2" :content="row.hosts.slice(2).map((h: ZabbixProblemHost) => h.name).join('、')" placement="top">
+              <span class="host-pill more">+{{ row.hosts.length - 2 }}</span>
+            </el-tooltip>
+            <span v-if="!row.hosts.length" class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="发生时间" width="150">
+          <template #default="{ row }"><span class="mono muted">{{ formatTs(row.clock) }}</span></template>
+        </el-table-column>
+        <el-table-column label="恢复时间" width="150">
+          <template #default="{ row }"><span class="mono muted">{{ formatTs(row.r_clock) }}</span></template>
+        </el-table-column>
+        <el-table-column label="持续时长" width="120">
+          <template #default="{ row }"><span class="cell-strong">{{ row.durationText }}</span></template>
+        </el-table-column>
+        <el-table-column label="确认状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.acknowledged ? 'success' : 'info'">{{ row.acknowledged ? '已确认' : '未确认' }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
     </div>
 
     <!-- 深度根因分析抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
@@ -314,7 +384,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
-import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
+import type { PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
   ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale, riskLabel } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
@@ -328,7 +398,14 @@ const zabbixLoading = ref(false)
 const tableLoading = computed(() => loading.value || zabbixLoading.value)
 const patrolError = ref('')
 const zabbixError = ref('')
-const loadErrors = computed(() => [patrolError.value, zabbixError.value].filter(Boolean))
+const resolvedLoading = ref(false)
+const resolvedError = ref('')
+const resolvedTableLoading = computed(() => loading.value || resolvedLoading.value)
+const loadErrors = computed(() => [patrolError.value, zabbixError.value, resolvedError.value].filter(Boolean))
+type ActiveTab = 'active' | 'resolved'
+const activeTab = ref<ActiveTab>('active')
+const resolvedDays = 7
+const resolvedProblems = ref<ZabbixResolvedProblem[]>([])
 
 interface ZabbixGroup {
   name: string
@@ -454,6 +531,60 @@ const patrolLevel = (sev: string): UnifiedRow['level'] =>
 const zabbixLevel = (sev: number): UnifiedRow['level'] =>
   sev >= 4 ? 'crit' : sev === 3 ? 'high' : sev === 2 ? 'warn' : 'info'
 const LEVEL_RANK: Record<string, number> = { crit: 0, high: 1, warn: 2, info: 3 }
+
+// ─── 已处理故障（近期已恢复的 Zabbix 问题，独立于当前活跃统计）───
+interface ResolvedRow {
+  key: string
+  level: UnifiedRow['level']
+  levelLabel: string
+  title: string
+  subtitle: string
+  hosts: ZabbixProblemHost[]
+  hostsText: string
+  clock: number
+  r_clock: number
+  durationText: string
+  acknowledged: boolean
+  searchText: string
+}
+function formatDuration(seconds?: number) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0))
+  if (s < 60) return `${s} 秒`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟`
+  if (s < 86400) return `${(s / 3600).toFixed(1)} 小时`
+  return `${(s / 86400).toFixed(1)} 天`
+}
+const resolvedKeyword = ref('')
+const resolvedLevelFilter = ref<'all' | UnifiedRow['level']>('all')
+const resolvedRows = computed<ResolvedRow[]>(() => resolvedProblems.value.map((p) => {
+  const hosts = p.hosts || []
+  const hostsText = hosts.map((h) => h.name).join('、')
+  const acknowledged = !!p.acknowledged
+  const clock = Number(p.clock) || 0
+  const rClock = Number(p.r_clock) || 0
+  return {
+    key: `resolved-${p.eventid}`,
+    level: zabbixLevel(Number(p.severity)),
+    levelLabel: p.severity_label || '未知',
+    title: p.name,
+    subtitle: `Zabbix 已恢复 · ${acknowledged ? '已确认' : '未确认'}`,
+    hosts,
+    hostsText,
+    clock,
+    r_clock: rClock,
+    durationText: formatDuration(p.duration_seconds ?? (rClock - clock)),
+    acknowledged,
+    searchText: [p.name, p.severity_label, hostsText, acknowledged ? '已确认' : '未确认'].filter(Boolean).join(' ').toLowerCase(),
+  }
+}))
+const filteredResolvedRows = computed(() => {
+  const q = resolvedKeyword.value.trim().toLowerCase()
+  return resolvedRows.value.filter((r) => {
+    if (resolvedLevelFilter.value !== 'all' && r.level !== resolvedLevelFilter.value) return false
+    if (q && !r.searchText.includes(q)) return false
+    return true
+  })
+})
 
 const unifiedAll = computed<UnifiedRow[]>(() => {
   const rows: UnifiedRow[] = []
@@ -732,6 +863,26 @@ async function loadZabbix() {
   }
 }
 
+async function loadResolvedZabbix() {
+  resolvedLoading.value = true
+  resolvedError.value = ''
+  try {
+    const data = await reportAPI.getZabbixResolvedProblems(
+      selectedGroupIds.value.length ? selectedGroupIds.value : undefined, resolvedDays, 500)
+    resolvedProblems.value = data?.items || []
+  } catch (e: unknown) {
+    resolvedProblems.value = []
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    resolvedError.value = `Zabbix 已处理故障加载失败${detail ? '：' + detail : ''}`
+  } finally {
+    resolvedLoading.value = false
+  }
+}
+
+function onGroupChange() {
+  void Promise.all([loadZabbix(), loadResolvedZabbix()])
+}
+
 async function loadAll() {
   loading.value = true
   patrolError.value = ''
@@ -757,9 +908,13 @@ async function loadAll() {
     const r = groupsRes.value
     if (Array.isArray(r?.items)) problemGroups.value = r.items
   }
-  await loadZabbix()
+  await Promise.all([loadZabbix(), loadResolvedZabbix()])
   loading.value = false
 }
+
+watch(activeTab, () => {
+  if (selectedRows.value.length) clearSelection()
+})
 
 async function httpGetRecentIssues() {
   const { default: http } = await import('@/api/http')
@@ -771,6 +926,13 @@ onMounted(loadAll)
 
 <style scoped>
 .faults-page { max-width: none; }
+.problem-tabbar { padding: 0 20px; border-bottom: 1px solid var(--c-border); }
+.problem-tabbar :deep(.el-tabs__header) { margin: 0; }
+.problem-tabbar :deep(.el-tabs__nav-wrap::after) { display: none; }
+.problem-tabbar :deep(.el-tabs__content) { display: none; }
+.problem-tabbar :deep(.el-tabs__item) { height: 42px; line-height: 42px; font-size: 13px; }
+.problem-tabbar small { margin-left: 4px; font-size: 11px; color: var(--c-text-muted); }
+.resolved-window-note { font-size: 12px; color: var(--c-text-muted); }
 .stat-strip-value.is-danger { color: var(--c-danger); }
 .strip-note { font-size: 12px; color: var(--c-text-muted); }
 .source-warn { margin-bottom: 14px; }

@@ -3,6 +3,7 @@
 import io
 import logging
 import re
+import time
 import zipfile
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Set
@@ -426,6 +427,163 @@ async def get_zabbix_problems(
         if client._client:
             await client._client.aclose()
     return {"total": len(items), "items": items}
+
+
+async def _fetch_zabbix_resolved_problems(
+    client,
+    groupids=None,
+    limit: int = 100,
+    days: int = 7,
+) -> List[dict]:
+    """共享：拉取近期已恢复（已处理）的 Zabbix 触发器问题。
+
+    Zabbix 7.4 的 problem.get 只保留当前活跃问题，历史恢复需从 event.get 获取：
+    - 先查时间窗口内的恢复事件（value=0），排除已抑制事件；
+    - 再按触发器和 eventid 匹配对应的问题事件（value=1，r_eventid == 恢复事件 eventid），
+      取得发生时间、级别、确认状态；问题可能早于窗口开始，因此向前回看 90 天；
+    - 与活跃问题保持同一过滤口径：启用触发器、监控主机、非从属事件；
+    - 结果按恢复时间倒序，受 days 时间窗口和 limit 限制，避免拉取全量历史。
+    """
+    since = int(time.time()) - days * 86400
+    fetch_limit = min(max(limit * 4, 500), 2000)
+    recovery_params = {
+        "output": ["eventid", "objectid", "clock", "name", "suppressed"],
+        "source": 0,
+        "object": 0,
+        "value": 0,
+        "time_from": since,
+        "sortfield": "clock",
+        "sortorder": "DESC",
+        "limit": fetch_limit,
+    }
+    if groupids:
+        recovery_params["groupids"] = groupids if isinstance(groupids, list) else [groupids]
+    recoveries = await client.call("event.get", recovery_params)
+    recoveries = [
+        r for r in (recoveries or [])
+        if str(r.get("suppressed", "0")).lower() not in ("1", "true")
+    ]
+    recoveries.sort(key=lambda r: int(r.get("clock", 0) or 0), reverse=True)
+    if not recoveries:
+        return []
+
+    trigger_ids = sorted({
+        str(r.get("objectid")) for r in recoveries if r.get("objectid")
+    })
+    problem_params = {
+        "output": [
+            "eventid", "objectid", "clock", "name", "severity", "acknowledged",
+            "r_eventid", "suppressed", "cause_eventid",
+        ],
+        "source": 0,
+        "object": 0,
+        "value": 1,
+        "objectids": trigger_ids,
+        "time_from": since - 90 * 86400,
+        "sortfield": "clock",
+        "sortorder": "DESC",
+        "limit": fetch_limit * 2,
+    }
+    if groupids:
+        problem_params["groupids"] = groupids if isinstance(groupids, list) else [groupids]
+    problem_events = await client.call("event.get", problem_params)
+    problem_by_recovery: Dict[str, dict] = {}
+    for p in (problem_events or []):
+        rid = str(p.get("r_eventid", "0"))
+        if rid in ("", "0", "None"):
+            continue
+        if str(p.get("suppressed", "0")).lower() in ("1", "true"):
+            continue
+        if str(p.get("cause_eventid", "0")) not in ("", "0", "None"):
+            continue
+        problem_by_recovery[rid] = p
+
+    matched = []
+    for r in recoveries:
+        p = problem_by_recovery.get(str(r.get("eventid")))
+        if p:
+            matched.append((r, p))
+    if not matched:
+        return []
+
+    matched_trigger_ids = sorted({
+        str(p.get("objectid")) for _, p in matched if p.get("objectid")
+    })
+    triggers = await client.call(
+        "trigger.get",
+        {
+            "triggerids": matched_trigger_ids,
+            "output": ["triggerid", "status"],
+            "selectHosts": ["hostid", "host", "name", "status"],
+        },
+    )
+    host_map: Dict[str, list] = {}
+    for t in (triggers or []):
+        if str(t.get("status", "0")) != "0":
+            host_map[str(t.get("triggerid"))] = []
+            continue
+        host_map[str(t.get("triggerid"))] = [
+            h for h in (t.get("hosts") or [])
+            if str(h.get("status", "0")) == "0"
+        ]
+
+    sev_map = {0: "未分类", 1: "信息", 2: "警告", 3: "一般严重", 4: "严重", 5: "灾难"}
+    items = []
+    for r, p in matched:
+        hosts = host_map.get(str(p.get("objectid"))) or []
+        if not hosts:
+            continue
+        clock = int(p.get("clock", 0) or 0)
+        r_clock = int(r.get("clock", 0) or 0)
+        severity = int(p.get("severity", 0) or 0)
+        items.append({
+            "eventid": p.get("eventid"),
+            "recovery_eventid": r.get("eventid"),
+            "name": p.get("name") or r.get("name") or "",
+            "severity": severity,
+            "severity_label": sev_map.get(severity, "未知"),
+            "clock": clock,
+            "r_clock": r_clock,
+            "duration_seconds": max(0, r_clock - clock),
+            "acknowledged": bool(int(p.get("acknowledged", 0) or 0)),
+            "hosts": [{"hostid": h.get("hostid"), "name": h.get("name") or h.get("host")} for h in hosts],
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+@router.get("/zabbix-resolved-problems")
+async def get_zabbix_resolved_problems(
+    host_group_ids: str = Query(None, description="按主机组过滤(逗号分隔多个ID)；不传则返回全局已处理故障"),
+    days: int = Query(7, ge=1, le=30, description="回看天数，默认近 7 天"),
+    limit: int = Query(100, le=500),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """只读：拉取 Zabbix 近期已恢复（已处理）故障，独立于当前活跃问题。"""
+    try:
+        client = await get_zabbix_client(user)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"无法解析 Zabbix 凭据: {e}")
+    try:
+        gids = None
+        if host_group_ids:
+            try:
+                gids = [int(x) for x in str(host_group_ids).split(",") if x.strip()]
+            except ValueError:
+                raise HTTPException(status_code=400, detail="host_group_ids 需为逗号分隔的数字 ID")
+        items = await _fetch_zabbix_resolved_problems(client, groupids=gids, limit=limit, days=days)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("拉取 Zabbix 已处理故障失败: %s", e)
+        raise HTTPException(status_code=502, detail=f"Zabbix 已处理故障拉取失败: {e}")
+    finally:
+        if client._client:
+            await client._client.aclose()
+    return {"total": len(items), "days": days, "items": items}
 
 
 @router.get("/zabbix-problem-groups")

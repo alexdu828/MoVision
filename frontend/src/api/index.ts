@@ -4,7 +4,7 @@ import type {
   LoginRequest, LoginResponse, PatrolUser, Host, HostGroup, InspectionTemplate,
   ScheduleJob, InspectionTask, HealthScoreData, BizChainListItem, BizChainDetail,
   BizChainSavePayload, BizChainStatusOut, BizHostItem,
-  ZabbixProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, ProblemSummaryItem,
+  ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, ProblemSummaryItem,
   ProblemSummaryResponse, PatrolIssue,
   InspectionDetailOut,
 } from './types'
@@ -143,6 +143,14 @@ export const reportAPI = {
     http.get<unknown, { items?: ZabbixProblem[] }>('/reports/zabbix-problems', {
       params: {
         host_group_ids: hostGroupIds && hostGroupIds.length ? hostGroupIds.join(',') : undefined,
+        limit,
+      },
+    }),
+  getZabbixResolvedProblems: (hostGroupIds?: string[], days: number = 7, limit: number = 500) =>
+    http.get<unknown, { items?: ZabbixResolvedProblem[]; total?: number; days?: number }>('/reports/zabbix-resolved-problems', {
+      params: {
+        host_group_ids: hostGroupIds && hostGroupIds.length ? hostGroupIds.join(',') : undefined,
+        days,
         limit,
       },
     }),

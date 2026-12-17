@@ -147,8 +147,27 @@
 import { ref, computed, watch } from 'vue'
 import { Loading, Monitor } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
+import type { InspectionResult, InspectionTask } from '@/api/types'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
+
+interface TaskDetail {
+  task?: InspectionTask | null
+  results?: InspectionResult[]
+}
+interface HostMetricGroup {
+  name: string
+  ip?: string
+  metrics: InspectionResult[]
+  healthy: number
+  warning: number
+  error: number
+  score: number
+}
+function errorText(e: unknown): string {
+  const err = e as { response?: { data?: { detail?: string } }; message?: string }
+  return err?.response?.data?.detail || err?.message || ''
+}
 
 const props = defineProps<{
   modelValue: boolean
@@ -161,8 +180,8 @@ const { formatShort: formatTime } = useTimeFormat()
 
 const running = ref(false)
 const error = ref('')
-const task = ref<any>(null)
-const results = ref<any[]>([])
+const task = ref<InspectionTask | null>(null)
+const results = ref<InspectionResult[]>([])
 const searchHost = ref('')
 const severityFilter = ref('')
 const channel = ref<'email' | 'wechat' | 'dingtalk'>('email')
@@ -174,7 +193,7 @@ const dialogTitle = computed(() => `模板测试 · ${props.template?.name || ''
 const taskScoreColor = computed(() => (task.value?.overall_score ? scoreColor(task.value.overall_score) : 'var(--c-text-muted)'))
 
 const hostGroups = computed(() => {
-  const map = new Map<string, any>()
+  const map = new Map<string, HostMetricGroup>()
   for (const r of results.value) {
     const key = r.host_name || '未知设备'
     if (!map.has(key)) {
@@ -199,7 +218,7 @@ const filteredHosts = computed(() => {
   if (q) hosts = hosts.filter((h) => h.name.toLowerCase().includes(q))
   if (severityFilter.value) {
     hosts = hosts
-      .map((h) => ({ ...h, metrics: h.metrics.filter((m: any) => m.severity === severityFilter.value) }))
+      .map((h) => ({ ...h, metrics: h.metrics.filter((m) => m.severity === severityFilter.value) }))
       .filter((h) => h.metrics.length > 0)
   }
   return hosts
@@ -226,22 +245,22 @@ async function runTest() {
   resetState()
   running.value = true
   try {
-    const created: any = await inspectionAPI.runTest(props.template.id)
+    const created = await inspectionAPI.runTest(props.template.id) as InspectionTask
     if (!created?.id) throw new Error('未返回测试任务')
     // M9：后端异步执行，轮询任务详情直到 completed/failed
-    let data: any = await inspectionAPI.getTaskDetail(created.id)
+    let data = await inspectionAPI.getTaskDetail(created.id) as TaskDetail
     let guard = 0
-    while (props.modelValue && ['pending', 'running'].includes(data.task?.status) && guard < 600) {
+    while (props.modelValue && data.task && ['pending', 'running'].includes(data.task.status) && guard < 600) {
       await new Promise((r) => setTimeout(r, 1000))
       guard += 1
       if (!props.modelValue) return
-      data = await inspectionAPI.getTaskDetail(created.id)
+      data = await inspectionAPI.getTaskDetail(created.id) as TaskDetail
     }
-    task.value = data.task
+    task.value = data.task ?? null
     results.value = data.results || []
     if (data.task?.status === 'failed') error.value = data.task?.error_message || '测试执行失败'
-  } catch (e: any) {
-    error.value = e?.response?.data?.detail || e?.message || '测试执行失败，请检查 Zabbix 配置或模板'
+  } catch (e: unknown) {
+    error.value = errorText(e) || '测试执行失败，请检查 Zabbix 配置或模板'
   } finally {
     running.value = false
   }
@@ -257,8 +276,8 @@ async function sendTest() {
       to_addr: channel.value === 'email' ? toAddr.value.trim() : '',
     })
     sendResult.value = { ok: !!res?.success, msg: res?.message || (res?.success ? '测试消息已发送' : '发送失败') }
-  } catch (e: any) {
-    sendResult.value = { ok: false, msg: e?.response?.data?.detail || '发送失败，请稍后重试' }
+  } catch (e: unknown) {
+    sendResult.value = { ok: false, msg: errorText(e) || '发送失败，请稍后重试' }
   } finally {
     sending.value = false
   }

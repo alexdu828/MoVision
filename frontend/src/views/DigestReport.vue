@@ -113,15 +113,40 @@ import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import type { CategoryStat } from '@/components/CategoryAnalysis.vue'
+
+interface DigestChild {
+  id: number
+  period_type?: string
+  template_name?: string
+  overall_score?: number
+}
+interface DigestDetail {
+  id: number
+  period_type: string
+  plan_id: number
+  created_at: string
+  date_start?: string
+  date_end?: string
+  trend_json?: unknown
+  category_json?: Record<string, CategoryStat> | null
+  ai_overview?: string
+  children?: DigestChild[]
+  overall_avg_score?: number
+  total_hosts?: number
+  total_reports?: number
+  total_issues?: number
+}
+interface TrendEntry { date: string; avg_score?: number }
 
 const route = useRoute()
 const digestId = Number(route.params.id)
 const { scoreColor } = useScoreColor()
 const { formatFull, formatRange } = useTimeFormat()
 const loading = ref(false)
-const digest = ref<any>(null)
+const digest = ref<DigestDetail | null>(null)
 
-const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[digest.value?.period_type] || '')
+const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[digest.value?.period_type || ''] || '')
 
 // 计划报告（v1.5.0 双轨）：解析所属计划名作标题
 const planName = ref('')
@@ -137,8 +162,10 @@ const headDesc = computed(() => {
 // v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
 const isGlobalDigest = computed(() => !digest.value?.plan_id)
 const trendEntries = computed(() => {
-  const t: any = digest.value?.trend_json
-  return Array.isArray(t) ? t.filter((r: any) => r && typeof r.date === 'string') : []
+  const t = digest.value?.trend_json
+  return Array.isArray(t)
+    ? (t as unknown[]).filter((r): r is TrendEntry => typeof r === 'object' && r !== null && typeof (r as TrendEntry).date === 'string')
+    : []
 })
 
 const fallbackText = '<p style="color:var(--c-text-muted)">AI 分析暂不可用，以下为静态汇总数据。请查看各分类维度了解详情。</p>'
@@ -147,7 +174,7 @@ const fallbackText = '<p style="color:var(--c-text-muted)">AI 分析暂不可用
 function exportHTML() {
   downloadWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.html`)
 }
-function openSubReport(row: any) {
+function openSubReport(row: DigestChild) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')
 }
 
@@ -155,9 +182,12 @@ function openSubReport(row: any) {
 onMounted(async () => {
   loading.value = true
   try {
-    digest.value = await http.get(`/digests/${digestId}`)
+    digest.value = await http.get<unknown, DigestDetail>(`/digests/${digestId}`)
     if (digest.value?.plan_id) {
-      try { planName.value = (await http.get(`/report-plans/${digest.value.plan_id}`) as any).name }
+      try {
+        const plan = await http.get<unknown, { name?: string }>(`/report-plans/${digest.value.plan_id}`)
+        planName.value = plan.name || ''
+      }
       catch { /* 计划已删除时回落 #id */ }
     }
   } finally { loading.value = false }

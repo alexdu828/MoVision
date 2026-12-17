@@ -20,7 +20,7 @@
       </div>
     </div>
     <el-table :data="planRuns" v-loading="planLoading" stripe style="width:100%"
-      highlight-current-row @row-click="(row: any) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
+      highlight-current-row @row-click="(row: DigestRow) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
       <el-table-column label="计划" min-width="180">
         <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row.plan_id) }}</span></template>
       </el-table-column>
@@ -310,6 +310,47 @@ import { sanitizeHtml } from '@/utils/sanitize'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
+import type { ReportPlan } from '@/api/types'
+import type { CategoryStat } from '@/components/CategoryAnalysis.vue'
+
+interface DigestChild {
+  id: number
+  name: string
+  avg_score?: number
+  score_delta?: number
+  total_hosts?: number
+  total_issues?: number
+  recovered_count?: number
+  has_html?: boolean
+}
+interface DigestRow {
+  id: number
+  plan_id?: number
+  period_type: string
+  date_start?: string
+  date_end?: string
+  created_at?: string
+  status?: string
+  total_reports?: number
+  total_issues?: number
+  total_hosts?: number
+  overall_avg_score?: number
+  trend_json?: unknown
+  category_json?: Record<string, CategoryStat> | null
+  ai_overview?: string
+  children?: DigestChild[]
+}
+interface TrendRow { date: string; avg_score?: number; total_issues?: number }
+interface RecRow {
+  name?: string
+  time?: string
+  score?: number
+  issues?: number
+  hosts?: number
+  badge?: number | string | null
+  badgeKind: 'delta' | 'status'
+  task_id?: number
+}
 
 const router = useRouter()
 const route = useRoute()
@@ -317,22 +358,22 @@ const { scoreColor } = useScoreColor()
 const { formatShort, formatRange } = useTimeFormat()
 
 // ─── 计划报告（v1.5.0 双轨）───
-const plansList = ref<any[]>([])
-const planRuns = ref<any[]>([])
+const plansList = ref<ReportPlan[]>([])
+const planRuns = ref<DigestRow[]>([])
 const planLoading = ref(false)
 const planFilter = ref<number | undefined>(undefined)
 
 function planNameOf(pid: number) {
-  return plansList.value.find((p: any) => p.id === pid)?.name || `计划#${pid}`
+  return plansList.value.find((p) => p.id === pid)?.name || `计划#${pid}`
 }
 
 async function loadPlanRuns() {
   planLoading.value = true
   try {
-    if (!plansList.value.length) plansList.value = (await http.get('/report-plans')) as any
+    if (!plansList.value.length) plansList.value = await http.get<unknown, ReportPlan[]>('/report-plans')
     let q = '/digests?scope=plan&limit=20'
     if (planFilter.value) q += `&plan_id=${planFilter.value}`
-    const res: any = await http.get(q)
+    const res = await http.get<unknown, { items?: DigestRow[] }>(q)
     planRuns.value = res.items || []
   } catch { planRuns.value = [] }
   finally { planLoading.value = false }
@@ -343,43 +384,48 @@ const recVisible = ref(false)
 const recLoading = ref(false)
 const recKind = ref<'plan' | 'global'>('plan')
 const recTitle = ref('')
-const recRows = ref<any[]>([])
+const recRows = ref<RecRow[]>([])
 const recMissing = ref<string[]>([])
 
-async function openRecords(row: any, kind: 'plan' | 'global') {
+async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
   recKind.value = kind
-  recTitle.value = kind === 'plan' ? `计划报告数据明细 · ${planNameOf(row.plan_id)}` : '全局综合报告数据明细'
+  recTitle.value = kind === 'plan' ? `计划报告数据明细 · ${planNameOf(row.plan_id ?? 0)}` : '全局综合报告数据明细'
   recVisible.value = true
   recLoading.value = true
   recRows.value = []
   recMissing.value = []
   try {
-    const d: any = await http.get(`/digests/${row.id}`)
+    const d = await http.get<unknown, DigestRow>(`/digests/${row.id}`)
     if (kind === 'plan') {
       // 计划轨：直接消费报告快照 trend_json（含 task_id），零新后端接口；
       // 缺失 = 计划当前关联模板集 − 报告覆盖集（反推，不依赖存储）
-      const rows = d.trend_json || []
-      recRows.value = rows.map((r: any) => ({
-        name: r.template_name, time: r.run_at, score: r.score ?? r.avg_score,
-        issues: r.issues ?? r.total_issues, hosts: r.hosts ?? r.total_hosts,
-        badge: r.delta ?? r.score_delta, badgeKind: 'delta', task_id: r.task_id,
+      const rows = Array.isArray(d.trend_json) ? d.trend_json as Record<string, unknown>[] : []
+      const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
+      recRows.value = rows.map((r) => ({
+        name: String(r.template_name ?? ''), time: String(r.run_at ?? ''),
+        score: num(r.score) ?? num(r.avg_score),
+        issues: num(r.issues) ?? num(r.total_issues),
+        hosts: num(r.hosts) ?? num(r.total_hosts),
+        badge: num(r.delta) ?? num(r.score_delta), badgeKind: 'delta', task_id: num(r.task_id),
       }))
-      const plan: any = plansList.value.find((p: any) => p.id === row.plan_id)
+      const plan = plansList.value.find((p) => p.id === row.plan_id)
       if (plan) {
-        const covered = new Set(rows.map((r: any) => r.template_name))
-        recMissing.value = (plan.template_names || []).filter((n: string) => !covered.has(n))
+        const covered = new Set(rows.map((r) => String(r.template_name ?? '')))
+        recMissing.value = (plan.template_names || []).filter((n) => !covered.has(n))
       }
     } else {
       // 全局轨：按报告窗口拉全部已完成任务（含同模板多次）。
       // date_end 为排他边界 [start,end)，查询按 formatRange 口径收口到前一天
       const sd = (d.date_start || '').slice(0, 10)
       const ed = endDateParam(d.date_end)
-      const res: any = await http.get(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed&scope=device`)
-      const items = res.items ?? res ?? []
-      recRows.value = (items as any[]).map((t: any) => ({
-        name: t.template_name, time: formatShort(t.started_at), score: t.overall_score,
-        issues: (t.warning_count || 0) + (t.error_count || 0) + (t.critical_count || 0),
-        hosts: t.total_hosts || 0, badge: t.status, badgeKind: 'status', task_id: t.id,
+      const res = await http.get<unknown, { items?: Record<string, unknown>[] }>(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed&scope=device`)
+      const items = res.items ?? []
+      recRows.value = items.map((t) => ({
+        name: String(t.template_name ?? ''), time: formatShort(String(t.started_at ?? '')),
+        score: typeof t.overall_score === 'number' ? t.overall_score : undefined,
+        issues: Number(t.warning_count || 0) + Number(t.error_count || 0) + Number(t.critical_count || 0),
+        hosts: Number(t.total_hosts || 0), badge: String(t.status ?? ''), badgeKind: 'status',
+        task_id: Number(t.id),
       }))
     }
   } catch { recRows.value = [] }
@@ -397,7 +443,7 @@ function endDateParam(v?: string | null): string {
 
 // ─── 列表 ───
 const loading = ref(false)
-const digests = ref<any[]>([])
+const digests = ref<DigestRow[]>([])
 const digestTotal = ref(0)
 const dateRange = ref<[string, string] | null>(null)
 const filterType = ref('')
@@ -414,7 +460,7 @@ async function loadData() {
     const params = new URLSearchParams({ limit: '50' })
     if (filterType.value) params.set('period_type', filterType.value)
     if (dateRange.value) { params.set('start_date', dateRange.value[0]); params.set('end_date', dateRange.value[1]) }
-    const res: any = await http.get(`/digests?${params}`)
+    const res = await http.get<unknown, { items?: DigestRow[]; total?: number }>(`/digests?${params}`)
     digests.value = res.items || []
     digestTotal.value = typeof res?.total === 'number' ? res.total : digests.value.length
   } finally { loading.value = false }
@@ -428,7 +474,7 @@ function onReset() { dateRange.value = null; filterType.value = ''; loadData() }
 // ─── 子报告抽屉 ───
 const drawerVisible = ref(false)
 const drawerLoading = ref(false)
-const drawerData = ref<any>(null)
+const drawerData = ref<DigestRow | null>(null)
 const drawerTitle = ref('')
 const aiExpanded = ref(false)
 
@@ -437,27 +483,29 @@ const drawerIsGlobal = computed(() => !drawerData.value?.plan_id)
 const drawerFirstKpiLabel = computed(() => (drawerData.value?.plan_id ? '纳入计划' : '统计天数'))
 // 逐日趋势：仅全局周/月报的 trend_json 为逐日序列（字段 date/avg_score/...），按 date 存在与否识别
 const drawerTrend = computed(() => {
-  const t: any = drawerData.value?.trend_json
-  return Array.isArray(t) ? t.filter((r: any) => r && typeof r.date === 'string') : []
+  const t = drawerData.value?.trend_json
+  return Array.isArray(t)
+    ? (t as unknown[]).filter((r): r is TrendRow => typeof r === 'object' && r !== null && typeof (r as TrendRow).date === 'string')
+    : []
 })
 
-async function openDrawer(row: any) {
+async function openDrawer(row: DigestRow) {
   const label = ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] || ''
   drawerTitle.value = `综合巡检${label} · ${formatRange(row)}`
   drawerVisible.value = true; drawerLoading.value = true; drawerData.value = null; aiExpanded.value = false
-  try { drawerData.value = await http.get(`/digests/${row.id}`) }
+  try { drawerData.value = await http.get<unknown, DigestRow>(`/digests/${row.id}`) }
   catch { ElMessage.error('加载子报告失败') }
   finally { drawerLoading.value = false }
 }
 
-function openChildReport(child: any) {
+function openChildReport(child: DigestChild) {
   if (!drawerData.value) return
   previewWithAuth(`/digests/${drawerData.value.id}/attachment/${child.id}?inline=1`, localStorage.getItem('patrol_token') || '')
 }
 
-function viewFullDetail(row: any) { router.push(`/reports/digest/${row.id}`) }
+function viewFullDetail(row: DigestRow) { router.push(`/reports/digest/${row.id}`) }
 
-function exportDigest(row: any) {
+function exportDigest(row: DigestRow) {
   // 尊重后端 Content-Disposition 文件名；window.open(blob) 会丢文件名，改走 downloadWithAuth
   downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
 }

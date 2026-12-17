@@ -13,6 +13,27 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import http from '@/api/http'
+import { errorMessage } from '@/utils/error'
+
+interface SettingsFormPayload {
+  zabbix_api_url?: string
+  zabbix_api_timeout?: number
+  zabbix_verify_ssl?: string
+  zabbix_username?: string
+  zabbix_password?: string
+  zabbix_api_token?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_from?: string
+  smtp_user?: string
+  smtp_password?: string
+  smtp_test_email?: string
+  ai_enabled?: string
+  ai_provider_preset?: string
+  ai_api_url?: string
+  ai_api_key?: string
+  ai_model?: string
+}
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -55,7 +76,7 @@ onMounted(async () => {
   loading.value = true
   try {
     // http 拦截器已解包 response，直接消费返回对象（旧写法 res.data 恒空导致预填失效）
-    const d: any = await http.get('/settings')
+    const d = await http.get<unknown, SettingsFormPayload>('/settings')
     const secretMask = '******'
     form.zabbix_api_url = d.zabbix_api_url ?? ''
     form.zabbix_api_timeout = Number(d.zabbix_api_timeout ?? 30)
@@ -136,8 +157,8 @@ async function testZabbix() {
     } else {
       ElMessage.error('Zabbix 连接失败：' + (res.message || '未知错误'))
     }
-  } catch (e: any) {
-    ElMessage.error('Zabbix 连接失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('Zabbix 连接失败：' + errorMessage(e))
   } finally {
     loading.value = false
   }
@@ -162,8 +183,8 @@ async function testSmtp() {
     if (!isTestResult(res)) ElMessage.error('邮箱测试失败：响应格式异常')
     else if (res.success) ElMessage.success('测试邮件已发送')
     else ElMessage.error('邮箱测试失败：' + (res.message || '未知错误'))
-  } catch (e: any) {
-    ElMessage.error('邮箱测试失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('邮箱测试失败：' + errorMessage(e))
   } finally {
     loading.value = false
   }
@@ -187,8 +208,8 @@ async function testAi() {
     if (!isTestResult(res)) ElMessage.error('AI 校验失败：响应格式异常')
     else if (res.success) ElMessage.success('AI 配置校验通过')
     else ElMessage.error('AI 校验失败：' + (res.message || '未知错误'))
-  } catch (e: any) {
-    ElMessage.error('AI 校验失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('AI 校验失败：' + errorMessage(e))
   } finally {
     loading.value = false
   }
@@ -214,7 +235,7 @@ async function fetchModels() {
     } else {
       ElMessage.warning(res?.message || '网关不支持模型列表，请手动输入')
     }
-  } catch (e: any) {
+  } catch (e: unknown) {
     ElMessage.warning('获取模型列表失败，请手动输入')
   } finally {
     fetchingModels.value = false
@@ -240,8 +261,8 @@ async function nextStep() {
   try {
     await saveAll()
     active.value += 1
-  } catch (e: any) {
-    ElMessage.error('保存失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('保存失败：' + errorMessage(e))
   } finally {
     saving.value = false
   }
@@ -259,8 +280,8 @@ async function finish() {
     authStore.setNeedsSetup(false)
     if (authStore.mustChangePassword) router.push('/change-password')
     else router.push('/dashboard')
-  } catch (e: any) {
-    ElMessage.error('保存失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('保存失败：' + errorMessage(e))
   } finally {
     saving.value = false
   }
@@ -273,8 +294,8 @@ async function skip() {
     authStore.setNeedsSetup(false)
     if (authStore.mustChangePassword) router.push('/change-password')
     else router.push('/dashboard')
-  } catch (e: any) {
-    ElMessage.error('操作失败：' + (e?.response?.data?.detail || e.message))
+  } catch (e: unknown) {
+    ElMessage.error('操作失败：' + errorMessage(e))
   } finally {
     saving.value = false
   }

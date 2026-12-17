@@ -187,6 +187,38 @@ import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import type { HealthScoreData } from '@/api/types'
 
+interface DigestOverviewItem {
+  id: number
+  period_type: string
+  overall_avg_score?: number
+  total_hosts?: number
+  total_issues?: number
+  date_start?: string
+  date_end?: string
+  created_at?: string
+}
+interface DigestOverview {
+  date: string
+  plans_enabled: number
+  jobs_enabled: number
+  sent_today: number
+  expected_today: { plan_id: number; name: string; time: string; sent: boolean }[]
+}
+interface RecentReport {
+  template_name: string
+  overall_score?: number
+  total_hosts?: number
+  issueCount: number
+  _type: string
+  _time?: string
+  _id: number
+  period_type: string
+  date_end?: string
+  created_at?: string
+}
+type ChartInstance = ReturnType<typeof echarts.init> & { __resizeHandler?: () => void }
+interface PieParam { name?: string; value?: string | number; axisValue?: string }
+
 const router = useRouter()
 const { isDark } = useTheme()
 const { scoreHex, scoreColor, scoreLevel, scoreCls } = useScoreColor()
@@ -196,9 +228,9 @@ const KPI_LABELS = { ok: '正常', none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
 const issueChartRef = ref<HTMLElement>()
-const recentReports = ref<any[]>([])
+const recentReports = ref<RecentReport[]>([])
 // 今日报告发送状态（v1.8.0 双轨总览）
-const overview = ref<any>(null)
+const overview = ref<DigestOverview | null>(null)
 const scoreData = ref<HealthScoreData>({
   overall_score: null, level: '暂无数据',
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
@@ -240,13 +272,13 @@ async function loadData() {
   try {
     const [score, periodicRaw, ov] = await Promise.all([
       reportAPI.getHealthScore(7),
-      http.get<unknown, { items?: Record<string, unknown>[] }>('/digests?limit=10'),
-      http.get('/digests/overview').catch(() => null),
+      http.get<unknown, { items?: DigestOverviewItem[] }>('/digests?limit=10'),
+      http.get<unknown, DigestOverview | null>('/digests/overview').catch(() => null),
     ])
     overview.value = ov
     scoreData.value = score
     const periodic = periodicRaw?.items ?? []
-    recentReports.value = (periodic || []).map((t: any) => ({
+    recentReports.value = periodic.map((t): RecentReport => ({
       // v1.9.0：全局日报下线，综合报告仅周/月报
       template_name: ({ weekly: '综合周报', monthly: '综合月报' } as Record<string, string>)[t.period_type] || '综合报告',
       overall_score: t.overall_avg_score, total_hosts: t.total_hosts,
@@ -254,7 +286,7 @@ async function loadData() {
       // date_end 为排他边界 [start,end)：展示收口到前一天（formatDate(row.date_end, -1)）
       _type: t.period_type, _time: t.date_start, _id: t.id,
       period_type: t.period_type, date_end: t.date_end, created_at: t.created_at,
-    })).sort((a: any, b: any) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime()).slice(0, 12)
+    })).sort((a, b) => new Date(b._time || b.created_at || 0).getTime() - new Date(a._time || a.created_at || 0).getTime()).slice(0, 12)
   } catch {
     // 错误已在拦截器处理
   } finally {
@@ -262,12 +294,12 @@ async function loadData() {
   }
 }
 
-let trendChart: any = null
+let trendChart: ChartInstance | null = null
 function initTrendChart() {
   if (!trendChartRef.value) return
   if (trendChart) {
     // 主题切换重建时先移除旧的 resize handler 防止泄漏
-    const oldHandler = (trendChart as any).__resizeHandler
+    const oldHandler = trendChart.__resizeHandler
     if (oldHandler) window.removeEventListener('resize', oldHandler)
     trendChart.dispose()
     trendChart = null
@@ -280,7 +312,7 @@ function initTrendChart() {
   const gridColor = dark ? '#393939' : '#E0E0E0'
   const lineColor = dark ? '#4589FF' : '#0F62FE'
   const areaTop = dark ? 'rgba(69,137,255,0.16)' : 'rgba(15,98,254,0.08)'
-  const scores = scoreData.value.trend.map((t: any) => t.score)
+  const scores = scoreData.value.trend.map((t) => t.score)
   trendChart.setOption({
     tooltip: {
       trigger: 'axis',
@@ -290,10 +322,10 @@ function initTrendChart() {
       padding: [10, 14],
       textStyle: { color: dark ? '#F4F4F4' : '#161616', fontSize: 12 },
       extraCssText: 'border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,0.3);',
-      formatter: (ps: any) => {
-        const p = ps[0]
+      formatter: (ps: unknown) => {
+        const p = (Array.isArray(ps) ? ps[0] : ps) as PieParam | undefined
         if (!p) return ''
-        const v: number = p.value
+        const v = Number(p.value ?? 0)
         const c = v >= 80 ? (dark ? '#42BE65' : '#24A148') : v >= 60 ? (dark ? '#F1C21B' : '#8E6A00') : (dark ? '#FA4D56' : '#DA1E28')
         const lv = v >= 80 ? '正常' : v >= 60 ? '告警' : '严重'
         const color = dark ? '#C6C6C6' : '#525252'
@@ -306,7 +338,7 @@ function initTrendChart() {
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: scoreData.value.trend.map((t: any) => t.date),
+      data: scoreData.value.trend.map((t) => t.date),
       axisLine: { lineStyle: { color: gridColor } },
       axisTick: { show: false },
       axisLabel: {
@@ -353,15 +385,15 @@ function initTrendChart() {
   // 记录 resize handler 引用，onUnmounted 中移除
   const onResize = () => trendChart && trendChart.resize()
   window.addEventListener('resize', onResize)
-  ;(trendChart as any).__resizeHandler = onResize
+  trendChart.__resizeHandler = onResize
 }
 
-let issueChart: any = null
+let issueChart: ChartInstance | null = null
 let issueResizeObserver: ResizeObserver | null = null
 function initIssueChart() {
   if (!issueChartRef.value) return
   if (issueChart) {
-    const oldHandler = (issueChart as any).__resizeHandler
+    const oldHandler = issueChart.__resizeHandler
     if (oldHandler) window.removeEventListener('resize', oldHandler)
     if (issueResizeObserver) { issueResizeObserver.disconnect(); issueResizeObserver = null }
     issueChart.dispose()
@@ -386,7 +418,10 @@ function initIssueChart() {
       padding: [8, 12],
       textStyle: { color: dark ? '#F4F4F4' : '#161616', fontSize: 12 },
       extraCssText: 'border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,0.3);',
-      formatter: (p: any) => `${p.name} <b style="font-family:'IBM Plex Mono',Menlo,monospace">${p.value}</b> 个`,
+      formatter: (raw: unknown) => {
+        const p = raw as PieParam
+        return `${p.name} <b style="font-family:'IBM Plex Mono',Menlo,monospace">${p.value}</b> 个`
+      },
     },
     grid: { left: 8, right: 44, top: 6, bottom: 6, containLabel: true },
     xAxis: { type: 'value', axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
@@ -408,13 +443,13 @@ function initIssueChart() {
       label: {
         show: true, position: 'right', color: axisColor, fontSize: 12, fontWeight: 600,
         fontFamily: "'IBM Plex Mono',Menlo,monospace",
-        formatter: (p: any) => String(p.value),
+        formatter: (raw: unknown) => String((raw as PieParam).value),
       },
     }],
   })
   const onResize = () => issueChart && issueChart.resize()
   window.addEventListener('resize', onResize)
-  ;(issueChart as any).__resizeHandler = onResize
+  issueChart.__resizeHandler = onResize
   // flex 高度容器：尺寸变化时自适应重绘
   if (typeof ResizeObserver !== 'undefined') {
     issueResizeObserver = new ResizeObserver(() => issueChart && issueChart.resize())
@@ -432,13 +467,13 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (trendChart) {
-    const handler = (trendChart as any).__resizeHandler
+    const handler = trendChart.__resizeHandler
     if (handler) window.removeEventListener('resize', handler)
     trendChart.dispose()
     trendChart = null
   }
   if (issueChart) {
-    const handler = (issueChart as any).__resizeHandler
+    const handler = issueChart.__resizeHandler
     if (handler) window.removeEventListener('resize', handler)
     issueChart.dispose()
     issueChart = null

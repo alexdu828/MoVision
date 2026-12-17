@@ -45,22 +45,23 @@
 
 <script setup lang="ts">
 import { useTimeFormat } from '@/composables/useTimeFormat'
+import type { ScheduleJob } from '@/api/types'
 
 defineProps<{
-  jobs: any[]
+  jobs: ScheduleJob[]
   running: Record<number, boolean>
 }>()
 const emit = defineEmits<{
-  (e: 'toggle', row: any, v: boolean): void
-  (e: 'run', row: any): void
-  (e: 'history', row: any): void
-  (e: 'remove', row: any): void
+  (e: 'toggle', row: ScheduleJob, v: boolean): void
+  (e: 'run', row: ScheduleJob): void
+  (e: 'history', row: ScheduleJob): void
+  (e: 'remove', row: ScheduleJob): void
 }>()
 
 const { formatShort: fmtShort } = useTimeFormat()
 
 // cron → 人话（与 Plans 抽屉旧实现一致）
-function cronText(row: any) {
+function cronText(row: ScheduleJob) {
   const c = row.cron_expression || ''
   const m = c.match(/^(\d+)\s+(\d+)\s+(\S+)\s+\*\s+(\S+)$/)
   if (m && row.schedule_type === 'cron') {

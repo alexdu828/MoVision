@@ -17,7 +17,7 @@
         title="业务链由设备节点 / 应用节点与有向依赖边组成：状态由后端传播引擎实时计算，故障沿依赖边传播并定位业务短板。点击链名称进入画布编排。" />
 
       <el-table :data="chains" v-loading="listLoading" stripe style="width:100%"
-        :row-class-name="() => 'clickable-row'" @row-click="(row: any) => openCanvas(row.id)">
+        :row-class-name="() => 'clickable-row'" @row-click="(row: BizChainListItem) => openCanvas(row.id)">
         <el-table-column label="链名称" min-width="180">
           <template #default="{ row }">
             <span style="font-weight:600">{{ row.name }}</span>
@@ -267,7 +267,7 @@
               <div class="edge-style-row">
                 <span class="edge-style-label">线型</span>
                 <el-radio-group :model-value="selectedEdge.style?.shape || 'line'"
-                  @change="v => setEdgeStyle('shape', v)">
+                  @change="(v: unknown) => setEdgeStyle('shape', v)">
                   <el-radio value="line">直线</el-radio>
                   <el-radio value="curve">自然曲线</el-radio>
                 </el-radio-group>
@@ -275,7 +275,7 @@
               <div class="edge-style-row">
                 <span class="edge-style-label">虚实</span>
                 <el-select :model-value="selectedEdge.style?.dash || 'default'" style="width:170px"
-                  @change="v => setEdgeStyle('dash', v)">
+                  @change="(v: unknown) => setEdgeStyle('dash', v)">
                   <el-option value="default" label="跟随语义（弱依赖虚线）" />
                   <el-option value="solid" label="实线" />
                   <el-option value="dashed" label="虚线" />
@@ -285,13 +285,13 @@
               <div class="edge-style-row">
                 <span class="edge-style-label">颜色</span>
                 <el-color-picker :model-value="selectedEdge.style?.color"
-                  @change="v => setEdgeStyle('color', v)" />
+                  @change="(v: unknown) => setEdgeStyle('color', v)" />
                 <span class="drawer-tip">空 = 按强度/选中态</span>
               </div>
               <div class="edge-style-row">
                 <span class="edge-style-label">粗细</span>
                 <el-input-number :model-value="selectedEdge.style?.width" :min="1" :max="6" :step="0.5" :precision="1"
-                  style="width:120px" @change="v => setEdgeStyle('width', v)" />
+                  style="width:120px" @change="(v: unknown) => setEdgeStyle('width', v)" />
                 <span class="drawer-tip">px，空 = 默认</span>
               </div>
             </div>
@@ -379,7 +379,7 @@ import { Plus } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI, templateAPI } from '@/api'
 import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
-  BizSeverity, BizChainSavePayload, BizHostItem,
+  BizSeverity, BizChainSavePayload, BizHostItem, Host, InspectionTemplate,
 } from '@/api/types'
 
 const NODE_W = 160
@@ -513,8 +513,8 @@ const dirty = ref(false)
 let tempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
-const hosts = ref<any[]>([])
-const templates = ref<any[]>([])
+const hosts = ref<Host[]>([])
+const templates = ref<InspectionTemplate[]>([])
 let refDataLoaded = false
 
 async function loadRefData() {
@@ -664,11 +664,11 @@ function nodeItemKeys(id: number): { key: string; label: string }[] {
     if ((n.app_items || []).length) {
       for (const it of n.app_items) push(it.key_, it.name)
     } else {
-      for (const c of n.checks || []) push(c.item_key, c.name)
+      for (const c of n.checks || []) push(c.item_key || '', c.name)
     }
   } else {
     for (const t of templates.value.filter(t => (n.template_ids || []).includes(t.id))) {
-      for (const c of t.checks || []) push(c.item_key, c.name)
+      for (const c of t.checks || []) push(c.item_key || '', c.name)
     }
   }
   return out

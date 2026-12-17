@@ -297,9 +297,59 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Setting, Lock, Bell, MagicStick, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type UploadRawFile } from 'element-plus'
 import http from '@/api/http'
 import { isTestResult, type TestResult } from './SetupWizard.vue'
+
+interface LoginLogRow {
+  id: number
+  username: string
+  login_time: string
+  ip_address: string
+  status: string
+  user_agent?: string
+}
+interface SettingsPayload {
+  zabbix_api_url?: string
+  zabbix_api_timeout?: number
+  zabbix_verify_ssl?: string
+  zabbix_username?: string
+  zabbix_password?: string
+  zabbix_api_token?: string
+  system_title?: string
+  logo_url?: string
+  ai_enabled?: string
+  ai_api_url?: string
+  ai_api_key?: string
+  ai_model?: string
+  ai_provider_preset?: string
+  ai_temperature?: number
+  ai_max_tokens?: number
+  ai_timeout?: number
+  ai_prompt_overview?: string
+  ai_use_overview?: string
+  ai_use_suggestions?: string
+  wechat_webhook?: string
+  dingtalk_webhook?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_from?: string
+  smtp_user?: string
+  smtp_password?: string
+  smtp_test_email?: string
+  global_digest_recipients?: string
+  smtp_tls_mode?: string
+  [key: string]: unknown
+}
+interface LogoUploadOptions {
+  file: File
+  onSuccess: (res: unknown) => void
+  onError: (err: unknown) => void
+}
+function errorText(e: unknown): string {
+  const err = e as { response?: { data?: { detail?: string } }; message?: string }
+  return err?.response?.data?.detail || err?.message || ''
+}
 
 // 提示词默认值，与后端 DEFAULT_SETTINGS 保持一致（用于「恢复默认」）
 const DEFAULT_PROMPT_OVERVIEW = '你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。'
@@ -321,29 +371,29 @@ const editingSMTP = ref(false)
 const saving = ref(false)
 const savingAI = ref(false)
 const loadingLogs = ref(false)
-const loginLogs = ref<any[]>([])
+const loginLogs = ref<LoginLogRow[]>([])
 
 const uploadingLogo = ref(false)
 const isDataUrl = computed(() => typeof form.logo_url === 'string' && form.logo_url.startsWith('data:'))
 const logoPreview = computed(() => form.logo_url || '')
 
-function beforeLogoUpload(file: any) {
+function beforeLogoUpload(file: UploadRawFile) {
   const okType = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'].includes(file.type)
   if (!okType) { ElMessage.error('仅支持 PNG/JPG/GIF/WebP/SVG 格式'); return false }
   if (file.size > 200 * 1024) { ElMessage.error('图片请控制在 200KB 以内'); return false }
   return true
 }
 
-async function uploadLogo(options: any) {
+async function uploadLogo(options: LogoUploadOptions) {
   uploadingLogo.value = true
   try {
     const fd = new FormData()
     fd.append('file', options.file)
-    const res: any = await http.post('/settings/logo', fd)
+    const res = await http.post<unknown, { logo_url?: string }>('/settings/logo', fd)
     form.logo_url = res.logo_url || ''
     ElMessage.success('Logo 已上传')
     options.onSuccess(res)
-  } catch (e: any) {
+  } catch (e: unknown) {
     options.onError(e)
   } finally {
     uploadingLogo.value = false
@@ -447,9 +497,9 @@ const savedSecrets = reactive({ zabbix_password: '', zabbix_api_token: '', smtp_
 
 // 三块配置共用一次 GET /settings，按字段分发到各表单
 async function loadAllSettings() {
-  let res: any
+  let res: SettingsPayload
   try {
-    res = await http.get('/settings')
+    res = await http.get<unknown, SettingsPayload>('/settings')
     settingsLoadFailed.value = false
   } catch {
     settingsLoadFailed.value = true
@@ -465,7 +515,7 @@ async function loadAllSettings() {
   if (res.system_title) form.system_title = res.system_title
   if (res.logo_url) form.logo_url = res.logo_url
   // 全局报告调度（GET /settings 已带默认值）
-  for (const k of Object.keys(sched)) if (res[k]) (sched as any)[k] = String(res[k])
+  for (const k of Object.keys(sched)) if (res[k]) (sched as Record<string, unknown>)[k] = String(res[k])
   if (res.ai_enabled) ai.ai_enabled = res.ai_enabled
   if (res.ai_api_url) ai.ai_api_url = res.ai_api_url
   if (res.ai_api_key) ai.ai_api_key = res.ai_api_key
@@ -487,7 +537,7 @@ async function loadAllSettings() {
   notify.test_email = res.smtp_test_email || ''
   notify.global_recipients = res.global_digest_recipients || ''
   notify.smtp_tls_mode = res.smtp_tls_mode === 'off' ? 'off' : 'required'
-  http.get('/periodic-reports/recipients')
+  http.get('/digests/recipients')
     .then((r: unknown) => { recipientPreview.value = r as RecipientPreview })
     .catch(() => {})
   http.get('/settings/ai-usage')
@@ -525,9 +575,9 @@ async function testConnection() {
       testInfo.value = res.message || '连接失败'
       ElMessage.error('Zabbix 连接失败：' + (res.message || '未知错误'))
     }
-  } catch (e: any) {
+  } catch (e: unknown) {
     testResult.value = 'fail'
-    const detail = e?.response?.data?.detail || e?.message || '请求异常'
+    const detail = errorText(e) || '请求异常'
     testInfo.value = detail
     ElMessage.error('Zabbix 连接失败：' + detail)
   } finally { testing.value = false }
@@ -549,9 +599,9 @@ async function testAI() {
     aiTestMsg.value = res.message
     if (res.success) ElMessage.success(res.message)
     else ElMessage.error(res.message)
-  } catch (e: any) {
+  } catch (e: unknown) {
     aiTestResult.value = 'fail'
-    aiTestMsg.value = e?.response?.data?.detail || e?.message || '请求异常'
+    aiTestMsg.value = errorText(e) || '请求异常'
   } finally { testingAI.value = false }
 }
 
@@ -575,7 +625,7 @@ async function fetchModels() {
     } else {
       ElMessage.warning(res?.message || '网关不支持模型列表，请手动输入')
     }
-  } catch (e: any) {
+  } catch (e: unknown) {
     ElMessage.warning('获取模型列表失败，请手动输入')
   } finally {
     fetchingModels.value = false
@@ -661,7 +711,7 @@ async function testSMTP() {
     smtpInfo.value = res.message || ''
     if (res.success) ElMessage.success('测试邮件发送成功')
     else ElMessage.error(res.message || '发送失败')
-  } catch (e: any) { smtpResult.value = 'fail'; smtpInfo.value = e.message || '请求异常' }
+  } catch (e: unknown) { smtpResult.value = 'fail'; smtpInfo.value = errorText(e) || '请求异常' }
   finally { testingSMTP.value = false }
 }
 

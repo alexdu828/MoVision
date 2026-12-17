@@ -135,6 +135,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import http from '@/api/http'
+import { errorMessage } from '@/utils/error'
 import { createLoginFilm } from '@/components/login/LoginFilm'
 
 interface FilmHandle {
@@ -279,8 +280,8 @@ async function handleSubmit() {
   try {
     await authStore.login({ username: form.username.trim(), password: form.password })
     apiOk = true
-  } catch (err: any) {
-    apiError = err?.response?.data?.detail || '登录失败，请检查账号密码'
+  } catch (err: unknown) {
+    apiError = errorMessage(err, '登录失败，请检查账号密码')
   }
 
   if (!apiOk) {
@@ -310,8 +311,8 @@ async function handleSubmit() {
 onMounted(async () => {
   document.title = '登录 · Zabbix 智能巡检系统'
   try {
-    const res: any = await http.get('/auth/default-credentials')
-    if (res?.available) defaultCred.value = { username: res.username, password: res.password }
+    const res = await http.get<unknown, { available?: boolean; username?: string; password?: string }>('/auth/default-credentials')
+    if (res?.available && res.username && res.password) defaultCred.value = { username: res.username, password: res.password }
   } catch { /* 提示属增强，获取失败不影响登录 */ }
   try {
     if (localStorage.getItem(STORE_REMEMBER) === '0') remember.value = false

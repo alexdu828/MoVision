@@ -167,6 +167,19 @@ import { useAuthStore } from '@/store/auth'
 import { userAPI } from '@/api'
 import { useTheme } from '@/composables/useTheme'
 import http from '@/api/http'
+import { errorMessage } from '@/utils/error'
+
+interface SettingsLite {
+  system_title?: string
+  logo_url?: string
+  ai_enabled?: string | boolean
+  ai_provider_preset?: string
+  ai_model?: string
+}
+interface ZabbixInfo {
+  server_status?: string
+  db_version?: string
+}
 
 const { isDark, toggleTheme } = useTheme()
 
@@ -175,7 +188,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const isCollapsed = ref(false)
 const clock = ref('')
-const zabbixInfo = ref<any>(null)
+const zabbixInfo = ref<ZabbixInfo | null>(null)
 const systemTitle = ref('Sentinel')
 const logoSrc = ref('')
 
@@ -194,7 +207,7 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
   custom: '自定义',
 }
 const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
-let clockTimer: any = null
+let clockTimer: ReturnType<typeof setInterval> | null = null
 let narrowMq: MediaQueryList | null = null
 
 // P2-lite：≤900px 视口自动折叠侧栏（保留用户手动展开/折叠的后续控制）
@@ -211,7 +224,7 @@ function updateClock() {
 
 async function fetchSettings() {
   try {
-    const res: any = await http.get('/settings')
+    const res = await http.get<unknown, SettingsLite>('/settings')
     if (res.system_title) systemTitle.value = res.system_title
     if (res.logo_url) logoSrc.value = res.logo_url
     aiEnabled.value = res.ai_enabled === 'true' || res.ai_enabled === true
@@ -221,7 +234,7 @@ async function fetchSettings() {
 }
 
 async function fetchZabbixInfo() {
-  try { zabbixInfo.value = await http.get('/settings/zabbix-info') }
+  try { zabbixInfo.value = await http.get<unknown, ZabbixInfo>('/settings/zabbix-info') }
   catch { }
 }
 
@@ -254,7 +267,7 @@ const pwdRules: FormRules = {
   confirm_password: [
     { required: true, message: '请再次输入新密码', trigger: 'blur' },
     {
-      validator: (_r: any, v: string, cb: any) =>
+      validator: (_r, v, cb) =>
         v === pwdForm.new_password ? cb() : cb(new Error('两次输入的密码不一致')),
       trigger: 'blur',
     },
@@ -277,8 +290,8 @@ async function submitChangePassword() {
     authStore.updateToken(res.access_token)
     ElMessage.success('密码修改成功')
     pwdDialog.value = false
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '修改失败')
+  } catch (err: unknown) {
+    ElMessage.error(errorMessage(err, '修改失败'))
   } finally {
     pwdLoading.value = false
   }

@@ -35,15 +35,19 @@ export interface Host {
   name: string
   status: string
   groups: HostGroup[]
+  interfaces?: { ip?: string }[]
 }
 
 export interface CheckItem {
   type: string
   name: string
   item_key?: string
-  params?: Record<string, any>
-  warning?: { operator: string; value: number }
-  error?: { operator: string; value: number }
+  unit?: string
+  params?: Record<string, unknown>
+  warning?: { operator: string; value: number } | null
+  error?: { operator: string; value: number } | null
+  value_map?: { value?: string | number; label?: string }[]
+  matched_items?: string[] | null
   enabled: boolean
   trend_analysis?: boolean
 }
@@ -58,6 +62,7 @@ export interface InspectionTemplate {
   description: string
   host_group_ids: number[]
   host_group_names?: string[]
+  host_ids?: (string | number)[]
   checks: CheckItem[]
   weight_config?: WeightConfig
   enabled: boolean
@@ -119,7 +124,7 @@ export interface InspectionResult {
   trend_value?: number
   trend_deviation?: number
   has_anomaly: boolean
-  anomaly_detail?: any
+  anomaly_detail?: unknown
   checked_at: string
 }
 
@@ -320,6 +325,48 @@ export interface PeriodConfig {
   type: PlanPeriodType
   send_time: string        // HH:MM，该周期到点的汇总发送时刻
   days: number[]           // weekly: 0-6（周一=0）；monthly: 1-28；daily: []
+}
+
+export interface ZabbixProblemHost {
+  hostid?: string
+  name: string
+}
+export interface ZabbixProblem {
+  eventid: string | number
+  name: string
+  severity: string | number
+  severity_label?: string
+  clock: number
+  acknowledged?: boolean
+  hosts?: ZabbixProblemHost[]
+}
+export interface ZabbixProblemGroup {
+  groupid: number
+  name: string
+  problem_count: number
+}
+export interface ZabbixProblemAIResponse {
+  suggestion?: string
+  detail?: {
+    summary: string
+    risk_level: string
+    key_findings?: string[]
+    recommendations?: string[]
+  } | null
+}
+export interface PatrolIssue {
+  id: number
+  severity: string
+  severity_label?: string
+  description: string
+  task_name?: string
+  triggered_at?: string
+  host_name?: string
+  check_name?: string
+  suggestion?: string
+  ai_suggestion?: string
+  current_value?: string | number
+  alert_count?: number
 }
 
 /** 任务分组（v1.11.0：纯组织概念，不影响执行与报告发送） */

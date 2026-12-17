@@ -194,7 +194,7 @@
             <template v-if="row.source === 'patrol'">{{ row.raw.host_name || '—' }}</template>
             <template v-else>
               <span v-for="(h, i) in row.raw.hosts.slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
-              <el-tooltip v-if="row.raw.hosts.length > 2" :content="row.raw.hosts.slice(2).map((h: any) => h.name).join('、')" placement="top">
+              <el-tooltip v-if="row.raw.hosts.length > 2" :content="row.raw.hosts.slice(2).map((h: ZabbixProblemHost) => h.name).join('、')" placement="top">
                 <span class="host-pill more">+{{ row.raw.hosts.length - 2 }}</span>
               </el-tooltip>
               <span v-if="!row.raw.hosts.length" class="muted">—</span>
@@ -256,7 +256,7 @@
               @click="runZabbixAi(g)"><el-icon><MagicStick /></el-icon> AI 分析</el-button>
           </div>
           <div v-if="g.hosts && g.hosts.length" style="font-size:12px;color:var(--c-text-muted);margin-bottom:8px">
-            影响主机：{{ g.hosts.map((h: any) => h.name).join('、') }}
+            影响主机：{{ g.hosts.map((h: ZabbixProblemHost) => h.name).join('、') }}
           </div>
           <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
             <template v-if="zabbixAiCache[g.name]">
@@ -303,6 +303,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
+import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
@@ -316,9 +317,34 @@ const patrolError = ref('')
 const zabbixError = ref('')
 const loadErrors = computed(() => [patrolError.value, zabbixError.value].filter(Boolean))
 
-const patrolIssues = ref<any[]>([])
-const zabbixProblems = ref<any[]>([])
-const problemGroups = ref<{ groupid: number; name: string; problem_count: number }[]>([])
+interface ZabbixGroup {
+  name: string
+  severity: number
+  severity_label?: string
+  count: number
+  hosts: ZabbixProblemHost[]
+  events: { eventid: string; clock: number; acknowledged: boolean }[]
+  firstClock: number
+  lastClock: number
+  acknowledgedCount: number
+  noise: boolean
+}
+interface UnifiedRaw {
+  host_name?: string
+  current_value?: string | number
+  alert_count?: number
+  count?: number
+  acknowledgedCount?: number
+  hosts?: ZabbixProblemHost[]
+  noise?: boolean
+  name?: string
+  severity?: string | number
+  severity_label?: string
+  lastClock?: number
+}
+const patrolIssues = ref<PatrolIssue[]>([])
+const zabbixProblems = ref<ZabbixProblem[]>([])
+const problemGroups = ref<ZabbixProblemGroup[]>([])
 const selectedGroupIds = ref<number[]>([])
 
 // ─── 噪音规则（巡检与 Zabbix 共用同一套规则与口径）───
@@ -346,7 +372,7 @@ function removeNoiseRule(i: number) { noiseRulesDraft.value.splice(i, 1) }
 async function saveNoiseRules() {
   noiseSaving.value = true
   try {
-    const r: any = await noiseRuleAPI.put(noiseRulesDraft.value)
+    const r = await noiseRuleAPI.put(noiseRulesDraft.value)
     noiseRules.value = Array.isArray(r.rules) ? r.rules : [...noiseRulesDraft.value]
     noiseCfgVisible.value = false
   } catch (e) {
@@ -356,8 +382,13 @@ async function saveNoiseRules() {
 }
 
 // ─── Zabbix 按问题名聚合 ───
-const zabbixGroups = computed(() => {
-  const groups: Record<string, any> = {}
+const zabbixGroups = computed<ZabbixGroup[]>(() => {
+  const groups: Record<string, {
+    name: string; severity: number; severity_label?: string; count: number
+    hosts: Map<string | undefined, ZabbixProblemHost>
+    events: { eventid: string; clock: number; acknowledged: boolean }[]
+    firstClock: number; lastClock: number; acknowledgedCount: number
+  }> = {}
   for (const p of zabbixProblems.value) {
     const key = p.name
     if (!groups[key]) groups[key] = {
@@ -372,16 +403,16 @@ const zabbixGroups = computed(() => {
     if (p.clock > g.lastClock) g.lastClock = p.clock
     if (p.acknowledged) g.acknowledgedCount += 1
   }
-  return Object.values(groups).map((g: any) => ({
+  return Object.values(groups).map((g) => ({
     name: g.name, severity: g.severity, severity_label: g.severity_label, count: g.count,
     hosts: Array.from(g.hosts.values()),
-    events: g.events.sort((a: any, b: any) => a.clock - b.clock),
+    events: g.events.sort((a, b) => a.clock - b.clock),
     firstClock: g.firstClock, lastClock: g.lastClock, acknowledgedCount: g.acknowledgedCount,
     noise: isNoise(g.name),
-  })).sort((a: any, b: any) => b.count - a.count)
+  })).sort((a, b) => b.count - a.count)
 })
-const noisyGroups = computed(() => (zabbixGroups.value as any[]).filter((g) => g.noise))
-const nonNoiseGroups = computed(() => (zabbixGroups.value as any[]).filter((g) => !g.noise))
+const noisyGroups = computed(() => zabbixGroups.value.filter((g) => g.noise))
+const nonNoiseGroups = computed(() => zabbixGroups.value.filter((g) => !g.noise))
 
 // ─── 统一归一化 ───
 interface UnifiedRow {
@@ -394,7 +425,7 @@ interface UnifiedRow {
   timeText: string
   hostsText: string
   searchText: string
-  raw: any
+  raw: UnifiedRaw
 }
 
 const patrolLevel = (sev: string): UnifiedRow['level'] =>
@@ -419,8 +450,8 @@ const unifiedAll = computed<UnifiedRow[]>(() => {
       raw: i,
     })
   }
-  for (const g of zabbixGroups.value as any[]) {
-    const hostsText = (g.hosts || []).map((h: any) => h.name).join('、')
+  for (const g of zabbixGroups.value) {
+    const hostsText = (g.hosts || []).map((h) => h.name).join('、')
     rows.push({
       key: `zabbix-${g.name}`,
       source: 'zabbix',
@@ -470,31 +501,31 @@ const aiAllLoading = ref(false)
 const aiAllDone = ref(0)
 const aiAllTotal = ref(0)
 const aiDrawerVisible = ref(false)
-const aiAnalyzedCount = computed(() => nonNoiseGroups.value.filter((g: any) => zabbixAiCache[g.name] && !zabbixAiCache[g.name].error).length)
+const aiAnalyzedCount = computed(() => nonNoiseGroups.value.filter((g) => zabbixAiCache[g.name] && !zabbixAiCache[g.name].error).length)
 
-function cacheAiSuccess(id: string, r: any) {
-  zabbixAiCache[id] = { suggestion: (r && r.suggestion) || 'AI 未返回有效建议', detail: (r && r.detail) || null, ts: Date.now() }
+function cacheAiSuccess(id: string, r: ZabbixProblemAIResponse) {
+  zabbixAiCache[id] = { suggestion: r.suggestion || 'AI 未返回有效建议', detail: r.detail || null, ts: Date.now() }
 }
-function cacheAiError(id: string, e: any) {
-  const detail = e && e.response && e.response.data && e.response.data.detail
+function cacheAiError(id: string, e: unknown) {
+  const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
   zabbixAiCache[id] = { suggestion: (typeof detail === 'string' && detail) ? detail : 'AI 分析失败，请检查系统设置中的 AI 模型配置', detail: null, ts: Date.now(), error: true }
 }
-async function runZabbixAi(g: any) {
+async function runZabbixAi(g: ZabbixGroup) {
   const id = g.name
   if (aiLoading.value[id]) return
   aiLoading.value[id] = true
   try {
-    const r: any = await reportAPI.analyzeZabbixProblem({
-      name: g.name, severity_label: g.severity_label, hosts: g.hosts || [], count: g.count || 1,
+    const r = await reportAPI.analyzeZabbixProblem({
+      name: g.name, severity_label: g.severity_label || '', hosts: g.hosts || [], count: g.count || 1,
     })
     cacheAiSuccess(id, r)
-  } catch (e: any) { cacheAiError(id, e) }
+  } catch (e: unknown) { cacheAiError(id, e) }
   finally { aiLoading.value[id] = false }
 }
 
 async function runAiAll(opts?: { staleOnly?: boolean }) {
   const skippedNoise = noisyGroups.value.length
-  const todo = nonNoiseGroups.value.filter((g: any) => {
+  const todo = nonNoiseGroups.value.filter((g) => {
     const id = g.name
     if (opts?.staleOnly) return isStale(id)
     return !zabbixAiCache[id] || !!zabbixAiCache[id].error
@@ -510,11 +541,11 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
   for (const g of todo) {
     const id = g.name; aiLoading.value[id] = true
     try {
-      const r: any = await reportAPI.analyzeZabbixProblem({
-        name: g.name, severity_label: g.severity_label, hosts: g.hosts || [], count: g.count || 1,
+      const r = await reportAPI.analyzeZabbixProblem({
+        name: g.name, severity_label: g.severity_label || '', hosts: g.hosts || [], count: g.count || 1,
       })
       cacheAiSuccess(id, r)
-    } catch (e: any) { cacheAiError(id, e); failedCount++ }
+    } catch (e: unknown) { cacheAiError(id, e); failedCount++ }
     finally { aiLoading.value[id] = false; aiAllDone.value++ }
   }
   aiAllLoading.value = false
@@ -538,10 +569,10 @@ function maybeAutoTrigger() {
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
 watch(aiDrawerVisible, (v) => { if (v) maybeAutoTrigger() })
 
-const tableRef = ref<any>()
+const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded: boolean): void } | null>(null)
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
-  runZabbixAi(row.raw)
+  if (row.source === 'zabbix') runZabbixAi(row.raw as ZabbixGroup)
 }
 
 // ─── 加载 ───
@@ -549,13 +580,13 @@ async function loadZabbix() {
   zabbixLoading.value = true
   zabbixError.value = ''
   try {
-    const data: any = await reportAPI.getZabbixProblems(
+    const data = await reportAPI.getZabbixProblems(
       selectedGroupIds.value.length ? selectedGroupIds.value : undefined, 100)
     zabbixProblems.value = data?.items || []
     maybeAutoTrigger()
-  } catch (e: any) {
+  } catch (e: unknown) {
     zabbixProblems.value = []
-    const detail = e?.response?.data?.detail
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
     zabbixError.value = `Zabbix 当前问题加载失败${detail ? '：' + detail : ''}`
   } finally {
     zabbixLoading.value = false
@@ -571,17 +602,18 @@ async function loadAll() {
     reportAPI.getZabbixProblemGroups(),
   ])
   if (patrolRes.status === 'fulfilled') {
-    patrolIssues.value = Array.isArray(patrolRes.value) ? patrolRes.value : ((patrolRes.value as any)?.items ?? [])
+    const pr = patrolRes.value as PatrolIssue[] | { items?: PatrolIssue[] } | null
+    patrolIssues.value = Array.isArray(pr) ? pr : (pr?.items ?? [])
   } else {
     patrolIssues.value = []
     patrolError.value = '巡检报告问题加载失败，请稍后重试'
   }
   if (noiseRes.status === 'fulfilled') {
-    const r: any = noiseRes.value
+    const r = noiseRes.value
     if (Array.isArray(r?.rules)) noiseRules.value = r.rules
   }
   if (groupsRes.status === 'fulfilled') {
-    const r: any = groupsRes.value
+    const r = groupsRes.value
     if (Array.isArray(r?.items)) problemGroups.value = r.items
   }
   await loadZabbix()
@@ -590,7 +622,7 @@ async function loadAll() {
 
 async function httpGetRecentIssues() {
   const { default: http } = await import('@/api/http')
-  return http.get<any, any[]>('/reports/recent-issues', { params: { limit: 100 } })
+  return http.get<unknown, PatrolIssue[]>('/reports/recent-issues', { params: { limit: 100 } })
 }
 
 onMounted(loadAll)

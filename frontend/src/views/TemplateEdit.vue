@@ -171,7 +171,7 @@
                 <el-form-item label="告警阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._warningEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'warning', v)" />
-                    <el-input-number :model-value="check.warning?.value" @update:model-value="(v: any) => { if (check.warning) check.warning.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
+                    <el-input-number :model-value="check.warning?.value" @update:model-value="(v: number | undefined) => { if (check.warning && typeof v === 'number') check.warning.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -179,7 +179,7 @@
                 <el-form-item label="严重阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._errorEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'error', v)" />
-                    <el-input-number :model-value="check.error?.value" @update:model-value="(v: any) => { if (check.error) check.error.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
+                    <el-input-number :model-value="check.error?.value" @update:model-value="(v: number | undefined) => { if (check.error && typeof v === 'number') check.error.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
                   </div>
                 </el-form-item>
               </el-col>
@@ -234,7 +234,7 @@
         <el-row :gutter="24">
           <el-col v-for="(dim, key) in form.weight_config?.dimensions" :key="key" :span="8">
             <el-form-item :label="dim.label">
-              <el-input-number v-model="dim.weight" :min="0" :max="100" :formatter="(v: any) => v + '%'" :parser="(v: any) => Number(v.replace('%', ''))" style="width: 100%" />
+              <el-input-number v-model="dim.weight" :min="0" :max="100" :formatter="(v: number | string) => v + '%'" :parser="(v: string) => Number(v.replace('%', ''))" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -292,17 +292,47 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import type { FormInstance } from 'element-plus'
 import { Search, Plus, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, FolderOpened, View } from '@element-plus/icons-vue'
 import { templateAPI, hostAPI } from '@/api'
+import type { Host, HostGroup, CheckItem, WeightConfig } from '@/api/types'
+
+interface PreviewRow {
+  instance?: string
+  key_?: string
+  name?: string
+  lastvalue?: string | number
+  normalized_value?: string | number
+  units?: string
+}
+interface EditableCheck extends Omit<CheckItem, 'warning' | 'error' | 'unit' | 'value_map' | 'matched_items' | 'params'> {
+  unit: string
+  params?: Record<string, unknown>
+  value_map: { value?: string | number; label?: string }[]
+  matched_items: string[] | null
+  warning: { operator: string; value: number } | null
+  error: { operator: string; value: number } | null
+  _suggestions: { key_?: string; name?: string }[]
+  _detecting: boolean
+  _warningEnabled: boolean
+  _errorEnabled: boolean
+}
+type SaveCheck = Omit<EditableCheck, '_suggestions' | '_detecting' | '_warningEnabled' | '_errorEnabled'> & {
+  _suggestions?: { key_?: string; name?: string }[]
+  _detecting?: boolean
+  _warningEnabled?: boolean
+  _errorEnabled?: boolean
+} & Record<string, unknown>
+type SavePayload = Record<string, unknown> & { checks: SaveCheck[] }
 
 const route = useRoute()
 const router = useRouter()
-const formRef1 = ref()
+const formRef1 = ref<FormInstance>()
 const saving = ref(false)
 const loadingGroups = ref(false)
-const hostGroups = ref<any[]>([])
-const hostsInGroups = ref<any[]>([])
-const checklist = ref<any[]>([])
+const hostGroups = ref<HostGroup[]>([])
+const hostsInGroups = ref<Host[]>([])
+const checklist = ref<Host[]>([])
 const hostSearch = ref('')
 const checklistSearch = ref('')
 const dragIdx = ref<number | null>(null)
@@ -313,13 +343,13 @@ const step = ref(0)
 
 const isEdit = computed(() => !!route.params.id)
 
-const _selectedHostSet = computed(() => new Set(checklist.value.map((h: any) => Number(h.hostid))))
+const _selectedHostSet = computed(() => new Set(checklist.value.map((h) => Number(h.hostid))))
 
 const availableHosts = computed(() => {
-  let list = hostsInGroups.value.filter((h: any) => !_selectedHostSet.value.has(Number(h.hostid)))
+  let list = hostsInGroups.value.filter((h) => !_selectedHostSet.value.has(Number(h.hostid)))
   if (hostSearch.value) {
     const q = hostSearch.value.toLowerCase()
-    list = list.filter((h: any) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
+    list = list.filter((h) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
   }
   return list
 })
@@ -327,14 +357,14 @@ const availableHosts = computed(() => {
 const filteredChecklist = computed(() => {
   if (!checklistSearch.value) return checklist.value
   const q = checklistSearch.value.toLowerCase()
-  return checklist.value.filter((h: any) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
+  return checklist.value.filter((h) => h.name?.toLowerCase().includes(q) || h.host?.toLowerCase().includes(q) || h.interfaces?.[0]?.ip?.includes(q))
 })
 
 const form = reactive({
   name: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
-  checks: [] as any[],
+  checks: [] as EditableCheck[],
   enabled: true as boolean,
-  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } },
+  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } } as WeightConfig,
 })
 
 const rules1 = { name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }], host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }] }
@@ -345,14 +375,14 @@ async function onGroupChange() {
   try { hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(',')) } catch {}
 }
 
-function addToChecklist(host: any) {
-  if (!_selectedHostSet.value.has(Number(host.hostid))) { checklist.value.push(host); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+function addToChecklist(host: Host) {
+  if (!_selectedHostSet.value.has(Number(host.hostid))) { checklist.value.push(host); form.host_ids = checklist.value.map((h) => Number(h.hostid)) }
 }
-function removeFromChecklist(host: any) {
-  const idx = checklist.value.findIndex((h: any) => Number(h.hostid) === Number(host.hostid))
-  if (idx >= 0) { checklist.value.splice(idx, 1); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+function removeFromChecklist(host: Host) {
+  const idx = checklist.value.findIndex((h) => Number(h.hostid) === Number(host.hostid))
+  if (idx >= 0) { checklist.value.splice(idx, 1); form.host_ids = checklist.value.map((h) => Number(h.hostid)) }
 }
-function addAllToChecklist() { availableHosts.value.forEach((h: any) => checklist.value.push(h)); form.host_ids = checklist.value.map((h: any) => Number(h.hostid)) }
+function addAllToChecklist() { availableHosts.value.forEach((h) => checklist.value.push(h)); form.host_ids = checklist.value.map((h) => Number(h.hostid)) }
 function removeAllFromChecklist() { checklist.value = []; form.host_ids = [] }
 
 async function nextStep() {
@@ -418,19 +448,19 @@ function isMultiInstanceType(type: string): boolean {
   return MULTI_INSTANCE_TYPES.has(type)
 }
 
-function onCheckTypeChange(check: any, type: string) {
-  const m: Record<string, any> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: '' }, disk_io: { name: '磁盘 IO', key: '' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: '' }, network_out: { name: '网络出流量', key: '' }, custom_item: { name: '自定义', key: '' } }
+function onCheckTypeChange(check: EditableCheck, type: string) {
+  const m: Record<string, { name: string; key: string }> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: '' }, disk_io: { name: '磁盘 IO', key: '' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: '' }, network_out: { name: '网络出流量', key: '' }, custom_item: { name: '自定义', key: '' } }
   const cfg = m[type] || { name: type, key: '' }; check.name = cfg.name; check.item_key = cfg.key; check.matched_items = null
 }
 
 // 预览匹配
-const preview = reactive({ visible: false, loading: false, done: false, hostId: 0 as number, mode: '', items: [] as any[], check: null as any })
-const previewTableRef = ref()
-const previewSelection = ref<any[]>([])
+const preview = reactive({ visible: false, loading: false, done: false, hostId: 0 as number, mode: '', items: [] as PreviewRow[], check: null as EditableCheck | null })
+const previewTableRef = ref<{ toggleRowSelection(row: PreviewRow, selected: boolean): void; clearSelection(): void } | null>(null)
+const previewSelection = ref<PreviewRow[]>([])
 function modeLabel(mode: string): string {
   return ({ exact: '精确匹配', keyword: '关键字模糊', wildcard: '通配符', discover: '自动发现', default: '默认候选' } as Record<string, string>)[mode] || mode
 }
-function openPreview(check: any) {
+function openPreview(check: EditableCheck) {
   preview.check = check
   preview.items = []; preview.mode = ''; preview.done = false; previewSelection.value = []
   const pool = checklist.value.length ? checklist.value : hostsInGroups.value
@@ -438,13 +468,13 @@ function openPreview(check: any) {
   preview.visible = true
   runPreview()
 }
-function onPreviewSelectionChange(rows: any[]) {
+function onPreviewSelectionChange(rows: PreviewRow[]) {
   previewSelection.value = rows
 }
 function selectAllPreview(select: boolean) {
   const table = previewTableRef.value
   if (!table) return
-  if (select) { preview.items.forEach((row: any) => table.toggleRowSelection(row, true)) }
+  if (select) { preview.items.forEach((row) => table.toggleRowSelection(row, true)) }
   else { table.clearSelection() }
 }
 function onPreviewClose() {
@@ -453,7 +483,7 @@ function onPreviewClose() {
   // 保存勾选的实例到 matched_items
   const selected = previewSelection.value
   if (selected.length && selected.length < preview.items.length) {
-    check.matched_items = selected.map((r: any) => r.instance || r.key_)
+    check.matched_items = selected.map((r) => r.instance || r.key_ || '').filter(Boolean)
   } else {
     // 全选或全不选 = 清空 matched_items（等同于不筛选）
     check.matched_items = null
@@ -472,8 +502,8 @@ async function runPreview() {
     const saved = preview.check.matched_items
     const table = previewTableRef.value
     if (saved && saved.length && table) {
-      preview.items.forEach((row: any) => {
-        if (saved.includes(row.instance || row.key_)) {
+      preview.items.forEach((row) => {
+        if (saved.includes(row.instance || row.key_ || '')) {
           table.toggleRowSelection(row, true)
         }
       })
@@ -481,38 +511,38 @@ async function runPreview() {
   } catch { preview.items = []; preview.done = true } finally { preview.loading = false }
 }
 
-function addValueMap(check: any) {
+function addValueMap(check: EditableCheck) {
   if (!check.value_map) check.value_map = []
   check.value_map.push({ value: '', label: '' })
 }
 
-function toggleThreshold(check: any, type: 'warning' | 'error', enabled: boolean) {
+function toggleThreshold(check: EditableCheck, type: 'warning' | 'error', enabled: boolean) {
   if (enabled) check[type] = { operator: 'gt', value: type === 'warning' ? 80 : 90 }
   else check[type] = null
 }
 
-async function detectItemKey(check: any) {
+async function detectItemKey(check: EditableCheck) {
   if (!form.host_group_ids.length) { ElMessage.warning('请先选择目标主机组'); return }
   check._detecting = true
   try {
     const res = await hostAPI.suggestKeys(form.host_group_ids.join(','), check.type, check.item_key || '')
     check._suggestions = res.items || []
     if (!check._suggestions.length) { ElMessage.info('未找到匹配的监控项，请手动输入 Key'); return }
-    if (check._suggestions.length === 1) { check.item_key = check._suggestions[0].key_; ElMessage.success('已自动选用: ' + check.item_key); check._suggestions = [] }
+    if (check._suggestions.length === 1) { check.item_key = check._suggestions[0].key_ || ''; ElMessage.success('已自动选用: ' + check.item_key); check._suggestions = [] }
   } catch { check._suggestions = [] } finally { check._detecting = false }
 }
-function clearSuggestions(check: any) { check._suggestions = [] }
+function clearSuggestions(check: EditableCheck) { check._suggestions = [] }
 
 async function save() {
   if (!form.checks.length) { ElMessage.warning('请添加至少一个巡检指标'); return }
   // 多实例类型（磁盘/网卡）允许 Key 留空 = 自动发现全部实例
-  const emptyKey = form.checks.find((c: any) => c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type))
+  const emptyKey = form.checks.find((c) => c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type))
   if (emptyKey) { ElMessage.warning('巡检指标「' + emptyKey.name + '」的监控项 Key 为空，请填写或点击搜索自动检测'); return }
   saving.value = true
   // Fix C: 深拷贝 payload，避免直接 mutate 表单数据（保存失败时原始数据不丢失）
-  const payload = JSON.parse(JSON.stringify(form))
+  const payload = JSON.parse(JSON.stringify(form)) as SavePayload
   // 清理无需阈值类型的残留阈值配置，避免后端误判
-  for (const c of (payload.checks as any[])) {
+  for (const c of payload.checks) {
     if (!isThresholdType(c.type) || !c._warningEnabled) { c.warning = null }
     if (!isThresholdType(c.type) || !c._errorEnabled) { c.error = null }
     // 清除前端临时字段
@@ -529,13 +559,25 @@ async function loadEditData() {
   if (!isEdit.value) return
   try {
     const t = await templateAPI.get(Number(route.params.id))
-    form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = t.host_ids || []
+    form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = (t.host_ids || []).map(Number)
     form.enabled = t.enabled !== undefined ? t.enabled : true
-    form.checks = (t.checks || []).map((c: any) => ({ ...c, matched_items: c.matched_items || null, _warningEnabled: c.warning !== null && c.warning !== undefined, _errorEnabled: c.error !== null && c.error !== undefined, _suggestions: [], _detecting: false }))
+    form.checks = (t.checks || []).map((c): EditableCheck => ({
+      ...c,
+      unit: c.unit || '',
+      value_map: c.value_map || [],
+      warning: c.warning || null,
+      error: c.error || null,
+      matched_items: c.matched_items || null,
+      enabled: c.enabled !== false,
+      _warningEnabled: c.warning !== null && c.warning !== undefined,
+      _errorEnabled: c.error !== null && c.error !== undefined,
+      _suggestions: [],
+      _detecting: false,
+    }))
     if (t.weight_config) form.weight_config = t.weight_config
     if (form.host_group_ids.length) {
       hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(','))
-      if (form.host_ids?.length) { const s = new Set(form.host_ids); checklist.value = hostsInGroups.value.filter((h: any) => s.has(Number(h.hostid))) }
+      if (form.host_ids?.length) { const s = new Set(form.host_ids); checklist.value = hostsInGroups.value.filter((h) => s.has(Number(h.hostid))) }
     }
   } catch { ElMessage.error('加载模板失败'); router.push('/templates') }
 }

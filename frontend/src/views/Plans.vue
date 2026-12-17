@@ -323,7 +323,25 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled, Search, Refresh, EditPen, MoreFilled, VideoPlay, Document, Bell } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { inspectionAPI, bizAPI } from '@/api'
-import type { BizChainListItem, ReportPlanForm, PlanTargetType, PeriodConfig, PlanPeriodType } from '@/api/types'
+import type {
+  BizChainListItem, ReportPlan, ReportPlanForm, PlanGroup, PlanTargetType,
+  PeriodConfig, PlanPeriodType, InspectionTemplate, InspectionTask, ScheduleJob,
+} from '@/api/types'
+
+interface PlanJob extends ScheduleJob {
+  plan_id?: number
+  template_ids?: number[]
+  chain_id?: number | null
+  group_id?: number | null
+  periods?: PeriodConfig[]
+}
+interface PeriodRow {
+  periods?: PeriodConfig[]
+  template_ids?: number[]
+  exec_lead_minutes?: number
+}
+interface PlanRunDigest { digest_id: number; sent_to?: string[] }
+interface PlanRunResponse { digests?: PlanRunDigest[]; message?: string }
 import PlanTasksTable from '@/components/PlanTasksTable.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -335,9 +353,9 @@ const groupFilter = ref<'all' | 'none' | number>('all')
 const loading = ref(false)
 const saving = ref(false)
 const runningId = ref<number | null>(null)
-const plans = ref<any[]>([])
-const templates = ref<any[]>([])
-const groups = ref<any[]>([])
+const plans = ref<ReportPlan[]>([])
+const templates = ref<InspectionTemplate[]>([])
+const groups = ref<PlanGroup[]>([])
 const drawer = ref(false)
 
 const emptyForm = () => ({
@@ -363,10 +381,10 @@ const formPeriods = computed<PeriodConfig[]>(() =>
   PERIOD_ORDER.filter(t => periodTypes.value.includes(t))
     .map(t => ({ type: t, send_time: periodCfg.value[t].send_time || '18:30', days: [...periodCfg.value[t].days] })))
 // 有效周期 = 后端 periods 首个（normalize_periods 已按 daily>weekly>monthly 排序）
-function effectivePeriod(row: any): PeriodConfig {
+function effectivePeriod(row: PeriodRow): PeriodConfig {
   return row?.periods?.[0] || { type: 'daily', send_time: '18:30', days: [] }
 }
-function effectiveSendTime(row: any): string { return effectivePeriod(row).send_time || '18:30' }
+function effectiveSendTime(row: PeriodRow): string { return effectivePeriod(row).send_time || '18:30' }
 // 周期调度（不含类型前缀）：daily→"18:30"、weekly→"周三、五 09:00"、monthly→"1号 10:00"
 function periodSchedule(p: PeriodConfig): string {
   if (p.type === 'weekly') return (p.days || []).map(d => DOW[d]).join('、') + ' ' + (p.send_time || '')
@@ -380,9 +398,9 @@ function periodLabel(p: PeriodConfig): string {
 }
 // 报表类型标签（执行任务列用）：daily→日报、weekly→周报、monthly→月报，便于区分各周期时刻
 function reportTypeLabel(t: string): string { return t === 'weekly' ? '周报' : t === 'monthly' ? '月报' : '日报' }
-function periodsOf(row: any): PeriodConfig[] { return Array.isArray(row?.periods) ? row.periods : [] }
+function periodsOf(row: PeriodRow): PeriodConfig[] { return Array.isArray(row?.periods) ? row.periods : [] }
 // 执行任务列周期行：每个周期带 日报/周报/月报 前缀，如「日报 18:30 · 周报 周三、五 09:00 · 月报 1号 10:00」
-function periodsLine(row: any): string {
+function periodsLine(row: PeriodRow): string {
   return periodsOf(row).map(p => reportTypeLabel(p.type) + ' ' + periodSchedule(p)).join(' · ')
 }
 const periodsPreviewText = computed(() => {
@@ -392,7 +410,7 @@ const periodsPreviewText = computed(() => {
 })
 
 // 与后端 plan_service.exec_cron_for 同口径的预览计算（按最高频周期的发送时刻 - 提前量 + 2*idx，回绕取当日时刻）
-function execTimes(row: any): string {
+function execTimes(row: PeriodRow): string {
   const n = Array.isArray(row.template_ids) ? row.template_ids.length : 1
   const [h, m] = effectiveSendTime(row).split(':').map(Number)
   const base = ((h * 60 + m - (row.exec_lead_minutes ?? 60)) % 1440 + 1440) % 1440
@@ -413,7 +431,7 @@ const selectedChainName = computed(() => chains.value.find(c => c.id === form.va
 const notifyChannels = ref<string[]>(['email'])
 const emailTargets = ref('')
 
-const chName = (m: string) => ({ email: '邮件', wechat: '企微', dingtalk: '钉钉' } as any)[m] || m
+const chName = (m: string) => ({ email: '邮件', wechat: '企微', dingtalk: '钉钉' } as Record<string, string>)[m] || m
 
 // 模板 → 其他任务的引用映射（编辑提示用；排除自身）
 const sharedMap = computed(() => {
@@ -427,39 +445,39 @@ const sharedMap = computed(() => {
 })
 
 async function loadGroups() {
-  try { groups.value = (await http.get('/plan-groups') as any) || [] } catch { /* 保留已加载数据 */ }
+  try { groups.value = (await http.get<unknown, PlanGroup[]>('/plan-groups')) || [] } catch { /* 保留已加载数据 */ }
 }
 
 async function load() {
   loading.value = true
   // 分段捕获：任一请求失败保留其余已加载数据，不再清空 plans（错误 toast 由拦截器统一弹）
   try {
-    plans.value = await http.get('/report-plans') as any
+    plans.value = await http.get<unknown, ReportPlan[]>('/report-plans')
   } catch { /* 保留已加载数据 */ }
   loadGroups()
   try {
-    const tpls: any = await http.get('/templates')
+    const tpls = await http.get<unknown, InspectionTemplate[] | { items?: InspectionTemplate[] }>('/templates')
     templates.value = Array.isArray(tpls) ? tpls : (tpls.items || [])
   } catch { /* 保留已加载数据 */ }
   loadChains()
   try {
-    jobs.value = await http.get('/scheduler') as any
+    jobs.value = await http.get<unknown, PlanJob[]>('/scheduler')
   } catch { /* 保留已加载数据 */ }
   finally { loading.value = false }
 }
 
 // ─── 执行任务：行内展开（v1.6.2）+ 独立任务抽屉 ───
-const jobs = ref<any[]>([])
+const jobs = ref<PlanJob[]>([])
 const tasksVisible = ref(false)           // 仅独立任务抽屉使用
-function tasksOf(pid: number) { return jobs.value.filter((j: any) => j.plan_id === pid) }
-const orphanJobs = computed(() => jobs.value.filter((j: any) => !j.plan_id))
+function tasksOf(pid: number) { return jobs.value.filter((j) => j.plan_id === pid) }
+const orphanJobs = computed(() => jobs.value.filter((j) => !j.plan_id))
 function openTasks() { tasksVisible.value = true }
 
-const plansEnabledCount = computed(() => plans.value.filter((p: any) => p.enabled).length)
-const planJobsCount = computed(() => jobs.value.filter((j: any) => j.plan_id).length)
-const planJobsEnabled = computed(() => jobs.value.filter((j: any) => j.plan_id && j.enabled).length)
-const ungroupedCount = computed(() => plans.value.filter((p: any) => !p.group_id).length)
-const filteredPlans = computed(() => plans.value.filter((p: any) => {
+const plansEnabledCount = computed(() => plans.value.filter((p) => p.enabled).length)
+const planJobsCount = computed(() => jobs.value.filter((j) => j.plan_id).length)
+const planJobsEnabled = computed(() => jobs.value.filter((j) => j.plan_id && j.enabled).length)
+const ungroupedCount = computed(() => plans.value.filter((p) => !p.group_id).length)
+const filteredPlans = computed(() => plans.value.filter((p) => {
   if (planFilter.value === 'enabled' && !p.enabled) return false
   if (planFilter.value === 'disabled' && p.enabled) return false
   if (groupFilter.value !== 'all') {
@@ -475,13 +493,13 @@ const filteredPlans = computed(() => plans.value.filter((p: any) => {
 const GROUP_NONE = '__none__'
 const groupFilterOptions = computed(() => [
   { text: '未分组', value: GROUP_NONE },
-  ...groups.value.map((g: any) => ({ text: g.name, value: g.id })),
+  ...groups.value.map((g) => ({ text: g.name, value: g.id })),
 ])
-function matchGroupFilter(value: any, row: any): boolean {
+function matchGroupFilter(value: string | number | null, row: ReportPlan): boolean {
   if (value === GROUP_NONE) return !row.group_id
   return row.group_id === value
 }
-function planMore(cmd: string, row: any) {
+function planMore(cmd: string, row: ReportPlan) {
   if (cmd === 'run') runNow(row)
   else if (cmd === 'reports') viewReports(row)
   else if (cmd === 'toggle') toggle(row, !row.enabled)
@@ -489,7 +507,7 @@ function planMore(cmd: string, row: any) {
 }
 
 const jobRunning = ref<Record<number, boolean>>({})
-async function toggleJob(row: any, v: boolean) {
+async function toggleJob(row: PlanJob, v: boolean) {
   try {
     await http.put(`/scheduler/${row.id}`, { enabled: v })
     row.enabled = v
@@ -497,10 +515,10 @@ async function toggleJob(row: any, v: boolean) {
   } catch { /* 拦截器已统一提示 */ }
 }
 
-async function runJob(row: any) {
+async function runJob(row: PlanJob) {
   jobRunning.value = { ...jobRunning.value, [row.id]: true }
   try {
-    const resp: any = await http.post(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null, { timeout: 600000 })
+    const resp = await http.post<unknown, { status?: string }>(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null, { timeout: 600000 })
     if (resp?.status === 'completed') ElMessage.success('执行完成')
     else ElMessage.warning(`执行结束：${resp?.status || '未知'}`)
     load()
@@ -508,7 +526,7 @@ async function runJob(row: any) {
   finally { jobRunning.value = { ...jobRunning.value, [row.id]: false } }
 }
 
-async function removeJob(row: any) {
+async function removeJob(row: PlanJob) {
   try {
     await http.delete(`/scheduler/${row.id}`)
     ElMessage.success('已删除（不影响任务：保存任务时会自动重建编排）')
@@ -519,13 +537,13 @@ async function removeJob(row: any) {
 const histVisible = ref(false)
 const histLoading = ref(false)
 const histName = ref('')
-const histTasks = ref<any[]>([])
-async function showHistory(row: any) {
+const histTasks = ref<InspectionTask[]>([])
+async function showHistory(row: PlanJob) {
   histName.value = row.name
   histVisible.value = true
   histLoading.value = true
   try {
-    histTasks.value = await inspectionAPI.listTasks({ schedule_job_id: row.id, limit: 20 }) as any
+    histTasks.value = await inspectionAPI.listTasks({ schedule_job_id: row.id, limit: 20 })
   } catch { histTasks.value = [] }
   finally { histLoading.value = false }
 }
@@ -539,7 +557,7 @@ function openCreate() {
   drawer.value = true
 }
 
-function openEdit(row: any) {
+function openEdit(row: ReportPlan) {
   form.value = {
     ...emptyForm(), ...row,
     target_type: row.target_type === 'chain' ? 'chain' : 'templates',
@@ -599,7 +617,7 @@ async function save() {
   finally { saving.value = false }
 }
 
-async function toggle(row: any, v: boolean) {
+async function toggle(row: ReportPlan, v: boolean) {
   try {
     await http.put(`/report-plans/${row.id}`, { enabled: v })
     row.enabled = v
@@ -607,12 +625,12 @@ async function toggle(row: any, v: boolean) {
   } catch { /* 拦截器已统一提示 */ }
 }
 
-async function runNow(row: any) {
+async function runNow(row: ReportPlan) {
   runningId.value = row.id
   try {
     // v1.11.0：多周期任务一次为每个已选周期各生成一份报告，跳转第一份
-    const res: any = await http.post(`/report-plans/${row.id}/run`)
-    const list: any[] = res?.digests || []
+    const res = await http.post<unknown, PlanRunResponse>(`/report-plans/${row.id}/run`)
+    const list = res?.digests || []
     if (list.length) {
       const d0 = list[0]
       ElMessage.success(list.length > 1
@@ -624,9 +642,9 @@ async function runNow(row: any) {
   finally { runningId.value = null }
 }
 
-function viewReports(row: any) { router.push({ path: '/reports', query: { plan: row.id } }) }
+function viewReports(row: ReportPlan) { router.push({ path: '/reports', query: { plan: row.id } }) }
 
-async function remove(row: any) {
+async function remove(row: ReportPlan) {
   try {
     await ElMessageBox.confirm(
       `删除任务「${row.name}」？其自动编排的执行任务将被禁用，已生成的报告保留。`, '删除任务', { type: 'warning' })
@@ -662,13 +680,13 @@ async function addGroup() {
   finally { groupSaving.value = false }
 }
 
-function startEditGroup(row: any) {
+function startEditGroup(row: PlanGroup) {
   editingGroupId.value = row.id
   editGroupName.value = row.name
   editGroupDesc.value = row.description || ''
 }
 
-async function saveGroup(row: any) {
+async function saveGroup(row: PlanGroup) {
   const name = editGroupName.value.trim()
   if (!name) { ElMessage.warning('请填写分组名称'); return }
   try {
@@ -679,7 +697,7 @@ async function saveGroup(row: any) {
   } catch { /* 拦截器已统一提示 */ }
 }
 
-async function removeGroup(row: any) {
+async function removeGroup(row: PlanGroup) {
   try {
     await http.delete(`/plan-groups/${row.id}`)
     ElMessage.success('分组已删除')

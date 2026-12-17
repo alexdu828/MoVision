@@ -28,7 +28,7 @@
       </el-table-column>
       <el-table-column label="指标数" width="80">
         <template #default="{ row }">
-          {{ row.checks?.filter((c: any) => c.enabled !== false).length || 0 }}
+          {{ row.checks?.filter((c: CheckItem) => c.enabled !== false).length || 0 }}
         </template>
       </el-table-column>
       <el-table-column label="设备数" width="80">
@@ -96,18 +96,21 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { templateAPI } from '@/api'
+import type { CheckItem, InspectionTemplate } from '@/api/types'
 import TemplateTestDialog from '@/components/TemplateTestDialog.vue'
+
+type TemplateRow = InspectionTemplate & { _togglingEnabled?: boolean }
 
 const testVisible = ref(false)
 const testTemplate = ref<{ id: number; name: string } | null>(null)
 
-function openTest(row: any) {
+function openTest(row: TemplateRow) {
   testTemplate.value = { id: row.id, name: row.name }
   testVisible.value = true
 }
 
 const loading = ref(false)
-const templates = ref<any[]>([])
+const templates = ref<TemplateRow[]>([])
 
 function formatTime(t?: string) {
   if (!t) return '—'
@@ -124,7 +127,7 @@ async function loadTemplates() {
 }
 
 
-async function copyTemplate(template: any) {
+async function copyTemplate(template: TemplateRow) {
   try {
     await templateAPI.copy(template.id)
     ElMessage.success('已复制')
@@ -134,7 +137,7 @@ async function copyTemplate(template: any) {
   }
 }
 
-async function toggleEnabled(row: any) {
+async function toggleEnabled(row: TemplateRow) {
   row._togglingEnabled = true
   const newVal = !row.enabled
   try {
@@ -148,7 +151,7 @@ async function toggleEnabled(row: any) {
   }
 }
 
-async function deleteTemplate(template: any) {
+async function deleteTemplate(template: TemplateRow) {
   try {
     await templateAPI.delete(template.id)
     ElMessage.success('已删除')

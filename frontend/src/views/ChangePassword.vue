@@ -35,6 +35,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { userAPI } from '@/api'
+import { errorMessage } from '@/utils/error'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -51,7 +52,7 @@ const rules: FormRules = {
   confirm_password: [
     { required: true, message: '请再次输入新密码', trigger: 'blur' },
     {
-      validator: (_r: any, v: string, cb: any) =>
+      validator: (_r, v, cb) =>
         v === form.new_password ? cb() : cb(new Error('两次输入的密码不一致')),
       trigger: 'blur',
     },
@@ -67,8 +68,8 @@ async function submit() {
     authStore.updateToken(res.access_token)
     ElMessage.success('密码修改成功')
     router.push(authStore.needsSetup ? '/setup-wizard' : '/dashboard')
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '修改失败')
+  } catch (err: unknown) {
+    ElMessage.error(errorMessage(err, '修改失败'))
   } finally {
     loading.value = false
   }

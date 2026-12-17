@@ -75,7 +75,7 @@
 import { ref, computed, watch } from 'vue'
 import { useScoreColor } from '@/composables/useScoreColor'
 
-interface CategoryStat {
+export interface CategoryStat {
   label: string
   score: number
   total_checks: number

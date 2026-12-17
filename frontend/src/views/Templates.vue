@@ -65,28 +65,20 @@
           <span v-else style="color:var(--c-text-muted);font-size:12px">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column label="操作" width="124" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
-            <el-button type="success" link :disabled="!row.enabled"
-              :title="row.enabled ? '测试模板并查看本次巡检结果' : '模板已禁用，启用后可测试'"
-              @click="openTest(row)">
-              测试
-            </el-button>
-            <el-button type="primary" link @click="$router.push(`/templates/${row.id}/edit`)">
-              编辑
-            </el-button>
-            <el-button type="warning" link @click="copyTemplate(row)">
-              复制
-            </el-button>
-            <el-popconfirm
-              title="确定删除此模板？"
-              @confirm="deleteTemplate(row)"
-            >
-              <template #reference>
-                <el-button type="danger" link>删除</el-button>
+            <el-button size="small" link type="primary" @click="$router.push(`/templates/${row.id}/edit`)"><el-icon><EditPen /></el-icon>编辑</el-button>
+            <el-dropdown trigger="click" @command="(cmd: string) => templateMore(cmd, row)">
+              <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="test" :disabled="!row.enabled">测试</el-dropdown-item>
+                  <el-dropdown-item command="copy">复制</el-dropdown-item>
+                  <el-dropdown-item command="remove" divided>删除模板</el-dropdown-item>
+                </el-dropdown-menu>
               </template>
-            </el-popconfirm>
+            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -99,8 +91,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { templateAPI } from '@/api'
 import type { CheckItem, InspectionTemplate } from '@/api/types'
 import TemplateTestDialog from '@/components/TemplateTestDialog.vue'
@@ -113,6 +105,12 @@ const testTemplate = ref<{ id: number; name: string; checks?: CheckItem[] } | nu
 function openTest(row: TemplateRow) {
   testTemplate.value = { id: row.id, name: row.name, checks: row.checks }
   testVisible.value = true
+}
+
+function templateMore(cmd: string, row: TemplateRow) {
+  if (cmd === 'test') openTest(row)
+  else if (cmd === 'copy') copyTemplate(row)
+  else if (cmd === 'remove') removeTemplate(row)
 }
 
 const loading = ref(false)
@@ -157,7 +155,11 @@ async function toggleEnabled(row: TemplateRow) {
   }
 }
 
-async function deleteTemplate(template: TemplateRow) {
+async function removeTemplate(template: TemplateRow) {
+  try {
+    await ElMessageBox.confirm(
+      `删除模板「${template.name}」？被巡检计划或业务链引用时需先解除，历史巡检记录保留。`, '删除模板', { type: 'warning' })
+  } catch { return /* 取消 */ }
   try {
     const res = await templateAPI.delete(template.id)
     ElMessage.success(res?.message || '已删除')
@@ -169,3 +171,15 @@ async function deleteTemplate(template: TemplateRow) {
 
 onMounted(loadTemplates)
 </script>
+
+<style scoped>
+.more-btn {
+  width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 0; background: transparent;
+  color: var(--c-text-muted); cursor: pointer; transition: all .15s ease;
+}
+.more-btn:hover { color: var(--c-blue-deep); background: var(--c-blue-soft); }
+.cell-ops { display: flex; align-items: center; gap: 4px; }
+.cell-ops .el-button.is-link { padding: 0 2px; height: 26px; font-size: 13px; gap: 4px; }
+.cell-ops .el-button.is-link .el-icon { margin-right: 2px; }
+</style>

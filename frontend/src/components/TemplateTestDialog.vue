@@ -233,7 +233,9 @@ function metricDisplayName(r: InspectionResult): string {
 }
 
 function compareHostName(a: HostMetricGroup, b: HostMetricGroup): number {
-  return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+  // 主排序忽略大小写（zh-CN base 排序仍会把小写字母排在后面），同值再按原大小写/ID 稳定排序
+  return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), 'zh-CN', { numeric: true, sensitivity: 'base' })
+    || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
     || a.key.localeCompare(b.key, 'zh-CN', { numeric: true })
 }
 const hostGroups = computed(() => {

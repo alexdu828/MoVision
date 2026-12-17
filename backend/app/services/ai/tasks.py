@@ -76,9 +76,9 @@ class BriefSuggestionGenerator:
 class OverallSummaryGenerator:
     """问题清单整体汇总生成器（故障分析「查看汇总」）。
 
-    输入为前端筛选/选中后的问题列表（已归一），输出 summary / risk_level /
-    report_markdown（Markdown 故障链分析报告），由前端渲染为结构化报告；
-    失败返回 None，由调用方降级提示。
+    输入为前端筛选/选中后的问题列表（已归一），模型直接输出 Markdown 故障链
+    分析报告（首行风险等级），解析后返回 summary / risk_level / report_markdown，
+    由前端渲染为结构化报告；失败返回 None，由调用方降级提示。
     """
 
     def __init__(self, api_url: str, api_key: str, model: str,

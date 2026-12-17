@@ -237,15 +237,15 @@
       </div>
     </div>
 
-    <!-- 整体分析汇总抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
-    <el-drawer v-model="aiDrawerVisible" title="整体分析汇总" size="min(560px, 96vw)" direction="rtl" append-to-body>
+    <!-- 深度根因分析抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
+    <el-drawer v-model="aiDrawerVisible" title="深度根因分析" size="min(560px, 96vw)" direction="rtl" append-to-body>
       <template #header>
         <div class="summary-head">
-          <span class="summary-title">整体分析汇总</span>
+          <span class="summary-title">深度根因分析</span>
           <span class="summary-sub">{{ summaryScopeText }}</span>
         </div>
       </template>
-      <div v-if="summaryLoading" class="summary-state" v-loading="true">正在对当前范围生成整体分析…</div>
+      <div v-if="summaryLoading" class="summary-state" v-loading="true">正在对当前范围生成深度根因分析…</div>
       <div v-else-if="summaryError" class="summary-state">
         <div class="summary-error">{{ summaryError }}</div>
         <el-button size="small" type="primary" plain @click="refreshSummary">重试</el-button>
@@ -786,7 +786,7 @@ onMounted(loadAll)
 .summary-card { padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
 .summary-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .summary-card-note { font-size: 12px; color: var(--c-text-muted); }
-.summary-risk { display: inline-block; height: 22px; line-height: 22px; padding: 0 8px; border-radius: 0; font-size: 12px; font-weight: 400; }
+.summary-risk { display: inline-block; height: 22px; line-height: 22px; padding: 0 8px; margin-left: auto; border-radius: 0; font-size: 12px; font-weight: 400; flex-shrink: 0; }
 .summary-risk.risk-low { background: var(--c-ok-soft); color: var(--c-ok); }
 .summary-risk.risk-medium { background: var(--c-warn-soft); color: var(--c-text); }
 .summary-risk.risk-high { background: var(--c-high-soft); color: var(--c-high); }

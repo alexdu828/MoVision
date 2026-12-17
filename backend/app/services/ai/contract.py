@@ -185,11 +185,10 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "你是一名资深 IT 运维与 SRE 专家，负责输出专业化的故障链分析报告。"
         "用户会给你一批从故障分析问题清单中筛选出的问题（可能同时包含巡检报告问题与 Zabbix 活跃告警）。"
         "请归并共性问题、识别共性根因与传导路径，形成故障链分析报告，而不是逐条复述原始清单。"
-        "必须只返回一个 JSON 对象，禁止解释文字、禁止用 Markdown 代码块包裹。结构："
-        "{\"summary\":\"一句话核心结论(中文,≤80字,概括整体风险与主要矛盾)\","
-        "\"risk_level\":\"low|medium|high|critical\","
-        "\"report_markdown\":\"Markdown 格式的故障链分析报告\"}。"
-        "report_markdown 必须使用标准 Markdown 语法（## 二级标题、- 无序列表、1. 有序列表、**加粗**、`代码`），"
+        "直接输出 Markdown 报告正文，不要输出 JSON，不要用 Markdown 代码块包裹，不要输出解释文字或开场白。"
+        "第一行必须严格输出 `风险等级：<等级>`，其中 <等级> 只能是 low、medium、high、critical 之一"
+        "（例如：风险等级：high），然后空一行，再输出报告正文。\n"
+        "报告正文使用标准 Markdown 语法（## 二级标题、- 无序列表、1. 有序列表、**加粗**、`代码`），"
         "严格按以下五个章节组织：\n"
         "## 一、故障概览\n（3-4 句话说明整体态势、主要矛盾与风险等级判断依据）\n"
         "## 二、故障链分析\n（用有序列表归纳 2-4 条主要故障链；每条按“根因 → 传导路径 → 影响面”描述，"
@@ -197,8 +196,7 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "## 三、影响范围与风险\n（用无序列表列出受影响对象/业务、扩散风险及需优先确认的边界）\n"
         "## 四、处置建议\n（按 P0/P1/P2 优先级用有序列表给出 4-6 条可执行动作，每条包含动作与验证点）\n"
         "## 五、验证与复盘\n（用无序列表给出 2-3 条验证方式、监控/防复发与复盘要点）\n"
-        "要求：中文、专业、精炼，总量约 600-900 字；不要输出原始问题清单，不要输出 HTML 标签。"
-        "仅输出 JSON 本身。"
+        "要求：中文、专业、精炼，总量约 600-900 字；不要输出原始问题清单，不要输出 HTML 标签，不要输出 JSON。"
     )
     user_prompt = (
         f"以下是筛选出的 {len(problems)} 条问题及其统计信息。请归并同类问题、识别共性根因、"
@@ -269,6 +267,14 @@ def parse_suggestion_json(raw: str) -> dict:
     return data
 
 
+_RISK_ALIASES = {"低": "low", "中": "medium", "高": "high", "严重": "critical"}
+_RISK_LINE_RE = re.compile(
+    r'^\s*(?:>\s*)?(?:`)?(?:\*\*)?风险等级(?:\*\*)?\s*[:：]\s*'
+    r'`?(low|medium|high|critical|低|中|高|严重)`?(?:\*\*)?\s*$',
+    re.I,
+)
+
+
 def _clean_markdown_summary(md: str) -> str:
     """从 Markdown 报告提取第一段纯文本作为摘要（用于模型直接返回 Markdown 的兜底）。"""
     for line in (md or "").splitlines():
@@ -281,6 +287,90 @@ def _clean_markdown_summary(md: str) -> str:
     return ""
 
 
+def _strip_code_fences(text: str) -> str:
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    return re.sub(r"\s*```$", "", text).strip()
+
+
+def _decode_fragment(value: str) -> str:
+    """尽量按 JSON 字符串解码片段，失败时手工还原常见转义。"""
+    try:
+        return json.loads('"' + value + '"')
+    except Exception:
+        return (value.replace('\\n', '\n').replace('\\r', '')
+                .replace('\\t', ' ').replace('\\"', '"').replace('\\\\', '\\'))
+
+
+def _extract_risk(md: str):
+    """提取并移除报告首部风险等级行，返回 (risk_level, 正文)。"""
+    risk = ""
+    kept = []
+    for line in (md or "").splitlines():
+        m = _RISK_LINE_RE.match(line)
+        if m and not risk:
+            token = m.group(1)
+            risk = _RISK_ALIASES.get(token, token.lower())
+            continue
+        kept.append(line)
+    return risk, "\n".join(kept).strip()
+
+
+def _normalize_markdown(md: str) -> str:
+    """修复模型常见的 Markdown 细微格式偏差，保证转换器稳定生成分节与列表。"""
+    text = (md or "").replace("\r\n", "\n").replace("\r", "\n")
+    # 兼容模型把换行写成字面量 \n（典型于 JSON 字符串未转义）
+    if "\\n" in text:
+        text = text.replace("\\n", "\n")
+    text = text.replace('\\"', '"')
+    lines = []
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        # ##一、故障概览 → ## 一、故障概览
+        line = re.sub(r'^(#{1,6})([^\s#])', r'\1 \2', line)
+        # **一、故障概览** → ## 一、故障概览
+        m = re.match(r'^\s*\*\*([一二三四五六七八九十0-9]+[、.].*?)\*\*\s*$', line)
+        if m:
+            line = f"## {m.group(1)}"
+        # 列表符后补空格：-根因 / 1、动作 / 1.动作
+        line = re.sub(r'^(\s*)[-*+](?=\S)', r'\1- ', line)
+        line = re.sub(r'^(\s*)(\d+)[、)](?=\S)', r'\1\2. ', line)
+        line = re.sub(r'^(\s*)(\d+)\.(?=[^\d\s])', r'\1\2. ', line)
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def _salvage_report_fields(text: str):
+    """从畸形 JSON 文本中抢救 report_markdown / risk_level / summary。"""
+    md = ""
+    m = re.search(
+        r'"report_markdown"\s*[:：]\s*"(.*)"\s*(?:,\s*"[^"]+"\s*[:：]|}\s*$)',
+        text, re.S,
+    )
+    if m:
+        md = _decode_fragment(m.group(1))
+    else:
+        m = re.search(r'"report_markdown"\s*[:：]\s*"(.*)$', text, re.S)
+        if m:
+            md = _decode_fragment(re.sub(r'"\s*\}\s*$', '', m.group(1)))
+    if not md:
+        return None
+    risk = ""
+    risk_m = re.search(r'"risk_level"\s*[:：]\s*"(low|medium|high|critical)"', text, re.I)
+    if risk_m:
+        risk = risk_m.group(1).lower()
+    summary = ""
+    sum_m = re.search(r'"summary"\s*[:：]\s*"(.*?)"\s*,\s*"[^"]+"\s*[:：]', text, re.S)
+    if sum_m:
+        summary = _decode_fragment(sum_m.group(1)).strip()
+    md = _normalize_markdown(md)
+    risk_from_md, md = _extract_risk(md)
+    return {
+        "summary": summary or _clean_markdown_summary(md) or md[:160],
+        "risk_level": risk or risk_from_md or "medium",
+        "key_findings": [], "recommendations": [], "report_markdown": md,
+    }
+
+
 def _one_line_item(value) -> str:
     """把结构化字段收敛为单行 Markdown 列表项，避免模型自带列表前缀造成重复标记。"""
     text = re.sub(r'\s+', ' ', str(value)).strip()
@@ -290,9 +380,9 @@ def _one_line_item(value) -> str:
 def parse_summary_report(raw: str) -> dict:
     """解析整体故障链分析结果。
 
-    优先读取 ``report_markdown``（标准 Markdown 报告）；兼容旧契约的
-    ``summary/key_findings/recommendations`` 字段，以及模型直接返回 Markdown
-    文本的情况。任何异常均返回可展示的 dict，不向调用方抛异常。
+    主流路径：模型直接输出 Markdown 报告正文（首行风险等级）；
+    兼容旧 JSON 契约（report_markdown 或 summary/key_findings/recommendations），
+    以及模型返回畸形 JSON 时抢救 report_markdown，避免把原始 JSON 直接展示。
     """
     result = {
         "summary": "", "risk_level": "medium",
@@ -300,9 +390,7 @@ def parse_summary_report(raw: str) -> dict:
     }
     if not raw or not raw.strip():
         return result
-    text = raw.strip()
-    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-    text = re.sub(r"\s*```$", "", text)
+    text = _strip_code_fences(raw.strip())
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end >= start:
         try:
@@ -313,19 +401,39 @@ def parse_summary_report(raw: str) -> dict:
             detail = parse_suggestion_json(text)
             md = data.get("report_markdown") or data.get("markdown") or data.get("report")
             md = md.strip() if isinstance(md, str) else ""
-            if md and not str(data.get("summary") or "").strip():
-                detail["summary"] = _clean_markdown_summary(md) or md[:160]
+            risk = detail.get("risk_level") or "medium"
+            if md:
+                md = _normalize_markdown(md)
+                risk_from_md, md = _extract_risk(md)
+                if risk_from_md:
+                    risk = risk_from_md
+                if not str(data.get("summary") or "").strip():
+                    detail["summary"] = _clean_markdown_summary(md) or md[:160]
+            detail["risk_level"] = risk
             return {**result, **detail, "report_markdown": md}
-    # 非 JSON：按 Markdown 报告兜底直接展示
-    md = text.strip()
-    return {**result, "summary": _clean_markdown_summary(md) or md[:160], "report_markdown": md}
+        salvaged = _salvage_report_fields(text)
+        if salvaged:
+            return {**result, **salvaged}
+    if '"report_markdown"' in text:
+        salvaged = _salvage_report_fields(text)
+        if salvaged:
+            return {**result, **salvaged}
+    # 非 JSON：直接按 Markdown 报告展示
+    risk, md = _extract_risk(text)
+    md = _normalize_markdown(md)
+    return {
+        **result,
+        "summary": _clean_markdown_summary(md) or md[:160],
+        "risk_level": risk or "medium",
+        "report_markdown": md,
+    }
 
 
 def build_summary_markdown(detail: dict) -> str:
     """生成规范化 Markdown 报告：优先使用模型报告，旧契约字段则补齐标准分节。"""
     md = detail.get("report_markdown")
     if isinstance(md, str) and md.strip():
-        return md.strip()
+        return _normalize_markdown(md)
     summary = str(detail.get("summary") or "").strip()
     findings = [_one_line_item(x) for x in (detail.get("key_findings") or [])]
     recs = [_one_line_item(x) for x in (detail.get("recommendations") or [])]

@@ -102,6 +102,7 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
 
   await page.getByRole('button', { name: /查看汇总（2）/ }).click()
   const drawer = page.locator('.el-drawer')
+  await expect(drawer.locator('.summary-title')).toHaveText('深度根因分析')
   await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
   await expect(drawer.locator('.summary-card')).toContainText('多条问题共同指向资源容量')
   await expect(drawer.locator('.summary-meta')).toContainText('共 2 条')

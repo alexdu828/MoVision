@@ -74,13 +74,17 @@ export interface InspectionTemplate {
 export interface ScheduleJob {
   id: number
   name: string
-  template_id: number
+  template_id: number | null
   template_name?: string
   schedule_type: string
   cron_expression?: string
   interval_seconds?: number
   enabled: boolean
+  kind?: string
+  plan_id?: number | null
   last_run_at?: string
+  last_run_status?: string | null
+  last_run_error?: string | null
   next_run_at?: string
   created_at: string
   updated_at: string
@@ -89,6 +93,7 @@ export interface ScheduleJob {
 export interface InspectionTask {
   id: number
   template_id: number | null
+  plan_id?: number | null
   template_name: string
   status: string
   trigger_type: string
@@ -366,13 +371,18 @@ export interface PatrolIssue {
   severity_label?: string
   description: string
   task_name?: string
+  task_id?: number
   triggered_at?: string
   host_name?: string
   check_name?: string
-  suggestion?: string
-  ai_suggestion?: string
   current_value?: string | number
   alert_count?: number
+  suggestion?: string
+  ai_suggestion?: string
+  source?: string
+  suggestion_source?: string
+  is_resolved?: boolean
+  duration_hours?: number | null
 }
 
 /** 任务分组（v1.11.0：纯组织概念，不影响执行与报告发送） */

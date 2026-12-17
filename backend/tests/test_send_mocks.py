@@ -158,6 +158,58 @@ def test_plan_email_success_path(db, monkeypatch):
     assert "<body>test</body>" in html_body
 
 
+def test_digest_email_without_smtp_user(db, monkeypatch):
+    """无认证 SMTP（仅 host+from，无 user）应与测试邮件同样可发送。"""
+    from app.services import mailer as mod
+    monkeypatch.setattr(mod.smtplib, "SMTP_SSL", lambda *a, **k: _FakeSMTP(*a, **k, ssl=True))
+    monkeypatch.setattr(mod.smtplib, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
+    _seed_smtp(db)
+    db.query(SystemSetting).filter(
+        SystemSetting.key.in_(["smtp_user", "smtp_password"])).delete(synchronize_session=False)
+    db.commit()
+    _FakeSMTP._reset()
+    assert ds._smtp_ready(db) is True
+    assert ds._send_digest_email(db, _digest_row(db), ["ops@x.com"]) == ["ops@x.com"]
+    assert not hasattr(_FakeSMTP.instances[0], "login_args")
+
+
+def test_plan_email_without_smtp_user(db, monkeypatch):
+    from app.services import mailer as mod
+    monkeypatch.setattr(mod.smtplib, "SMTP_SSL", lambda *a, **k: _FakeSMTP(*a, **k, ssl=True))
+    monkeypatch.setattr(mod.smtplib, "SMTP", lambda *a, **k: _FakeSMTP(*a, **k))
+    _seed_smtp(db)
+    db.query(SystemSetting).filter(
+        SystemSetting.key.in_(["smtp_user", "smtp_password"])).delete(synchronize_session=False)
+    db.commit()
+    _FakeSMTP._reset()
+    plan = ReportPlan(name="无认证日报", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+                      enabled=True, notify_method="email", notify_target="team@x.com")
+    db.add(plan)
+    db.commit()
+    db.refresh(plan)
+    assert asyncio.run(_send_plan_email(db, plan, _digest_row(db, plan_id=plan.id), "日报")) is True
+    assert not hasattr(_FakeSMTP.instances[0], "login_args")
+
+
+def test_test_smtp_explicit_tls_overrides_saved_off(db, monkeypatch):
+    """页面切换 TLS 未保存时点测试：显式 required 必须优先于库里的 off。"""
+    from app.routers import settings as settings_router
+    from app.services import mailer
+
+    db.add(SystemSetting(key="smtp_tls_mode", value="off"))
+    db.commit()
+    seen = []
+    monkeypatch.setattr(mailer, "deliver_plain", lambda *a, **k: seen.append(a))
+    base = {"host": "smtp.test.local", "port": 587, "from_addr": "patrol@x.com",
+            "user": "", "password": "", "to_addr": "ops@x.com"}
+    r = asyncio.run(settings_router.test_smtp({**base, "tls_mode": "required"},
+                                               user=None, db=db, _r=None))
+    assert r["success"] is True and seen[-1][8] is False
+    r2 = asyncio.run(settings_router.test_smtp(base, user=None, db=db, _r=None))
+    assert r2["success"] is True and seen[-1][8] is True
+
+
 def test_generate_rejects_daily_and_bad_period(db):
     """generate 路由：daily 已下线 400；其它非法周期同样 400（不触发 AI/落库）。"""
     from app.routers.periodic_reports import generate_digest, GenerateRequest

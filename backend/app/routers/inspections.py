@@ -44,8 +44,9 @@ async def _run_inspection_bg(task_id: int, template_id: int, token: str,
             logger.error(f"后台巡检任务缺少记录: task={task_id} template={template_id}")
             return
         engine = InspectionEngine(token, api_url=api_url, timeout=timeout, verify=verify)
+        trigger_type = "test" if test else ("scheduled" if schedule_job_id else "manual")
         task = await engine.run(
-            template, db, trigger_type="test" if test else "manual", task=task)
+            template, db, trigger_type=trigger_type, task=task)
         if not test:
             await run_inspection_with_notify(db, None, template, task, schedule_job_id)
     except Exception as e:
@@ -58,6 +59,13 @@ async def _run_inspection_bg(task_id: int, template_id: int, token: str,
                 task.error_message = str(e)[:500]
                 task.finished_at = datetime.now()
                 db.commit()
+            if not test and schedule_job_id and task and task.status == TaskStatus.FAILED:
+                job = db.query(ScheduleJob).filter(ScheduleJob.id == schedule_job_id).first()
+                if job:
+                    job.last_run_at = datetime.now()
+                    job.last_run_status = "failed"
+                    job.last_run_error = str(e)[:500]
+                    db.commit()
         except Exception:
             db.rollback()
     finally:
@@ -94,8 +102,9 @@ async def run_inspection(
         template_id=template.id,
         template_name=template.name,
         plan_id=plan_id,
+        schedule_job_id=schedule_job_id,
         status=TaskStatus.RUNNING,
-        trigger_type="test" if test else "manual",
+        trigger_type="test" if test else ("scheduled" if schedule_job_id else "manual"),
         started_at=datetime.now(),
     )
     db.add(task)

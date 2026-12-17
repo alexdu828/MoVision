@@ -464,11 +464,12 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
         return decrypt_setting(key, row.value) if row and row.value else default
 
     host, user, password = sget("smtp_host"), sget("smtp_user"), sget("smtp_password")
-    if not host or not user:
-        logger.warning("[plan] SMTP 未配置，计划报告邮件跳过")
+    from_addr = sget("smtp_from") or user
+    if not host or not from_addr:
+        logger.warning("[plan] SMTP 未配置（缺少服务器或发件人），计划报告邮件跳过")
         return False
     port = int(sget("smtp_port", "587") or 587)
-    from_addr = sget("smtp_from") or user
+    login_user = user or from_addr
     to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
     sys_title = sget("system_title", "Zabbix Patrol")
     tls_off = sget("smtp_tls_mode", "required").strip().lower() == "off"
@@ -476,7 +477,7 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
     try:
         await asyncio.to_thread(
             _deliver_plan_email, subject, digest.report_html or "", sys_title,
-            host, port, from_addr, user, password, to_list, tls_off,
+            host, port, from_addr, login_user, password, to_list, tls_off,
         )
         logger.info(f"[plan] 计划报告邮件已发送: {plan.name} -> {len(to_list)} 人")
         return True

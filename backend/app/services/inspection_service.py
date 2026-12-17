@@ -10,7 +10,7 @@ v1.5.0 P4 精简：单次巡检报告全面去 AI（AI 分析统一上移到计�
 
 import logging
 
-from app.models.models import ScheduleJob
+from app.models.models import ScheduleJob, TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +28,15 @@ async def run_inspection_with_notify(db, user, template, task, schedule_job_id=N
     task.template_name = schedule.name
     task.schedule_job_id = schedule.id
     task.trigger_type = "scheduled"
-    db.commit()
 
-    # 同步更新调度任务的执行状态，修复"有执行记录但状态列仍为未执行"的不一致
+    # 同步更新调度任务的执行状态，修复"有执行记录但状态列仍为未执行"的不一致；
+    # engine.run 内部会吞掉运行期异常并返回 FAILED，必须按真实状态回写，不能一律成功。
     from datetime import datetime as dt
     schedule.last_run_at = dt.now()
-    schedule.last_run_status = "success"
-    schedule.last_run_error = None
+    if task.status == TaskStatus.COMPLETED:
+        schedule.last_run_status = "success"
+        schedule.last_run_error = None
+    else:
+        schedule.last_run_status = "failed"
+        schedule.last_run_error = (task.error_message or "巡检执行失败")[:500]
     db.commit()

@@ -78,6 +78,34 @@ def _task(db, tid, finished, score=90, status=TaskStatus.COMPLETED, warn=0, err=
 
 # ─── cron / 窗口 ────────────────────────────────────────
 
+def test_manual_run_failure_marks_schedule_failed(db):
+    """手动执行返回 FAILED 时必须回写调度失败，不能沿用旧逻辑标 success。"""
+    from datetime import datetime as now_dt
+    from app.services.inspection_service import run_inspection_with_notify
+
+    job = ScheduleJob(name="计划执行·模板1", template_id=1,
+                      schedule_type="cron", cron_expression="0 8 * * *", enabled=True)
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    failed = _task(db, 1, now_dt.now() - timedelta(minutes=1),
+                   status=TaskStatus.FAILED)
+    failed.error_message = "zabbix timeout"
+    db.commit()
+    asyncio.run(run_inspection_with_notify(db, None, None, failed, job.id))
+    db.refresh(job)
+    assert job.last_run_status == "failed"
+    assert job.last_run_error == "zabbix timeout"
+    assert failed.schedule_job_id == job.id and failed.trigger_type == "scheduled"
+
+    ok = _task(db, 1, now_dt.now())
+    asyncio.run(run_inspection_with_notify(db, None, None, ok, job.id))
+    db.refresh(job)
+    assert job.last_run_status == "success"
+    assert job.last_run_error is None
+
+
 def test_exec_cron_lead_and_stagger():
     p = _plan(periods=[_p("daily", "18:30")], exec_lead_minutes=60)
     assert exec_cron_for(p, 0) == "30 17 * * *"

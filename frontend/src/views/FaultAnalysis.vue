@@ -331,6 +331,8 @@ interface ZabbixGroup {
 }
 interface UnifiedRaw {
   host_name?: string
+  task_name?: string
+  check_name?: string
   current_value?: string | number
   alert_count?: number
   count?: number
@@ -341,6 +343,12 @@ interface UnifiedRaw {
   severity?: string | number
   severity_label?: string
   lastClock?: number
+  triggered_at?: string
+  duration_hours?: number | null
+  is_resolved?: boolean
+  suggestion?: string
+  ai_suggestion?: string
+  suggestion_source?: string
 }
 const patrolIssues = ref<PatrolIssue[]>([])
 const zabbixProblems = ref<ZabbixProblem[]>([])

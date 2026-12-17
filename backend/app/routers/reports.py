@@ -317,10 +317,12 @@ async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> Lis
         params["groupids"] = groupids if isinstance(groupids, list) else [groupids]
     problems = await client.call("problem.get", params)
 
+    # Zabbix JSON 里的 object/objectid 可能是字符串或数字（如 object=0/objectid=123），
+    # 统一转成字符串再比对，否则数字型响应会漏查主机名。
     trigger_ids = [
-        p.get("objectid")
+        str(p.get("objectid"))
         for p in (problems or [])
-        if p.get("object") == "0" and p.get("objectid")
+        if str(p.get("object", "")) == "0" and p.get("objectid")
     ]
     host_map: Dict[str, list] = {}
     if trigger_ids:
@@ -333,12 +335,12 @@ async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> Lis
             },
         )
         for t in (triggers or []):
-            host_map[t.get("triggerid")] = t.get("hosts") or []
+            host_map[str(t.get("triggerid"))] = t.get("hosts") or []
 
     sev_map = {0: "未分类", 1: "信息", 2: "警告", 3: "一般严重", 4: "严重", 5: "灾难"}
     items = []
     for p in (problems or []):
-        hosts = host_map.get(p.get("objectid")) or []
+        hosts = host_map.get(str(p.get("objectid"))) or []
         items.append({
             "eventid": p.get("eventid"),
             "name": p.get("name", ""),
@@ -371,8 +373,13 @@ async def get_zabbix_problems(
     try:
         gids = None
         if host_group_ids:
-            gids = [int(x) for x in str(host_group_ids).split(",") if x.strip()]
+            try:
+                gids = [int(x) for x in str(host_group_ids).split(",") if x.strip()]
+            except ValueError:
+                raise HTTPException(status_code=400, detail="host_group_ids 需为逗号分隔的数字 ID")
         items = await _fetch_zabbix_problems(client, groupids=gids, limit=limit)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning("拉取 Zabbix 当前问题失败: %s", e)
         raise HTTPException(status_code=502, detail=f"Zabbix 问题拉取失败: {e}")
@@ -419,14 +426,16 @@ async def get_zabbix_problem_groups(
         group_meta: Dict[str, str] = {}
         for gs in host_to_groups.values():
             for g in gs:
-                group_meta[g.get("groupid")] = g.get("name")
+                gid = str(g.get("groupid"))
+                g["groupid"] = gid
+                group_meta[gid] = g.get("name")
         # 聚合：问题所属主机所在的主机组均计入（同一问题可命中多个组）
         agg: Dict[str, dict] = {}
         for it in items:
             gids: Set[str] = set()
             for h in (it.get("hosts") or []):
                 for g in host_to_groups.get(str(h.get("hostid")), []):
-                    gids.add(g.get("groupid"))
+                    gids.add(str(g.get("groupid")))
             for gid in gids:
                 if gid not in agg:
                     agg[gid] = {"groupid": gid, "name": group_meta.get(gid, gid), "problem_count": 0}

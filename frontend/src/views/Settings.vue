@@ -706,6 +706,7 @@ async function testSMTP() {
       host: notify.smtp_host, port: notify.smtp_port,
       from_addr: notify.smtp_from, user: notify.smtp_user,
       password: notify.smtp_password, to_addr: notify.test_email,
+      tls_mode: notify.smtp_tls_mode,
     })
     smtpResult.value = res.success ? 'ok' : 'fail'
     smtpInfo.value = res.message || ''

@@ -117,9 +117,12 @@ import type { CategoryStat } from '@/components/CategoryAnalysis.vue'
 
 interface DigestChild {
   id: number
-  period_type?: string
-  template_name?: string
-  overall_score?: number
+  name: string
+  date?: string
+  avg_score?: number
+  total_hosts?: number
+  total_issues?: number
+  has_html?: boolean
 }
 interface DigestDetail {
   id: number

@@ -317,7 +317,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled, Search, Refresh, EditPen, MoreFilled, VideoPlay, Document, Bell } from '@element-plus/icons-vue'
@@ -328,19 +328,13 @@ import type {
   PeriodConfig, PlanPeriodType, InspectionTemplate, InspectionTask, ScheduleJob,
 } from '@/api/types'
 
-interface PlanJob extends ScheduleJob {
-  plan_id?: number
-  template_ids?: number[]
-  chain_id?: number | null
-  group_id?: number | null
-  periods?: PeriodConfig[]
-}
+type PlanJob = ScheduleJob
 interface PeriodRow {
   periods?: PeriodConfig[]
   template_ids?: number[]
   exec_lead_minutes?: number
 }
-interface PlanRunDigest { digest_id: number; sent_to?: string[] }
+interface PlanRunDigest { digest_id: number; sent_to?: string[]; status?: string; period_type?: string }
 interface PlanRunResponse { digests?: PlanRunDigest[]; message?: string }
 import PlanTasksTable from '@/components/PlanTasksTable.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
@@ -515,15 +509,34 @@ async function toggleJob(row: PlanJob, v: boolean) {
   } catch { /* 拦截器已统一提示 */ }
 }
 
+let plansAlive = true
+onBeforeUnmount(() => { plansAlive = false })
+
 async function runJob(row: PlanJob) {
+  if (!row.template_id) { ElMessage.warning('该执行任务未关联巡检模板'); return }
   jobRunning.value = { ...jobRunning.value, [row.id]: true }
   try {
-    const resp = await http.post<unknown, { status?: string }>(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null, { timeout: 600000 })
-    if (resp?.status === 'completed') ElMessage.success('执行完成')
-    else ElMessage.warning(`执行结束：${resp?.status || '未知'}`)
-    load()
+    // M9：后端建任务后立即返回 running，需轮询任务详情直到终态（与模板测试一致）
+    const created = await http.post<unknown, InspectionTask>(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null)
+    if (!created?.id) { ElMessage.error('未返回巡检任务'); return }
+    let current = created
+    let guard = 0
+    while (['pending', 'running'].includes(current.status) && guard < 600) {
+      await new Promise((r) => setTimeout(r, 1000))
+      if (!plansAlive) return
+      guard += 1
+      const detail = await inspectionAPI.getTaskDetail(created.id)
+      current = detail.task
+    }
+    if (current.status === 'completed') ElMessage.success('执行完成')
+    else if (current.status === 'failed' || current.status === 'cancelled') {
+      ElMessage.error(`执行失败：${current.error_message || (current.status === 'cancelled' ? '任务已取消' : '请查看执行历史')}`)
+    } else ElMessage.warning(`执行超时：${current.status || '未知'}`)
   } catch { /* 拦截器已统一提示 */ }
-  finally { jobRunning.value = { ...jobRunning.value, [row.id]: false } }
+  finally {
+    jobRunning.value = { ...jobRunning.value, [row.id]: false }
+    if (plansAlive) load()
+  }
 }
 
 async function removeJob(row: PlanJob) {
@@ -633,9 +646,19 @@ async function runNow(row: ReportPlan) {
     const list = res?.digests || []
     if (list.length) {
       const d0 = list[0]
-      ElMessage.success(list.length > 1
-        ? `已生成 ${list.length} 份报告（首份收件 ${d0.sent_to?.length || 0} 路）`
-        : `已生成并发送（收件 ${d0.sent_to?.length || 0} 路）`)
+      const failedCount = list.filter((d) => d.status === 'send_failed').length
+      const sentCount = list.reduce((n, d) => n + (d.sent_to?.length || 0), 0)
+      if (failedCount) {
+        ElMessage.warning(`已生成 ${list.length} 份报告，${failedCount} 份投递失败（下次触发将自动补发）`)
+      } else if (sentCount) {
+        ElMessage.success(list.length > 1
+          ? `已生成 ${list.length} 份报告（收件 ${sentCount} 路）`
+          : `已生成并发送（收件 ${sentCount} 路）`)
+      } else {
+        ElMessage.success(list.length > 1
+          ? `已生成 ${list.length} 份报告（未配置通知渠道，仅保存）`
+          : '已生成报告（未配置通知渠道，仅保存）')
+      }
       router.push(`/reports/digest/${d0.digest_id}`)
     } else ElMessage.warning(res?.message || '未生成报告')
   } catch { /* 拦截器已统一提示 */ }

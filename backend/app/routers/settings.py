@@ -416,10 +416,16 @@ async def test_smtp(
             if row and row.value:
                 from app.services.secret_box import decrypt_setting
                 password = decrypt_setting("smtp_password", row.value)
-        tls_off = str(config.get("tls_mode", "")).strip().lower() == "off"
-        if not tls_off:
+        # 显式传入的 TLS 模式优先（含旧字段 smtp_tls_mode）；未传时才回查库里已保存配置。
+        # 旧实现把"非 off"与"未传"混为一谈，页面切到 required 但未保存测试时会误用库里的 off。
+        raw_tls = config.get("tls_mode")
+        if raw_tls is None or str(raw_tls).strip() == "":
+            raw_tls = config.get("smtp_tls_mode")
+        tls_mode = str(raw_tls or "").strip().lower()
+        if not tls_mode:
             row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_tls_mode").first()
-            tls_off = bool(row and (row.value or "").strip().lower() == "off")
+            tls_mode = (row.value or "").strip().lower() if row and row.value else ""
+        tls_off = tls_mode == "off"
         if not host or not from_addr or not to_addr:
             return {"success": False, "message": "SMTP 服务器 / 发件人 / 收件地址 不能为空"}
 

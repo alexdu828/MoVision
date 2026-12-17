@@ -46,8 +46,13 @@ def _setting(db, key: str, default: str = "") -> str:
 
 
 def _smtp_ready(db) -> bool:
-    """SMTP 是否已配置（host + user）——发送失败自愈重发的前置条件。"""
-    return bool(_setting(db, "smtp_host")) and bool(_setting(db, "smtp_user"))
+    """SMTP 是否已配置（host + 发件人或用户名）——发送失败自愈重发的前置条件。
+
+    与 NotifyService.send_mail / mailer 口径一致：无认证内网网关允许 user 为空，
+    只要配置了 host 与 from_addr（或回退用 user 作为发件人）即可投递。
+    """
+    return bool(_setting(db, "smtp_host")) and bool(
+        _setting(db, "smtp_from") or _setting(db, "smtp_user"))
 
 
 def _safe_name(name: str) -> str:
@@ -396,11 +401,12 @@ def _send_digest_email(db, digest: DigestReport,
     host = _setting(db, "smtp_host")
     user = _setting(db, "smtp_user")
     password = _setting(db, "smtp_password")
-    if not host or not user:
-        logger.warning("[digest] SMTP 未配置，跳过邮件发送")
+    from_addr = _setting(db, "smtp_from") or user
+    if not host or not from_addr:
+        logger.warning("[digest] SMTP 未配置（缺少服务器或发件人），跳过邮件发送")
         return []
     port = int(_setting(db, "smtp_port", "587") or 587)
-    from_addr = _setting(db, "smtp_from") or user
+    login_user = user or from_addr
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     if digest.period_type == "daily":
         window_str = digest.date_end.strftime("%Y-%m-%d")
@@ -417,7 +423,7 @@ def _send_digest_email(db, digest: DigestReport,
     from app.services import mailer
     try:
         mailer.deliver_html(subject, digest.report_html or "", to_list,
-                            host, port, from_addr, user, password,
+                            host, port, from_addr, login_user, password,
                             _setting(db, "smtp_tls_mode", "required").lower() == "off",
                             from_name=sys_title)
         logger.info(f"[digest] 综合{label}邮件发送成功: {len(to_list)} 个收件人")

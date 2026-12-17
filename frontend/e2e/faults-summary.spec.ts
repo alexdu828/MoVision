@@ -103,6 +103,7 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
   await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
   await expect(drawer.locator('.summary-card')).toContainText('多条问题共同指向资源容量')
   await expect(drawer.locator('.summary-meta')).toContainText('共 2 条')
+  await expect(drawer.locator('.ai-sub-list').first()).toHaveCSS('display', 'block')
   expect(seen.bodies).toHaveLength(1)
   expect(seen.bodies[0].problems).toHaveLength(2)
   expect(seen.bodies[0].problems.map((p: any) => p.title).sort()).toEqual([

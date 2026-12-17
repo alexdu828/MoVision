@@ -772,13 +772,23 @@ onMounted(loadAll)
 .summary-sub { font-size: 12px; color: var(--c-text-muted); }
 .summary-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--c-text-muted); font-size: 13px; }
 .summary-error { max-width: 420px; color: var(--c-danger); font-size: 13px; line-height: 1.7; text-align: center; word-break: break-all; }
-.summary-meta { margin-bottom: 12px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); font-size: 12px; color: var(--c-text-sub); }
+.summary-meta { margin-bottom: 14px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); font-size: 12px; color: var(--c-text-sub); }
 .summary-meta-row { line-height: 1.7; }
 .summary-meta-label { display: inline-block; margin-right: 8px; color: var(--c-text-muted); }
 .summary-meta-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--c-text-muted); }
-.summary-card { padding: 12px 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
-.summary-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.summary-card { padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
+.summary-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .summary-card-note { font-size: 12px; color: var(--c-text-muted); }
+/* 汇总结论来自 AI 结构化字段：块级展示并补充段落/列表间距，避免窄抽屉里挤成一团 */
+.summary-card :deep(.ai-structured) { display: block; width: 100%; line-height: 1.7; }
+.summary-card :deep(.ai-summary-line) { font-size: 13px; line-height: 1.8; color: var(--c-text); white-space: pre-line; overflow-wrap: anywhere; }
+.summary-card :deep(.risk-badge) { margin: 8px 0 0; }
+.summary-card :deep(.ai-sub) { margin-top: 14px; font-size: 12px; line-height: 1.7; }
+.summary-card :deep(.ai-sub-label) { display: block; margin-bottom: 5px; }
+.summary-card :deep(.ai-sub-list) { display: block; margin: 0; padding-left: 18px; }
+.summary-card :deep(.ai-sub-list li) { margin: 5px 0; line-height: 1.65; overflow-wrap: anywhere; }
+.summary-card :deep(.ai-sub-list li:last-child) { margin-bottom: 0; }
+.summary-card :deep(.ai-plain-note) { margin-top: 10px; }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }

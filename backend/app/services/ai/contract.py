@@ -190,6 +190,7 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "\"risk_level\":\"low|medium|high|critical\","
         "\"key_findings\":[\"跨问题的共性根因/风险链/影响面归纳,最多5条,不要逐条重复原始问题\"],"
         "\"recommendations\":[\"按优先级排序的整体处置建议,最多5条,可执行\"]}。"
+        "summary、key_findings 与 recommendations 一律使用纯文本，不要 Markdown 标记、编号或项目符号。"
         "仅输出 JSON 本身。"
     )
     user_prompt = (

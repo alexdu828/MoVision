@@ -83,6 +83,7 @@ class InspectionTemplate(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(200), nullable=False, comment="模板名称")
+    business_group = Column(String(100), nullable=False, default="", server_default="", comment="业务组")
     description = Column(Text, default="", comment="模板描述")
     host_group_ids = Column(JSON, nullable=False, comment="目标主机组ID列表 [1,2,3]")
     host_group_names = Column(JSON, nullable=True, comment="主机组名称（缓存，便于展示）")

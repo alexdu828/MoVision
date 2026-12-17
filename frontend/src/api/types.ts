@@ -59,6 +59,7 @@ export interface WeightConfig {
 export interface InspectionTemplate {
   id: number
   name: string
+  business_group: string
   description: string
   host_group_ids: number[]
   host_group_names?: string[]

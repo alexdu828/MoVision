@@ -211,6 +211,7 @@ class WeightConfig(BaseModel):
 class TemplateCreate(BaseModel):
     """创建巡检模板"""
     name: str = Field(..., min_length=1, max_length=200)
+    business_group: str = Field(..., min_length=1, max_length=100)
     description: str = ""
     host_group_ids: list[int] = Field(..., min_length=1)
     host_ids: list[int] = Field(default_factory=list, description="选中的具体主机ID，为空时检查全部主机")
@@ -226,10 +227,19 @@ class TemplateCreate(BaseModel):
             raise ValueError("模板名称不能为空")
         return v
 
+    @field_validator("business_group")
+    @classmethod
+    def _strip_business_group(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("业务组不能为空")
+        return v
+
 
 class TemplateUpdate(BaseModel):
     """更新巡检模板（非空字段显式传 null 一律拒绝，避免写坏 NOT NULL 列）"""
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    business_group: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = None
     host_group_ids: list[int] | None = Field(default=None, min_length=1)
     host_ids: list[int] | None = None
@@ -247,9 +257,19 @@ class TemplateUpdate(BaseModel):
             raise ValueError("模板名称不能为空")
         return v
 
+    @field_validator("business_group")
+    @classmethod
+    def _strip_business_group(cls, v):
+        if v is None:
+            return v
+        v = v.strip()
+        if not v:
+            raise ValueError("业务组不能为空")
+        return v
+
     @model_validator(mode="after")
     def _reject_explicit_null(self):
-        for field in ("name", "description", "host_group_ids", "checks", "enabled"):
+        for field in ("name", "business_group", "description", "host_group_ids", "checks", "enabled"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} 不能为 null")
         return self
@@ -259,6 +279,7 @@ class TemplateOut(BaseModel):
     """巡检模板输出"""
     id: int
     name: str
+    business_group: str = ""
     description: str
     host_group_ids: list[int]
     host_group_names: list[str] | None = None

@@ -12,6 +12,12 @@
 
     <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
       <el-table-column prop="name" label="模板名称" min-width="180" />
+      <el-table-column label="业务组" min-width="140" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tag v-if="row.business_group" size="small" type="info">{{ row.business_group }}</el-tag>
+          <span v-else style="color: var(--c-text-muted)">—</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
       <el-table-column label="主机组" min-width="200">
         <template #default="{ row }">

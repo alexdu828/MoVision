@@ -2,7 +2,7 @@
   <div class="page-container">
     <PageHeader :title="isEdit ? '编辑模板' : '创建巡检模板'" />
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="巡检模板分两步配置：先选择目标主机组（巡检清单留空表示巡检组内全部主机，也可从组内勾选指定设备），再配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页点击「测试」执行单次巡检并测试发送，或由巡检计划自动编排定时执行。" />
+      title="巡检模板分两步配置：先填写业务组并选择目标主机组（巡检清单留空表示巡检组内全部主机，也可从组内勾选指定设备），再配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页点击「测试」执行单次巡检并测试发送，或由巡检计划自动编排定时执行。" />
 
     <el-steps :active="step" simple style="margin-bottom: 20px">
       <el-step title="选择巡检目标" icon="Monitor" />
@@ -16,6 +16,19 @@
         <el-form ref="formRef1" :model="form" :rules="rules1" label-width="120px">
           <el-form-item label="模板名称" prop="name">
             <el-input v-model="form.name" placeholder="例如：每日基础设施巡检" />
+          </el-form-item>
+          <el-form-item label="业务组" prop="business_group">
+            <el-select
+              v-model="form.business_group"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="选择已有业务组，或输入新业务组名称后回车"
+              style="width: 100%"
+            >
+              <el-option v-for="g in businessGroupOptions" :key="g" :label="g" :value="g" />
+            </el-select>
           </el-form-item>
           <el-form-item label="描述">
             <el-input v-model="form.description" type="textarea" :rows="2" placeholder="巡检目标和范围说明" />
@@ -336,6 +349,7 @@ const saving = ref(false)
 const loadingGroups = ref(false)
 const hostGroups = ref<HostGroup[]>([])
 const hostsInGroups = ref<Host[]>([])
+const businessGroups = ref<string[]>([])
 const checklist = ref<Host[]>([])
 const hostSearch = ref('')
 const checklistSearch = ref('')
@@ -365,13 +379,24 @@ const filteredChecklist = computed(() => {
 })
 
 const form = reactive({
-  name: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
+  name: '', business_group: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
   checks: [] as EditableCheck[],
   enabled: true as boolean,
   weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } } as WeightConfig,
 })
 
-const rules1 = { name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }], host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }] }
+const businessGroupOptions = computed(() => {
+  const names = new Set(businessGroups.value)
+  const current = form.business_group.trim()
+  if (current) names.add(current)
+  return Array.from(names).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+const rules1 = {
+  name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }],
+  business_group: [{ required: true, message: '请选择或输入业务组', trigger: ['blur', 'change'] }],
+  host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }],
+}
 
 async function onGroupChange() {
   checklist.value = []; hostsInGroups.value = []; form.host_ids = []
@@ -591,6 +616,7 @@ function clearSuggestions(check: EditableCheck) { check._suggestions = [] }
 
 function validateBeforeSave(): string | null {
   if (!form.name.trim()) return '请输入模板名称'
+  if (!form.business_group.trim()) return '请输入业务组'
   if (!form.host_group_ids.length) return '请选择至少一个目标主机组'
   if (!form.checks.length) return '请添加至少一个巡检指标'
   for (let i = 0; i < form.checks.length; i++) {
@@ -639,6 +665,7 @@ async function save() {
   // Fix C: 深拷贝 payload，避免直接 mutate 表单数据（保存失败时原始数据不丢失）
   const payload = JSON.parse(JSON.stringify(form)) as SavePayload
   payload.name = form.name.trim()
+  payload.business_group = form.business_group.trim()
   for (let i = 0; i < payload.checks.length; i++) {
     const c = payload.checks[i]
     const src = form.checks[i]
@@ -662,7 +689,7 @@ async function loadEditData() {
   if (!isEdit.value) return
   try {
     const t = await templateAPI.get(Number(route.params.id))
-    form.name = t.name; form.description = t.description
+    form.name = t.name; form.business_group = t.business_group || ''; form.description = t.description
     form.host_group_ids = [...(t.host_group_ids || [])]
     form.host_ids = (t.host_ids || []).map(Number).filter((n) => Number.isFinite(n))
     form.enabled = t.enabled !== undefined ? t.enabled : true
@@ -703,8 +730,19 @@ async function loadEditData() {
   } catch { ElMessage.error('加载模板失败'); router.push('/templates') }
 }
 
+async function loadBusinessGroups() {
+  try {
+    const list = await templateAPI.list()
+    businessGroups.value = Array.from(
+      new Set(list.map((t) => (t.business_group || '').trim()).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  } catch {}
+}
+
 onMounted(async () => {
-  loadingGroups.value = true; try { hostGroups.value = await hostAPI.getGroups() } finally { loadingGroups.value = false }
+  loadingGroups.value = true
+  void loadBusinessGroups()
+  try { hostGroups.value = await hostAPI.getGroups() } finally { loadingGroups.value = false }
   if (!form.checks.length) addCheck(); await loadEditData()
 })
 </script>

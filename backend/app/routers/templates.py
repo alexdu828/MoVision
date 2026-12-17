@@ -293,6 +293,7 @@ async def create_template(
 
     template = InspectionTemplate(
         name=data.name,
+        business_group=data.business_group,
         description=data.description,
         host_group_ids=group_ids,
         host_group_names=group_names,
@@ -482,6 +483,7 @@ async def copy_template(
 
     new_tpl = InspectionTemplate(
         name=new_name,
+        business_group=src.business_group,
         description=src.description,
         host_group_ids=src.host_group_ids,
         host_group_names=src.host_group_names,

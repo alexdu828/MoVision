@@ -131,6 +131,7 @@ def client(db):
 def _payload(name="模板A", **kw):
     data = {
         "name": name,
+        "business_group": "测试业务组",
         "description": "",
         "host_group_ids": [1],
         "host_ids": [],
@@ -157,10 +158,12 @@ def _seed_template(db, name="模板A", **kw):
 
 def test_create_template_validates_and_reports_hosts(client, db, fake_zx):
     r = client.post("/api/v1/templates", json=_payload(
-        name="  模板A  ", host_group_ids=[1, 1], host_ids=[10, 10]))
+        name="  模板A  ", business_group="  测试业务组  ",
+        host_group_ids=[1, 1], host_ids=[10, 10]))
     assert r.status_code == 201, r.text
     t = r.json()
     assert t["name"] == "模板A"
+    assert t["business_group"] == "测试业务组"
     assert t["host_group_ids"] == [1]
     assert t["host_group_names"] == ["生产组"]
     assert t["host_ids"] == [10]
@@ -196,6 +199,9 @@ def test_create_template_validates_and_reports_hosts(client, db, fake_zx):
 
 
 def test_template_payload_threshold_and_weight_validation(client, fake_zx):
+    r = client.post("/api/v1/templates", json=_payload(business_group="   "))
+    assert r.status_code == 422
+
     bad_op = [dict(CPU_CHECK, warning={"operator": "around", "value": 80})]
     r = client.post("/api/v1/templates", json=_payload(name="坏运算符", checks=bad_op))
     assert r.status_code == 422
@@ -220,7 +226,7 @@ def test_template_payload_threshold_and_weight_validation(client, fake_zx):
     assert r.status_code == 422
 
 
-@pytest.mark.parametrize("field", ["name", "host_group_ids", "checks", "enabled"])
+@pytest.mark.parametrize("field", ["name", "business_group", "host_group_ids", "checks", "enabled"])
 def test_update_rejects_explicit_null(client, fake_zx, field):
     client.post("/api/v1/templates", json=_payload(name="模板A"))
     r = client.put("/api/v1/templates/1", json={field: None})
@@ -233,6 +239,10 @@ def test_update_rejects_duplicate_name_and_bad_group_list(client, fake_zx):
     r = client.put("/api/v1/templates/1", json={"name": "模板B"})
     assert r.status_code == 400 and "已存在" in r.json()["detail"]
     r = client.put("/api/v1/templates/1", json={"host_group_ids": []})
+    assert r.status_code == 422
+    r = client.put("/api/v1/templates/1", json={"business_group": "  核心业务  "})
+    assert r.status_code == 200 and r.json()["business_group"] == "核心业务"
+    r = client.put("/api/v1/templates/1", json={"business_group": "   "})
     assert r.status_code == 422
 
 

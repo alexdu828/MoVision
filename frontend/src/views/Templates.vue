@@ -102,10 +102,10 @@ import TemplateTestDialog from '@/components/TemplateTestDialog.vue'
 type TemplateRow = InspectionTemplate & { _togglingEnabled?: boolean }
 
 const testVisible = ref(false)
-const testTemplate = ref<{ id: number; name: string } | null>(null)
+const testTemplate = ref<{ id: number; name: string; checks?: CheckItem[] } | null>(null)
 
 function openTest(row: TemplateRow) {
-  testTemplate.value = { id: row.id, name: row.name }
+  testTemplate.value = { id: row.id, name: row.name, checks: row.checks }
   testVisible.value = true
 }
 

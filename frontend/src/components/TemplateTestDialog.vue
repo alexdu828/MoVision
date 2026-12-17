@@ -118,7 +118,9 @@
               </div>
             </div>
             <el-table :data="host.metrics" stripe size="small" style="width:100%">
-              <el-table-column prop="check_name" label="指标" min-width="130" />
+              <el-table-column label="指标" min-width="130">
+                <template #default="{ row }">{{ metricDisplayName(row) }}</template>
+              </el-table-column>
               <el-table-column label="当前值" min-width="220">
                 <template #default="{ row }">{{ row.current_value }} <span style="color:var(--c-text-muted)">{{ row.unit }}</span></template>
               </el-table-column>
@@ -154,7 +156,7 @@
 import { ref, computed, watch } from 'vue'
 import { Loading, Monitor } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
-import type { InspectionResult, InspectionTask } from '@/api/types'
+import type { CheckItem, InspectionResult, InspectionTask } from '@/api/types'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
@@ -184,7 +186,7 @@ function errorText(e: unknown): string {
 
 const props = defineProps<{
   modelValue: boolean
-  template: { id: number; name: string } | null
+  template: { id: number; name: string; checks?: CheckItem[] } | null
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
 
@@ -206,6 +208,34 @@ const dialogTitle = computed(() => `模板测试 · ${props.template?.name || ''
 const taskScoreColor = computed(() => (task.value?.overall_score ? scoreColor(task.value.overall_score) : 'var(--c-text-muted)'))
 const unknownCount = computed(() => results.value.filter((r) => r.severity === 'unknown').length)
 
+function templateCheckIndex(r: InspectionResult): number {
+  const checks = props.template?.checks || []
+  // 优先按模板显示名称匹配（结果 check_name 可能形如 "显示名称 · 实例/类型"）
+  for (let i = 0; i < checks.length; i++) {
+    const name = (checks[i].name || '').trim()
+    if (name && (r.check_name === name || r.check_name.startsWith(`${name} · `))) return i
+  }
+  // 无显示名称时回退到 type + item_key / type 匹配
+  const exact = checks.findIndex((c) => c.type === r.check_type && c.item_key && c.item_key === r.item_key)
+  if (exact >= 0) return exact
+  const byType = checks.findIndex((c) => c.type === r.check_type)
+  return byType >= 0 ? byType : checks.length
+}
+
+function metricDisplayName(r: InspectionResult): string {
+  const checks = props.template?.checks || []
+  for (const c of checks) {
+    const name = (c.name || '').trim()
+    if (name && (r.check_name === name || r.check_name.startsWith(`${name} · `))) return name
+  }
+  // 兜底：去掉后端附带在显示名称后的 " · 实例/类型" 后缀
+  return (r.check_name || '').split(' · ')[0] || r.check_name || '—'
+}
+
+function compareHostName(a: HostMetricGroup, b: HostMetricGroup): number {
+  return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    || a.key.localeCompare(b.key, 'zh-CN', { numeric: true })
+}
 const hostGroups = computed(() => {
   const map = new Map<string, HostMetricGroup>()
   for (const r of results.value) {
@@ -225,12 +255,20 @@ const hostGroups = computed(() => {
     else if (r.severity === 'critical') host.critical++
     else if (r.severity === 'unknown') host.unknown++
   }
-  for (const host of map.values()) {
+  const hosts = Array.from(map.values())
+  for (const host of hosts) {
+    host.metrics.sort((a, b) => {
+      const ai = templateCheckIndex(a)
+      const bi = templateCheckIndex(b)
+      if (ai !== bi) return ai - bi
+      return (a.check_name || '').localeCompare(b.check_name || '', 'zh-CN', { numeric: true })
+    })
     const total = host.metrics.length
     const sum = host.metrics.reduce((acc, m) => acc + (SEVERITY_SCORE[m.severity] ?? 50), 0)
     host.score = total ? Math.round((sum / total) * 10) / 10 : 0
   }
-  return Array.from(map.values())
+  // 设备固定按名称自然升序（如 RDS-RD-001、RDS-RD-002…），避免结果按严重度排序导致首台设备漂移
+  return hosts.sort(compareHostName)
 })
 
 const filteredHosts = computed(() => {

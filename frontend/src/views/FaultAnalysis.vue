@@ -91,7 +91,7 @@
           <el-button size="small" plain type="primary" :disabled="!summaryTargetRows.length"
             :title="selectedRows.length ? `对已选的 ${selectedRows.length} 条问题进行整体分析` : `对当前筛选的 ${filteredRows.length} 条问题进行整体分析`"
             @click="openSummary">
-            <el-icon><Document /></el-icon> 查看汇总（{{ summaryTargetRows.length }}）
+            <el-icon><Document /></el-icon> 深度分析（{{ summaryTargetRows.length }}）
           </el-button>
           <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
@@ -536,7 +536,7 @@ watch(filteredRows, (rows) => {
   if (selectedRows.value.some((r) => !visible.has(r.key))) clearSelection()
 })
 
-// ─── 整体汇总（查看汇总）：分析已选问题，未选时分析当前筛选结果 ───
+// ─── 深度分析：分析已选问题，未选时分析当前筛选结果 ───
 const aiDrawerVisible = ref(false)
 const summaryLoading = ref(false)
 const summaryError = ref('')

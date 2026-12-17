@@ -100,7 +100,7 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
   await zabbixRow.locator('.el-checkbox').click()
   await expect(page.locator('.panel-card-title')).toContainText('已选 2 条')
 
-  await page.getByRole('button', { name: /查看汇总（2）/ }).click()
+  await page.getByRole('button', { name: /深度分析（2）/ }).click()
   const drawer = page.locator('.el-drawer')
   await expect(drawer.locator('.summary-title')).toHaveText('深度根因分析')
   await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
@@ -128,7 +128,7 @@ test('FS2 未勾选时按当前筛选结果整体汇总，并可按数值/次数
   // 来源筛选：仅巡检报告 2 条
   await page.getByRole('button', { name: /巡检报告/ }).click()
   await expect(rows).toHaveCount(2)
-  await page.getByRole('button', { name: /查看汇总（2）/ }).click()
+  await page.getByRole('button', { name: /深度分析（2）/ }).click()
   const drawer = page.locator('.el-drawer')
   await expect(drawer.locator('.summary-meta')).toContainText('当前筛选结果 2 条')
   await expect(drawer.locator('.summary-meta')).toContainText('巡检 2 · Zabbix 0')

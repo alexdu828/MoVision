@@ -13,7 +13,7 @@ from typing import List, Optional
 from urllib.parse import quote
 
 from app.database import get_db
-from app.models.models import DigestReport
+from app.models.models import DigestReport, ReportPlan
 from app.services import digest_service
 from app.routers.auth import get_current_user, require_role, TokenPayload
 
@@ -82,6 +82,76 @@ def list_digests(
         .all()
     )
     return {"total": total, "items": [_digest_item(d) for d in items]}
+
+
+@router.get("/plan-groups")
+def list_plan_report_groups(
+    plan_id: Optional[int] = Query(None, description="限定具体计划"),
+    per_plan: int = Query(5, ge=1, le=20, description="每个计划返回的最近报告数"),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """计划报告按计划分组：每组返回计划名、最近报告与最近 N 份报告。
+
+    分组键为 plan_id；计划已删除时仍保留分组，使用报告中的 plan_name 快照
+    并标记 is_deleted。计划存在时优先显示当前计划名。
+    """
+    count_q = db.query(DigestReport.plan_id, func.count(DigestReport.id)).filter(
+        DigestReport.plan_id > 0
+    )
+    if plan_id is not None:
+        count_q = count_q.filter(DigestReport.plan_id == plan_id)
+    counts = {
+        pid: cnt for pid, cnt in count_q.group_by(DigestReport.plan_id).all()
+    }
+
+    ranked = (
+        db.query(
+            DigestReport.id.label("id"),
+            DigestReport.plan_id.label("plan_id"),
+            func.row_number().over(
+                partition_by=DigestReport.plan_id,
+                order_by=DigestReport.id.desc(),
+            ).label("rn"),
+        )
+        .filter(DigestReport.plan_id > 0)
+    )
+    if plan_id is not None:
+        ranked = ranked.filter(DigestReport.plan_id == plan_id)
+    sub = ranked.subquery()
+    recent_ids = [
+        rid for (rid,) in db.query(sub.c.id).filter(sub.c.rn <= per_plan).all()
+    ]
+    rows = (
+        db.query(DigestReport)
+        .filter(DigestReport.id.in_(recent_ids))
+        .order_by(DigestReport.id.desc())
+        .all()
+        if recent_ids else []
+    )
+
+    groups: dict[int, list[DigestReport]] = {}
+    for d in rows:
+        groups.setdefault(d.plan_id, []).append(d)
+    plans = {
+        p.id: p
+        for p in db.query(ReportPlan).filter(ReportPlan.id.in_(list(groups.keys()))).all()
+    } if groups else {}
+
+    items = []
+    for pid, ds in sorted(groups.items(), key=lambda kv: kv[1][0].id, reverse=True):
+        plan = plans.get(pid)
+        latest = ds[0]
+        items.append({
+            "plan_id": pid,
+            "plan_name": plan.name if plan else (latest.plan_name or ""),
+            "is_deleted": plan is None,
+            "target_type": plan.target_type if plan else "",
+            "total": counts.get(pid, len(ds)),
+            "latest": _digest_item(latest),
+            "recent": [_digest_item(x) for x in ds],
+        })
+    return {"total": len(items), "per_plan": per_plan, "items": items}
 
 
 def _today():

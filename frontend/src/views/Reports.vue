@@ -12,14 +12,123 @@
         <span class="section-sub">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span>
       </div>
       <div class="section-tools">
+        <el-radio-group v-model="planView" size="small" @change="onPlanViewChange">
+          <el-radio-button value="group">按计划分组</el-radio-button>
+          <el-radio-button value="flat">平铺列表</el-radio-button>
+        </el-radio-group>
         <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
-          <el-option v-for="p in plansList" :key="p.id" :value="p.id" :label="p.name" />
+          <el-option v-for="p in planSelectOptions" :key="p.id" :value="p.id"
+            :label="p.deleted ? p.name + '（历史计划）' : p.name" />
         </el-select>
+        <el-checkbox v-if="planView === 'group'" v-model="hideHistory" size="small">隐藏历史计划</el-checkbox>
         <el-button size="small" @click="loadPlanRuns"><el-icon><Refresh /></el-icon> 刷新</el-button>
         <el-button size="small" type="primary" plain @click="router.push('/plans')">管理计划 →</el-button>
       </div>
     </div>
-    <el-table :data="planRuns" v-loading="planLoading" stripe style="width:100%"
+    <el-table v-if="planView === 'group'" ref="groupTableRef" :data="visiblePlanGroups" v-loading="planLoading" stripe style="width:100%"
+      :row-key="groupRowKey" :expand-row-keys="expandedPlanKeys" @expand-change="onGroupExpandChange"
+      @row-click="toggleGroup" :row-class-name="() => 'clickable-row plan-group-row'">
+      <el-table-column type="expand" width="44">
+        <template #default="{ row }">
+          <div class="group-expand-panel">
+            <div class="group-expand-bar">
+              <span>近期报告：显示最近 {{ row.recent.length }} 份<template v-if="row.total > row.recent.length">，共 {{ row.total }} 份</template></span>
+              <el-button v-if="row.total > row.recent.length" link type="primary" size="small" @click.stop="viewAllReports(row)">查看全部 →</el-button>
+            </div>
+            <el-table :data="row.recent" size="small" stripe style="width:100%"
+              @row-click="(r: DigestRow) => router.push('/reports/digest/' + r.id)" :row-class-name="() => 'clickable-row'">
+              <el-table-column label="类型" width="90" align="center" sortable :sort-method="sortByPeriodType"
+                :filters="PERIOD_FILTERS" :filter-method="filterPeriodType">
+                <template #default="{ row: r }">
+                  <span :class="'type-tag type-' + r.period_type">{{ PERIOD_LABELS[r.period_type] || r.period_type }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
+                <template #default="{ row: r }"><span class="mono">{{ formatRange(r) }}</span></template>
+              </el-table-column>
+              <el-table-column label="覆盖模板" width="100" align="center" sortable :sort-method="sortByReports">
+                <template #default="{ row: r }"><span class="mono">{{ r.total_reports || 0 }}</span></template>
+              </el-table-column>
+              <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortByScore">
+                <template #default="{ row: r }"><span :style="{ color: scoreColor(r.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ r.overall_avg_score ?? '—' }}</span></template>
+              </el-table-column>
+              <el-table-column label="问题" width="80" align="center" sortable :sort-method="sortByIssues">
+                <template #default="{ row: r }"><span :style="{ color: r.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ r.total_issues || 0 }}</span></template>
+              </el-table-column>
+              <el-table-column label="主机" width="80" align="center" sortable :sort-method="sortByHosts">
+                <template #default="{ row: r }"><span class="mono">{{ r.total_hosts || 0 }}</span></template>
+              </el-table-column>
+              <el-table-column label="生成时间" width="150" sortable :sort-method="sortByCreatedAt">
+                <template #default="{ row: r }"><span class="mono">{{ formatShort(r.created_at) }}</span></template>
+              </el-table-column>
+              <el-table-column label="投递" width="96" align="center" sortable :sort-method="sortByDelivery"
+                :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
+                <template #default="{ row: r }">
+                  <span v-if="r.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+                  <span v-else class="mono">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="160">
+                <template #default="{ row: r }">
+                  <div class="cell-ops">
+                    <el-button link type="primary" @click.stop="router.push('/reports/digest/' + r.id)">详情</el-button>
+                    <el-button link @click.stop="openRecords(r, 'plan')">记录</el-button>
+                    <el-button link @click.stop="exportDigest(r)">导出</el-button>
+                  </div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="计划" min-width="220" sortable :sort-method="sortGroupsByPlan"
+        :filters="groupPlanFilters" :filter-method="filterGroupPlan">
+        <template #default="{ row }">
+          <span class="plan-name-cell">
+            <span style="font-weight:600">{{ row.plan_name || '—' }}</span>
+            <el-tag v-if="row.is_deleted" size="small" type="info" effect="plain">历史计划</el-tag>
+            <el-tag v-if="row.target_type === 'chain'" size="small" type="warning" effect="plain">业务链</el-tag>
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="最近类型" width="96" align="center" sortable :sort-method="sortGroupsByPeriodType"
+        :filters="PERIOD_FILTERS" :filter-method="filterGroupPeriodType">
+        <template #default="{ row }">
+          <span :class="'type-tag type-' + row.latest.period_type">{{ PERIOD_LABELS[row.latest.period_type] || row.latest.period_type }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="最近统计周期" min-width="190" sortable :sort-method="sortGroupsByRange">
+        <template #default="{ row }"><span class="mono">{{ formatRange(row.latest) }}</span></template>
+      </el-table-column>
+      <el-table-column label="覆盖模板" width="100" align="center" sortable :sort-method="sortGroupsByReports">
+        <template #default="{ row }"><span class="mono">{{ row.latest.total_reports || 0 }}</span></template>
+      </el-table-column>
+      <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortGroupsByScore">
+        <template #default="{ row }"><span :style="{ color: scoreColor(row.latest.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.latest.overall_avg_score ?? '—' }}</span></template>
+      </el-table-column>
+      <el-table-column label="问题" width="80" align="center" sortable :sort-method="sortGroupsByIssues">
+        <template #default="{ row }">
+          <span :style="{ color: row.latest.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.latest.total_issues || 0 }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="主机" width="80" align="center" sortable :sort-method="sortGroupsByHosts">
+        <template #default="{ row }"><span class="mono">{{ row.latest.total_hosts || 0 }}</span></template>
+      </el-table-column>
+      <el-table-column label="最近生成时间" width="150" sortable :sort-method="sortGroupsByCreatedAt">
+        <template #default="{ row }"><span class="mono">{{ formatShort(row.latest.created_at) }}</span></template>
+      </el-table-column>
+      <el-table-column label="投递" width="96" align="center" sortable :sort-method="sortGroupsByDelivery"
+        :filters="DELIVERY_FILTERS" :filter-method="filterGroupDelivery">
+        <template #default="{ row }">
+          <span v-if="row.latest.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-else class="mono">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="报告数" width="88" align="center" sortable :sort-method="sortGroupsByTotal">
+        <template #default="{ row }"><span class="mono">{{ row.total }}</span></template>
+      </el-table-column>
+    </el-table>
+    <el-table v-else :data="planRuns" v-loading="planLoading" stripe style="width:100%"
       highlight-current-row @row-click="(row: DigestRow) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
       <el-table-column label="计划" min-width="180" sortable :sort-method="sortByPlan"
         :filters="planFilterOptions" :filter-method="filterPlanName">
@@ -66,7 +175,9 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-empty v-if="!planLoading && !planRuns.length" description="暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证" :image-size="60" style="margin-bottom:16px" />
+    <el-empty v-if="!planLoading && (planView === 'group' ? !visiblePlanGroups.length : !planRuns.length)"
+      :description="planView === 'group' && hideHistory ? '暂无当前计划报告，可取消「隐藏历史计划」查看历史分组' : '暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证'"
+      :image-size="60" style="margin-bottom:16px" />
 
     <!-- ─── 全局综合报告 ─── -->
     <div class="section-head" style="margin-top:24px">
@@ -335,6 +446,15 @@ interface DigestRow {
   children?: DigestChild[]
 }
 interface TrendRow { date: string; avg_score?: number; total_issues?: number }
+interface PlanReportGroup {
+  plan_id: number
+  plan_name: string
+  is_deleted?: boolean
+  target_type?: string
+  total: number
+  latest: DigestRow
+  recent: DigestRow[]
+}
 interface RecRow {
   name?: string
   time?: string
@@ -356,6 +476,37 @@ const plansList = ref<ReportPlan[]>([])
 const planRuns = ref<DigestRow[]>([])
 const planLoading = ref(false)
 const planFilter = ref<number | undefined>(undefined)
+const planView = ref<'group' | 'flat'>('group')
+const planGroups = ref<PlanReportGroup[]>([])
+const hideHistory = ref(false)
+const expandedPlanKeys = ref<string[]>([])
+const groupTableRef = ref<{ toggleRowExpansion: (row: PlanReportGroup, expanded?: boolean) => void } | null>(null)
+const PLAN_GROUP_RECENT_LIMIT = 5
+
+const visiblePlanGroups = computed(() =>
+  hideHistory.value ? planGroups.value.filter((g) => !g.is_deleted) : planGroups.value
+)
+const planSelectOptions = computed(() => {
+  const seen = new Set<number>()
+  const options: { id: number; name: string; deleted?: boolean }[] = []
+  for (const p of plansList.value) {
+    if (seen.has(p.id)) continue
+    seen.add(p.id)
+    options.push({ id: p.id, name: p.name })
+  }
+  for (const g of planGroups.value) {
+    if (seen.has(g.plan_id)) continue
+    seen.add(g.plan_id)
+    options.push({ id: g.plan_id, name: g.plan_name, deleted: g.is_deleted })
+  }
+  return options
+})
+const groupPlanFilters = computed(() =>
+  planGroups.value.map((g) => ({
+    text: g.is_deleted ? `${g.plan_name || '历史计划'}（历史计划）` : (g.plan_name || String(g.plan_id)),
+    value: g.plan_id,
+  }))
+)
 
 const PERIOD_LABELS: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月报' }
 const PERIOD_ORDER: Record<string, number> = { daily: 0, weekly: 1, monthly: 2 }
@@ -407,16 +558,93 @@ const sortByCreatedAt = (a: DigestRow, b: DigestRow) =>
 const sortByDelivery = (a: DigestRow, b: DigestRow) =>
   Number(a.status === 'send_failed') - Number(b.status === 'send_failed')
 
-async function loadPlanRuns() {
+const filterGroupPlan = (value: number, row: PlanReportGroup) => row.plan_id === value
+const filterGroupPeriodType = (value: string, row: PlanReportGroup) => row.latest.period_type === value
+const filterGroupDelivery = (value: string, row: PlanReportGroup) =>
+  value === 'failed' ? row.latest.status === 'send_failed' : row.latest.status !== 'send_failed'
+const sortGroupsByPlan = (a: PlanReportGroup, b: PlanReportGroup) =>
+  (a.plan_name || '').localeCompare(b.plan_name || '', 'zh-CN')
+const sortGroupsByPeriodType = (a: PlanReportGroup, b: PlanReportGroup) =>
+  (PERIOD_ORDER[a.latest.period_type] ?? 99) - (PERIOD_ORDER[b.latest.period_type] ?? 99)
+const sortGroupsByRange = (a: PlanReportGroup, b: PlanReportGroup) =>
+  (a.latest.date_start || '').localeCompare(b.latest.date_start || '')
+  || (a.latest.date_end || '').localeCompare(b.latest.date_end || '')
+function sortGroupsByNumber(field: 'total_reports' | 'overall_avg_score' | 'total_issues' | 'total_hosts') {
+  return (a: PlanReportGroup, b: PlanReportGroup) => {
+    const av = a.latest[field] == null ? -Infinity : Number(a.latest[field])
+    const bv = b.latest[field] == null ? -Infinity : Number(b.latest[field])
+    return av === bv ? 0 : av < bv ? -1 : 1
+  }
+}
+const sortGroupsByReports = sortGroupsByNumber('total_reports')
+const sortGroupsByScore = sortGroupsByNumber('overall_avg_score')
+const sortGroupsByIssues = sortGroupsByNumber('total_issues')
+const sortGroupsByHosts = sortGroupsByNumber('total_hosts')
+const sortGroupsByCreatedAt = (a: PlanReportGroup, b: PlanReportGroup) =>
+  (a.latest.created_at || '').localeCompare(b.latest.created_at || '')
+const sortGroupsByDelivery = (a: PlanReportGroup, b: PlanReportGroup) =>
+  Number(a.latest.status === 'send_failed') - Number(b.latest.status === 'send_failed')
+const sortGroupsByTotal = (a: PlanReportGroup, b: PlanReportGroup) => a.total - b.total
+
+const groupRowKey = (row: PlanReportGroup) => String(row.plan_id)
+
+function onGroupExpandChange(_row: PlanReportGroup, expandedRows: unknown) {
+  if (Array.isArray(expandedRows)) {
+    expandedPlanKeys.value = expandedRows.map((r) => String((r as PlanReportGroup).plan_id))
+  }
+}
+
+function toggleGroup(row: PlanReportGroup) {
+  const key = groupRowKey(row)
+  const expanded = !expandedPlanKeys.value.includes(key)
+  groupTableRef.value?.toggleRowExpansion(row, expanded)
+}
+
+function viewAllReports(group: PlanReportGroup) {
+  planFilter.value = group.plan_id
+  planView.value = 'flat'
+  loadPlanRuns()
+}
+
+function onPlanViewChange() {
+  loadPlanRuns()
+}
+
+async function ensurePlansList() {
+  if (plansList.value.length) return
+  try {
+    plansList.value = await http.get<unknown, ReportPlan[]>('/report-plans')
+  } catch { plansList.value = [] }
+}
+
+async function loadPlanRunsFlat() {
   planLoading.value = true
   try {
-    if (!plansList.value.length) plansList.value = await http.get<unknown, ReportPlan[]>('/report-plans')
+    await ensurePlansList()
     let q = '/digests?scope=plan&limit=20'
     if (planFilter.value) q += `&plan_id=${planFilter.value}`
     const res = await http.get<unknown, { items?: DigestRow[] }>(q)
     planRuns.value = res.items || []
   } catch { planRuns.value = [] }
   finally { planLoading.value = false }
+}
+
+async function loadPlanGroups() {
+  planLoading.value = true
+  try {
+    await ensurePlansList()
+    let q = `/digests/plan-groups?per_plan=${PLAN_GROUP_RECENT_LIMIT}`
+    if (planFilter.value) q += `&plan_id=${planFilter.value}`
+    const res = await http.get<unknown, { items?: PlanReportGroup[] }>(q)
+    planGroups.value = res.items || []
+    const keys = new Set(planGroups.value.map((g) => String(g.plan_id)))
+    expandedPlanKeys.value = expandedPlanKeys.value.filter((k) => keys.has(k))
+  } catch { planGroups.value = [] }
+  finally { planLoading.value = false }
+}
+
+function loadPlanRuns() {
+  return planView.value === 'group' ? loadPlanGroups() : loadPlanRunsFlat()
 }
 
 // ─── 报告数据明细钻取（计划/全局报告统计来源）───
@@ -586,6 +814,10 @@ onMounted(() => {
 .rec-tip { font-size:14px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .list-trunc { margin-top:8px;font-size:12px;color:var(--c-warning-text);font-weight:400 }
 :deep(.clickable-row:hover td) { background: var(--c-blue-soft) !important; }
+.plan-name-cell { display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap }
+.group-expand-panel { padding:12px 16px 16px 48px;background:var(--c-soft-bg) }
+.group-expand-bar { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:12px;color:var(--c-text-sub) }
+.group-expand-panel .el-table { background:transparent }
 .type-tag { display:inline-block;height:24px;line-height:24px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;letter-spacing:0.32px;vertical-align:top }
 .type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) }
 .type-weekly { background:var(--c-blue-soft);color:var(--c-blue-deep) }

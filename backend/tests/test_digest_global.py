@@ -288,6 +288,46 @@ def test_list_digests_scope_and_daily_hidden(db):
     assert a["total"] == 2                                               # all 也隐藏全局日报行
 
 
+def test_list_plan_report_groups(db):
+    from app.routers.periodic_reports import list_plan_report_groups
+    now = datetime(2026, 9, 8, 18, 0)
+    plan = ReportPlan(name="当前计划", template_ids=[], periods=[])
+    db.add(plan)
+    db.commit()
+    # 已删除计划的历史报告先插入，使当前计划成为最近有报告的分组
+    for period_type in ("weekly", "daily"):
+        db.add(DigestReport(period_type=period_type, plan_id=99, plan_name="已删除计划",
+                            date_start=now, date_end=now, biz_date=now.date(),
+                            status="success"))
+    db.flush()
+    for i in range(7):
+        biz = now.date() - timedelta(days=i)
+        db.add(DigestReport(period_type="daily", plan_id=plan.id, plan_name="旧快照名",
+                            date_start=now, date_end=now, biz_date=biz,
+                            status="success", overall_avg_score=80 + i,
+                            total_reports=2, total_issues=i, total_hosts=4))
+    db.add(DigestReport(period_type="weekly", plan_id=0, date_start=now, date_end=now,
+                        biz_date=now.date(), status="success"))
+    db.commit()
+
+    res = list_plan_report_groups(plan_id=None, per_plan=3, db=db, _user=None)
+    assert res["total"] == 2 and res["per_plan"] == 3
+    assert [g["plan_id"] for g in res["items"]] == [plan.id, 99]
+    cur = res["items"][0]
+    assert cur["plan_name"] == "当前计划" and cur["is_deleted"] is False
+    assert cur["total"] == 7 and len(cur["recent"]) == 3
+    ids = [r["id"] for r in cur["recent"]]
+    assert ids == sorted(ids, reverse=True)
+    assert cur["latest"]["id"] == ids[0] and cur["latest"]["overall_avg_score"] == 86
+    old = res["items"][1]
+    assert old["plan_name"] == "已删除计划" and old["is_deleted"] is True
+    assert old["total"] == 2
+
+    only_old = list_plan_report_groups(plan_id=99, per_plan=1, db=db, _user=None)
+    assert [g["plan_id"] for g in only_old["items"]] == [99]
+    assert len(only_old["items"][0]["recent"]) == 1
+
+
 # ─── v1.8.0 今日报告发送状态总览（v1.9.0 起仅计划轨） ───
 
 def test_digests_overview_no_global_daily(db, monkeypatch):

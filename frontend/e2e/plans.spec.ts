@@ -72,6 +72,13 @@ function mockApi(page: Page, seen: { putPlan?: any; putJob?: any }) {
       return json({ ...PLANS[0], ...seen.putPlan })
     }
     if (path === '/api/v1/templates' && method === 'GET') return json(TPLS)
+    if (path === '/api/v1/digests/plan-groups') return json({
+      total: 1, per_plan: 5,
+      items: [{
+        plan_id: 11, plan_name: '核心交易日报', is_deleted: false, target_type: 'templates',
+        total: 1, latest: PLAN_RUNS.items[0], recent: PLAN_RUNS.items,
+      }],
+    })
     if (path.startsWith('/api/v1/digests') && url.includes('scope=plan')) return json(PLAN_RUNS)
     if (path.startsWith('/api/v1/digests')) return json({ total: 0, items: [] })
     if (path === '/api/v1/inspections/tasks') return json({ items: [], total: 0 })
@@ -153,35 +160,71 @@ test('PL4 旧路由重定向：/schedules 兼容跳转计划页', async ({ page 
   await expect(page).toHaveURL(/\/plans/)
 })
 
-test('PL7 计划报告表：显示计划名快照，表头支持排序与筛选', async ({ page }) => {
+test('PL7 计划报告：按计划分组展示历史标签、展开近期报告、切换平铺并排序筛选', async ({ page }) => {
   await mockApi(page, {})
+  const CURRENT_RUN = {
+    id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
+    date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+    total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
+    status: 'success', created_at: '2026-09-08T18:30:30',
+  }
+  const HISTORY_RUN = {
+    id: 22, period_type: 'weekly', plan_id: 99, plan_name: '已归档历史任务',
+    date_start: '2026-09-01T00:00:00', date_end: '2026-09-07T18:30:00',
+    total_reports: 1, total_hosts: 8, total_issues: 1, overall_avg_score: 70,
+    status: 'success', created_at: '2026-09-07T18:30:30',
+  }
+  await page.route(/\/api\/v1\/digests\/plan-groups/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: 2,
+      per_plan: 5,
+      items: [
+        {
+          plan_id: 11, plan_name: '核心交易日报', is_deleted: false, target_type: 'templates',
+          total: 1, latest: CURRENT_RUN, recent: [CURRENT_RUN],
+        },
+        {
+          plan_id: 99, plan_name: '已归档历史任务', is_deleted: true, target_type: '',
+          total: 1, latest: HISTORY_RUN, recent: [HISTORY_RUN],
+        },
+      ],
+    }) }),
+  )
   await page.route(/\/api\/v1\/digests\?scope=plan/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       total: 2,
-      items: [
-        {
-          id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
-          date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
-          total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
-          status: 'success', created_at: '2026-09-08T18:30:30',
-        },
-        {
-          id: 22, period_type: 'weekly', plan_id: 99, plan_name: '已归档历史任务',
-          date_start: '2026-09-01T00:00:00', date_end: '2026-09-07T18:30:00',
-          total_reports: 1, total_hosts: 8, total_issues: 1, overall_avg_score: 70,
-          status: 'success', created_at: '2026-09-07T18:30:30',
-        },
-      ],
+      items: [CURRENT_RUN, HISTORY_RUN],
     }) }),
   )
   await login(page)
   await page.goto('/reports')
   const table = page.locator('.el-table').first()
+  const groupRows = page.locator('tr.plan-group-row')
+  await expect(groupRows).toHaveCount(2)
+
+  // 分组视图：已删除计划保留分组，显示计划名称快照与「历史计划」标签
+  await expect(table.getByText('已归档历史任务')).toBeVisible()
+  await expect(table.getByText('历史计划', { exact: true })).toBeVisible()
+  await expect(page.getByText('计划#')).toHaveCount(0)
+
+  // 展开分组显示该计划近期报告
+  await groupRows.filter({ hasText: '核心交易日报' }).click()
+  const panel = page.locator('.group-expand-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.el-table__row')).toHaveCount(1)
+  await expect(panel.locator('.el-table__row')).toContainText('86')
+
+  // 「隐藏历史计划」默认不勾选，勾选后仅保留当前计划分组
+  await page.getByText('隐藏历史计划').click()
+  await expect(groupRows).toHaveCount(1)
+  await page.getByText('隐藏历史计划').click()
+  await expect(groupRows).toHaveCount(2)
+
+  // 切换平铺列表：表头支持排序与筛选
+  await page.getByText('平铺列表', { exact: true }).click()
   const rows = table.locator('.el-table__body-wrapper .el-table__row')
   await expect(rows).toHaveCount(2)
-  // 已删除计划的历史报告显示生成时的计划名快照，而非「计划#99」
   await expect(table.getByText('已归档历史任务')).toBeVisible()
-  await expect(page.getByText('计划#')).toHaveCount(0)
 
   // 得分列点击两次 → 降序：86 在前，70 在后
   await table.locator('th', { hasText: '得分' }).click()

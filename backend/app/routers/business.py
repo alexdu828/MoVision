@@ -15,39 +15,29 @@ DAG 校验拒绝成环；状态不落库，渲染时从巡检结果经传播引�
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import (
-    BizChain, BizNode, BizEdge, InspectionResult, InspectionTask, Severity, TaskStatus,
+    BizChain, BizNode, BizEdge, InspectionResult,
 )
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
 from app.schemas.schemas import BizChainCreate, BizChainOut, BizChainSave, BizChainDetail
 from app.zabbix.client import ItemService
-from app.services.biz_propagation import (
-    SEV_RANK, detect_cycle, propagate, chain_status, score_to_severity,
-)
-from app.services.health_scorer import SEVERITY_SCORE
+from app.services import chain_state as cs
+from app.services.biz_propagation import detect_cycle, chain_status
 
 router = APIRouter()
-
-_SEV_VALUE = {s.value: s for s in Severity}
-
-
-def _sev_str(s) -> str:
-    return s.value if isinstance(s, Severity) else str(s)
 
 
 def _collect_host_ids(nodes: list[BizNode]) -> set[int]:
     """全部需取结果的主机 id：设备节点 + 绑定主机的应用节点。"""
-    return {n.host_id for n in nodes if n.host_id is not None}
+    return cs.collect_host_ids(nodes)
 
 
 def _need_legacy_app_results(nodes: list[BizNode]) -> bool:
     """存在旧版兼容应用节点（无 host_id 或 app_items 空）才需全局结果。"""
-    return any(n.node_type == "application" and (n.host_id is None or not n.app_items)
-               for n in nodes)
+    return cs.need_legacy_app_results(nodes)
 
 
 def _get_chain_or_404(db: Session, chain_id: int) -> BizChain:
@@ -60,179 +50,60 @@ def _get_chain_or_404(db: Session, chain_id: int) -> BizChain:
 # ─── 信号采集（批量，避免 N+1）─────────────────────────────
 
 def _latest_results_by_host(db: Session, host_ids: set[int]) -> dict[int, list[InspectionResult]]:
-    """每主机最近 completed 任务的结果：一次聚合取各主机最新任务 id，再一次取结果。"""
-    if not host_ids:
-        return {}
-    sub = (
-        db.query(InspectionResult.host_id, func.max(InspectionTask.id).label("task_id"))
-        .join(InspectionTask, InspectionResult.task_id == InspectionTask.id)
-        .filter(InspectionTask.status == TaskStatus.COMPLETED,
-                InspectionTask.trigger_type != "test",
-                InspectionResult.host_id.in_(host_ids))
-        .group_by(InspectionResult.host_id)
-        .subquery()
-    )
-    rows = (
-        db.query(InspectionResult)
-        .join(sub, (InspectionResult.task_id == sub.c.task_id)
-                   & (InspectionResult.host_id == sub.c.host_id))
-        .all()
-    )
-    out: dict[int, list[InspectionResult]] = {}
-    for r in rows:
-        out.setdefault(r.host_id, []).append(r)
-    return out
+    """每主机最近 completed 设备任务的结果（兼容包装）。"""
+    return cs.latest_device_results_by_host(db, host_ids)[0]
 
 
 def _latest_app_results(db: Session) -> list[InspectionResult]:
-    """旧版兼容：应用节点无 host_id 或 app_items 空时，取全局最近 completed 任务结果按 type+item_key 匹配。"""
-    task = (
-        db.query(InspectionTask)
-        .filter(InspectionTask.status == TaskStatus.COMPLETED,
-                InspectionTask.trigger_type != "test")
-        .order_by(InspectionTask.id.desc())
-        .first()
-    )
-    if not task:
-        return []
-    return db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
-
-
-# Zabbix trigger severity → 本系统 severity（0未分类/1信息→healthy，2警告→warning，
-# 3一般→error，4严重/5灾难→critical）
-_ZBX_SEV_MAP = {0: "healthy", 1: "healthy", 2: "warning", 3: "error", 4: "critical", 5: "critical"}
+    """旧版兼容：全局最近 completed 设备任务结果（兼容包装）。"""
+    return cs.latest_device_task_results(db)
 
 
 async def _live_app_signals(nodes: list[BizNode]) -> dict[int, dict[str, str]]:
-    """应用节点监控项的 Zabbix 实时状态（巡检未覆盖时的信号源）。
+    """应用节点监控项的 Zabbix 实时状态（与业务巡检共用 chain_state 实现）。"""
+    return await cs.live_signals_for_nodes(nodes, get_zabbix_client)
 
-    按 app_items 的 itemid 查关联触发器的当前问题：有活跃 problem 取最严重 severity，
-    无 problem = healthy（触发器未告警）。返回 {host_id: {item_key: severity}}。
-    Zabbix 不可达静默降级为空（状态回退巡检结果/unknown，不阻断页面）。
-    """
-    app_nodes = [n for n in nodes if n.node_type == "application" and n.host_id and n.app_items]
-    if not app_nodes:
-        return {}
-    itemids: set[str] = set()
-    key_by_itemid: dict[str, str] = {}
-    host_by_itemid: dict[str, int] = {}
-    for n in app_nodes:
-        for it in n.app_items:
-            iid = str(it.get("itemid", ""))
-            key = it.get("key_", "")
-            if iid and key:
-                itemids.add(iid)
-                key_by_itemid[iid] = key
-                host_by_itemid[iid] = n.host_id
-    if not itemids:
-        return {}
-    try:
-        async with await get_zabbix_client() as client:
-            triggers = await client.call("trigger.get", {
-                "output": ["triggerid", "priority", "value"],
-                "itemids": sorted(itemids),
-                "selectItems": ["itemid"],
-                "active": True,
-            })
-            problem_tids = [t["triggerid"] for t in triggers if str(t.get("value")) == "1"]
-            sev_by_tid: dict[str, int] = {}
-            if problem_tids:
-                problems = await client.call("problem.get", {
-                    "output": ["objectid", "severity"],
-                    "objectids": problem_tids,
-                    "recent": False,
-                    "limit": 1000,
-                })
-                for p in problems:
-                    tid = str(p.get("objectid", ""))
-                    sev = int(p.get("severity", 0))
-                    sev_by_tid[tid] = max(sev_by_tid.get(tid, 0), sev)
-            out: dict[int, dict[str, str]] = {}
-            # 有触发器覆盖的项初始化为 healthy（触发器存在但未告警=正常）；
-            # 无触发器覆盖的项不置位（保持 unknown，无监控≠正常）
-            for t in triggers:
-                tid = str(t.get("triggerid", ""))
-                sev = _ZBX_SEV_MAP.get(sev_by_tid[tid], "healthy") if tid in sev_by_tid else "healthy"
-                for it in t.get("items") or []:
-                    iid = str(it.get("itemid", ""))
-                    key = key_by_itemid.get(iid)
-                    hid = host_by_itemid.get(iid)
-                    if key and hid is not None:
-                        cur = out.setdefault(hid, {}).get(key)
-                        if cur is None or SEV_RANK.get(sev, -1) > SEV_RANK.get(cur, -1):
-                            out[hid][key] = sev
-            return out
-    except Exception:
-        return {}
 
 def _build_signals(nodes: list[BizNode],
                    host_results: dict[int, list[InspectionResult]],
                    app_results: list[InspectionResult],
-                   live_signals: dict[int, dict[str, str]] | None = None) -> dict[int, dict]:
-    """节点 → 传播引擎信号 {severity, score, items}（items 为逐监控项 severity）。"""
-    app_index: dict[tuple[str, str], list[str]] = {}
-    for r in app_results:
-        app_index.setdefault((r.check_type, r.item_key or ""), []).append(_sev_str(r.severity))
-    signals: dict[int, dict] = {}
-    for n in nodes:
-        if n.node_type == "device":
-            rs = host_results.get(n.host_id) if n.host_id is not None else None
-            if rs:
-                score = sum(SEVERITY_SCORE.get(r.severity, 50) for r in rs) / len(rs)
-                signals[n.id] = {"severity": score_to_severity(score), "score": score,
-                                 "items": {r.item_key: _sev_str(r.severity)
-                                           for r in rs if r.item_key}}
-            else:
-                signals[n.id] = {"severity": "unknown", "score": None, "items": {}}
-        elif n.host_id is not None and n.app_items:
-            # 应用节点绑定主机：信号双源——巡检结果（模板覆盖的项）+ Zabbix 实时触发器状态
-            # （巡检未覆盖的项）。逐监控项取两源最严重；无任一源 = unknown。
-            rs = host_results.get(n.host_id) or []
-            by_key: dict[str, list[str]] = {}
-            for r in rs:
-                if r.item_key:
-                    by_key.setdefault(r.item_key, []).append(_sev_str(r.severity))
-            live = (live_signals or {}).get(n.host_id, {})
-            items: dict[str, str] = {}
-            for it in n.app_items:
-                key = it.get("key_", "")
-                if not key:
-                    continue
-                cands = list(by_key.get(key) or [])
-                if key in live:
-                    cands.append(live[key])
-                if cands:
-                    items[key] = max(cands, key=lambda s: SEV_RANK.get(s, -1))
-            worst = max(items.values(), key=lambda s: SEV_RANK.get(s, -1), default="unknown")
-            signals[n.id] = {"severity": worst, "score": None, "items": items}
-        else:
-            # 旧版兼容：无 host_id 或 app_items 空，回退 checks 全局 type+item_key 匹配
-            worst = "unknown"
-            for c in n.checks or []:
-                for sev in app_index.get((c.get("type", ""), c.get("item_key", "")), []):
-                    if SEV_RANK.get(sev, -1) > SEV_RANK.get(worst, -1):
-                        worst = sev
-            signals[n.id] = {"severity": worst, "score": None, "items": {}}
-    return signals
+                   live_signals: dict[int, dict[str, str]] | None = None,
+                   node_results_by_node: dict[int, list[InspectionResult]] | None = None) -> dict[int, dict]:
+    return cs.build_signals(nodes, host_results, app_results, live_signals,
+                            node_results_by_node=node_results_by_node)
+
+
+def _chain_task_context(db: Session, chains: list[BizChain]):
+    """批量取各链最新 business 任务及其按节点分组结果。"""
+    chain_tasks = cs.latest_business_tasks_by_chain(db, [c.id for c in chains])
+    task_results = cs.results_by_node_for_tasks(db, {t.id for t in chain_tasks.values()})
+    return chain_tasks, task_results
 
 
 def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
                    host_results: dict[int, list[InspectionResult]],
                    app_results: list[InspectionResult],
-                   live_signals: dict[int, dict[str, str]] | None = None) -> tuple[dict, dict[int, dict]]:
-    """返回 (链状态, 每节点状态 dict)。"""
-    signals = _build_signals(nodes, host_results, app_results, live_signals)
-    node_dicts = [{"id": n.id, "node_type": n.node_type} for n in nodes]
-    edge_dicts = [{"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
-                   "item_links": e.item_links or []}
-                  for e in db.query(BizEdge).filter(BizEdge.chain_id == chain.id).all()]
-    states = propagate(node_dicts, edge_dicts, signals)
-    status = chain_status(states, chain.root_node_ids or [])
-    node_states = {
-        nid: {"base": st.base, "final": st.final, "blame_path": st.blame_path, "score": st.score}
-        for nid, st in states.items()
-    }
-    return status, node_states
+                   live_signals: dict[int, dict[str, str]] | None = None,
+                   chain_task=None, task_node_results: dict[int, list[InspectionResult]] | None = None,
+                   device_task_ids: dict[int, int] | None = None) -> tuple[dict, dict[int, dict]]:
+    """返回 (链状态, 每节点状态 dict)。
+
+    设备节点优先采用该链最新 business 任务的节点级结果（且不早于该主机最新设备任务），
+    与业务链报告同源；应用节点始终使用最近设备巡检结果 + Zabbix 实时信号。
+    """
+    node_results = None
+    if chain_task is not None and task_node_results is not None:
+        chosen: dict[int, list[InspectionResult]] = {}
+        for n in nodes:
+            if n.node_type != "device":
+                continue
+            latest_dev = (device_task_ids or {}).get(n.host_id, -1) if n.host_id is not None else -1
+            if chain_task.id >= latest_dev:
+                chosen[n.id] = task_node_results.get(n.id, [])
+        if chosen:
+            node_results = chosen
+    return cs.evaluate_chain(db, chain, nodes, host_results, app_results,
+                             live_signals, node_results_by_node=node_results)
 
 
 def _node_out(n: BizNode, state: dict) -> dict:
@@ -282,13 +153,19 @@ async def list_chains(
     nodes_by_chain: dict[int, list[BizNode]] = {}
     for n in nodes:
         nodes_by_chain.setdefault(n.chain_id, []).append(n)
-    host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
+    host_results, dev_task_ids = cs.latest_device_results_by_host(
+        db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
     live = await _live_app_signals(nodes)
+    chain_tasks, task_results = _chain_task_context(db, chains)
     out = []
     for c in chains:
         cnodes = nodes_by_chain.get(c.id, [])
-        status, _ = _compute_chain(db, c, cnodes, host_results, app_results, live)
+        ct = chain_tasks.get(c.id)
+        status, _ = _compute_chain(
+            db, c, cnodes, host_results, app_results, live,
+            chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
+            device_task_ids=dev_task_ids)
         out.append(_chain_out(c, len(cnodes), status))
     return out
 
@@ -318,10 +195,16 @@ async def get_chain(
     """链详情：定义 + 每节点现算状态。"""
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
+    host_results, dev_task_ids = cs.latest_device_results_by_host(
+        db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
     live = await _live_app_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
+    chain_tasks, task_results = _chain_task_context(db, [chain])
+    ct = chain_tasks.get(chain.id)
+    status, node_states = _compute_chain(
+        db, chain, nodes, host_results, app_results, live,
+        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
+        device_task_ids=dev_task_ids)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -429,10 +312,16 @@ async def save_chain(
     db.commit()
     db.refresh(chain)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
+    host_results, dev_task_ids = cs.latest_device_results_by_host(
+        db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
     live = await _live_app_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
+    chain_tasks, task_results = _chain_task_context(db, [chain])
+    ct = chain_tasks.get(chain.id)
+    status, node_states = _compute_chain(
+        db, chain, nodes, host_results, app_results, live,
+        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
+        device_task_ids=dev_task_ids)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -461,10 +350,16 @@ async def get_chain_status(
     """轻量状态刷新（画布轮询用）：链状态 + 每节点状态。"""
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).all()
-    host_results = _latest_results_by_host(db, _collect_host_ids(nodes))
+    host_results, dev_task_ids = cs.latest_device_results_by_host(
+        db, _collect_host_ids(nodes))
     app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
     live = await _live_app_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, host_results, app_results, live)
+    chain_tasks, task_results = _chain_task_context(db, [chain])
+    ct = chain_tasks.get(chain.id)
+    status, node_states = _compute_chain(
+        db, chain, nodes, host_results, app_results, live,
+        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
+        device_task_ids=dev_task_ids)
     return {**status, "nodes": node_states}
 
 

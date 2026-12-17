@@ -20,77 +20,18 @@ from app.models.models import (
     InspectionTemplate, Severity, TaskStatus,
 )
 from app.routers.auth import get_zabbix_client
-from app.services.biz_propagation import SEV_RANK
 from app.services.health_scorer import HealthScorer
 from app.services.inspector import InspectionEngine
 from app.zabbix.client import HostService, ItemService, HistoryService, ZabbixClient
 
 logger = logging.getLogger(__name__)
 
-# Zabbix trigger severity → 本系统 severity（与 business._live_app_signals 同口径）
-_ZBX_SEV_MAP = {0: "healthy", 1: "healthy", 2: "warning", 3: "error", 4: "critical", 5: "critical"}
-
-
-def _sev_str(s) -> str:
-    return s.value if isinstance(s, Severity) else str(s)
-
-
+# Zabbix trigger severity → 本系统 severity 及实时信号采集统一由 chain_state 提供
 async def _live_app_signals(client: ZabbixClient, nodes: list[BizNode]) -> dict[int, dict[str, str]]:
-    """应用节点监控项的 Zabbix 实时触发器状态：{host_id: {item_key: severity}}。
-
-    有活跃 problem 取最严重 severity；触发器存在但未告警 = healthy；
-    无触发器覆盖的项不置位（保持 unknown，无监控≠正常）。
-    Zabbix 调用异常静默降级为空（应用节点结果落 unknown，不阻断整链）。
-    """
-    app_nodes = [n for n in nodes if n.node_type == "application" and n.host_id and n.app_items]
-    if not app_nodes:
-        return {}
-    itemids: set[str] = set()
-    key_by_itemid: dict[str, str] = {}
-    host_by_itemid: dict[str, int] = {}
-    for n in app_nodes:
-        for it in n.app_items:
-            iid = str(it.get("itemid", ""))
-            key = it.get("key_", "")
-            if iid and key:
-                itemids.add(iid)
-                key_by_itemid[iid] = key
-                host_by_itemid[iid] = n.host_id
-    if not itemids:
-        return {}
+    """应用节点监控项的 Zabbix 实时触发器状态（与业务画布共用同一实现）。"""
+    from app.services.chain_state import fetch_live_app_signals
     try:
-        triggers = await client.call("trigger.get", {
-            "output": ["triggerid", "priority", "value"],
-            "itemids": sorted(itemids),
-            "selectItems": ["itemid"],
-            "active": True,
-        })
-        problem_tids = [t["triggerid"] for t in triggers if str(t.get("value")) == "1"]
-        sev_by_tid: dict[str, int] = {}
-        if problem_tids:
-            problems = await client.call("problem.get", {
-                "output": ["objectid", "severity"],
-                "objectids": problem_tids,
-                "recent": False,
-                "limit": 1000,
-            })
-            for p in problems:
-                tid = str(p.get("objectid", ""))
-                sev = int(p.get("severity", 0))
-                sev_by_tid[tid] = max(sev_by_tid.get(tid, 0), sev)
-        out: dict[int, dict[str, str]] = {}
-        for t in triggers:
-            tid = str(t.get("triggerid", ""))
-            sev = _ZBX_SEV_MAP.get(sev_by_tid[tid], "healthy") if tid in sev_by_tid else "healthy"
-            for it in t.get("items") or []:
-                iid = str(it.get("itemid", ""))
-                key = key_by_itemid.get(iid)
-                hid = host_by_itemid.get(iid)
-                if key and hid is not None:
-                    cur = out.setdefault(hid, {}).get(key)
-                    if cur is None or SEV_RANK.get(sev, -1) > SEV_RANK.get(cur, -1):
-                        out[hid][key] = sev
-        return out
+        return await fetch_live_app_signals(client, nodes)
     except Exception as e:
         logger.warning(f"[biz] 应用节点实时信号采集失败（已降级 unknown）: {e}")
         return {}

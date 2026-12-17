@@ -363,19 +363,23 @@ def test_chain_report_impact_shared_hosts(db, fake_zx):
     assert "清算服务" in d.ai_overview      # 降级文案含影响面
 
 
-def test_chain_report_scheduled_reuses_window_task(db, fake_zx):
-    """调度触发：窗口内已有 completed business 任务 → 复用不重跑。"""
+def test_chain_report_scheduled_executes_fresh_task(db, fake_zx):
+    """调度触发：不复用窗口旧任务，现场执行业务巡检形成当前快照并标注口径。"""
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
-    # v1.10.1 M2：daily 窗口=前一自然日 → 任务种在 9/7（now=9/8 18:30 发送）
-    _biz_task(db, chain, datetime(2026, 9, 7, 17, 30), [
-        (dev, 10, Severity.CRITICAL, CPU_KEY),
-        (app, 20, Severity.CRITICAL, APP_KEY),
+    # 窗口内旧任务为全健康；现场巡检桩为 critical → 报告必须反映新任务
+    old = _biz_task(db, chain, datetime(2026, 9, 7, 17, 30), [
+        (dev, 10, Severity.HEALTHY, CPU_KEY),
+        (app, 20, Severity.HEALTHY, APP_KEY),
     ])
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30)))
+    tasks = (db.query(InspectionTask)
+             .filter(InspectionTask.scope == "business").order_by(InspectionTask.id).all())
+    assert len(tasks) == 2 and tasks[-1].id > old.id
+    assert tasks[-1].trigger_type == "scheduled"
     assert d is not None and d.overall_avg_score == 0
-    # 未新增执行（仍只有造的那条）
-    assert db.query(InspectionTask).filter(InspectionTask.scope == "business").count() == 1
+    assert f"业务巡检任务 #{tasks[-1].id}" in d.report_html
+    assert "业务巡检快照" in d.report_html and "画布展示实时状态" in d.report_html
 
 
 def test_chain_report_scheduled_no_task_executes(db, fake_zx):
@@ -389,7 +393,7 @@ def test_chain_report_scheduled_no_task_executes(db, fake_zx):
 
 
 def test_chain_report_ignores_device_scope_task_with_same_chain(db, fake_zx):
-    """业务链报告只复用 scope=business 任务，不得误用同 chain_id 的设备任务。"""
+    """业务链报告只执行 scope=business 任务，不得误用同 chain_id 的设备任务。"""
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
     finished = datetime(2026, 9, 7, 17, 0)
@@ -415,6 +419,24 @@ def test_chain_report_duplicate_skip_and_manual_override(db, fake_zx):
     d2 = _run(generate_plan_report(db, plan, now=now, manual=True))
     assert d2 is not None
     assert db.query(DigestReport).filter(DigestReport.plan_id == plan.id).count() == 1
+
+
+def test_canvas_and_chain_report_same_state_after_generation(db, fake_zx, monkeypatch):
+    """同一时刻：报告生成后，画布与报告节点状态/链状态/服务分一致。"""
+    from app.routers import business as biz
+    chain, dev, app = _two_node_chain(db)
+    plan = _mk_plan(db, chain)
+
+    async def factory(user=None):
+        return fake_zx
+    monkeypatch.setattr(biz, "get_zabbix_client", factory)
+
+    d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
+    st = _run(biz.get_chain_status(chain.id, db=db, user=None))
+    canvas_states = {nid: s["final"] for nid, s in st["nodes"].items()}
+    report_states = {r["node_id"]: r["status"] for r in d.trend_json}
+    assert canvas_states == report_states == {dev.id: "critical", app.id: "critical"}
+    assert st["status"] == "critical" and st["score"] == d.overall_avg_score == 0
 
 
 def test_chain_report_healthy_chain(db, fake_zx):

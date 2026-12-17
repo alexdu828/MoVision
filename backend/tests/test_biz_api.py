@@ -68,8 +68,10 @@ def _edge(s, t, strength="strong", eid=None):
     return dict(id=eid, source_id=s, target_id=t, strength=strength)
 
 
-def _result(db, task_id, host_id, severity, check_type="cpu_usage", item_key="system.cpu.util"):
+def _result(db, task_id, host_id, severity, check_type="cpu_usage",
+            item_key="system.cpu.util", node_id=None):
     r = InspectionResult(task_id=task_id, host_id=host_id, host_name=f"host{host_id}",
+                         node_id=node_id,
                          check_type=check_type, check_name=check_type, item_key=item_key,
                          severity=severity)
     db.add(r)
@@ -233,6 +235,64 @@ def test_device_host_score_from_latest_completed_task(db):
     assert st["nodes"][dev_id]["score"] == 100.0
     assert st["nodes"][dev_id]["final"] == "healthy"
     assert st["status"] == "healthy"
+
+
+def test_canvas_device_nodes_use_latest_business_task_node_results(db):
+    """同主机多设备节点：优先取本链最新 business 任务的节点级结果，互不串扰。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "设备A", host_id=7), _node(-2, "设备B", host_id=7)],
+        "edges": [], "root_node_ids": [-1, -2],
+    })
+    a_id, b_id = detail["nodes"][0]["id"], detail["nodes"][1]["id"]
+    _task(db, 1)
+    _result(db, 1, 7, Severity.CRITICAL)
+    biz_task = InspectionTask(id=2, template_name="支付服务", scope="business",
+                              chain_id=c["id"], status=TaskStatus.COMPLETED,
+                              trigger_type="manual")
+    db.add(biz_task)
+    db.commit()
+    _result(db, 2, 7, Severity.CRITICAL, node_id=a_id)
+    _result(db, 2, 7, Severity.HEALTHY, node_id=b_id)
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][a_id]["final"] == "critical"
+    assert st["nodes"][b_id]["final"] == "healthy" and st["nodes"][b_id]["score"] == 100.0
+
+
+def test_canvas_falls_back_to_newer_device_task(db):
+    """business 快照之后完成的设备任务更新时，画布回退到最新设备结果。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "设备A", host_id=7)], "edges": [], "root_node_ids": [-1],
+    })
+    node_id = detail["nodes"][0]["id"]
+    biz_task = InspectionTask(id=1, template_name="支付服务", scope="business",
+                              chain_id=c["id"], status=TaskStatus.COMPLETED,
+                              trigger_type="manual")
+    db.add(biz_task)
+    db.commit()
+    _result(db, 1, 7, Severity.CRITICAL, node_id=node_id)
+    _task(db, 2)
+    _result(db, 2, 7, Severity.HEALTHY)
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][node_id]["final"] == "healthy" and st["nodes"][node_id]["score"] == 100.0
+
+
+def test_canvas_device_node_ignores_app_item_results(db):
+    """同主机应用节点 app_item 结果不污染设备节点主机分。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "设备", host_id=7),
+                  _node(-2, "应用", "application", host_id=7, app_items=[
+                      {"itemid": "1", "key_": "svc.port", "name": "端口"}])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    dev_id = detail["nodes"][0]["id"]
+    _task(db, 1)
+    _result(db, 1, 7, Severity.HEALTHY)
+    _result(db, 1, 7, Severity.CRITICAL, check_type="app_item", item_key="svc.port")
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][dev_id]["final"] == "healthy" and st["nodes"][dev_id]["score"] == 100.0
 
 
 def test_critical_propagates_to_app_root(db):

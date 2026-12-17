@@ -17,11 +17,15 @@ def device_task_conditions() -> tuple:
     )
 
 
-def business_task_conditions(chain_id: int) -> tuple:
-    """业务链维度报告的公共过滤条件（不含时间窗）。"""
+def business_scope_conditions() -> tuple:
+    """业务链维度任务的基础条件（不含链与时间窗）。"""
     return (
         InspectionTask.scope == "business",
-        InspectionTask.chain_id == chain_id,
         InspectionTask.status == TaskStatus.COMPLETED,
         InspectionTask.trigger_type != "test",
     )
+
+
+def business_task_conditions(chain_id: int) -> tuple:
+    """业务链维度报告的公共过滤条件（不含时间窗）。"""
+    return (*business_scope_conditions(), InspectionTask.chain_id == chain_id)

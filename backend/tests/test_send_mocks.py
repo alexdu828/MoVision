@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -10,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models.models import (
-    DigestReport, ReportPlan, SystemSetting,
+    AuditLog, DigestReport, ReportPlan, SystemSetting,
 )
 from app.services import digest_service as ds
 from app.services.plan_report_service import _send_plan_email
@@ -27,7 +28,7 @@ def db():
         cur.close()
 
     Base.metadata.create_all(engine, tables=[
-        DigestReport.__table__, ReportPlan.__table__, SystemSetting.__table__,
+        AuditLog.__table__, DigestReport.__table__, ReportPlan.__table__, SystemSetting.__table__,
     ])
     s = sessionmaker(bind=engine)()
     yield s
@@ -208,6 +209,105 @@ def test_test_smtp_explicit_tls_overrides_saved_off(db, monkeypatch):
     assert r["success"] is True and seen[-1][8] is False
     r2 = asyncio.run(settings_router.test_smtp(base, user=None, db=db, _r=None))
     assert r2["success"] is True and seen[-1][8] is True
+
+
+def test_settings_persist_smtp_test_email(db):
+    """smtp_test_email 必须在白名单中：保存可落库、GET 可读回（测试发送/任务测试默认收件人依赖它）。"""
+    from app.routers import settings as settings_router
+
+    user = SimpleNamespace(sub="admin")
+    asyncio.run(settings_router.update_settings(
+        {"smtp_test_email": "ops@test.local", "unknown_key": "x"},
+        db=db, user=user, _r=None,
+    ))
+    got = asyncio.run(settings_router.get_settings(db=db, user=user))
+    assert got["smtp_test_email"] == "ops@test.local"
+
+
+def test_test_zabbix_timeout_prefers_request_then_db(db, monkeypatch):
+    """测试连接的表单超时必须生效，未传时才回查库值。"""
+    import httpx
+    from app.routers import settings as settings_router
+
+    captured = []
+
+    class FakeResp:
+        status_code = 200
+        def json(self):
+            return {"result": "7.0"}
+
+    class FakeClient:
+        def __init__(self, **kw):
+            captured.append(kw)
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        async def post(self, *a, **kw):
+            return FakeResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    db.add(SystemSetting(key="zabbix_api_timeout", value="99"))
+    db.commit()
+    base = {"api_url": "http://z.test/api_jsonrpc.php", "api_token": "tok", "verify_ssl": "false"}
+    r = asyncio.run(settings_router.test_zabbix_connection(
+        {**base, "timeout": 7}, user=None, db=db, _r=None))
+    assert r["success"] is True and captured[-1]["timeout"] == 7
+    r2 = asyncio.run(settings_router.test_zabbix_connection(base, user=None, db=db, _r=None))
+    assert r2["success"] is True and captured[-1]["timeout"] == 99
+
+
+def test_test_ai_empty_or_masked_key_falls_back_to_stored(db, monkeypatch):
+    """向导清空/设置页脱敏后的空 Key 必须回查库中真实值，不能直接报「API Key 为空」。"""
+    import app.services.ai.provider as provider_mod
+    import app.services.ai_analyzer as analyzer_mod
+    from app.routers import settings as settings_router
+    from app.services.secret_box import encrypt_setting
+
+    db.add(SystemSetting(key="ai_api_key",
+                         value=encrypt_setting("ai_api_key", "sk-real")))
+    db.commit()
+    seen = {}
+
+    class FakeProvider:
+        def __init__(self, api_url, api_key, model, timeout=60):
+            seen["api_key"] = api_key
+        async def chat_completion_message(self, messages, **opts):
+            return {"content": "OK"}
+
+    class FakeAnalyzer:
+        def __init__(self, **kw):
+            self.kw = kw
+        async def analyze(self, summary, alerts, metrics):
+            return "分析结果"
+        def last_status(self):
+            return {"ok": True}
+
+    monkeypatch.setattr(provider_mod, "OpenAICompatibleProvider", FakeProvider)
+    monkeypatch.setattr(analyzer_mod, "AIAnalyzer", FakeAnalyzer)
+    for key in ("", "******"):
+        r = asyncio.run(settings_router.test_ai_config(
+            {"api_url": "http://ai.test/v1", "api_key": key, "model": "m"},
+            user=None, db=db, _r=None,
+        ))
+        assert r["success"] is True, r
+        assert seen["api_key"] == "sk-real"
+
+
+def test_test_smtp_from_falls_back_to_user(db, monkeypatch):
+    """发件人留空时与真实发送一致回退 SMTP 用户名。"""
+    from app.routers import settings as settings_router
+    from app.services import mailer
+
+    seen = []
+    monkeypatch.setattr(mailer, "deliver_plain", lambda *a, **k: seen.append(a))
+    r = asyncio.run(settings_router.test_smtp(
+        {"host": "smtp.test.local", "port": 587, "from_addr": "",
+         "user": "u@test.local", "password": "", "to_addr": "ops@test.local"},
+        user=None, db=db, _r=None,
+    ))
+    assert r["success"] is True, r
+    assert seen[-1][5] == "u@test.local" and seen[-1][6] == "u@test.local"
 
 
 def test_generate_rejects_daily_and_bad_period(db):

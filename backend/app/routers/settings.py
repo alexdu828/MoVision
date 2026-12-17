@@ -56,6 +56,7 @@ DEFAULT_SETTINGS = {
     "smtp_user": "",
     "smtp_password": "",
     "smtp_from": "",
+    "smtp_test_email": "",
     "smtp_tls_mode": "required",   # required=强制 STARTTLS / off=允许明文（内网无 STARTTLS 网关）
     "wechat_webhook": "",
     "dingtalk_webhook": "",
@@ -334,13 +335,20 @@ async def test_zabbix_connection(
         verify = (str(_v).strip().lower() == "true") if _v not in (None, "") else settings.ZABBIX_VERIFY_SSL
         # M7：校验开启且配置了 CA bundle（自签证书）时，httpx 直接支持证书路径
         verify = settings.ZABBIX_CA_BUNDLE if (verify and settings.ZABBIX_CA_BUNDLE) else verify
-        # 超时与真实业务客户端（get_zabbix_client）同口径：DB > env。
-        # 固定 10s 会在慢链路上误报「测试失败但业务正常」
-        _t = _stored("zabbix_api_timeout")
-        try:
-            timeout = int(_t) if _t else int(settings.ZABBIX_API_TIMEOUT)
-        except (TypeError, ValueError):
-            timeout = 30
+        # 超时优先取表单显式值（页面可能尚未保存），未传/非法再依次回查 DB/env。
+        # 与真实业务客户端（get_zabbix_client）同口径，固定 10s 会在慢链路误报。
+        def _timeout_or_none(v):
+            try:
+                n = int(v)
+                return n if n > 0 else None
+            except (TypeError, ValueError):
+                return None
+        raw_timeout = config.get("timeout")
+        timeout = _timeout_or_none(raw_timeout) if raw_timeout not in (None, "") else None
+        if timeout is None:
+            timeout = _timeout_or_none(_stored("zabbix_api_timeout"))
+        if timeout is None:
+            timeout = _timeout_or_none(settings.ZABBIX_API_TIMEOUT) or 30
         import httpx
         from app.zabbix.client import normalize_api_url
         url = normalize_api_url(api_url)
@@ -406,8 +414,10 @@ async def test_smtp(
     try:
         host = config.get("host", "")
         port = int(config.get("port", 587))
-        from_addr = config.get("from_addr", "")
-        login_user = config.get("user", "") or from_addr
+        raw_user = config.get("user", "")
+        # 与真实发送口径一致：发件人留空时回退登录用户名
+        from_addr = config.get("from_addr", "") or raw_user
+        login_user = raw_user or from_addr
         password = config.get("password", "")
         to_addr = config.get("to_addr", "")
         # 掩码/空密码回查库中已存真实值（与 test-ai 同规则），否则已保存配置下测试必失败
@@ -454,10 +464,10 @@ async def test_ai_config(
         api_url = config.get("api_url", "")
         api_key = config.get("api_key", "")
         model = config.get("model", "")
-        # 前端加载设置时 API Key 会被后端脱敏为占位符（如 ****** / ●●●●●●）；
-        # 若用户未重新输入就直接点「测试连接」，需回查库中真实密钥，
-        # 否则会用占位符去鉴权而必然失败（这正是设置页测试失败、向导里却能通过的原因）。
-        if api_key and set(api_key) <= set("*•") and len(api_key) >= 3:
+        # 前端加载设置时 API Key 会被后端脱敏为占位符（如 ****** / ●●●●●●），
+        # 向导还会把占位符清空；未重新输入就点「测试连接」时须回查库中真实密钥，
+        # 否则会用空值/占位符鉴权而必然失败（与 test-zabbix / ai-models 同规则）。
+        if not api_key or (set(api_key) <= set("*•") and len(api_key) >= 3):
             row = db.query(SystemSetting).filter(SystemSetting.key == "ai_api_key").first()
             if row and row.value:
                 from app.services.secret_box import decrypt_setting

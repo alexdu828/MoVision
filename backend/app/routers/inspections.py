@@ -128,6 +128,7 @@ async def list_tasks(
     template_name: Optional[str] = Query(None, description="模板名称(模糊搜索)"),
     start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
+    date_field: Optional[str] = Query(None, description="日期过滤字段: started(默认) / finished"),
     scope: Optional[str] = Query(None, description="巡检范围: device / business"),
     include_test: bool = Query(False, description="是否包含模板测试记录（默认排除）"),
     limit: int = Query(20, le=100),
@@ -152,16 +153,19 @@ async def list_tasks(
         query = query.filter(InspectionTask.trigger_type == trigger_type)
     if template_name:
         query = query.filter(InspectionTask.template_name.ilike(f"%{template_name}%"))
+    # 报告数据明细按统计口径（finished_at）对齐；其它调用方默认仍按 started_at
+    date_col = (InspectionTask.finished_at if date_field == "finished"
+                else InspectionTask.started_at)
     if start_date:
         try:
             start_dt = datetime.combine(date.fromisoformat(start_date), time.min)
-            query = query.filter(InspectionTask.started_at >= start_dt)
+            query = query.filter(date_col >= start_dt)
         except ValueError:
             pass
     if end_date:
         try:
             end_dt = datetime.combine(date.fromisoformat(end_date), time.max)
-            query = query.filter(InspectionTask.started_at <= end_dt)
+            query = query.filter(date_col <= end_dt)
         except ValueError:
             pass
     total = query.count()

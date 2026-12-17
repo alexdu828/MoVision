@@ -123,6 +123,20 @@ def test_task_list_scope_filter(db):
     assert {t.id for t in res_all["items"]} == {dev.id, biz.id}
 
 
+def test_task_list_date_field_finished_matches_digest_window(db):
+    """报告明细按 finished_at 对齐统计窗口；默认仍按 started_at。"""
+    finished = datetime(2026, 9, 8, 0, 0, 30)
+    task = _mk_task(db, finished=finished)
+    base = dict(template_id=None, schedule_job_id=None, status=None, trigger_type=None,
+                template_name=None, scope="device", include_test=False,
+                limit=20, offset=0, db=db, user=SimpleNamespace())
+    window = dict(start_date="2026-09-08", end_date="2026-09-08", **base)
+    by_finished = _run(list_tasks(date_field="finished", **window))
+    assert [t.id for t in by_finished["items"]] == [task.id]
+    by_started = _run(list_tasks(date_field=None, **window))
+    assert by_started["items"] == []
+
+
 def test_plan_latest_tasks_excludes_business_tasks(db):
     tpl = InspectionTemplate(id=1, name="设备模板", host_group_ids=[1], checks=[])
     db.add(tpl)

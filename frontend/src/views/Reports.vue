@@ -238,19 +238,10 @@
                 <span :style="{ color: scoreColor(row.avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.avg_score ?? '—' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="环比" width="70" align="center">
-              <template #default="{ row }">
-                <span v-if="row.score_delta != null" :style="{ color: row.score_delta > 0 ? 'var(--c-ok)' : row.score_delta < 0 ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace', fontSize: '12px' }">
-                  {{ row.score_delta > 0 ? '+' : '' }}{{ row.score_delta }}
-                </span>
-                <span v-else class="mono">—</span>
-              </template>
-            </el-table-column>
             <el-table-column label="主机" width="55" align="center"><template #default="{ row }"><span class="mono">{{ row.total_hosts || 0 }}</span></template></el-table-column>
             <el-table-column label="问题" width="55" align="center">
               <template #default="{ row }"><span :style="{ color: row.total_issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.total_issues || 0 }}</span></template>
             </el-table-column>
-            <el-table-column label="恢复" width="55" align="center"><template #default="{ row }"><span class="mono" style="color:var(--c-ok)">{{ row.recovered_count || 0 }}</span></template></el-table-column>
             <el-table-column label="" width="40" align="center">
               <template #default="{ row }"><el-button v-if="row.has_html" link size="small" @click.stop="openChildReport(row)" type="primary" title="查看子报告">→</el-button></template>
             </el-table-column>
@@ -268,7 +259,8 @@
     <!-- ─── 报告数据明细抽屉（计划/全局报告统计来源） ─── -->
     <el-drawer v-model="recVisible" :title="recTitle" :size="'min(620px, 96vw)'" direction="rtl" append-to-body>
       <div class="rec-tip">
-        <template v-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」。</template>
+        <template v-if="recKind === 'plan' && recIsChain">该业务链计划报告为生成时刻的节点状态快照。</template>
+        <template v-else-if="recKind === 'plan'">计划报告取「窗口内每模板最近一次成功巡检」。</template>
         <template v-else>统计窗口内全部已完成巡检（含同模板多次）。</template>
       </div>
       <el-alert v-if="recMissing.length" type="error" :closable="false" show-icon style="margin-bottom:10px"
@@ -286,7 +278,7 @@
         <el-table-column label="变化/状态" width="80" align="center">
           <template #default="{ row }">
             <span v-if="row.badgeKind === 'delta'" :style="{ color: (row.badge ?? 0) > 0 ? 'var(--c-ok)' : (row.badge ?? 0) < 0 ? 'var(--c-danger)' : 'var(--c-text-muted)', fontWeight: 600, fontSize: '12px' }">{{ row.badge == null ? '—' : (row.badge > 0 ? '+' : '') + row.badge }}</span>
-            <el-tag v-else size="small" :type="row.badge === 'completed' ? 'success' : row.badge === 'failed' ? 'danger' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
+            <el-tag v-else size="small" :type="row.badge === 'completed' || row.badge === 'healthy' ? 'success' : row.badge === 'failed' || row.badge === 'error' || row.badge === 'critical' ? 'danger' : row.badge === 'warning' ? 'warning' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中', healthy: '正常', warning: '告警', error: '错误', critical: '严重', unknown: '未知' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
@@ -317,10 +309,8 @@ interface DigestChild {
   id: number
   name: string
   avg_score?: number
-  score_delta?: number
   total_hosts?: number
   total_issues?: number
-  recovered_count?: number
   has_html?: boolean
 }
 interface DigestRow {
@@ -386,6 +376,7 @@ const recKind = ref<'plan' | 'global'>('plan')
 const recTitle = ref('')
 const recRows = ref<RecRow[]>([])
 const recMissing = ref<string[]>([])
+const recIsChain = ref(false)
 
 async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
   recKind.value = kind
@@ -394,34 +385,57 @@ async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
   recLoading.value = true
   recRows.value = []
   recMissing.value = []
+  recIsChain.value = false
   try {
     const d = await http.get<unknown, DigestRow>(`/digests/${row.id}`)
     if (kind === 'plan') {
-      // 计划轨：直接消费报告快照 trend_json（含 task_id），零新后端接口；
-      // 缺失 = 计划当前关联模板集 − 报告覆盖集（反推，不依赖存储）
+      // 计划轨：模板计划 trend_json 为 rows；业务链计划为 node_rows（两者字段不同）
       const rows = Array.isArray(d.trend_json) ? d.trend_json as Record<string, unknown>[] : []
       const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
-      recRows.value = rows.map((r) => ({
-        name: String(r.template_name ?? ''), time: String(r.run_at ?? ''),
-        score: num(r.score) ?? num(r.avg_score),
-        issues: num(r.issues) ?? num(r.total_issues),
-        hosts: num(r.hosts) ?? num(r.total_hosts),
-        badge: num(r.delta) ?? num(r.score_delta), badgeKind: 'delta', task_id: num(r.task_id),
-      }))
       const plan = plansList.value.find((p) => p.id === row.plan_id)
-      if (plan) {
-        const covered = new Set(rows.map((r) => String(r.template_name ?? '')))
-        recMissing.value = (plan.template_names || []).filter((n) => !covered.has(n))
+      const isChain = plan?.target_type === 'chain' || rows.some((r) => r.node_id != null && r.template_name == null)
+      recIsChain.value = isChain
+      if (isChain) {
+        recRows.value = rows.map((r) => ({
+          name: String(r.name ?? ''), time: formatShort(String(d.created_at ?? '')),
+          score: num(r.score),
+          issues: num(r.issues),
+          hosts: r.host_id != null ? 1 : 0,
+          badge: String(r.status ?? ''), badgeKind: 'status',
+        }))
+      } else {
+        recRows.value = rows.map((r) => ({
+          name: String(r.template_name ?? ''), time: String(r.run_at ?? ''),
+          score: num(r.score) ?? num(r.avg_score),
+          issues: num(r.issues) ?? num(r.total_issues),
+          hosts: num(r.hosts) ?? num(r.total_hosts),
+          badge: num(r.delta) ?? num(r.score_delta), badgeKind: 'delta', task_id: num(r.task_id),
+        }))
+        if (plan) {
+          const covered = new Set(rows.map((r) => String(r.template_name ?? '')))
+          recMissing.value = (plan.template_names || []).filter((n) => !covered.has(n))
+        }
       }
     } else {
-      // 全局轨：按报告窗口拉全部已完成任务（含同模板多次）。
-      // date_end 为排他边界 [start,end)，查询按 formatRange 口径收口到前一天
+      // 全局轨：按报告窗口统计口径（finished_at）分页拉全部已完成任务（含同模板多次）。
+      // date_end 为排他边界 [start,end)，查询收口到前一天
       const sd = (d.date_start || '').slice(0, 10)
       const ed = endDateParam(d.date_end)
-      const res = await http.get<unknown, { items?: Record<string, unknown>[] }>(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed&scope=device`)
-      const items = res.items ?? []
+      const items: Record<string, unknown>[] = []
+      let offset = 0
+      let total = 0
+      do {
+        const res = await http.get<unknown, { items?: Record<string, unknown>[]; total?: number }>(
+          `/inspections/tasks?limit=100&offset=${offset}&start_date=${sd}&end_date=${ed}&date_field=finished&status=completed&scope=device`,
+        )
+        const batch = res.items ?? []
+        if (!batch.length) break
+        items.push(...batch)
+        offset += batch.length
+        total = typeof res.total === 'number' ? res.total : offset
+      } while (offset < total)
       recRows.value = items.map((t) => ({
-        name: String(t.template_name ?? ''), time: formatShort(String(t.started_at ?? '')),
+        name: String(t.template_name ?? ''), time: formatShort(String(t.finished_at ?? t.started_at ?? '')),
         score: typeof t.overall_score === 'number' ? t.overall_score : undefined,
         issues: Number(t.warning_count || 0) + Number(t.error_count || 0) + Number(t.critical_count || 0),
         hosts: Number(t.total_hosts || 0), badge: String(t.status ?? ''), badgeKind: 'status',

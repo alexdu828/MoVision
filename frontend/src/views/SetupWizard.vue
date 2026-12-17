@@ -151,6 +151,8 @@ async function testZabbix() {
       api_token: form.zabbix_api_token,
       username: form.zabbix_username,
       password: form.zabbix_password,
+      verify_ssl: form.zabbix_verify_ssl,
+      timeout: form.zabbix_api_timeout,
     })
     if (isTestResult(res) && res.success) {
       ElMessage.success('Zabbix 连接成功' + (res.version ? ` (${res.version})` : ''))

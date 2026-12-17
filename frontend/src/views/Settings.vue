@@ -308,10 +308,11 @@ interface LoginLogRow {
   ip_address: string
   status: string
   user_agent?: string
+  fail_reason?: string | null
 }
 interface SettingsPayload {
   zabbix_api_url?: string
-  zabbix_api_timeout?: number
+  zabbix_api_timeout?: number | string
   zabbix_verify_ssl?: string
   zabbix_username?: string
   zabbix_password?: string
@@ -323,16 +324,16 @@ interface SettingsPayload {
   ai_api_key?: string
   ai_model?: string
   ai_provider_preset?: string
-  ai_temperature?: number
-  ai_max_tokens?: number
-  ai_timeout?: number
+  ai_temperature?: number | string
+  ai_max_tokens?: number | string
+  ai_timeout?: number | string
   ai_prompt_overview?: string
   ai_use_overview?: string
   ai_use_suggestions?: string
   wechat_webhook?: string
   dingtalk_webhook?: string
   smtp_host?: string
-  smtp_port?: number
+  smtp_port?: number | string
   smtp_from?: string
   smtp_user?: string
   smtp_password?: string
@@ -469,7 +470,7 @@ function formatTime(t?: string) {
 interface RecipientPreview {
   recipients: string[]
   count: number
-  plans: string[]
+  plans: { plan_id: number; plan_name: string; emails: string[] }[]
   global_supplement: string[]
   sources: { email: string; sources: string[] }[]
 }
@@ -494,6 +495,12 @@ const recipientPreview = ref<RecipientPreview | null>(null)
 const aiUsage = ref<AiUsageData | null>(null)
 // 服务端已存密钥掩码快照：编辑密钥时 blur 留空则恢复占位，避免状态区误显「未设置」
 const savedSecrets = reactive({ zabbix_password: '', zabbix_api_token: '', smtp_password: '', ai_api_key: '' })
+
+function refreshRecipientPreview() {
+  http.get('/digests/recipients')
+    .then((r: unknown) => { recipientPreview.value = r as RecipientPreview })
+    .catch(() => {})
+}
 
 // 三块配置共用一次 GET /settings，按字段分发到各表单
 async function loadAllSettings() {
@@ -521,7 +528,7 @@ async function loadAllSettings() {
   if (res.ai_api_key) ai.ai_api_key = res.ai_api_key
   if (res.ai_model) ai.ai_model = res.ai_model
   if (res.ai_provider_preset) ai.ai_provider_preset = res.ai_provider_preset
-  if (res.ai_temperature) ai.ai_temperature = Number(res.ai_temperature)
+  if (res.ai_temperature !== undefined && res.ai_temperature !== null && res.ai_temperature !== '') ai.ai_temperature = Number(res.ai_temperature)
   if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
   if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
   if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
@@ -537,9 +544,7 @@ async function loadAllSettings() {
   notify.test_email = res.smtp_test_email || ''
   notify.global_recipients = res.global_digest_recipients || ''
   notify.smtp_tls_mode = res.smtp_tls_mode === 'off' ? 'off' : 'required'
-  http.get('/digests/recipients')
-    .then((r: unknown) => { recipientPreview.value = r as RecipientPreview })
-    .catch(() => {})
+  refreshRecipientPreview()
   http.get('/settings/ai-usage')
     .then((r: unknown) => { aiUsage.value = r as AiUsageData })
     .catch(() => {})
@@ -566,6 +571,7 @@ async function testConnection() {
       username: form.zabbix_username,
       password: form.zabbix_password,
       verify_ssl: form.zabbix_verify_ssl,
+      timeout: form.zabbix_api_timeout,
     })
     if (isTestResult(res) && res.success) {
       testResult.value = 'success'
@@ -732,6 +738,7 @@ async function saveNotify() {
       smtp_tls_mode: notify.smtp_tls_mode,
     })
     ElMessage.success('通知设置已保存')
+    refreshRecipientPreview()
   } catch { /* 拦截器已统一提示 */ }
   finally { saving.value = false }
 }

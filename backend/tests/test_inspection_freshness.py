@@ -186,8 +186,8 @@ def test_check_single_host_fresh_item_evaluated():
 
 def test_execute_checks_skips_disabled_hosts(monkeypatch):
     hosts = [
-        {"hostid": "10", "name": "db-01", "status": "1", "interfaces": [{"ip": "10.0.0.1"}]},
-        {"hostid": "11", "name": "db-02-disabled", "status": "0", "interfaces": []},
+        {"hostid": "10", "name": "db-01", "status": "0", "interfaces": [{"ip": "10.0.0.1"}]},
+        {"hostid": "11", "name": "db-02-disabled", "status": "1", "interfaces": []},
     ]
     fake = _FakeZabbixClient(hosts, [_stub_item()])
     monkeypatch.setattr(inspector_mod, "ZabbixClient", lambda **kw: fake)
@@ -198,7 +198,7 @@ def test_execute_checks_skips_disabled_hosts(monkeypatch):
 
 
 def test_execute_checks_all_disabled_returns_empty(monkeypatch):
-    hosts = [{"hostid": "11", "name": "db-02-disabled", "status": "0", "interfaces": []}]
+    hosts = [{"hostid": "11", "name": "db-02-disabled", "status": "1", "interfaces": []}]
     fake = _FakeZabbixClient(hosts, [])
     monkeypatch.setattr(inspector_mod, "ZabbixClient", lambda **kw: fake)
     engine = InspectionEngine("dummy-token")

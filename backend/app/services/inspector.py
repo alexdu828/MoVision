@@ -182,16 +182,17 @@ class InspectionEngine:
                 logger.warning(f"模板 {template.id} 未匹配到任何主机")
                 return []
 
-            # 评审 C1：status≠1（已禁用等）主机不参与监控，其 lastvalue 冻结在历史值，
-            # 纳入评估会产生假"健康"；过滤并记名日志（任务日志可审计）
-            skipped = [h for h in hosts if str(h.get("status", "1")) != "1"]
+            # 评审 C1：Zabbix host.status=0 表示启用/监控中，status=1 表示未监控；
+            # 未监控主机 lastvalue 可能冻结在历史值或为 0，纳入评估会产生假"健康"。
+            # 过滤并记名日志（任务日志可审计）。
+            skipped = [h for h in hosts if str(h.get("status", "0")) != "0"]
             if skipped:
                 names = ", ".join(str(h.get("name") or h.get("host", "?")) for h in skipped[:5])
                 logger.info(
-                    f"模板 {template.id} 跳过 {len(skipped)}/{len(hosts)} 台非启用状态主机"
-                    f"（status≠1，数据冻结不参评）: {names}"
+                    f"模板 {template.id} 跳过 {len(skipped)}/{len(hosts)} 台未监控主机"
+                    f"（status≠0，数据不参评）: {names}"
                 )
-                hosts = [h for h in hosts if str(h.get("status", "1")) == "1"]
+                hosts = [h for h in hosts if str(h.get("status", "0")) == "0"]
             if not hosts:
                 logger.warning(f"模板 {template.id} 匹配的主机均已禁用，无巡检结果")
                 return []

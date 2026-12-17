@@ -1,6 +1,6 @@
 <template>
   <div class="page-container faults-page">
-    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警：统一来源、级别与主机视图，支持主机组筛选、噪音规则、批量 AI 分析与汇总。">
+    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警：统一来源、级别与主机视图，支持筛选、勾选、排序、批量 AI 分析与整体汇总分析。">
       <template #actions>
         <el-button size="small" :loading="loading" @click="loadAll"><el-icon><Refresh /></el-icon>刷新</el-button>
       </template>
@@ -55,6 +55,8 @@
         <div class="panel-card-title">
           <h2>问题清单</h2>
           <span>{{ filteredRows.length }} 条</span>
+          <span v-if="selectedRows.length" class="sel-info">已选 {{ selectedRows.length }} 条</span>
+          <el-button v-if="selectedRows.length" size="small" link type="primary" @click="clearSelection">清空选择</el-button>
         </div>
         <div class="panel-card-tools">
           <el-input v-model="keyword" size="small" clearable placeholder="搜索问题、主机或指标" style="width:220px">
@@ -86,14 +88,18 @@
             title="仅对未被识别为噪音的真实告警做 AI 分析" @click="runAiAll()">
             <el-icon><MagicStick /></el-icon> 全部分析（真实告警）
           </el-button>
-          <el-button size="small" plain @click="aiDrawerVisible = true">
-            <el-icon><Document /></el-icon> 查看汇总
+          <el-button size="small" plain type="primary" :disabled="!summaryTargetRows.length"
+            :title="selectedRows.length ? `对已选的 ${selectedRows.length} 条问题进行整体分析` : `对当前筛选的 ${filteredRows.length} 条问题进行整体分析`"
+            @click="openSummary">
+            <el-icon><Document /></el-icon> 查看汇总（{{ summaryTargetRows.length }}）
           </el-button>
           <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
       </div>
 
-      <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好">
+      <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好"
+        @selection-change="onSelectionChange">
+        <el-table-column type="selection" width="44" />
         <el-table-column type="expand" width="44">
           <template #default="{ row }">
             <div class="issue-detail">
@@ -171,15 +177,15 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="106">
+        <el-table-column label="来源" width="106" sortable :sort-method="sortBySource">
           <template #default="{ row }">
             <el-tag size="small" :type="row.source === 'patrol' ? 'primary' : 'warning'">{{ row.source === 'patrol' ? '巡检报告' : 'Zabbix' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="级别" width="100">
+        <el-table-column label="级别" width="100" sortable :sort-method="sortByLevel">
           <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
         </el-table-column>
-        <el-table-column label="问题描述" min-width="320">
+        <el-table-column label="问题描述" min-width="320" sortable :sort-method="sortByTitle">
           <template #default="{ row }">
             <div class="issue-title">
               {{ row.title }}
@@ -189,7 +195,7 @@
             <div class="issue-sub">{{ row.subtitle }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="主机 / 对象" min-width="190">
+        <el-table-column label="主机 / 对象" min-width="190" sortable :sort-method="sortByHosts">
           <template #default="{ row }">
             <template v-if="row.source === 'patrol'">{{ row.raw.host_name || '—' }}</template>
             <template v-else>
@@ -201,7 +207,7 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="数值 / 次数" width="146">
+        <el-table-column label="数值 / 次数" width="146" sortable :sort-method="sortByValue">
           <template #default="{ row }">
             <template v-if="row.source === 'patrol'">
               <div class="cell-strong">{{ row.raw.current_value }}</div>
@@ -231,48 +237,45 @@
       </div>
     </div>
 
-    <!-- AI 汇总抽屉 -->
-    <el-drawer v-model="aiDrawerVisible" title="AI 分析汇总" size="46%" direction="rtl" append-to-body>
+    <!-- 整体分析汇总抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
+    <el-drawer v-model="aiDrawerVisible" title="整体分析汇总" size="min(560px, 96vw)" direction="rtl" append-to-body>
       <template #header>
-        <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-weight: 600;font-size:16px">AI 分析汇总</span>
-          <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ nonNoiseGroups.length }} 组真实告警{{ noisyGroups.length ? `（已忽略噪音 ${noisyGroups.length} 组）` : '' }}</span>
-          <el-button size="small" plain type="primary" :loading="aiAllLoading"
-            style="margin-left:auto" @click="runAiAll({ staleOnly: true })">
-            <el-icon><Refresh /></el-icon> 刷新过期</el-button>
+        <div class="summary-head">
+          <span class="summary-title">整体分析汇总</span>
+          <span class="summary-sub">{{ summaryScopeText }}</span>
         </div>
       </template>
-      <div v-if="nonNoiseGroups.length" style="display:flex;flex-direction:column;gap:12px">
-        <div v-for="g in nonNoiseGroups" :key="g.name"
-          style="border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;background:var(--c-card)">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-            <span :class="'sev-chip ' + 'sev-' + zabbixLevel(g.severity)">{{ g.severity_label }}</span>
-            <span style="font-size:14px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
-            <span style="font-size:12px;color:var(--c-text-muted)">×{{ g.count }}</span>
-            <el-button v-if="zabbixAiCache[g.name]" size="small" link type="primary"
-              :loading="aiLoading[g.name]" @click="runZabbixAi(g)">
-              <el-icon><Refresh /></el-icon> 刷新</el-button>
-            <el-button v-else size="small" link type="primary" :loading="aiLoading[g.name]"
-              @click="runZabbixAi(g)"><el-icon><MagicStick /></el-icon> AI 分析</el-button>
-          </div>
-          <div v-if="g.hosts && g.hosts.length" style="font-size:12px;color:var(--c-text-muted);margin-bottom:8px">
-            影响主机：{{ g.hosts.map((h: ZabbixProblemHost) => h.name).join('、') }}
-          </div>
-          <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
-            <template v-if="zabbixAiCache[g.name]">
-              <span v-if="!zabbixAiCache[g.name].error" class="ai-badge" style="margin-right:6px">AI</span>
-              <AiSuggestionCard :suggestion="zabbixAiCache[g.name].suggestion"
-                :detail="zabbixAiCache[g.name].detail" variant="card" />
-              <div v-if="!aiCacheConfig.autoTrigger && isStale(g.name)" class="ai-stale-hint">已过期 · 点击刷新</div>
-            </template>
-            <span v-else style="color:var(--c-text-muted)">未分析 · 点右上角「AI 分析」按钮按需分析</span>
+      <div v-if="summaryLoading" class="summary-state" v-loading="true">正在对当前范围生成整体分析…</div>
+      <div v-else-if="summaryError" class="summary-state">
+        <div class="summary-error">{{ summaryError }}</div>
+        <el-button size="small" type="primary" plain @click="refreshSummary">重试</el-button>
+      </div>
+      <template v-else-if="summaryResult">
+        <div class="summary-meta">
+          <div class="summary-meta-row"><span class="summary-meta-label">分析范围</span>{{ summaryScopeText }}</div>
+          <div v-if="summaryResult.stats" class="summary-meta-stats">
+            <span>共 {{ summaryResult.stats.total }} 条</span>
+            <span>严重/高风险 {{ (summaryResult.stats.by_level.crit || 0) + (summaryResult.stats.by_level.high || 0) }}</span>
+            <span>警告 {{ summaryResult.stats.by_level.warn || 0 }}</span>
+            <span>信息 {{ summaryResult.stats.by_level.info || 0 }}</span>
+            <span>巡检 {{ summaryResult.stats.by_source.patrol || 0 }} · Zabbix {{ summaryResult.stats.by_source.zabbix || 0 }}</span>
           </div>
         </div>
-      </div>
-      <div v-else style="color:var(--c-text-muted);font-size:13px;text-align:center;margin-top:40px">暂无真实告警数据，请先刷新</div>
+        <div class="summary-card">
+          <div class="summary-card-head">
+            <span class="ai-badge">AI</span>
+            <span class="summary-card-note">已归并共性问题与根因，不逐条罗列问题清单</span>
+          </div>
+          <AiSuggestionCard :suggestion="summaryResult.suggestion || ''"
+            :detail="summaryResult.detail || null" variant="card" />
+        </div>
+      </template>
+      <div v-else class="summary-state">暂无汇总结果</div>
       <template #footer>
-        <el-button size="small" :loading="aiAllLoading" :disabled="aiAllLoading || !nonNoiseGroups.length"
-          @click="runAiAll()">全部分析（真实告警）</el-button>
+        <el-button size="small" @click="aiDrawerVisible = false">关闭</el-button>
+        <el-button size="small" type="primary" :loading="summaryLoading" @click="refreshSummary">
+          <el-icon><Refresh /></el-icon> 重新生成
+        </el-button>
       </template>
     </el-drawer>
 
@@ -303,7 +306,8 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
-import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup } from '@/api/types'
+import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
+  ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
@@ -503,13 +507,130 @@ const filteredRows = computed(() => {
   })
 })
 
-// ─── Zabbix AI 分析 ───
+// ─── 选择与表头排序（前五列：来源/级别/问题描述/主机对象/数值次数）───
+const selectedRows = ref<UnifiedRow[]>([])
+const summaryTargetRows = computed(() => selectedRows.value.length ? selectedRows.value : filteredRows.value)
+function onSelectionChange(rows: UnifiedRow[]) { selectedRows.value = rows }
+function clearSelection() {
+  tableRef.value?.clearSelection()
+  selectedRows.value = []
+}
+const sourceText = (r: UnifiedRow) => r.source === 'patrol' ? '巡检报告' : 'Zabbix'
+const sortBySource = (a: UnifiedRow, b: UnifiedRow) => sourceText(a).localeCompare(sourceText(b))
+const sortByLevel = (a: UnifiedRow, b: UnifiedRow) =>
+  (LEVEL_RANK[a.level] ?? 9) - (LEVEL_RANK[b.level] ?? 9) || sortByTitle(a, b)
+const sortByTitle = (a: UnifiedRow, b: UnifiedRow) => a.title.localeCompare(b.title, 'zh-Hans-CN')
+const sortByHosts = (a: UnifiedRow, b: UnifiedRow) => a.hostsText.localeCompare(b.hostsText, 'zh-Hans-CN')
+const rowMetric = (r: UnifiedRow) => Number(r.source === 'patrol' ? (r.raw.alert_count ?? 0) : (r.raw.count ?? 0)) || 0
+const sortByValue = (a: UnifiedRow, b: UnifiedRow) => rowMetric(a) - rowMetric(b) || sortByTitle(a, b)
+watch(filteredRows, (rows) => {
+  if (!selectedRows.value.length) return
+  const visible = new Set(rows.map((r) => r.key))
+  if (selectedRows.value.some((r) => !visible.has(r.key))) clearSelection()
+})
+
+// ─── 整体汇总（查看汇总）：分析已选问题，未选时分析当前筛选结果 ───
+const aiDrawerVisible = ref(false)
+const summaryLoading = ref(false)
+const summaryError = ref('')
+const summaryScopeText = ref('')
+const summaryResult = ref<ProblemSummaryResponse | null>(null)
+const summaryCache = new Map<string, { result: ProblemSummaryResponse; ts: number }>()
+let summaryRows: UnifiedRow[] = []
+let summarySeq = 0
+
+function toSummaryItem(row: UnifiedRow): ProblemSummaryItem {
+  const raw = row.raw
+  if (row.source === 'patrol') {
+    const context = [
+      raw.task_name ? `模板：${raw.task_name}` : '',
+      raw.check_name ? `指标：${raw.check_name}` : '',
+    ].filter(Boolean).join(' · ')
+    const value = [
+      raw.current_value != null && raw.current_value !== '' ? `当前值 ${raw.current_value}` : '',
+      raw.alert_count != null ? `近7天出现 ${raw.alert_count} 次` : '',
+    ].filter(Boolean).join(' · ')
+    return {
+      source: 'patrol', title: row.title, level: row.level, level_label: row.levelLabel,
+      hosts: row.hostsText, value, context, time: row.timeText,
+    }
+  }
+  const count = raw.count ?? 1
+  return {
+    source: 'zabbix', title: row.title, level: row.level, level_label: row.levelLabel,
+    hosts: row.hostsText,
+    value: `重复 ×${count}，已确认 ${raw.acknowledgedCount ?? 0}/${count}`,
+    context: `影响主机 ${raw.hosts?.length ?? 0} 台`,
+    time: row.timeText,
+  }
+}
+
+function makeScopeText(rows: UnifiedRow[], selectedMode: boolean) {
+  const patrol = rows.filter((r) => r.source === 'patrol').length
+  const zabbix = rows.length - patrol
+  const prefix = selectedMode ? '已选问题' : '当前筛选结果'
+  return `${prefix} ${rows.length} 条（巡检报告 ${patrol} · Zabbix ${zabbix}）`
+}
+
+async function requestSummary(rows: UnifiedRow[], scope: string, force = false) {
+  const seq = ++summarySeq
+  const items = rows.map(toSummaryItem)
+  const sig = JSON.stringify(items)
+  const cached = summaryCache.get(sig)
+  const ttlMs = Math.max(1, aiCacheConfig.ttlMinutes || 10) * 60_000
+  if (!force && cached && Date.now() - cached.ts <= ttlMs) {
+    summaryScopeText.value = scope
+    summaryResult.value = cached.result
+    summaryError.value = ''
+    summaryLoading.value = false
+    return
+  }
+  summaryScopeText.value = scope
+  summaryLoading.value = true
+  summaryError.value = ''
+  summaryResult.value = null
+  try {
+    const res = await reportAPI.summarizeProblems({ problems: items })
+    if (seq !== summarySeq) return
+    const result: ProblemSummaryResponse = {
+      ...res,
+      suggestion: res.suggestion || res.detail?.summary || 'AI 未返回有效汇总',
+      detail: res.detail || null,
+      stats: res.stats,
+    }
+    summaryResult.value = result
+    summaryCache.set(sig, { result, ts: Date.now() })
+  } catch (e: unknown) {
+    if (seq !== summarySeq) return
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    summaryError.value = (typeof detail === 'string' && detail)
+      ? detail
+      : '整体分析生成失败，请检查系统设置中的 AI 模型配置或稍后重试'
+  } finally {
+    if (seq === summarySeq) summaryLoading.value = false
+  }
+}
+
+function openSummary() {
+  const rows = summaryTargetRows.value.slice()
+  if (!rows.length) {
+    ElMessage.info('当前没有问题可汇总，请先调整筛选条件或选择问题')
+    return
+  }
+  summaryRows = rows
+  aiDrawerVisible.value = true
+  void requestSummary(rows, makeScopeText(rows, selectedRows.value.length > 0))
+}
+function refreshSummary() {
+  if (!summaryRows.length) return
+  void requestSummary(summaryRows, summaryScopeText.value, true)
+}
+
+// ─── Zabbix AI 分析（单条/批量） ───
 const aiLoading = ref<Record<string, boolean>>({})
 const aiAllLoading = ref(false)
 const aiAllDone = ref(0)
 const aiAllTotal = ref(0)
-const aiDrawerVisible = ref(false)
-const aiAnalyzedCount = computed(() => nonNoiseGroups.value.filter((g) => zabbixAiCache[g.name] && !zabbixAiCache[g.name].error).length)
 
 function cacheAiSuccess(id: string, r: ZabbixProblemAIResponse) {
   zabbixAiCache[id] = { suggestion: r.suggestion || 'AI 未返回有效建议', detail: r.detail || null, ts: Date.now() }
@@ -541,7 +662,6 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
   if (!todo.length) {
     if (opts?.staleOnly) ElMessage.info('真实告警中无过期的分析结果')
     else ElMessage.info(skippedNoise ? `所有真实告警均已分析（已跳过 ${skippedNoise} 组噪音）` : '所有问题均已分析')
-    if (!opts?.staleOnly) aiDrawerVisible.value = true
     return
   }
   aiAllLoading.value = true; aiAllTotal.value = todo.length; aiAllDone.value = 0
@@ -563,7 +683,6 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
   } else {
     ElMessage.success(`已完成 ${aiAllTotal.value} 组真实告警的 AI 分析${noiseSuffix}`)
   }
-  aiDrawerVisible.value = true
 }
 
 function maybeAutoTrigger() {
@@ -575,9 +694,8 @@ function maybeAutoTrigger() {
   }
 }
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
-watch(aiDrawerVisible, (v) => { if (v) maybeAutoTrigger() })
 
-const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded: boolean): void } | null>(null)
+const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded: boolean): void; clearSelection(): void } | null>(null)
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
   if (row.source === 'zabbix') runZabbixAi(row.raw as ZabbixGroup)
@@ -604,6 +722,8 @@ async function loadZabbix() {
 async function loadAll() {
   loading.value = true
   patrolError.value = ''
+  clearSelection()
+  summaryCache.clear()
   const [patrolRes, noiseRes, groupsRes] = await Promise.allSettled([
     httpGetRecentIssues(),
     noiseRuleAPI.get(),
@@ -646,19 +766,32 @@ onMounted(loadAll)
 .ai-config-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .ai-config-hint { margin-left: auto; font-size: 12px; color: var(--c-text-muted); }
 .ai-progress { font-size: 12px; color: var(--c-purple); }
+.sel-info { font-size: 12px; color: var(--c-purple); font-weight: 500; }
+.summary-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.summary-title { font-weight: 600; font-size: 16px; color: var(--c-heading); }
+.summary-sub { font-size: 12px; color: var(--c-text-muted); }
+.summary-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--c-text-muted); font-size: 13px; }
+.summary-error { max-width: 420px; color: var(--c-danger); font-size: 13px; line-height: 1.7; text-align: center; word-break: break-all; }
+.summary-meta { margin-bottom: 12px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); font-size: 12px; color: var(--c-text-sub); }
+.summary-meta-row { line-height: 1.7; }
+.summary-meta-label { display: inline-block; margin-right: 8px; color: var(--c-text-muted); }
+.summary-meta-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--c-text-muted); }
+.summary-card { padding: 12px 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
+.summary-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.summary-card-note { font-size: 12px; color: var(--c-text-muted); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }
 .issue-sub { margin-top: 2px; font-size: 12px; color: var(--c-text-muted); line-height: 18px; }
 .mini-badge {
   display: inline-block; margin-left: 6px; padding: 0 6px; height: 18px; line-height: 18px;
-  border-radius: 4px; font-size: 11px; font-weight: 500; vertical-align: middle;
+  border-radius: 0; font-size: 11px; font-weight: 500; vertical-align: middle;
   background: var(--c-warn-soft); color: var(--c-warning-text);
 }
 .mini-badge.noise { background: var(--c-tag-bg); color: var(--c-text-muted); }
 .sev-chip {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
-  border-radius: 4px; font-size: 12px; font-weight: 500; white-space: nowrap;
+  border-radius: 0; font-size: 12px; font-weight: 500; white-space: nowrap;
 }
 .sev-crit { background: var(--c-danger-soft); color: var(--c-danger); }
 .sev-high { background: var(--sev-high-bg); color: var(--sev-high-fg); }
@@ -666,7 +799,7 @@ onMounted(loadAll)
 .sev-info { background: var(--c-tag-bg); color: var(--c-text-sub); }
 .host-pill {
   display: inline-block; margin: 0 4px 2px 0; padding: 0 7px; height: 22px; line-height: 22px;
-  border-radius: 4px; font-size: 12px; background: var(--c-tag-bg); color: var(--c-text-sub);
+  border-radius: 0; font-size: 12px; background: var(--c-tag-bg); color: var(--c-text-sub);
   max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
 }
 .host-pill.more { background: var(--c-blue-soft); color: var(--c-blue-deep); cursor: default; }
@@ -674,7 +807,7 @@ onMounted(loadAll)
 .cell-sub { font-size: 12px; color: var(--c-text-muted); line-height: 18px; margin-top: 2px; }
 
 .issue-detail {
-  background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 8px;
+  background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0;
   padding: 14px 16px; margin: 4px 0;
 }
 .detail-grid {

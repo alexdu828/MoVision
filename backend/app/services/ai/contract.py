@@ -116,6 +116,90 @@ def build_suggestion_messages(problem: dict):
     return system_prompt, user_prompt
 
 
+# ─── 问题清单整体汇总（故障分析「查看汇总」）─────────────────────────
+
+SUMMARY_LEVEL_LABELS = {
+    "crit": "严重/高风险",
+    "high": "错误/较高",
+    "warn": "警告",
+    "info": "信息",
+}
+SUMMARY_SOURCE_LABELS = {
+    "patrol": "巡检报告",
+    "zabbix": "Zabbix 活跃告警",
+}
+MAX_SUMMARY_PROBLEMS = 200
+
+
+def _clip_text(value, limit: int) -> str:
+    """压缩空白并截断，避免模型输入被超长字段/控制字符污染。"""
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return text[:limit]
+
+
+def normalize_summary_problem(raw: dict) -> dict:
+    """把前端问题清单行归一为整体分析输入（兼容巡检问题与 Zabbix 聚合问题）。"""
+    source = _clip_text(raw.get("source"), 20).lower()
+    if source not in SUMMARY_SOURCE_LABELS:
+        source = "zabbix" if source == "zabbix" else "patrol"
+    level = _clip_text(raw.get("level"), 20).lower()
+    if level not in SUMMARY_LEVEL_LABELS:
+        level = "info"
+    return {
+        "source": source,
+        "title": _clip_text(raw.get("title"), 140),
+        "level": level,
+        "level_label": _clip_text(raw.get("level_label"), 20) or SUMMARY_LEVEL_LABELS[level],
+        "hosts": _clip_text(raw.get("hosts"), 140),
+        "value": _clip_text(raw.get("value"), 100),
+        "context": _clip_text(raw.get("context"), 140),
+        "time": _clip_text(raw.get("time"), 40),
+    }
+
+
+def summarize_problem_stats(problems: list[dict]) -> dict:
+    """汇总统计：给前端展示分析范围，也作为模型判断影响面的依据。"""
+    by_level = {k: 0 for k in SUMMARY_LEVEL_LABELS}
+    by_source = {k: 0 for k in SUMMARY_SOURCE_LABELS}
+    for p in problems:
+        level = p.get("level") or "info"
+        source = p.get("source") or "patrol"
+        by_level[level] = by_level.get(level, 0) + 1
+        by_source[source] = by_source.get(source, 0) + 1
+    return {"total": len(problems), "by_level": by_level, "by_source": by_source}
+
+
+def build_summary_messages(problems: list[dict], stats: dict):
+    """构造「整体分析」prompt：要求归并共性问题，而不是逐条复述清单。"""
+    items = [{
+        "来源": SUMMARY_SOURCE_LABELS.get(p.get("source"), p.get("source", "")),
+        "级别": p.get("level_label") or p.get("level", ""),
+        "问题": p.get("title", ""),
+        "影响对象": p.get("hosts", ""),
+        "数值/次数": p.get("value", ""),
+        "上下文": p.get("context", ""),
+        "发生时间": p.get("time", ""),
+    } for p in problems]
+    payload = json.dumps({"统计": stats, "问题": items}, ensure_ascii=False)
+    system_prompt = (
+        "你是一名资深 IT 运维专家。用户会给你一批从故障分析问题清单中筛选出的问题"
+        "（可能同时包含巡检报告问题与 Zabbix 活跃告警）。请对这批问题做整体分析，"
+        "而不是逐条复述或罗列原始清单。必须只返回一个 JSON 对象，禁止任何解释文字、"
+        "禁止 Markdown 代码块、禁止多余符号。结构："
+        "{\"summary\":\"整体结论(中文,2-3句话,≤160字,概括整体风险与主要矛盾)\","
+        "\"risk_level\":\"low|medium|high|critical\","
+        "\"key_findings\":[\"跨问题的共性根因/风险链/影响面归纳,最多5条,不要逐条重复原始问题\"],"
+        "\"recommendations\":[\"按优先级排序的整体处置建议,最多5条,可执行\"]}。"
+        "仅输出 JSON 本身。"
+    )
+    user_prompt = (
+        f"以下是筛选出的 {len(problems)} 条问题及其统计信息。请归并同类问题、识别共性根因、"
+        f"风险等级、影响面与可能的故障链，并给出整体处置优先级；不要输出问题清单。"
+        f"数据：{payload}"
+    )
+    return system_prompt, user_prompt
+
+
 def parse_suggestion_json(raw: str) -> dict:
     """把 LLM 返回的任意文本健壮解析为结构化建议 dict。
 

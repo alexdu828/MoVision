@@ -19,6 +19,7 @@ from typing import Optional
 from app.services.ai.provider import OpenAICompatibleProvider
 from app.services.ai.contract import (
     build_suggestion_messages,
+    build_summary_messages,
     parse_suggestion_json,
 )
 
@@ -68,4 +69,36 @@ class BriefSuggestionGenerator:
                 "BriefSuggestionGenerator 生成失败 id=%s: %s",
                 problem.get("id"), e,
             )
+            return None
+
+
+class OverallSummaryGenerator:
+    """问题清单整体汇总生成器（故障分析「查看汇总」）。
+
+    输入为前端筛选/选中后的问题列表（已归一），输出与单条建议同构的
+    JSON（summary / risk_level / key_findings / recommendations），
+    由 AiSuggestionCard 直接展示；失败返回 None，由调用方降级提示。
+    """
+
+    def __init__(self, api_url: str, api_key: str, model: str,
+                 temperature: float = 0.2, max_tokens: int = 600, timeout: int = 60) -> None:
+        self._provider = OpenAICompatibleProvider(api_url, api_key, model, timeout=timeout)
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+
+    async def generate(self, problems: list[dict], stats: dict) -> Optional[dict]:
+        system_prompt, user_prompt = build_summary_messages(problems, stats)
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        try:
+            text = await self._provider.chat_completion(
+                messages, max_tokens=max(self.max_tokens, 800), temperature=self.temperature,
+            )
+            if not text:
+                return None
+            return parse_suggestion_json(text)
+        except Exception as e:
+            logger.warning("OverallSummaryGenerator 生成失败 count=%d: %s", len(problems), e)
             return None

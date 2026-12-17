@@ -21,10 +21,13 @@ from app.routers.auth import (
 )
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
-from app.services.ai.tasks import BriefSuggestionGenerator
+from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator
 from app.services.ai.contract import (
     normalize_suggestion_problem,
+    normalize_summary_problem,
+    summarize_problem_stats,
     MAX_SUGGESTION_LEN,
+    MAX_SUMMARY_PROBLEMS,
 )
 report_service = ReportService()
 from app.zabbix.client import EventService
@@ -494,6 +497,23 @@ class ZabbixProblemAIReq(BaseModel):
     count: int = 1
 
 
+class ProblemSummaryItem(BaseModel):
+    """故障分析问题清单的一行（巡检报告问题或 Zabbix 聚合问题）。"""
+    source: str = "patrol"
+    title: str = ""
+    level: str = "info"
+    level_label: str = ""
+    hosts: str = ""
+    value: str = ""
+    context: str = ""
+    time: str = ""
+
+
+class ProblemSummaryReq(BaseModel):
+    """整体分析请求：前端已按「选中优先，否则当前筛选结果」收敛问题范围。"""
+    problems: list[ProblemSummaryItem] = []
+
+
 @router.post("/zabbix-problems/ai-analyze")
 async def analyze_zabbix_problem(
     body: ZabbixProblemAIReq,
@@ -529,3 +549,35 @@ async def analyze_zabbix_problem(
     if not detail:
         raise HTTPException(status_code=502, detail="AI 未返回有效建议，请检查系统设置中的 AI 模型配置")
     return {"suggestion": (detail.get("summary") or "")[:MAX_SUGGESTION_LEN], "detail": detail}
+
+
+@router.post("/problems/ai-summary")
+async def summarize_problems(
+    body: ProblemSummaryReq,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """对故障分析问题清单中筛选/选中的问题生成整体分析（非逐条清单）。
+
+    输入范围由前端决定：有勾选时用勾选问题，否则用当前筛选结果；
+    后端做字段裁剪与统计，要求模型归并共性根因、风险链和处置优先级。
+    """
+    cfg = _load_ai_config(db)
+    if cfg is None:
+        raise HTTPException(status_code=400, detail="AI 未启用或未配置，请在「系统设置 → AI 分析」中开启并配置模型后重试")
+    raw_items = [p.model_dump() for p in body.problems if (p.title or "").strip()]
+    if not raw_items:
+        raise HTTPException(status_code=400, detail="请先筛选或勾选至少一条问题，再生成整体汇总")
+    if len(raw_items) > MAX_SUMMARY_PROBLEMS:
+        raise HTTPException(status_code=400,
+                            detail=f"一次整体分析最多支持 {MAX_SUMMARY_PROBLEMS} 条问题，请缩小筛选范围或减少勾选")
+    problems = [normalize_summary_problem(x) for x in raw_items]
+    stats = summarize_problem_stats(problems)
+    generator = OverallSummaryGenerator(
+        cfg["api_url"], cfg["api_key"], cfg["model"],
+        temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
+    )
+    detail = await generator.generate(problems, stats)
+    if not detail or not (detail.get("summary") or "").strip():
+        raise HTTPException(status_code=502, detail="AI 未返回有效汇总，请检查系统设置中的 AI 模型配置")
+    return {"suggestion": detail["summary"], "detail": detail, "stats": stats}

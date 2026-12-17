@@ -366,6 +366,24 @@ export interface ZabbixProblemAIResponse {
     recommendations?: string[]
   } | null
 }
+export interface ProblemSummaryItem {
+  source: 'patrol' | 'zabbix'
+  title: string
+  level: string
+  level_label?: string
+  hosts?: string
+  value?: string
+  context?: string
+  time?: string
+}
+export interface ProblemSummaryStats {
+  total: number
+  by_level: Record<string, number>
+  by_source: Record<string, number>
+}
+export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
+  stats: ProblemSummaryStats
+}
 export interface PatrolIssue {
   id: number
   severity: string

@@ -1,6 +1,6 @@
 <template>
   <div class="page-container faults-page">
-    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警：统一来源、级别与主机视图，展开可查看处理建议、事件记录并执行 AI 分析。">
+    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警：统一来源、级别与主机视图，支持主机组筛选、噪音规则、批量 AI 分析与汇总。">
       <template #actions>
         <el-button size="small" :loading="loading" @click="loadAll"><el-icon><Refresh /></el-icon>刷新</el-button>
       </template>
@@ -31,6 +31,25 @@
     <el-alert v-if="loadErrors.length" type="warning" :closable="false" show-icon class="source-warn"
       :title="loadErrors.join('；')" />
 
+    <!-- AI 缓存策略配置条 -->
+    <div class="ai-config-bar">
+      <span class="ai-config-title">缓存策略</span>
+      <label class="ai-config-item">
+        <el-switch v-model="aiCacheConfig.autoTrigger" size="small" /><span>自动分析</span>
+      </label>
+      <label class="ai-config-item">
+        <span>有效期</span>
+        <el-select v-model.number="aiCacheConfig.ttlMinutes" size="small" style="width:92px">
+          <el-option :value="5" label="5 分钟" /><el-option :value="10" label="10 分钟" />
+          <el-option :value="30" label="30 分钟" /><el-option :value="60" label="60 分钟" />
+        </el-select>
+      </label>
+      <label class="ai-config-item">
+        <el-switch v-model="aiCacheConfig.persist" size="small" /><span>跨刷新保留</span>
+      </label>
+      <span class="ai-config-hint">AI 分析结果与过期时间可被配置</span>
+    </div>
+
     <div class="panel-card">
       <div class="panel-card-head">
         <div class="panel-card-title">
@@ -53,11 +72,28 @@
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'patrol' }" @click="sourceFilter = 'patrol'">巡检报告 <small>{{ patrolRows.length }}</small></button>
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'zabbix' }" @click="sourceFilter = 'zabbix'">Zabbix <small>{{ zabbixRows.length }}</small></button>
           </div>
+          <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
+            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="loadZabbix">
+            <el-option v-for="g in problemGroups" :key="g.groupid"
+              :label="`${g.name} (${g.problem_count})`" :value="g.groupid" />
+          </el-select>
           <el-switch v-model="showNoise" size="small" inline-prompt active-text="显示噪音" inactive-text="折叠噪音" />
+          <el-button size="small" @click="openNoiseConfig">
+            <el-icon><Setting /></el-icon> 规则
+          </el-button>
+          <el-button size="small" type="primary" plain :loading="aiAllLoading"
+            :disabled="aiAllLoading || !nonNoiseGroups.length"
+            title="仅对未被识别为噪音的真实告警做 AI 分析" @click="runAiAll()">
+            <el-icon><MagicStick /></el-icon> 全部分析（真实告警）
+          </el-button>
+          <el-button size="small" plain @click="aiDrawerVisible = true">
+            <el-icon><Document /></el-icon> 查看汇总
+          </el-button>
+          <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
       </div>
 
-      <el-table ref="tableRef" :data="filteredRows" v-loading="loading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好">
+      <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好">
         <el-table-column type="expand" width="44">
           <template #default="{ row }">
             <div class="issue-detail">
@@ -167,44 +203,139 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 噪音折叠提示条 -->
+      <div v-if="!showNoise && noisyGroups.length" class="zbx-noise-fold" @click="showNoise = true">
+        <el-icon class="zbx-noise-ico"><WarningFilled /></el-icon>
+        <span>已折叠 {{ noisyGroups.length }} 组疑似噪音</span>
+        <span class="zbx-noise-toggle">展开<el-icon><ArrowDown /></el-icon></span>
+      </div>
     </div>
 
-    <!-- Zabbix 当前问题明细：主机组筛选、噪音规则配置、批量 AI 分析与汇总 -->
-    <div class="zbx-section">
-      <div class="zbx-section-head">
-        <h2 class="zbx-section-title">Zabbix 当前问题明细</h2>
-        <span class="zbx-section-sub">按问题名聚合 · 支持主机组筛选、噪音规则配置、AI 批量分析与汇总</span>
+    <!-- AI 汇总抽屉 -->
+    <el-drawer v-model="aiDrawerVisible" title="AI 分析汇总" size="46%" direction="rtl" append-to-body>
+      <template #header>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-weight: 600;font-size:16px">AI 分析汇总</span>
+          <span style="font-size:12px;color:var(--c-text-muted)">已分析 {{ aiAnalyzedCount }} / {{ nonNoiseGroups.length }} 组真实告警{{ noisyGroups.length ? `（已忽略噪音 ${noisyGroups.length} 组）` : '' }}</span>
+          <el-button size="small" plain type="primary" :loading="aiAllLoading"
+            style="margin-left:auto" @click="runAiAll({ staleOnly: true })">
+            <el-icon><Refresh /></el-icon> 刷新过期</el-button>
+        </div>
+      </template>
+      <div v-if="nonNoiseGroups.length" style="display:flex;flex-direction:column;gap:12px">
+        <div v-for="g in nonNoiseGroups" :key="g.name"
+          style="border:1px solid var(--c-border);border-radius: 0;padding:12px 14px;background:var(--c-card)">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+            <span :class="'sev-chip ' + 'sev-' + zabbixLevel(g.severity)">{{ g.severity_label }}</span>
+            <span style="font-size:14px;font-weight:600;color:var(--c-heading);flex:1;word-break:break-all">{{ g.name }}</span>
+            <span style="font-size:12px;color:var(--c-text-muted)">×{{ g.count }}</span>
+            <el-button v-if="zabbixAiCache[g.name]" size="small" link type="primary"
+              :loading="aiLoading[g.name]" @click="runZabbixAi(g)">
+              <el-icon><Refresh /></el-icon> 刷新</el-button>
+            <el-button v-else size="small" link type="primary" :loading="aiLoading[g.name]"
+              @click="runZabbixAi(g)"><el-icon><MagicStick /></el-icon> AI 分析</el-button>
+          </div>
+          <div v-if="g.hosts && g.hosts.length" style="font-size:12px;color:var(--c-text-muted);margin-bottom:8px">
+            影响主机：{{ g.hosts.map((h: any) => h.name).join('、') }}
+          </div>
+          <div style="font-size:12px;line-height:1.7;color:var(--c-text-sub);white-space:pre-wrap;word-break:break-all">
+            <template v-if="zabbixAiCache[g.name]">
+              <span v-if="!zabbixAiCache[g.name].error" class="ai-badge" style="margin-right:6px">AI</span>
+              <AiSuggestionCard :suggestion="zabbixAiCache[g.name].suggestion"
+                :detail="zabbixAiCache[g.name].detail" variant="card" />
+              <div v-if="!aiCacheConfig.autoTrigger && isStale(g.name)" class="ai-stale-hint">已过期 · 点击刷新</div>
+            </template>
+            <span v-else style="color:var(--c-text-muted)">未分析 · 点右上角「AI 分析」按钮按需分析</span>
+          </div>
+        </div>
       </div>
-      <ZabbixProblemsPanel />
-    </div>
+      <div v-else style="color:var(--c-text-muted);font-size:13px;text-align:center;margin-top:40px">暂无真实告警数据，请先刷新</div>
+      <template #footer>
+        <el-button size="small" :loading="aiAllLoading" :disabled="aiAllLoading || !nonNoiseGroups.length"
+          @click="runAiAll()">全部分析（真实告警）</el-button>
+      </template>
+    </el-drawer>
+
+    <!-- 噪音规则弹窗 -->
+    <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" :width="'min(520px, 94vw)'" append-to-body>
+      <div style="font-size:12px;color:var(--c-text-muted);line-height:1.6;margin-bottom:12px">
+        告警名称包含以下任意<strong>子串</strong>即判定为「噪音」。
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <el-input v-model="noiseInput" placeholder="输入子串，回车添加" @keyup.enter="addNoiseRule" style="flex:1" />
+        <el-button type="primary" @click="addNoiseRule">添加</el-button>
+      </div>
+      <div>
+        <el-tag v-for="(r, i) in noiseRulesDraft" :key="i" closable @close="removeNoiseRule(i)"
+          style="margin:0 6px 6px 0">{{ r }}</el-tag>
+        <span v-if="!noiseRulesDraft.length" style="color:var(--c-text-muted);font-size:12px">暂无规则</span>
+      </div>
+      <template #footer>
+        <el-button @click="noiseCfgVisible = false">取消</el-button>
+        <el-button type="primary" :loading="noiseSaving" @click="saveNoiseRules">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh, Search, MagicStick, Document } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
-import ZabbixProblemsPanel from '@/components/ZabbixProblemsPanel.vue'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const router = useRouter()
 const { formatTs } = useTimeFormat()
 
 const loading = ref(false)
-const loadErrors = ref<string[]>([])
+const zabbixLoading = ref(false)
+const tableLoading = computed(() => loading.value || zabbixLoading.value)
+const patrolError = ref('')
+const zabbixError = ref('')
+const loadErrors = computed(() => [patrolError.value, zabbixError.value].filter(Boolean))
 
 const patrolIssues = ref<any[]>([])
 const zabbixProblems = ref<any[]>([])
+const problemGroups = ref<{ groupid: number; name: string; problem_count: number }[]>([])
+const selectedGroupIds = ref<number[]>([])
 
-// ─── 噪音规则（与 Reports「Zabbix 当前问题」面板同源同口径）───
+// ─── 噪音规则（巡检与 Zabbix 共用同一套规则与口径）───
 const NOISE_RULES_DEFAULT = ['虚拟机未运行', 'VMware Tools 未运行']
 const noiseRules = ref<string[]>([])
 function isNoise(name: string) {
   const rules = noiseRules.value.length ? noiseRules.value : NOISE_RULES_DEFAULT
   return rules.some((p) => (name || '').includes(p))
+}
+const noiseCfgVisible = ref(false)
+const noiseInput = ref('')
+const noiseRulesDraft = ref<string[]>([])
+const noiseSaving = ref(false)
+function openNoiseConfig() {
+  noiseRulesDraft.value = [...noiseRules.value]
+  noiseInput.value = ''
+  noiseCfgVisible.value = true
+}
+function addNoiseRule() {
+  const v = noiseInput.value.trim()
+  if (v && !noiseRulesDraft.value.includes(v)) noiseRulesDraft.value.push(v)
+  noiseInput.value = ''
+}
+function removeNoiseRule(i: number) { noiseRulesDraft.value.splice(i, 1) }
+async function saveNoiseRules() {
+  noiseSaving.value = true
+  try {
+    const r: any = await noiseRuleAPI.put(noiseRulesDraft.value)
+    noiseRules.value = Array.isArray(r.rules) ? r.rules : [...noiseRulesDraft.value]
+    noiseCfgVisible.value = false
+  } catch (e) {
+    console.error('saveNoiseRules failed', e)
+    ElMessage.error('噪音规则保存失败，请稍后重试')
+  } finally { noiseSaving.value = false }
 }
 
 // ─── Zabbix 按问题名聚合 ───
@@ -230,8 +361,10 @@ const zabbixGroups = computed(() => {
     events: g.events.sort((a: any, b: any) => a.clock - b.clock),
     firstClock: g.firstClock, lastClock: g.lastClock, acknowledgedCount: g.acknowledgedCount,
     noise: isNoise(g.name),
-  }))
+  })).sort((a: any, b: any) => b.count - a.count)
 })
+const noisyGroups = computed(() => (zabbixGroups.value as any[]).filter((g) => g.noise))
+const nonNoiseGroups = computed(() => (zabbixGroups.value as any[]).filter((g) => !g.noise))
 
 // ─── 统一归一化 ───
 interface UnifiedRow {
@@ -316,6 +449,12 @@ const filteredRows = computed(() => {
 
 // ─── Zabbix AI 分析 ───
 const aiLoading = ref<Record<string, boolean>>({})
+const aiAllLoading = ref(false)
+const aiAllDone = ref(0)
+const aiAllTotal = ref(0)
+const aiDrawerVisible = ref(false)
+const aiAnalyzedCount = computed(() => nonNoiseGroups.value.filter((g: any) => zabbixAiCache[g.name] && !zabbixAiCache[g.name].error).length)
+
 function cacheAiSuccess(id: string, r: any) {
   zabbixAiCache[id] = { suggestion: (r && r.suggestion) || 'AI 未返回有效建议', detail: (r && r.detail) || null, ts: Date.now() }
 }
@@ -336,6 +475,52 @@ async function runZabbixAi(g: any) {
   finally { aiLoading.value[id] = false }
 }
 
+async function runAiAll(opts?: { staleOnly?: boolean }) {
+  const skippedNoise = noisyGroups.value.length
+  const todo = nonNoiseGroups.value.filter((g: any) => {
+    const id = g.name
+    if (opts?.staleOnly) return isStale(id)
+    return !zabbixAiCache[id] || !!zabbixAiCache[id].error
+  })
+  if (!todo.length) {
+    if (opts?.staleOnly) ElMessage.info('真实告警中无过期的分析结果')
+    else ElMessage.info(skippedNoise ? `所有真实告警均已分析（已跳过 ${skippedNoise} 组噪音）` : '所有问题均已分析')
+    if (!opts?.staleOnly) aiDrawerVisible.value = true
+    return
+  }
+  aiAllLoading.value = true; aiAllTotal.value = todo.length; aiAllDone.value = 0
+  let failedCount = 0
+  for (const g of todo) {
+    const id = g.name; aiLoading.value[id] = true
+    try {
+      const r: any = await reportAPI.analyzeZabbixProblem({
+        name: g.name, severity_label: g.severity_label, hosts: g.hosts || [], count: g.count || 1,
+      })
+      cacheAiSuccess(id, r)
+    } catch (e: any) { cacheAiError(id, e); failedCount++ }
+    finally { aiLoading.value[id] = false; aiAllDone.value++ }
+  }
+  aiAllLoading.value = false
+  const noiseSuffix = skippedNoise ? `（已跳过 ${skippedNoise} 组噪音）` : ''
+  if (failedCount) {
+    ElMessage.warning(`AI 分析完成：成功 ${aiAllTotal.value - failedCount} 组，失败 ${failedCount} 组${noiseSuffix}`)
+  } else {
+    ElMessage.success(`已完成 ${aiAllTotal.value} 组真实告警的 AI 分析${noiseSuffix}`)
+  }
+  aiDrawerVisible.value = true
+}
+
+function maybeAutoTrigger() {
+  if (!aiCacheConfig.autoTrigger) return
+  for (const g of nonNoiseGroups.value) {
+    const id = g.name
+    if (aiLoading.value[id]) continue
+    if (isStale(id)) runZabbixAi(g)
+  }
+}
+watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
+watch(aiDrawerVisible, (v) => { if (v) maybeAutoTrigger() })
+
 const tableRef = ref<any>()
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
@@ -346,32 +531,47 @@ function goTask(taskId: number) {
   if (taskId) router.push(`/tasks/${taskId}`)
 }
 
+// ─── 加载 ───
+async function loadZabbix() {
+  zabbixLoading.value = true
+  zabbixError.value = ''
+  try {
+    const data: any = await reportAPI.getZabbixProblems(
+      selectedGroupIds.value.length ? selectedGroupIds.value : undefined, 100)
+    zabbixProblems.value = data?.items || []
+    maybeAutoTrigger()
+  } catch (e: any) {
+    zabbixProblems.value = []
+    const detail = e?.response?.data?.detail
+    zabbixError.value = `Zabbix 当前问题加载失败${detail ? '：' + detail : ''}`
+  } finally {
+    zabbixLoading.value = false
+  }
+}
+
 async function loadAll() {
   loading.value = true
-  loadErrors.value = []
-  const [patrolRes, zabbixRes, noiseRes] = await Promise.allSettled([
+  patrolError.value = ''
+  const [patrolRes, noiseRes, groupsRes] = await Promise.allSettled([
     httpGetRecentIssues(),
-    reportAPI.getZabbixProblems(undefined, 100),
     noiseRuleAPI.get(),
+    reportAPI.getZabbixProblemGroups(),
   ])
   if (patrolRes.status === 'fulfilled') {
     patrolIssues.value = Array.isArray(patrolRes.value) ? patrolRes.value : ((patrolRes.value as any)?.items ?? [])
   } else {
     patrolIssues.value = []
-    loadErrors.value.push('巡检报告问题加载失败，请稍后重试')
-  }
-  if (zabbixRes.status === 'fulfilled') {
-    const data: any = zabbixRes.value
-    zabbixProblems.value = data?.items || []
-  } else {
-    zabbixProblems.value = []
-    const detail = (zabbixRes.reason as any)?.response?.data?.detail
-    loadErrors.value.push(`Zabbix 当前问题加载失败${detail ? '：' + detail : ''}`)
+    patrolError.value = '巡检报告问题加载失败，请稍后重试'
   }
   if (noiseRes.status === 'fulfilled') {
     const r: any = noiseRes.value
     if (Array.isArray(r?.rules)) noiseRules.value = r.rules
   }
+  if (groupsRes.status === 'fulfilled') {
+    const r: any = groupsRes.value
+    if (Array.isArray(r?.items)) problemGroups.value = r.items
+  }
+  await loadZabbix()
   loading.value = false
 }
 
@@ -388,13 +588,11 @@ onMounted(loadAll)
 .stat-strip-value.is-danger { color: var(--c-danger); }
 .strip-note { font-size: 12px; color: var(--c-text-muted); }
 .source-warn { margin-bottom: 14px; }
-.zbx-section { margin-top: 20px; }
-.zbx-section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
-.zbx-section-title {
-  margin: 0; font-family: 'IBM Plex Sans', 'MiSans', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 15px; font-weight: 500; line-height: 22px; color: var(--c-heading);
-}
-.zbx-section-sub { font-size: 12px; color: var(--c-text-muted); }
+.ai-config-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; background: var(--c-purple-soft); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); border-radius: 0; font-size: 12px; color: var(--c-text-sub); }
+.ai-config-title { font-weight: 600; color: var(--c-purple); font-size: 12px; }
+.ai-config-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ai-config-hint { margin-left: auto; font-size: 12px; color: var(--c-text-muted); }
+.ai-progress { font-size: 12px; color: var(--c-purple); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }
@@ -443,4 +641,8 @@ onMounted(loadAll)
 .ev-unack { color: var(--c-danger); font-weight: 600; }
 .ev-id { color: var(--c-text-muted); }
 .ai-stale-hint { width: 100%; font-size: 12px; color: var(--c-warning-text); }
+.zbx-noise-fold { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 8px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0; font-size: 12px; color: var(--c-text-sub); cursor: pointer; }
+.zbx-noise-fold:hover { background: var(--c-hover-bg); }
+.zbx-noise-ico { font-size: 14px; color: var(--c-warning-text); }
+.zbx-noise-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--c-blue-deep); font-weight: 400; }
 </style>

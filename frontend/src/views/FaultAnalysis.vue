@@ -224,7 +224,9 @@
         </el-table-column>
         <el-table-column label="操作" width="116">
           <template #default="{ row }">
-            <el-button v-if="row.source !== 'patrol'" size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">AI 分析</el-button>
+            <el-button v-if="row.source !== 'patrol'" size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">
+              <el-icon><MagicStick /></el-icon> AI 分析
+            </el-button>
           </template>
         </el-table-column>
       </el-table>

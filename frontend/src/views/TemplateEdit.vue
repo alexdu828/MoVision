@@ -2,7 +2,7 @@
   <div class="page-container">
     <PageHeader :title="isEdit ? '编辑模板' : '创建巡检模板'" />
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="巡检模板分两步配置：先选择目标主机组并从组内勾选巡检设备，再为每台设备配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页点击「测试」执行单次巡检并测试发送，或由巡检计划自动编排定时执行。" />
+      title="巡检模板分两步配置：先选择目标主机组（巡检清单留空表示巡检组内全部主机，也可从组内勾选指定设备），再配置巡检指标、阈值与评分权重。保存后可在「巡检模板」页点击「测试」执行单次巡检并测试发送，或由巡检计划自动编排定时执行。" />
 
     <el-steps :active="step" simple style="margin-bottom: 20px">
       <el-step title="选择巡检目标" icon="Monitor" />
@@ -34,7 +34,7 @@
 
       <el-card shadow="never" class="card-margin">
         <template #header>
-          <span>巡检清单 <span style="font-size: 12px; color: var(--c-text-muted); font-weight: normal">从左侧可选主机中添加设备到右侧巡检清单</span></span>
+          <span>巡检清单 <span style="font-size: 12px; color: var(--c-text-muted); font-weight: normal">留空 = 巡检所选主机组下全部主机；添加设备后仅巡检勾选的设备</span></span>
         </template>
         <div v-if="!form.host_group_ids.length" style="text-align: center; padding: 40px; color: var(--c-text-muted)">请先在上方选择目标主机组</div>
         <div v-else style="display: flex; gap: 16px; height: 420px; overflow: hidden">
@@ -65,7 +65,7 @@
           <div style="flex: 1; border: 1px solid var(--c-border); border-radius: 0; display: flex; flex-direction: column; overflow: hidden">
             <div style="padding: 8px 12px; background: var(--c-blue-soft); border-bottom: 1px solid var(--c-border); font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center">
               <span><el-icon><Search /></el-icon> 巡检清单</span>
-              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklistSearch ? filteredChecklist.length + ' / ' : '' }}{{ checklist.length }} 台</span>
+              <span style="font-weight: normal; color: var(--c-text-muted); font-size: 12px">{{ checklistSearch ? filteredChecklist.length + ' / ' : '' }}{{ checklist.length ? checklist.length + ' 台' : (hostsInGroups.length ? '全组 ' + hostsInGroups.length + ' 台' : '全组') }}</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;padding:0 8px 4px">
               <el-input v-model="checklistSearch" placeholder="搜索已选设备..." prefix-icon="Search" clearable size="small" style="flex:1" />
@@ -79,7 +79,7 @@
                 </div>
                 <el-tag type="success" size="small">&#10003;</el-tag>
               </div>
-              <div v-if="!filteredChecklist.length" style="text-align: center; padding: 40px; color: var(--c-text-muted); font-size: 13px">{{ checklistSearch ? '无匹配设备' : '请从左侧添加要巡检的主机' }}</div>
+              <div v-if="!filteredChecklist.length" style="text-align: center; padding: 40px; color: var(--c-text-muted); font-size: 13px">{{ checklistSearch ? '无匹配设备' : '清单为空：默认巡检所选主机组下全部主机，也可从左侧添加指定设备' }}</div>
             </div>
           </div>
         </div>
@@ -131,10 +131,13 @@
                 <el-form-item label="类型">
                   <el-select v-model="check.type" @change="(v: string) => onCheckTypeChange(check, v)">
                     <el-option label="CPU 使用率" value="cpu_usage" /><el-option label="CPU 负载" value="cpu_load" />
-                    <el-option label="内存使用率" value="memory_usage" /><el-option label="磁盘使用率" value="disk_usage" />
-                    <el-option label="磁盘 IO" value="disk_io" /><el-option label="网络入流量" value="network_in" />
-                    <el-option label="网络出流量" value="network_out" /><el-option label="PING 丢包率" value="ping_loss" />
-                    <el-option label="系统运行时间" value="system_uptime" /><el-option label="自定义监控项" value="custom_item" />
+                    <el-option label="内存使用率" value="memory_usage" /><el-option label="可用内存" value="memory_available" />
+                    <el-option label="磁盘使用率" value="disk_usage" /><el-option label="磁盘 IO" value="disk_io" />
+                    <el-option label="网络入流量" value="network_in" /><el-option label="网络出流量" value="network_out" />
+                    <el-option label="系统运行时间" value="system_uptime" /><el-option label="PING 丢包率" value="ping_loss" />
+                    <el-option label="PING 响应时间" value="ping_response" /><el-option label="端口连通性" value="port_check" />
+                    <el-option label="服务状态" value="service_status" /><el-option label="SSL 证书到期" value="ssl_expiry" />
+                    <el-option label="日志错误数" value="log_error_count" /><el-option label="自定义监控项" value="custom_item" />
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -165,37 +168,36 @@
                 </el-form-item>
               </el-col>
             </el-row>
-            <!-- 阈值（仅需设置阈值的指标类型显示） -->
-            <el-row v-if="isThresholdType(check.type)" :gutter="12">
-              <el-col :span="7">
+            <!-- 阈值：所有指标类型均可配置（数值型按运算符比较，状态类可配合值映射） -->
+            <el-row :gutter="12">
+              <el-col :span="8">
                 <el-form-item label="告警阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._warningEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'warning', v)" />
-                    <el-input-number :model-value="check.warning?.value" @update:model-value="(v: number | undefined) => { if (check.warning && typeof v === 'number') check.warning.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1" />
+                    <el-select :model-value="check.warning?.operator || 'gt'" size="small" :disabled="!check._warningEnabled" style="width:74px"
+                      @update:model-value="(v: string) => { if (check.warning) check.warning.operator = v }">
+                      <el-option v-for="op in THRESHOLD_OPERATORS" :key="op.value" :label="op.label" :value="op.value" />
+                    </el-select>
+                    <el-input-number :model-value="check.warning?.value" @update:model-value="(v: number | undefined) => { if (check.warning && typeof v === 'number') check.warning.value = v }" :min="thresholdMin(check.type)" :max="thresholdMax(check.type)" :disabled="!check._warningEnabled" style="flex: 1; min-width: 90px" />
                   </div>
                 </el-form-item>
               </el-col>
-              <el-col :span="7">
+              <el-col :span="8">
                 <el-form-item label="严重阈值">
                   <div style="display: flex; align-items: center; gap: 6px">
                     <el-switch v-model="check._errorEnabled" size="small" @change="(v: boolean) => toggleThreshold(check, 'error', v)" />
-                    <el-input-number :model-value="check.error?.value" @update:model-value="(v: number | undefined) => { if (check.error && typeof v === 'number') check.error.value = v }" :min="0" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1" />
+                    <el-select :model-value="check.error?.operator || 'gt'" size="small" :disabled="!check._errorEnabled" style="width:74px"
+                      @update:model-value="(v: string) => { if (check.error) check.error.operator = v }">
+                      <el-option v-for="op in THRESHOLD_OPERATORS" :key="op.value" :label="op.label" :value="op.value" />
+                    </el-select>
+                    <el-input-number :model-value="check.error?.value" @update:model-value="(v: number | undefined) => { if (check.error && typeof v === 'number') check.error.value = v }" :min="thresholdMin(check.type)" :max="thresholdMax(check.type)" :disabled="!check._errorEnabled" style="flex: 1; min-width: 90px" />
                   </div>
                 </el-form-item>
               </el-col>
-              <el-col :span="5">
+              <el-col :span="4">
                 <el-form-item label="趋势"><el-switch v-model="check.trend_analysis" /></el-form-item>
               </el-col>
-              <el-col :span="5">
-                <el-form-item label="启用"><el-switch v-model="check.enabled" /></el-form-item>
-              </el-col>
-            </el-row>
-            <!-- 无需阈值的指标（在线时间/在线状态等）：仅趋势与启用 -->
-            <el-row v-else :gutter="12">
-              <el-col :span="12">
-                <el-form-item label="趋势"><el-switch v-model="check.trend_analysis" /></el-form-item>
-              </el-col>
-              <el-col :span="12">
+              <el-col :span="4">
                 <el-form-item label="启用"><el-switch v-model="check.enabled" /></el-form-item>
               </el-col>
             </el-row>
@@ -254,7 +256,9 @@
         <el-button v-if="preview.items.length" size="small" @click="selectAllPreview(false)">取消全选</el-button>
         <el-button size="small" type="primary" :loading="preview.loading" @click="runPreview">重新演算</el-button>
       </div>
-      <el-alert v-if="!preview.loading && preview.done && !preview.items.length" type="warning" :closable="false" show-icon
+      <el-alert v-if="!preview.loading && preview.error" type="error" :closable="false" show-icon
+        :title="preview.error" style="margin-bottom:8px" />
+      <el-alert v-else-if="!preview.loading && preview.done && !preview.items.length" type="warning" :closable="false" show-icon
         title="该主机上没有命中任何监控项" style="margin-bottom:8px" />
       <el-table v-else :data="preview.items" v-loading="preview.loading" size="small" max-height="380" border
         @selection-change="onPreviewSelectionChange" ref="previewTableRef">
@@ -272,7 +276,7 @@
         </el-table-column>
       </el-table>
       <div style="font-size:12px;color:var(--c-text-muted);margin-top:8px">
-        勾选需要巡检的实例，未勾选的实例将在巡检时跳过。匹配规则与巡检执行完全一致。
+        勾选需要巡检的实例；全选 = 不筛选（巡检全部匹配实例），全不选 = 显式跳过所有匹配实例。匹配规则与巡检执行完全一致。
       </div>
     </el-dialog>
 
@@ -289,7 +293,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance } from 'element-plus'
@@ -370,7 +374,10 @@ const form = reactive({
 const rules1 = { name: [{ required: true, message: '请输入模板名称', trigger: 'blur' }], host_group_ids: [{ required: true, message: '请选择至少一个主机组', trigger: 'change' }] }
 
 async function onGroupChange() {
-  checklist.value = []; hostsInGroups.value = []
+  checklist.value = []; hostsInGroups.value = []; form.host_ids = []
+  hostSearch.value = ''; checklistSearch.value = ''
+  preview.hostId = 0; preview.items = []; preview.mode = ''; preview.done = false; preview.error = ''
+  previewSelection.value = []
   if (!form.host_group_ids.length) return
   try { hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(',')) } catch {}
 }
@@ -388,7 +395,7 @@ function removeAllFromChecklist() { checklist.value = []; form.host_ids = [] }
 async function nextStep() {
   const valid = await formRef1.value?.validate().catch(() => false)
   if (!valid) return
-  if (!checklist.value.length) { ElMessage.warning('请至少添加一台主机到巡检清单'); return }
+  // 清单为空表示巡检所选主机组下全部主机，不再强制添加具体主机
   step.value = 1
 }
 
@@ -432,14 +439,22 @@ function onDragEnd() {
   dragOverIdx.value = null
 }
 
-// 需设置阈值的指标类型；其余（在线时间/在线状态等）无需阈值，仅配值映射
-const THRESHOLD_TYPES = new Set<string>(['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','network_in','network_out','ping_loss','ping_response','custom_item'])
-function isThresholdType(type: string): boolean {
-  return THRESHOLD_TYPES.has(type)
-}
-// 百分比类指标上限 100，custom_item 等开放类型上限更大
+const THRESHOLD_OPERATORS = [
+  { value: 'gt', label: '>' },
+  { value: 'gte', label: '≥' },
+  { value: 'lt', label: '<' },
+  { value: 'lte', label: '≤' },
+  { value: 'eq', label: '=' },
+  { value: 'ne', label: '≠' },
+]
+const VALID_OPERATORS = new Set(THRESHOLD_OPERATORS.map((o) => o.value))
+const PERCENT_TYPES = new Set<string>(['cpu_usage', 'cpu_load', 'memory_usage', 'disk_usage', 'ping_loss'])
+// 百分比类指标范围 0~100，其余类型允许更大的数值/负值阈值（如可用内存、自定义指标差值）
 function thresholdMax(type: string): number {
-  return ['cpu_usage','cpu_load','memory_usage','disk_usage','disk_io','ping_loss'].includes(type) ? 100 : 999999
+  return PERCENT_TYPES.has(type) ? 100 : 999999999999
+}
+function thresholdMin(type: string): number {
+  return PERCENT_TYPES.has(type) ? 0 : -999999999999
 }
 
 // 多实例类型（磁盘/网卡）：Key 留空 = 自动发现该主机全部分区/设备/网卡并逐实例展开
@@ -449,22 +464,47 @@ function isMultiInstanceType(type: string): boolean {
 }
 
 function onCheckTypeChange(check: EditableCheck, type: string) {
-  const m: Record<string, { name: string; key: string }> = { cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' }, cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' }, memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' }, disk_usage: { name: '磁盘使用率', key: '' }, disk_io: { name: '磁盘 IO', key: '' }, ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' }, system_uptime: { name: '系统运行时间', key: 'system.uptime' }, network_in: { name: '网络入流量', key: '' }, network_out: { name: '网络出流量', key: '' }, custom_item: { name: '自定义', key: '' } }
+  const m: Record<string, { name: string; key: string }> = {
+    cpu_usage: { name: 'CPU 使用率', key: 'system.cpu.util[,user]' },
+    cpu_load: { name: 'CPU 负载', key: 'system.cpu.load[all,avg1]' },
+    memory_usage: { name: '内存使用率', key: 'vm.memory.size[pused]' },
+    memory_available: { name: '可用内存', key: 'vm.memory.size[available]' },
+    disk_usage: { name: '磁盘使用率', key: '' },
+    disk_io: { name: '磁盘 IO', key: '' },
+    network_in: { name: '网络入流量', key: '' },
+    network_out: { name: '网络出流量', key: '' },
+    system_uptime: { name: '系统运行时间', key: 'system.uptime' },
+    ping_loss: { name: 'PING 丢包率', key: 'icmppingloss' },
+    ping_response: { name: 'PING 响应时间', key: 'icmppingsec' },
+    port_check: { name: '端口连通性', key: '' },
+    service_status: { name: '服务状态', key: '' },
+    ssl_expiry: { name: 'SSL 证书到期', key: '' },
+    log_error_count: { name: '日志错误数', key: '' },
+    custom_item: { name: '自定义', key: '' },
+  }
   const cfg = m[type] || { name: type, key: '' }; check.name = cfg.name; check.item_key = cfg.key; check.matched_items = null
 }
 
 // 预览匹配
-const preview = reactive({ visible: false, loading: false, done: false, hostId: 0 as number, mode: '', items: [] as PreviewRow[], check: null as EditableCheck | null })
+const preview = reactive({ visible: false, loading: false, done: false, hostId: 0 as number, mode: '', items: [] as PreviewRow[], error: '', check: null as EditableCheck | null })
 const previewTableRef = ref<{ toggleRowSelection(row: PreviewRow, selected: boolean): void; clearSelection(): void } | null>(null)
 const previewSelection = ref<PreviewRow[]>([])
 function modeLabel(mode: string): string {
   return ({ exact: '精确匹配', keyword: '关键字模糊', wildcard: '通配符', discover: '自动发现', default: '默认候选' } as Record<string, string>)[mode] || mode
 }
+function errorDetail(e: unknown, fallback: string): string {
+  const err = e as { response?: { data?: { detail?: unknown } }; message?: string }
+  const d = err?.response?.data?.detail
+  if (typeof d === 'string') return d
+  if (Array.isArray(d)) return d.map((x: { msg?: string }) => x?.msg).filter(Boolean).join('；') || fallback
+  return err?.message || fallback
+}
 function openPreview(check: EditableCheck) {
   preview.check = check
-  preview.items = []; preview.mode = ''; preview.done = false; previewSelection.value = []
+  preview.items = []; preview.mode = ''; preview.done = false; preview.error = ''; previewSelection.value = []
+  // 每次打开都按当前主机组/清单重置样例主机，避免沿用上一个主机组已失效的 hostId
   const pool = checklist.value.length ? checklist.value : hostsInGroups.value
-  if (!preview.hostId && pool.length) preview.hostId = Number(pool[0].hostid)
+  preview.hostId = pool.length ? Number(pool[0].hostid) : 0
   preview.visible = true
   runPreview()
 }
@@ -480,35 +520,51 @@ function selectAllPreview(select: boolean) {
 function onPreviewClose() {
   const check = preview.check
   if (!check) return
-  // 保存勾选的实例到 matched_items
+  // 预览失败/无命中时保留原有 matched_items，避免误清空已保存的实例选择
+  if (!preview.done || preview.error || !preview.items.length) return
   const selected = previewSelection.value
-  if (selected.length && selected.length < preview.items.length) {
-    check.matched_items = selected.map((r) => r.instance || r.key_ || '').filter(Boolean)
-  } else {
-    // 全选或全不选 = 清空 matched_items（等同于不筛选）
+  if (selected.length === preview.items.length) {
+    // 全选 = 不筛选，巡检全部匹配实例
     check.matched_items = null
+  } else if (selected.length === 0) {
+    // 全不选 = 显式不巡检任何匹配实例
+    check.matched_items = []
+  } else {
+    check.matched_items = selected.map((r) => r.instance || r.key_ || '').filter(Boolean)
   }
 }
 async function runPreview() {
   if (!preview.check) return
-  preview.loading = true
+  const check = preview.check
+  preview.loading = true; preview.error = ''; preview.done = false; previewSelection.value = []
   try {
-    const res = await hostAPI.previewMatch(preview.check.type, preview.check.item_key || '', preview.hostId || 0, form.host_group_ids.join(','))
+    const res = await hostAPI.previewMatch(check.type, check.item_key || '', preview.hostId || 0, form.host_group_ids.join(','))
+    if (preview.check !== check) return
     preview.mode = res.mode
     preview.items = res.items || []
     if (!preview.hostId && res.host_id) preview.hostId = res.host_id
     preview.done = true
-    // 恢复之前的选择状态
-    const saved = preview.check.matched_items
+    await nextTick()
     const table = previewTableRef.value
-    if (saved && saved.length && table) {
-      preview.items.forEach((row) => {
-        if (saved.includes(row.instance || row.key_ || '')) {
-          table.toggleRowSelection(row, true)
-        }
-      })
+    if (table) {
+      table.clearSelection()
+      const saved = check.matched_items
+      if (saved === null || saved === undefined) {
+        // null = 不筛选，等价于全部实例均参与巡检
+        preview.items.forEach((row) => table.toggleRowSelection(row, true))
+      } else if (saved.length) {
+        preview.items.forEach((row) => {
+          if (saved.includes(row.instance || row.key_ || '')) table.toggleRowSelection(row, true)
+        })
+      }
     }
-  } catch { preview.items = []; preview.done = true } finally { preview.loading = false }
+  } catch (e) {
+    if (preview.check !== check) return
+    preview.error = errorDetail(e, '预览匹配失败，请检查 Zabbix 连接或模板配置')
+    preview.items = []
+  } finally {
+    preview.loading = false
+  }
 }
 
 function addValueMap(check: EditableCheck) {
@@ -533,18 +589,65 @@ async function detectItemKey(check: EditableCheck) {
 }
 function clearSuggestions(check: EditableCheck) { check._suggestions = [] }
 
+function validateBeforeSave(): string | null {
+  if (!form.name.trim()) return '请输入模板名称'
+  if (!form.host_group_ids.length) return '请选择至少一个目标主机组'
+  if (!form.checks.length) return '请添加至少一个巡检指标'
+  for (let i = 0; i < form.checks.length; i++) {
+    const c = form.checks[i]
+    if (!c.name?.trim()) return `巡检指标 #${i + 1} 的显示名称为空`
+    // 多实例类型（磁盘/网卡）允许 Key 留空 = 自动发现全部实例
+    if (c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type)) {
+      return `巡检指标「${c.name}」的监控项 Key 为空，请填写或点击搜索自动检测`
+    }
+    const warn = c._warningEnabled ? c.warning : null
+    const err = c._errorEnabled ? c.error : null
+    if (c._warningEnabled && (!warn || !VALID_OPERATORS.has(warn.operator) || typeof warn.value !== 'number' || !Number.isFinite(warn.value))) {
+      return `巡检指标「${c.name}」的告警阈值配置无效，请填写有限数字并选择运算符`
+    }
+    if (c._errorEnabled && (!err || !VALID_OPERATORS.has(err.operator) || typeof err.value !== 'number' || !Number.isFinite(err.value))) {
+      return `巡检指标「${c.name}」的严重阈值配置无效，请填写有限数字并选择运算符`
+    }
+    if (warn && err) {
+      const warnInc = ['gt', 'gte'].includes(warn.operator)
+      const errInc = ['gt', 'gte'].includes(err.operator)
+      const warnDec = ['lt', 'lte'].includes(warn.operator)
+      const errDec = ['lt', 'lte'].includes(err.operator)
+      if (warnInc && errInc && err.value < warn.value) return `巡检指标「${c.name}」的严重阈值应不低于告警阈值`
+      if (warnDec && errDec && err.value > warn.value) return `巡检指标「${c.name}」的严重阈值应不高于告警阈值`
+    }
+  }
+  const dims = form.weight_config?.dimensions || {}
+  const keys = Object.keys(dims)
+  if (!['infra', 'service', 'capacity'].every((k) => keys.includes(k)) || keys.length !== 3) {
+    return '评分权重维度必须包含基础设施、服务可用性、容量风险'
+  }
+  let sum = 0
+  for (const k of keys) {
+    const w = dims[k]?.weight
+    if (typeof w !== 'number' || !Number.isFinite(w) || w < 0) return '评分权重必须为非负数'
+    sum += w
+  }
+  if (Math.abs(sum - 100) > 1e-6) return `评分权重总和必须为 100%（当前 ${sum}%）`
+  return null
+}
+
 async function save() {
-  if (!form.checks.length) { ElMessage.warning('请添加至少一个巡检指标'); return }
-  // 多实例类型（磁盘/网卡）允许 Key 留空 = 自动发现全部实例
-  const emptyKey = form.checks.find((c) => c.enabled !== false && !c.item_key?.trim() && !isMultiInstanceType(c.type))
-  if (emptyKey) { ElMessage.warning('巡检指标「' + emptyKey.name + '」的监控项 Key 为空，请填写或点击搜索自动检测'); return }
+  const invalid = validateBeforeSave()
+  if (invalid) { ElMessage.warning(invalid); return }
   saving.value = true
   // Fix C: 深拷贝 payload，避免直接 mutate 表单数据（保存失败时原始数据不丢失）
   const payload = JSON.parse(JSON.stringify(form)) as SavePayload
-  // 清理无需阈值类型的残留阈值配置，避免后端误判
-  for (const c of payload.checks) {
-    if (!isThresholdType(c.type) || !c._warningEnabled) { c.warning = null }
-    if (!isThresholdType(c.type) || !c._errorEnabled) { c.error = null }
+  payload.name = form.name.trim()
+  for (let i = 0; i < payload.checks.length; i++) {
+    const c = payload.checks[i]
+    const src = form.checks[i]
+    c.name = c.name.trim()
+    // 仅按开关决定是否保存阈值，不按指标类型静默清空合法阈值
+    if (!src._warningEnabled) c.warning = null
+    else if (c.warning) c.warning = { operator: c.warning.operator || 'gt', value: c.warning.value }
+    if (!src._errorEnabled) c.error = null
+    else if (c.error) c.error = { operator: c.error.operator || 'gt', value: c.error.value }
     // 清除前端临时字段
     delete c._suggestions; delete c._detecting; delete c._warningEnabled; delete c._errorEnabled
   }
@@ -559,25 +662,43 @@ async function loadEditData() {
   if (!isEdit.value) return
   try {
     const t = await templateAPI.get(Number(route.params.id))
-    form.name = t.name; form.description = t.description; form.host_group_ids = t.host_group_ids; form.host_ids = (t.host_ids || []).map(Number)
+    form.name = t.name; form.description = t.description
+    form.host_group_ids = [...(t.host_group_ids || [])]
+    form.host_ids = (t.host_ids || []).map(Number).filter((n) => Number.isFinite(n))
     form.enabled = t.enabled !== undefined ? t.enabled : true
     form.checks = (t.checks || []).map((c): EditableCheck => ({
       ...c,
       unit: c.unit || '',
       value_map: c.value_map || [],
-      warning: c.warning || null,
-      error: c.error || null,
-      matched_items: c.matched_items || null,
+      warning: c.warning ? { ...c.warning, operator: c.warning.operator || 'gt' } : null,
+      error: c.error ? { ...c.error, operator: c.error.operator || 'gt' } : null,
+      // 保留 null（不筛选）与 []（显式不选任何实例）的区别
+      matched_items: c.matched_items === undefined ? null : c.matched_items,
       enabled: c.enabled !== false,
       _warningEnabled: c.warning !== null && c.warning !== undefined,
       _errorEnabled: c.error !== null && c.error !== undefined,
       _suggestions: [],
       _detecting: false,
     }))
-    if (t.weight_config) form.weight_config = t.weight_config
+    const wc = t.weight_config
+    if (wc?.dimensions) {
+      const defaults = form.weight_config.dimensions
+      const dims: Record<string, { weight: number; label: string }> = {}
+      for (const key of Object.keys(defaults)) {
+        const cfg = wc.dimensions[key]
+        dims[key] = { weight: cfg?.weight ?? defaults[key].weight, label: cfg?.label || defaults[key].label }
+      }
+      form.weight_config = { dimensions: dims }
+    }
+    checklist.value = []
+    hostsInGroups.value = []
+    preview.hostId = 0
     if (form.host_group_ids.length) {
       hostsInGroups.value = await hostAPI.getHosts(form.host_group_ids.join(','))
-      if (form.host_ids?.length) { const s = new Set(form.host_ids); checklist.value = hostsInGroups.value.filter((h) => s.has(Number(h.hostid))) }
+      if (form.host_ids.length) {
+        const s = new Set(form.host_ids)
+        checklist.value = hostsInGroups.value.filter((h) => s.has(Number(h.hostid)))
+      }
     }
   } catch { ElMessage.error('加载模板失败'); router.push('/templates') }
 }

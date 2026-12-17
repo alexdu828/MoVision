@@ -59,6 +59,10 @@
             <div class="test-kpi-num" :style="{ color: task.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.critical_count ?? 0 }}</div>
             <div class="test-kpi-label">严重指标</div>
           </div>
+          <div class="test-kpi-item">
+            <div class="test-kpi-num" :style="{ color: unknownCount ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ unknownCount }}</div>
+            <div class="test-kpi-label">未知指标</div>
+          </div>
         </div>
 
         <!-- 测试发送 -->
@@ -71,7 +75,7 @@
           </el-select>
           <el-input v-if="channel === 'email'" v-model="toAddr" size="small" clearable
             placeholder="收件邮箱（留空使用系统测试邮箱）" style="width:260px" @keyup.enter="sendTest" />
-          <el-button size="small" type="primary" :loading="sending" :disabled="running || task.status === 'failed'"
+          <el-button size="small" type="primary" :loading="sending" :disabled="running || task.status !== 'completed'"
             @click="sendTest">测试发送</el-button>
           <span v-if="sendResult" class="send-result" :class="sendResult.ok ? 'ok' : 'fail'">{{ sendResult.msg }}</span>
         </div>
@@ -90,13 +94,14 @@
               <el-option label="告警" value="warning" />
               <el-option label="错误" value="error" />
               <el-option label="严重" value="critical" />
+              <el-option label="未知" value="unknown" />
             </el-select>
           </div>
         </div>
 
         <div v-if="!filteredHosts.length" class="test-empty">无匹配的巡检结果</div>
         <div v-else class="device-list">
-          <div v-for="host in filteredHosts" :key="host.name" class="device-card">
+          <div v-for="host in filteredHosts" :key="host.key" class="device-card">
             <div class="device-header">
               <div class="device-title">
                 <el-icon><Monitor /></el-icon>
@@ -107,6 +112,8 @@
                 <span style="color:var(--c-ok);font-weight:600">{{ host.healthy }} 健康</span>
                 <span style="color:var(--c-warning);font-weight:600">{{ host.warning }} 告警</span>
                 <span style="color:var(--c-danger);font-weight:600">{{ host.error }} 错误</span>
+                <span style="color:var(--c-danger);font-weight:600">{{ host.critical }} 严重</span>
+                <span style="color:var(--c-text-muted);font-weight:600">{{ host.unknown }} 未知</span>
                 <span class="device-score" :style="{ background: scoreColor(host.score) }">{{ host.score }}</span>
               </div>
             </div>
@@ -152,13 +159,23 @@ import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 interface HostMetricGroup {
+  key: string
   name: string
   ip?: string
   metrics: InspectionResult[]
   healthy: number
   warning: number
   error: number
+  critical: number
+  unknown: number
   score: number
+}
+const SEVERITY_SCORE: Record<string, number> = {
+  healthy: 100,
+  warning: 60,
+  error: 30,
+  critical: 0,
+  unknown: 50,
 }
 function errorText(e: unknown): string {
   const err = e as { response?: { data?: { detail?: string } }; message?: string }
@@ -187,23 +204,31 @@ const sendResult = ref<{ ok: boolean; msg: string } | null>(null)
 
 const dialogTitle = computed(() => `模板测试 · ${props.template?.name || ''}`)
 const taskScoreColor = computed(() => (task.value?.overall_score ? scoreColor(task.value.overall_score) : 'var(--c-text-muted)'))
+const unknownCount = computed(() => results.value.filter((r) => r.severity === 'unknown').length)
 
 const hostGroups = computed(() => {
   const map = new Map<string, HostMetricGroup>()
   for (const r of results.value) {
-    const key = r.host_name || '未知设备'
+    // 与后端一致按 host_id 聚合（同名主机不合并），缺失时回退 host_name
+    const key = r.host_id != null ? String(r.host_id) : (r.host_name || '未知设备')
     if (!map.has(key)) {
-      map.set(key, { name: key, ip: r.host_ip, metrics: [], healthy: 0, warning: 0, error: 0, score: 0 })
+      map.set(key, {
+        key, name: r.host_name || '未知设备', ip: r.host_ip,
+        metrics: [], healthy: 0, warning: 0, error: 0, critical: 0, unknown: 0, score: 0,
+      })
     }
     const host = map.get(key)!
     host.metrics.push(r)
     if (r.severity === 'healthy') host.healthy++
     else if (r.severity === 'warning') host.warning++
-    else if (r.severity === 'error' || r.severity === 'critical') host.error++
+    else if (r.severity === 'error') host.error++
+    else if (r.severity === 'critical') host.critical++
+    else if (r.severity === 'unknown') host.unknown++
   }
   for (const host of map.values()) {
-    const total = host.healthy + host.warning + host.error
-    host.score = total ? Math.round((host.healthy / total) * 100) : 0
+    const total = host.metrics.length
+    const sum = host.metrics.reduce((acc, m) => acc + (SEVERITY_SCORE[m.severity] ?? 50), 0)
+    host.score = total ? Math.round((sum / total) * 10) / 10 : 0
   }
   return Array.from(map.values())
 })
@@ -221,10 +246,10 @@ const filteredHosts = computed(() => {
 })
 
 function severityTag(s: string) {
-  return ({ healthy: 'success', warning: 'warning', error: 'danger', critical: 'danger' } as Record<string, string>)[s] || 'info'
+  return ({ healthy: 'success', warning: 'warning', error: 'danger', critical: 'danger', unknown: 'info' } as Record<string, string>)[s] || 'info'
 }
 function severityLabel(s: string) {
-  return ({ healthy: '健康', warning: '告警', error: '错误', critical: '严重' } as Record<string, string>)[s] || s
+  return ({ healthy: '健康', warning: '告警', error: '错误', critical: '严重', unknown: '未知' } as Record<string, string>)[s] || s
 }
 
 function resetState() {
@@ -252,6 +277,10 @@ async function runTest() {
       if (!props.modelValue) return
       data = await inspectionAPI.getTaskDetail(created.id)
     }
+    if (data.task && ['pending', 'running'].includes(data.task.status)) {
+      error.value = '测试执行超时，请稍后到巡检任务中查看结果或重新测试'
+      return
+    }
     task.value = data.task ?? null
     results.value = data.results || []
     if (data.task?.status === 'failed') error.value = data.task?.error_message || '测试执行失败'
@@ -263,7 +292,7 @@ async function runTest() {
 }
 
 async function sendTest() {
-  if (!task.value?.id || sending.value) return
+  if (!task.value?.id || task.value.status !== 'completed' || sending.value) return
   sending.value = true
   sendResult.value = null
   try {
@@ -299,7 +328,7 @@ watch(
 .test-state-sub { margin-top: 4px; font-size: 12px; }
 .test-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; color: var(--c-text-muted); margin-bottom: 12px; }
 
-.test-kpi { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+.test-kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 14px; }
 .test-kpi-item { text-align: center; padding: 12px 8px 10px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
 .test-kpi-num { font-family: 'IBM Plex Sans', 'MiSans', sans-serif; font-size: 24px; font-weight: 600; line-height: 30px; }
 .test-kpi-label { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-top: 2px; }

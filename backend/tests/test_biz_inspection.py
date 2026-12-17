@@ -524,3 +524,19 @@ def test_templates_plan_path_unchanged(db):
     d = _run(generate_plan_report(db, p, now=datetime(2026, 9, 8, 18, 30)))
     assert d is not None and "未执行或执行失败" in d.report_html
     assert db.query(InspectionTask).filter(InspectionTask.scope == "business").count() == 0
+
+def test_run_device_node_skips_disabled_and_missing_templates(db, fake_zx, caplog):
+    disabled = _mk_tpl(db, 1, name="禁用模板")
+    disabled.enabled = False
+    db.commit()
+    chain = _mk_chain(db)
+    _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+             template_ids=[1, 999])
+    with caplog.at_level("WARNING"):
+        task = _run(bis.run_business_inspection(db, chain))
+    assert task.status == TaskStatus.COMPLETED
+    assert db.query(InspectionResult).filter(InspectionResult.task_id == task.id).count() == 0
+    assert task.total_checks == 0 and task.total_hosts == 0
+    assert task.overall_score is None
+    assert "模板 1" in caplog.text and "模板 999" in caplog.text
+    assert "不存在或已禁用" in caplog.text

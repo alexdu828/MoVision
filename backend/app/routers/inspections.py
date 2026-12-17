@@ -236,6 +236,8 @@ async def test_send_task_report(
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
+    if task.trigger_type != "test":
+        raise HTTPException(status_code=400, detail="仅模板测试任务允许发送测试报告")
 
     from app.services.notify_service import NotifyService
     notify = NotifyService()

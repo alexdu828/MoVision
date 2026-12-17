@@ -280,9 +280,9 @@ class InspectionEngine:
             eff_key = self._effective_item_key(check)
             default_keys = self._default_item_keys(check) if not eff_key else []
             _, ms = resolve_matches(ctype, eff_key, items, default_keys)
-            selected = check.get("matched_items") or None
+            selected = check.get("matched_items")
             for m in ms:
-                if selected and (m.get("instance") or "") not in set(selected):
+                if selected is not None and (m.get("instance") or "") not in set(selected):
                     continue
                 iid = int(m["item"]["itemid"])
                 if iid not in trend_item_ids:
@@ -299,14 +299,16 @@ class InspectionEngine:
             default_keys = self._default_item_keys(check) if not eff_key else []
             _, matches = resolve_matches(ctype, eff_key, items, default_keys)
 
-            # 如果模板配置了 matched_items，只保留选中的实例
-            selected_instances = check.get("matched_items") or None
-            if selected_instances:
+            # matched_items=null 表示不筛选；显式空数组表示用户取消勾选全部实例
+            selected_instances = check.get("matched_items")
+            raw_match_count = len(matches)
+            if selected_instances is not None:
                 selected_set = set(selected_instances)
                 matches = [m for m in matches if (m.get("instance") or "") in selected_set]
 
             if not matches:
                 # 精确 key 未命中 / 模糊、通配、发现无匹配 / 默认候选均不存在
+                reason = "未选择匹配实例" if raw_match_count and selected_instances == [] else "监控项不存在"
                 results.append(InspectionResult(
                     task_id=task.id,
                     host_id=host_id,
@@ -316,7 +318,7 @@ class InspectionEngine:
                     check_name=check.get("name", ""),
                     item_key="",
                     severity=Severity.UNKNOWN,
-                    current_value="N/A (监控项不存在)",
+                    current_value=f"N/A ({reason})",
                 ))
                 continue
 
@@ -521,16 +523,34 @@ class InspectionEngine:
         return raw_str or ""
 
     def _evaluate_threshold(self, value: float | None, check: dict) -> str:
-        """阈值判断"""
-        if value is None:
+        """阈值判断（非有限值/非法阈值/未知运算符一律 UNKNOWN，不得静默判健康）"""
+        if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            return Severity.UNKNOWN
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return Severity.UNKNOWN
+        if not math.isfinite(numeric):
             return Severity.UNKNOWN
 
         error_cfg = check.get("error", {})
         warning_cfg = check.get("warning", {})
+        for cfg in (error_cfg, warning_cfg):
+            if not self._cfg_active(cfg):
+                continue
+            op = cfg.get("operator", "gt")
+            if op not in ("gt", "lt", "gte", "lte", "eq", "ne"):
+                return Severity.UNKNOWN
+            try:
+                threshold = float(cfg.get("value"))
+            except (TypeError, ValueError):
+                return Severity.UNKNOWN
+            if not math.isfinite(threshold):
+                return Severity.UNKNOWN
 
-        if self._cfg_active(error_cfg) and self._compare(value, error_cfg.get("operator", "gt"), error_cfg.get("value")):
+        if self._cfg_active(error_cfg) and self._compare(numeric, error_cfg.get("operator", "gt"), float(error_cfg.get("value"))):
             return Severity.CRITICAL
-        if self._cfg_active(warning_cfg) and self._compare(value, warning_cfg.get("operator", "gt"), warning_cfg.get("value")):
+        if self._cfg_active(warning_cfg) and self._compare(numeric, warning_cfg.get("operator", "gt"), float(warning_cfg.get("value"))):
             return Severity.WARNING
 
         return Severity.HEALTHY
@@ -555,25 +575,29 @@ class InspectionEngine:
             return value <= threshold
         elif operator == "eq":
             return value == threshold
-        return False
+        elif operator == "ne":
+            return value != threshold
+        raise ValueError(f"不支持的阈值运算符: {operator}")
 
     def _describe_threshold(self, cfg: dict) -> str:
         """生成阈值描述文本"""
         if not cfg:
             return ""
-        op_map = {"gt": ">", "lt": "<", "gte": "≥", "lte": "≤", "eq": "="}
-        op = op_map.get(cfg.get("operator", ""), cfg.get("operator", ""))
-        val = cfg.get("value", "")
-        return f"{op} {val}" if op and val else ""
+        op_map = {"gt": ">", "lt": "<", "gte": "≥", "lte": "≤", "eq": "=", "ne": "≠"}
+        raw_op = cfg.get("operator", "gt")
+        op = op_map.get(raw_op, raw_op)
+        val = cfg.get("value")
+        return f"{op} {val}" if op and val is not None and val != "" else ""
 
     def _parse_float(self, value: Any) -> float | None:
         """尝试将值转为浮点数"""
         if value is None or value == "":
             return None
         try:
-            return float(value)
+            parsed = float(value)
         except (ValueError, TypeError):
             return None
+        return parsed if math.isfinite(parsed) else None
 
     def _parse_delay_seconds(self, delay: Any) -> float | None:
         """解析 Zabbix 监控项 delay（评审 C1）。

@@ -62,9 +62,12 @@ export interface InspectionTemplate {
   description: string
   host_group_ids: number[]
   host_group_names?: string[]
-  host_ids?: (string | number)[]
+  host_ids?: (string | number)[] | null
+  host_names?: string[] | null
+  host_count?: number
+  schedule_names?: string[]
   checks: CheckItem[]
-  weight_config?: WeightConfig
+  weight_config?: WeightConfig | null
   enabled: boolean
   created_by: string
   created_at: string

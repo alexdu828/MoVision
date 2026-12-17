@@ -195,3 +195,52 @@ def test_default_single_type():
         "cpu_usage", "", ITEMS, default_keys=["system.cpu.util[,user]"])
     assert mode == "default" and len(matches) == 1
     assert matches[0]["instance"] == ""
+
+
+# ─── wildcard 多实例 / 稳定排序回归 ──────────────────────
+
+def test_wildcard_multi_instance_filters_dedups_and_sorts():
+    items = [
+        _item("vfs.fs.size[/data,pfree]", "data free"),
+        _item("vfs.fs.size[/data,pused]", "data used"),
+        _item("vfs.fs.size[/data,used]", "data bytes"),
+        _item("vfs.fs.size[/root,pfree]", "root free"),
+    ]
+    mode, matched = resolve_matches("disk_usage", "vfs.fs.size[*,*]", items)
+    assert mode == "wildcard"
+    # 过滤非目标 mode(used)、同实例 pused 优先于 pfree、按实例稳定排序
+    assert [(m["instance"], m["mode"]) for m in matched] == [
+        ("/data", "pused"), ("/root", "pfree")]
+    assert all(m["multi"] is True for m in matched)
+    assert matched[0]["item"]["key_"] == "vfs.fs.size[/data,pused]"
+
+
+def test_wildcard_multi_instance_truncates_after_filtering():
+    import app.services.item_matcher as im
+    items = []
+    for i in range(im.MAX_FANOUT + 10):
+        items.append(_item(f"vfs.fs.size[/mnt/{i:02d},pused]", f"fs {i}"))
+        items.append(_item(f"vfs.fs.size[/mnt/{i:02d},free]", f"fs {i} free"))
+    _, matched = resolve_matches("disk_usage", "vfs.fs.size[*,*]", items)
+    assert len(matched) == im.MAX_FANOUT
+    assert all(m["mode"] == "pused" for m in matched)
+    assert [m["instance"] for m in matched] == [
+        f"/mnt/{i:02d}" for i in range(im.MAX_FANOUT)]
+
+
+def test_wildcard_non_multi_instance_stable_sort_and_multi_flag():
+    items = [
+        _item("net.if.out[eth1]", "out1"),
+        _item("net.if.in[eth0]", "in0"),
+        _item("net.if.in[eth1]", "in1"),
+        _item("net.if.out[eth0]", "out0"),
+    ]
+    mode, matched = resolve_matches("custom_item", "net.if.*[eth*]", items)
+    assert mode == "wildcard"
+    assert [(m["instance"], m["item"]["key_"]) for m in matched] == [
+        ("eth0", "net.if.in[eth0]"),
+        ("eth0", "net.if.out[eth0]"),
+        ("eth1", "net.if.in[eth1]"),
+        ("eth1", "net.if.out[eth1]"),
+    ]
+    assert all(m["multi"] is True for m in matched)

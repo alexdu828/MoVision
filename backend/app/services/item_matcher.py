@@ -279,10 +279,17 @@ def resolve_matches(
     if cls == "wildcard":
         pat = item_key.strip()
         hits = [it for it in items if _wildcard_key_match(pat, it.get("key_", ""))]
-        matched = []
-        for it in hits[:MAX_FANOUT]:
-            inst, mode = extract_instance(it.get("key_", ""), ctype, it.get("name", ""))
-            matched.append({"item": it, "instance": inst, "mode": mode, "multi": True})
+        if ctype in MULTI_INSTANCE_SPECS:
+            matched = _spec_filter(ctype, hits)
+        else:
+            matched = []
+            for it in hits:
+                inst, mode = extract_instance(it.get("key_", ""), ctype, it.get("name", ""))
+                matched.append({"item": it, "instance": inst, "mode": mode})
+            matched.sort(key=lambda m: (m["instance"], m["item"].get("key_", "")))
+        matched = matched[:MAX_FANOUT]
+        for m in matched:
+            m["multi"] = True
         return "wildcard", matched
 
     # cls == "empty"

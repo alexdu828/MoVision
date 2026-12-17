@@ -5,12 +5,15 @@ from app.routers.auth import require_role
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTemplate
+from app.models.models import (
+    InspectionTemplate, InspectionTask, ScheduleJob, ReportPlan, BizNode,
+)
 from app.schemas.schemas import (
     TemplateCreate, TemplateUpdate, TemplateOut,
     HostGroupOut, HostOut,
 )
 from app.routers.auth import get_current_user, get_zabbix_client, TokenPayload
+from app.services.audit_service import audit
 from app.zabbix.client import HostService, ItemService
 
 router = APIRouter()
@@ -142,14 +145,21 @@ async def preview_item_match(
     from app.services.inspector import CHECK_ITEM_MAP, CHECK_ITEM_FALLBACK
     from app.services.item_matcher import resolve_matches, normalize_value
 
+    group_ids = [int(x) for x in host_group_ids.split(",") if x.strip()] if host_group_ids else []
     async with await get_zabbix_client(user) as client:
         host_svc = HostService(client)
         item_svc = ItemService(client)
 
         sample_host_id = host_id
         sample_host_name = ""
-        if not sample_host_id:
-            group_ids = [int(x) for x in host_group_ids.split(",") if x.strip()]
+        if sample_host_id:
+            # 指定样例主机时必须仍属于当前模板所选主机组，防止预览结果误导
+            hosts = await host_svc.get_hosts([sample_host_id], group_ids=group_ids or None)
+            if not hosts:
+                detail = "样例主机不属于所选主机组" if group_ids else "样例主机不存在"
+                raise HTTPException(status_code=400, detail=detail)
+            sample_host_name = hosts[0].get("name", hosts[0].get("host", ""))
+        else:
             if not group_ids:
                 raise HTTPException(status_code=400, detail="请指定样例主机或主机组")
             hosts = await host_svc.get_hosts_by_group(group_ids)
@@ -187,17 +197,45 @@ async def preview_item_match(
 
 # ─── 模板 CRUD ─────────────────────────────────────────
 
+def _populate_schedule_names(db: Session, templates: list[InspectionTemplate]) -> None:
+    """批量填充 schedule_names：一次查 ScheduleJob + ReportPlan，跳过已从计划移除的失效任务。"""
+    if not templates:
+        return
+    ids = [t.id for t in templates]
+    jobs = db.query(ScheduleJob).filter(ScheduleJob.template_id.in_(ids)).all()
+    plan_ids = {j.plan_id for j in jobs if j.plan_id is not None}
+    plans = {}
+    if plan_ids:
+        plans = {p.id: p for p in db.query(ReportPlan).filter(ReportPlan.id.in_(plan_ids)).all()}
+    names: dict[int, list[str]] = {}
+    for j in jobs:
+        if j.plan_id is not None:
+            plan = plans.get(j.plan_id)
+            if plan is None or (plan.target_type or "templates") != "templates":
+                continue
+            if j.template_id not in (plan.template_ids or []):
+                continue  # 计划已移除该模板，残留禁用任务不再展示
+        names.setdefault(j.template_id, []).append(j.name)
+    for t in templates:
+        t.schedule_names = names.get(t.id, [])
+
+
+def _ensure_unique_name(db: Session, name: str, exclude_id: int | None = None) -> None:
+    q = db.query(InspectionTemplate.id).filter(InspectionTemplate.name == name)
+    if exclude_id is not None:
+        q = q.filter(InspectionTemplate.id != exclude_id)
+    if q.first() is not None:
+        raise HTTPException(status_code=400, detail=f"模板名称「{name}」已存在")
+
+
 @router.get("", response_model=list[TemplateOut])
 async def list_templates(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
     """获取所有巡检模板"""
-    from app.models.models import ScheduleJob
     templates = db.query(InspectionTemplate).order_by(InspectionTemplate.id.desc()).all()
-    for t in templates:
-        schedules = db.query(ScheduleJob).filter(ScheduleJob.template_id == t.id).all()
-        t.schedule_names = [s.name for s in schedules]
+    _populate_schedule_names(db, templates)
     return templates
 
 
@@ -211,6 +249,7 @@ async def get_template(
     template = db.query(InspectionTemplate).filter(InspectionTemplate.id == template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
+    _populate_schedule_names(db, [template])
     return template
 
 
@@ -222,31 +261,42 @@ async def create_template(
     _r: TokenPayload = Depends(require_role("operator")),
 ):
     """创建巡检模板"""
-    group_names = []
-    host_names = []
-    host_count = 0
+    _ensure_unique_name(db, data.name)
+    group_ids = list(dict.fromkeys(data.host_group_ids))
+    host_ids = list(dict.fromkeys(data.host_ids))
     async with await get_zabbix_client(user) as client:
         svc = HostService(client)
         groups = await svc.get_groups()
         group_map = {int(g["groupid"]): g["name"] for g in groups}
-        group_names = [group_map.get(gid, str(gid)) for gid in data.host_group_ids]
+        missing_groups = [gid for gid in group_ids if gid not in group_map]
+        if missing_groups:
+            raise HTTPException(status_code=400, detail=f"主机组不存在: {','.join(map(str, missing_groups))}")
+        group_names = [group_map[gid] for gid in group_ids]
 
-        if data.host_ids:
-            hosts = await svc.get_hosts(data.host_ids)
+        host_names = []
+        host_count = 0
+        if host_ids:
+            hosts = await svc.get_hosts(host_ids, group_ids=group_ids)
             host_map = {int(h["hostid"]): h.get("name", h.get("host", "")) for h in hosts}
-            host_names = [host_map.get(hid, str(hid)) for hid in data.host_ids]
-            host_count = len(data.host_ids)
-        elif data.host_group_ids:
-            # 仅选主机组时回查组内实际主机数，避免 host_count 恒为 0
-            hosts_in_groups = await svc.get_hosts_by_group(data.host_group_ids)
+            missing_hosts = [hid for hid in host_ids if hid not in host_map]
+            if missing_hosts:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"以下主机不存在或不属于所选主机组: {','.join(map(str, missing_hosts))}",
+                )
+            host_names = [host_map[hid] for hid in host_ids]
+            host_count = len(host_ids)
+        else:
+            # 仅选主机组（host_ids 为空=全组）时回查组内实际主机数，避免 host_count 恒为 0
+            hosts_in_groups = await svc.get_hosts_by_group(group_ids)
             host_count = len(hosts_in_groups)
 
     template = InspectionTemplate(
         name=data.name,
         description=data.description,
-        host_group_ids=data.host_group_ids,
+        host_group_ids=group_ids,
         host_group_names=group_names,
-        host_ids=data.host_ids or None,
+        host_ids=host_ids or None,
         host_names=host_names or None,
         host_count=host_count,
         checks=[c.model_dump() for c in data.checks],
@@ -257,6 +307,7 @@ async def create_template(
     db.add(template)
     db.commit()
     db.refresh(template)
+    audit(db, "template_create", user.sub, str(template.id), f"name={template.name}", commit=True)
     return template
 
 
@@ -274,33 +325,82 @@ async def update_template(
         raise HTTPException(status_code=404, detail="模板不存在")
 
     update_data = data.model_dump(exclude_unset=True)
-    if "host_group_ids" in update_data and update_data["host_group_ids"]:
+    if "name" in update_data:
+        _ensure_unique_name(db, update_data["name"], exclude_id=template_id)
+    for list_key in ("host_group_ids", "host_ids"):
+        if list_key in update_data and update_data[list_key] is not None:
+            update_data[list_key] = list(dict.fromkeys(update_data[list_key]))
+
+    if "host_group_ids" in update_data or "host_ids" in update_data:
+        effective_group_ids = update_data.get("host_group_ids", template.host_group_ids) or []
+        if not effective_group_ids:
+            raise HTTPException(status_code=400, detail="至少选择一个目标主机组")
         async with await get_zabbix_client(user) as client:
             svc = HostService(client)
-            groups = await svc.get_groups()
-            group_map = {int(g["groupid"]): g["name"] for g in groups}
-            update_data["host_group_names"] = [
-                group_map.get(gid, str(gid)) for gid in update_data["host_group_ids"]
-            ]
-    if "host_ids" in update_data and update_data["host_ids"]:
-        async with await get_zabbix_client(user) as client:
-            svc = HostService(client)
-            hosts = await svc.get_hosts(update_data["host_ids"])
-            host_map = {int(h["hostid"]): h.get("name", h.get("host", "")) for h in hosts}
-            update_data["host_names"] = [host_map.get(hid, str(hid)) for hid in update_data["host_ids"]]
-        update_data["host_count"] = len(update_data["host_ids"])
-    elif "host_ids" in update_data and not update_data["host_ids"]:
-        update_data["host_ids"] = None
-        update_data["host_names"] = None
-        update_data["host_count"] = 0
-    if "checks" in update_data:
-        update_data["checks"] = [c if isinstance(c, dict) else c for c in update_data["checks"]]
+            if "host_group_ids" in update_data:
+                groups = await svc.get_groups()
+                group_map = {int(g["groupid"]): g["name"] for g in groups}
+                missing_groups = [gid for gid in effective_group_ids if gid not in group_map]
+                if missing_groups:
+                    raise HTTPException(status_code=400, detail=f"主机组不存在: {','.join(map(str, missing_groups))}")
+                update_data["host_group_names"] = [group_map[gid] for gid in effective_group_ids]
+                group_hosts = await svc.get_hosts_by_group(effective_group_ids)
+                group_host_map = {int(h["hostid"]): h.get("name", h.get("host", "")) for h in group_hosts}
+                if "host_ids" not in update_data:
+                    # 仅改主机组：保留仍属于新组的主机；无交集则回落全组语义
+                    old_ids = [int(x) for x in (template.host_ids or [])]
+                    kept = [hid for hid in old_ids if hid in group_host_map]
+                    if kept:
+                        update_data["host_ids"] = kept
+                        update_data["host_names"] = [group_host_map[hid] for hid in kept]
+                        update_data["host_count"] = len(kept)
+                    else:
+                        update_data["host_ids"] = None
+                        update_data["host_names"] = None
+                        update_data["host_count"] = len(group_host_map)
+                else:
+                    explicit = update_data["host_ids"] or []
+                    if explicit:
+                        missing_hosts = [hid for hid in explicit if hid not in group_host_map]
+                        if missing_hosts:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"以下主机不存在或不属于所选主机组: {','.join(map(str, missing_hosts))}",
+                            )
+                        update_data["host_ids"] = explicit
+                        update_data["host_names"] = [group_host_map[hid] for hid in explicit]
+                        update_data["host_count"] = len(explicit)
+                    else:
+                        update_data["host_ids"] = None
+                        update_data["host_names"] = None
+                        update_data["host_count"] = len(group_host_map)
+            else:
+                explicit = update_data["host_ids"] or []
+                if explicit:
+                    hosts = await svc.get_hosts(explicit, group_ids=effective_group_ids)
+                    host_map = {int(h["hostid"]): h.get("name", h.get("host", "")) for h in hosts}
+                    missing_hosts = [hid for hid in explicit if hid not in host_map]
+                    if missing_hosts:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"以下主机不存在或不属于所选主机组: {','.join(map(str, missing_hosts))}",
+                        )
+                    update_data["host_ids"] = explicit
+                    update_data["host_names"] = [host_map[hid] for hid in explicit]
+                    update_data["host_count"] = len(explicit)
+                else:
+                    group_hosts = await svc.get_hosts_by_group(effective_group_ids)
+                    update_data["host_ids"] = None
+                    update_data["host_names"] = None
+                    update_data["host_count"] = len(group_hosts)
 
     for key, value in update_data.items():
         setattr(template, key, value)
 
     db.commit()
     db.refresh(template)
+    changed = ",".join(sorted(data.model_fields_set))
+    audit(db, "template_update", user.sub, str(template.id), f"name={template.name} keys={changed}", commit=True)
     return template
 
 
@@ -315,15 +415,41 @@ async def delete_template(
     template = db.query(InspectionTemplate).filter(InspectionTemplate.id == template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
-    # 检查是否被巡检计划关联
-    from app.models.models import ScheduleJob, InspectionTask
-    ref_count = db.query(ScheduleJob).filter(ScheduleJob.template_id == template_id).count()
-    if ref_count > 0:
-        raise HTTPException(status_code=400, detail=f"该模板被 {ref_count} 个巡检计划关联，请先解除关联后再删除")
+    template_name = template.name
+    # 真实引用：汇总计划（template_ids）、业务链设备节点、启用中的调度任务
+    plans = [
+        p for p in db.query(ReportPlan).all()
+        if template_id in (p.template_ids or [])
+    ]
+    if plans:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该模板被 {len(plans)} 个巡检计划关联（{plans[0].name}），请先解除关联后再删除",
+        )
+    nodes = [n for n in db.query(BizNode).all() if template_id in (n.template_ids or [])]
+    if nodes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该模板被 {len(nodes)} 个业务链节点引用（{nodes[0].name}），请先解除关联后再删除",
+        )
+    jobs = db.query(ScheduleJob).filter(ScheduleJob.template_id == template_id).all()
+    active_jobs = [j for j in jobs if j.enabled]
+    if active_jobs:
+        raise HTTPException(
+            status_code=400,
+            detail=f"该模板被 {len(active_jobs)} 个启用中的调度任务引用，请先停用或删除后再删除",
+        )
+    # 已禁用/计划移除后的历史任务仅摘除模板引用，保留任务行与历史任务快照
+    for job in jobs:
+        job.template_id = None
+    if jobs:
+        db.flush()
     history_count = db.query(InspectionTask).filter(
         InspectionTask.template_id == template_id).count()
     db.delete(template)
     db.commit()
+    audit(db, "template_delete", user.sub, str(template_id),
+          f"name={template_name} history={history_count} detached_jobs={len(jobs)}", commit=True)
     if history_count:
         return {"message": f"已删除。历史 {history_count} 条巡检任务已保留（不再关联该模板）"}
     return {"message": "已删除"}
@@ -341,9 +467,9 @@ async def copy_template(
     if not src:
         raise HTTPException(status_code=404, detail="模板不存在")
 
-    # 自动生成不重名的新名称：原名称 - 副本 / 原名称 - 副本2 / ...
-    base = src.name.strip()
+    # 自动生成不重名的新名称：原名称 - 副本 / 原名称 - 副本2 / ...（总长不超过列宽 200）
     suffix = " - 副本"
+    base = src.name.strip()[:200 - len(suffix) - 4]
     new_name = base + suffix
     existing_names: set[str] = {
         row[0] for row in db.query(InspectionTemplate.name).all()
@@ -370,4 +496,6 @@ async def copy_template(
     db.add(new_tpl)
     db.commit()
     db.refresh(new_tpl)
+    audit(db, "template_copy", user.sub, str(new_tpl.id),
+          f"source={template_id} name={new_tpl.name}", commit=True)
     return new_tpl

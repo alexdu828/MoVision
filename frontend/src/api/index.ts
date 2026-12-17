@@ -80,7 +80,7 @@ export const templateAPI = {
     http.put<unknown, InspectionTemplate>(`/templates/${id}`, data),
 
   delete: (id: number) =>
-    http.delete<unknown, { ok?: boolean }>(`/templates/${id}`),
+    http.delete<unknown, { message?: string }>(`/templates/${id}`),
 
   copy: (id: number) =>
     http.post<unknown, InspectionTemplate>(`/templates/${id}/copy`),

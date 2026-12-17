@@ -153,8 +153,8 @@ async function toggleEnabled(row: TemplateRow) {
 
 async function deleteTemplate(template: TemplateRow) {
   try {
-    await templateAPI.delete(template.id)
-    ElMessage.success('已删除')
+    const res = await templateAPI.delete(template.id)
+    ElMessage.success(res?.message || '已删除')
     await loadTemplates()
   } catch {
     // 错误已在拦截器处理

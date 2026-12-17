@@ -56,7 +56,7 @@ async def _run_device_node(node: BizNode, templates: dict[int, InspectionTemplat
     for tid in node.template_ids:
         tpl = templates.get(tid)
         if tpl is None:
-            logger.warning(f"[biz] 节点 {node.name}({node.id}) 模板 {tid} 不存在（跳过）")
+            logger.warning(f"[biz] 节点 {node.name}({node.id}) 模板 {tid} 不存在或已禁用（跳过）")
             continue
         try:
             rs = await engine._check_single_host(
@@ -153,7 +153,8 @@ async def run_business_inspection(db: Session, chain: BizChain,
         tids = {tid for n in nodes if n.node_type == "device"
                 for tid in (n.template_ids or []) if isinstance(tid, int)}
         templates = {t.id: t for t in db.query(InspectionTemplate)
-                     .filter(InspectionTemplate.id.in_(tids or [-1])).all()}
+                     .filter(InspectionTemplate.id.in_(tids or [-1]),
+                             InspectionTemplate.enabled == True).all()}
         async with ZabbixClient(url=zx.url, timeout=zx.timeout, verify=zx.verify) as client:
             client._auth_token = zx._auth_token
             engine = InspectionEngine(zx._auth_token, api_url=zx.url,

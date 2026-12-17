@@ -34,7 +34,10 @@ http.interceptors.response.use(
   (response) => response.data,
   (error) => {
     const status = error.response?.status
-    const detail = error.response?.data?.detail || error.message
+    const rawDetail = error.response?.data?.detail
+    const detail = Array.isArray(rawDetail)
+      ? rawDetail.map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc || []).slice(1).join('.')}: ${d.msg || ''}`).join('；')
+      : rawDetail || error.message
 
     if (status === 401) {
       // 登录接口自身的 401（密码错误等）交由登录页展示，不走会话过期逻辑

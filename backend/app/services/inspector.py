@@ -71,6 +71,10 @@ CHECK_ITEM_FALLBACK = {
 _DELAY_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 # 灵活间隔（如 "1/30s"、"0/1-5,1h"）取尾段单位近似；"0"（默认采集间隔）不匹配→回落宽限
 _DELAY_TAIL_RE = re.compile(r"(\d+)\s*([smhd])\s*$")
+# 无固定轮询间隔的监控项类型（Zabbix item.type）：trapper=2、calculated=15、SNMP trap=17、dependent=18。
+# 这类项由推送/依赖/计算触发（如每日 00:05 更新的昨日使用时长），delay 常为 "0"，
+# 不能套用 10 分钟宽限，否则每个业务日都会误判数据陈旧。
+_NON_SCHEDULED_ITEM_TYPES = {"2", "15", "17", "18"}
 
 
 class InspectionEngine:
@@ -603,12 +607,17 @@ class InspectionEngine:
     def _parse_delay_seconds(self, delay: Any) -> float | None:
         """解析 Zabbix 监控项 delay（评审 C1）。
 
-        简单形式 "30s"/"5m"/"1h"/"1d" 直接解析；灵活间隔（如 "1/30s"、"0/1-5,1h"）
-        取尾段单位近似；"0"（默认采集间隔）或无法识别返回 None，新鲜度判定回落宽限窗口下限。
+        简单形式 "30s"/"5m"/"1h"/"1d" 直接解析；无单位纯数字（如 "86400"）按秒解析；
+        灵活间隔（如 "1/30s"、"0/1-5,1h"）取尾段单位近似；"0"（默认采集间隔）
+        或无法识别返回 None，新鲜度判定回落宽限窗口下限。
         """
         if delay is None:
             return None
-        m = _DELAY_TAIL_RE.search(str(delay).strip())
+        raw = str(delay).strip()
+        if raw.isdigit():
+            seconds = float(raw)
+            return seconds if seconds > 0 else None
+        m = _DELAY_TAIL_RE.search(raw)
         if not m:
             return None
         return float(m.group(1)) * _DELAY_UNIT_SECONDS[m.group(2)]
@@ -629,6 +638,10 @@ class InspectionEngine:
         age = datetime.now().timestamp() - lastclock
         grace = float(settings.ITEM_STALE_GRACE_SECONDS)
         delay_sec = self._parse_delay_seconds(item.get("delay"))
+        if delay_sec is None and str(item.get("type", "0")) in _NON_SCHEDULED_ITEM_TYPES:
+            # 推送/依赖/计算类监控项没有固定采集间隔，无法按 wall-clock 判定停更；
+            # 保留 Zabbix state 判定，数据新鲜度由依赖链/主机级检查覆盖。
+            return None
         stale_after = max(2 * delay_sec, grace) if delay_sec else grace
         if age <= stale_after:
             return None

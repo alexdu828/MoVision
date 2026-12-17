@@ -164,9 +164,9 @@ class ItemService:
     async def get_by_host(self, host_id: int, search: str = None) -> list[dict]:
         """获取主机的监控项"""
         params = {
-            # lastclock/state/delay：评审 C1——新鲜度判定（末次上报时间）、支持状态、采集间隔
+            # lastclock/state/delay/type：评审 C1——新鲜度判定（末次上报时间）、支持状态、采集间隔、项类型
             "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue",
-                       "lastclock", "state", "delay"],
+                       "lastclock", "state", "delay", "type"],
             "hostids": [host_id],
         }
         if search:
@@ -181,7 +181,7 @@ class ItemService:
         items = await self._client.call("item.get", {
             # 字段同 get_by_host（评审 C1：lastclock/state/delay 供新鲜度判定）
             "output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "prevvalue",
-                       "lastclock", "state", "delay"],
+                       "lastclock", "state", "delay", "type"],
             "hostids": [host_id],
             "filter": {"key_": item_keys},
         })

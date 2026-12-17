@@ -119,7 +119,7 @@
             </div>
             <el-table :data="host.metrics" stripe size="small" style="width:100%">
               <el-table-column prop="check_name" label="指标" min-width="130" />
-              <el-table-column label="当前值" width="120">
+              <el-table-column label="当前值" min-width="220">
                 <template #default="{ row }">{{ row.current_value }} <span style="color:var(--c-text-muted)">{{ row.unit }}</span></template>
               </el-table-column>
               <el-table-column prop="warning_threshold" label="告警阈值" width="76" />
@@ -340,7 +340,7 @@ watch(
 .send-result.fail { color: var(--c-danger); }
 
 .device-list { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
-.device-card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; overflow: hidden; }
+.device-card { flex-shrink: 0; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; overflow: hidden; }
 .device-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--c-soft-bg); border-bottom: 1px solid var(--c-border); }
 .device-title { display: flex; align-items: center; gap: 6px; }
 .device-name { font-size: 13px; font-weight: 600; color: var(--c-text); }

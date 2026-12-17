@@ -20,7 +20,10 @@
           <el-option v-for="p in planSelectOptions" :key="p.id" :value="p.id"
             :label="p.deleted ? p.name + '（历史计划）' : p.name" />
         </el-select>
-        <el-checkbox v-if="planView === 'group'" v-model="hideHistory" size="small">隐藏历史计划</el-checkbox>
+        <el-checkbox v-if="planView === 'group'" v-model="hideHistory" size="small" @change="onHideHistoryChange">隐藏历史计划</el-checkbox>
+        <el-button size="small" type="danger" plain :disabled="!selectedCount" @click="removeSelected">
+          批量删除{{ selectedCount ? `（${selectedCount}）` : '' }}
+        </el-button>
         <el-button size="small" @click="loadPlanRuns"><el-icon><Refresh /></el-icon> 刷新</el-button>
         <el-button size="small" type="primary" plain @click="router.push('/plans')">管理计划 →</el-button>
       </div>
@@ -35,8 +38,10 @@
               <span>近期报告：显示最近 {{ row.recent.length }} 份<template v-if="row.total > row.recent.length">，共 {{ row.total }} 份</template></span>
               <el-button v-if="row.total > row.recent.length" link type="primary" size="small" @click.stop="viewAllReports(row)">查看全部 →</el-button>
             </div>
-            <el-table :data="row.recent" size="small" stripe style="width:100%"
-              @row-click="(r: DigestRow) => router.push('/reports/digest/' + r.id)" :row-class-name="() => 'clickable-row'">
+            <el-table :key="planDataVersion + '-' + row.plan_id" :data="row.recent" size="small" stripe style="width:100%"
+              @row-click="(r: DigestRow) => router.push('/reports/digest/' + r.id)" :row-class-name="() => 'clickable-row'"
+              @selection-change="(rows: DigestRow[]) => onGroupSelectionChange(row, rows)">
+              <el-table-column type="selection" width="42" />
               <el-table-column label="类型" width="90" align="center" sortable :sort-method="sortByPeriodType"
                 :filters="PERIOD_FILTERS" :filter-method="filterPeriodType">
                 <template #default="{ row: r }">
@@ -68,12 +73,13 @@
                   <span v-else class="mono">—</span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="160">
+              <el-table-column label="操作" width="200">
                 <template #default="{ row: r }">
                   <div class="cell-ops">
                     <el-button link type="primary" @click.stop="router.push('/reports/digest/' + r.id)">详情</el-button>
                     <el-button link @click.stop="openRecords(r, 'plan')">记录</el-button>
                     <el-button link @click.stop="exportDigest(r)">导出</el-button>
+                    <el-button link type="danger" @click.stop="removeOne(r)">删除</el-button>
                   </div>
                 </template>
               </el-table-column>
@@ -128,8 +134,10 @@
         <template #default="{ row }"><span class="mono">{{ row.total }}</span></template>
       </el-table-column>
     </el-table>
-    <el-table v-else :data="planRuns" v-loading="planLoading" stripe style="width:100%"
-      highlight-current-row @row-click="(row: DigestRow) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'">
+    <el-table v-else ref="flatTableRef" :data="planRuns" v-loading="planLoading" stripe style="width:100%"
+      highlight-current-row @row-click="(row: DigestRow) => router.push('/reports/digest/' + row.id)" :row-class-name="() => 'clickable-row'"
+      @selection-change="onFlatSelectionChange">
+      <el-table-column type="selection" width="42" />
       <el-table-column label="计划" min-width="180" sortable :sort-method="sortByPlan"
         :filters="planFilterOptions" :filter-method="filterPlanName">
         <template #default="{ row }"><span style="font-weight:600">{{ planNameOf(row) }}</span></template>
@@ -165,12 +173,13 @@
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="170" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <div class="cell-ops">
             <el-button link type="primary" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
             <el-button link @click.stop="openRecords(row, 'plan')">记录</el-button>
             <el-button link @click.stop="exportDigest(row)">导出</el-button>
+            <el-button link type="danger" @click.stop="removeOne(row)">删除</el-button>
           </div>
         </template>
       </el-table-column>
@@ -408,7 +417,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Loading } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
@@ -481,7 +490,16 @@ const planGroups = ref<PlanReportGroup[]>([])
 const hideHistory = ref(false)
 const expandedPlanKeys = ref<string[]>([])
 const groupTableRef = ref<{ toggleRowExpansion: (row: PlanReportGroup, expanded?: boolean) => void } | null>(null)
+const flatTableRef = ref<{ clearSelection: () => void } | null>(null)
+const flatSelection = ref<DigestRow[]>([])
+const groupSelections = ref<Record<number, DigestRow[]>>({})
+const planDataVersion = ref(0)
 const PLAN_GROUP_RECENT_LIMIT = 5
+const selectedPlanRows = computed(() => {
+  if (planView.value === 'flat') return flatSelection.value
+  return visiblePlanGroups.value.flatMap((g) => groupSelections.value[g.plan_id] || [])
+})
+const selectedCount = computed(() => selectedPlanRows.value.length)
 
 const visiblePlanGroups = computed(() =>
   hideHistory.value ? planGroups.value.filter((g) => !g.is_deleted) : planGroups.value
@@ -588,9 +606,37 @@ const sortGroupsByTotal = (a: PlanReportGroup, b: PlanReportGroup) => a.total - 
 
 const groupRowKey = (row: PlanReportGroup) => String(row.plan_id)
 
+function clearPlanSelection() {
+  flatSelection.value = []
+  groupSelections.value = {}
+  flatTableRef.value?.clearSelection()
+}
+
+function onFlatSelectionChange(rows: DigestRow[]) {
+  flatSelection.value = rows
+}
+
+function onGroupSelectionChange(group: PlanReportGroup, rows: DigestRow[]) {
+  const next = { ...groupSelections.value }
+  if (rows.length) next[group.plan_id] = rows
+  else delete next[group.plan_id]
+  groupSelections.value = next
+}
+
+function onHideHistoryChange() {
+  groupSelections.value = {}
+}
+
 function onGroupExpandChange(_row: PlanReportGroup, expandedRows: unknown) {
   if (Array.isArray(expandedRows)) {
-    expandedPlanKeys.value = expandedRows.map((r) => String((r as PlanReportGroup).plan_id))
+    const keys = expandedRows.map((r) => String((r as PlanReportGroup).plan_id))
+    expandedPlanKeys.value = keys
+    const next: Record<number, DigestRow[]> = {}
+    for (const key of keys) {
+      const pid = Number(key)
+      if (groupSelections.value[pid]) next[pid] = groupSelections.value[pid]
+    }
+    groupSelections.value = next
   }
 }
 
@@ -607,7 +653,40 @@ function viewAllReports(group: PlanReportGroup) {
 }
 
 function onPlanViewChange() {
+  clearPlanSelection()
   loadPlanRuns()
+}
+
+async function removeOne(row: DigestRow) {
+  const label = [planNameOf(row), PERIOD_LABELS[row.period_type] || row.period_type, formatRange(row)]
+    .filter(Boolean).join(' · ')
+  try {
+    await ElMessageBox.confirm(
+      `确定删除计划报告「${label}」？删除后不可恢复。`, '删除计划报告',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+  try {
+    await http.delete(`/digests/${row.id}`)
+    ElMessage.success('计划报告已删除')
+    await loadPlanRuns()
+  } catch { /* 删除失败由拦截器提示 */ }
+}
+
+async function removeSelected() {
+  const rows = selectedPlanRows.value
+  if (!rows.length) return
+  const ids = Array.from(new Set(rows.map((r) => r.id)))
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 份计划报告？删除后不可恢复。`, '批量删除计划报告',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+  try {
+    const res = await http.post<unknown, { deleted?: number }>('/digests/batch-delete', { ids })
+    ElMessage.success(`已删除 ${res?.deleted ?? ids.length} 份计划报告`)
+    clearPlanSelection()
+    await loadPlanRuns()
+  } catch { /* 删除失败由拦截器提示 */ }
 }
 
 async function ensurePlansList() {
@@ -619,24 +698,28 @@ async function ensurePlansList() {
 
 async function loadPlanRunsFlat() {
   planLoading.value = true
+  clearPlanSelection()
   try {
     await ensurePlansList()
     let q = '/digests?scope=plan&limit=20'
     if (planFilter.value) q += `&plan_id=${planFilter.value}`
     const res = await http.get<unknown, { items?: DigestRow[] }>(q)
     planRuns.value = res.items || []
+    planDataVersion.value += 1
   } catch { planRuns.value = [] }
   finally { planLoading.value = false }
 }
 
 async function loadPlanGroups() {
   planLoading.value = true
+  clearPlanSelection()
   try {
     await ensurePlansList()
     let q = `/digests/plan-groups?per_plan=${PLAN_GROUP_RECENT_LIMIT}`
     if (planFilter.value) q += `&plan_id=${planFilter.value}`
     const res = await http.get<unknown, { items?: PlanReportGroup[] }>(q)
     planGroups.value = res.items || []
+    planDataVersion.value += 1
     const keys = new Set(planGroups.value.map((g) => String(g.plan_id)))
     expandedPlanKeys.value = expandedPlanKeys.value.filter((k) => keys.has(k))
   } catch { planGroups.value = [] }

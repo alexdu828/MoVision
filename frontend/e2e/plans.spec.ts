@@ -240,6 +240,81 @@ test('PL7 计划报告：按计划分组展示历史标签、展开近期报告�
   await expect(rows.first()).toContainText('已归档历史任务')
 })
 
+test('PL8 计划报告清理：单个删除与批量选中删除', async ({ page }) => {
+  const seen: { deleteIds: number[]; batchIds: number[] | null } = { deleteIds: [], batchIds: null }
+  const makeRun = (id: number, score: number, day: string) => ({
+    id, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
+    date_start: `${day}T00:00:00`,
+    date_end: `${day}T18:30:00`,
+    total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: score,
+    status: 'success', created_at: `${day}T18:30:30`,
+  })
+  let runs = [makeRun(21, 86, '2026-09-08'), makeRun(23, 84, '2026-09-07'), makeRun(24, 82, '2026-09-06')]
+  const groupPayload = () => ({
+    total: runs.length ? 1 : 0,
+    per_plan: 5,
+    items: runs.length ? [{
+      plan_id: 11, plan_name: '核心交易日报', is_deleted: false, target_type: 'templates',
+      total: runs.length, latest: runs[0], recent: runs,
+    }] : [],
+  })
+  await mockApi(page, {})
+  await page.route(/\/api\/v1\/digests\/plan-groups/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(groupPayload()) }),
+  )
+  await page.route(/\/api\/v1\/digests\?scope=plan/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: runs.length, items: runs,
+    }) }),
+  )
+  await page.route(/\/api\/v1\/digests\/\d+$/, (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    const id = Number(new URL(route.request().url()).pathname.split('/').pop())
+    seen.deleteIds.push(id)
+    runs = runs.filter((r) => r.id !== id)
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) })
+  })
+  await page.route(/\/api\/v1\/digests\/batch-delete$/, (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const body = route.request().postDataJSON() as { ids: number[] }
+    seen.batchIds = body.ids
+    runs = runs.filter((r) => !body.ids.includes(r.id))
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deleted: body.ids.length }) })
+  })
+  await login(page)
+  await page.goto('/reports')
+
+  // 单个删除：展开分组，在子表点击「删除」并在确认框确认
+  await page.locator('tr.plan-group-row', { hasText: '核心交易日报' }).click()
+  const panel = page.locator('.group-expand-panel')
+  await expect(panel.locator('.el-table__row')).toHaveCount(3)
+  await panel.locator('.el-table__row').first().getByRole('button', { name: '删除' }).click()
+  const singleBox = page.locator('.el-message-box').filter({ hasText: '删除计划报告' })
+  await expect(singleBox).toContainText('删除后不可恢复')
+  await singleBox.getByRole('button', { name: '删除', exact: true }).click()
+  await expect.poll(() => seen.deleteIds).toEqual([21])
+  await expect(page.getByText('计划报告已删除')).toBeVisible()
+  await expect(panel.locator('.el-table__row')).toHaveCount(2)
+
+  // 批量删除：切到平铺列表，全选两条并确认批量删除
+  await page.getByText('平铺列表', { exact: true }).click()
+  const table = page.locator('.el-table').first()
+  const rows = table.locator('.el-table__body-wrapper .el-table__row')
+  await expect(rows).toHaveCount(2)
+  const batchBtn = page.getByRole('button', { name: /批量删除/ })
+  await expect(batchBtn).toBeDisabled()
+  await table.locator('.el-table__header-wrapper .el-checkbox').first().click()
+  await expect(batchBtn).toBeEnabled()
+  await expect(batchBtn).toContainText('2')
+  await batchBtn.click()
+  const batchBox = page.locator('.el-message-box').filter({ hasText: '批量删除计划报告' })
+  await expect(batchBox).toContainText('2 份计划报告')
+  await batchBox.getByRole('button', { name: '删除', exact: true }).click()
+  await expect.poll(() => seen.batchIds).toEqual([23, 24])
+  await expect(page.getByText('已删除 2 份计划报告')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+})
+
 test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单次报告', async ({ page }) => {
   await mockApi(page, {})
   // 计划报告详情：trend_json 只覆盖 交易巡检，计划模板集含 DB巡检 → 应反推缺失

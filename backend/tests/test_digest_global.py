@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models.models import (
-    DigestReport, InspectionResult, InspectionTask, ReportPlan, ScheduleJob,
+    AuditLog, DigestReport, InspectionResult, InspectionTask, ReportPlan, ScheduleJob,
     Severity, SystemSetting, TaskStatus,
 )
 from app.services import digest_service as ds
@@ -32,7 +32,7 @@ def db():
     Base.metadata.create_all(engine, tables=[
         DigestReport.__table__, ReportPlan.__table__,
         InspectionTask.__table__, InspectionResult.__table__,
-        SystemSetting.__table__, ScheduleJob.__table__,
+        SystemSetting.__table__, ScheduleJob.__table__, AuditLog.__table__,
     ])
     s = sessionmaker(bind=engine)()
     yield s
@@ -328,6 +328,39 @@ def test_list_plan_report_groups(db):
     assert len(only_old["items"][0]["recent"]) == 1
 
 
+def test_delete_plan_reports_single_and_batch(db):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.routers.periodic_reports import (
+        BatchDeleteRequest, batch_delete_digests, delete_digest,
+    )
+    now = datetime(2026, 9, 8, 18, 0)
+    for i in range(3):
+        db.add(DigestReport(period_type="daily", plan_id=11, plan_name="计划A",
+                            date_start=now, date_end=now,
+                            biz_date=now.date() - timedelta(days=i), status="success"))
+    db.add(DigestReport(period_type="weekly", plan_id=0, plan_name="全局",
+                        date_start=now, date_end=now, biz_date=now.date(), status="success"))
+    db.commit()
+    rows = db.query(DigestReport).filter(DigestReport.plan_id == 11).order_by(DigestReport.id).all()
+    user = SimpleNamespace(sub="tester")
+
+    assert delete_digest(rows[0].id, db=db, _user=user, _r=None) == {"success": True}
+    assert db.query(DigestReport).filter(DigestReport.id == rows[0].id).first() is None
+    with pytest.raises(HTTPException) as exc:
+        delete_digest(999999, db=db, _user=user, _r=None)
+    assert exc.value.status_code == 404
+
+    res = batch_delete_digests(
+        BatchDeleteRequest(ids=[rows[1].id, rows[2].id, 999999]),
+        db=db, _user=user, _r=None,
+    )
+    assert res == {"deleted": 2}
+    assert db.query(DigestReport).filter(DigestReport.plan_id == 11).count() == 0
+    assert db.query(DigestReport).filter(DigestReport.plan_id == 0).count() == 1
+    assert batch_delete_digests(BatchDeleteRequest(ids=[]), db=db, _user=user, _r=None) == {"deleted": 0}
+    assert db.query(AuditLog).filter(AuditLog.action == "digest_delete").count() == 1
+    assert db.query(AuditLog).filter(AuditLog.action == "digest_batch_delete").count() == 1
 # ─── v1.8.0 今日报告发送状态总览（v1.9.0 起仅计划轨） ───
 
 def test_digests_overview_no_global_daily(db, monkeypatch):

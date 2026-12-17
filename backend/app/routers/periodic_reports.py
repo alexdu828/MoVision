@@ -360,4 +360,8 @@ def batch_delete_digests(
         .delete(synchronize_session=False)
     )
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "digest_batch_delete", _user.sub,
+          ",".join(str(i) for i in req.ids)[:100],
+          f"requested={len(req.ids)} deleted={deleted}", commit=True)
     return {"deleted": deleted}

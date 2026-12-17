@@ -26,9 +26,11 @@ from app.services.ai.contract import (
     normalize_suggestion_problem,
     normalize_summary_problem,
     summarize_problem_stats,
+    build_summary_markdown,
     MAX_SUGGESTION_LEN,
     MAX_SUMMARY_PROBLEMS,
 )
+from app.services.ai_analyzer import AIAnalyzer
 report_service = ReportService()
 from app.zabbix.client import EventService
 
@@ -580,4 +582,15 @@ async def summarize_problems(
     detail = await generator.generate(problems, stats)
     if not detail or not (detail.get("summary") or "").strip():
         raise HTTPException(status_code=502, detail="AI 未返回有效汇总，请检查系统设置中的 AI 模型配置")
-    return {"suggestion": detail["summary"], "detail": detail, "stats": stats}
+    # 统一将结构化结果归一化为标准 Markdown 故障链报告，再走现有白名单转换；
+    # 前端仍会经 DOMPurify 兜底消毒后渲染。
+    report_markdown = build_summary_markdown(detail)
+    report_html = AIAnalyzer(
+        cfg["api_url"], cfg["api_key"], cfg["model"],
+    )._markdown_to_html(report_markdown)
+    return {
+        "suggestion": detail["summary"],
+        "detail": detail,
+        "stats": stats,
+        "html": report_html,
+    }

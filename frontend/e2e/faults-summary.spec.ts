@@ -62,7 +62,9 @@ async function mockApi(page: Page) {
           risk_level: 'high',
           key_findings: ['多条问题共同指向资源容量与负载压力'],
           recommendations: ['优先清理数据库磁盘并扩容', '排查高负载进程并观察'],
+          report_markdown: '## 一、故障概览\n\n整体结论：核心资源瓶颈集中在数据库与 CPU，优先处理严重项。\n\n## 二、故障链分析\n\n1. **资源容量与负载压力**：多条问题共同指向资源容量与负载压力。\n\n## 四、处置建议\n\n1. 优先清理数据库磁盘并扩容\n2. 排查高负载进程并观察',
         },
+        html: '<h3>一、故障概览</h3><p>整体结论：核心资源瓶颈集中在数据库与 CPU，优先处理严重项。</p><h3>二、故障链分析</h3><ol class="ai-list"><li><strong>资源容量与负载压力</strong>：多条问题共同指向资源容量与负载压力。</li></ol><h3>四、处置建议</h3><ol class="ai-list"><li>优先清理数据库磁盘并扩容</li><li>排查高负载进程并观察</li></ol>',
         stats: {
           total: items.length,
           by_level: { crit: countBy(items, 'level').crit || 0, high: countBy(items, 'level').high || 0, warn: countBy(items, 'level').warn || 0, info: countBy(items, 'level').info || 0 },
@@ -103,7 +105,9 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
   await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
   await expect(drawer.locator('.summary-card')).toContainText('多条问题共同指向资源容量')
   await expect(drawer.locator('.summary-meta')).toContainText('共 2 条')
-  await expect(drawer.locator('.ai-sub-list').first()).toHaveCSS('display', 'block')
+  await expect(drawer.locator('.summary-risk')).toContainText('风险 高')
+  await expect(drawer.locator('.summary-markdown h3')).toHaveCount(3)
+  await expect(drawer.locator('.summary-markdown li').first()).toHaveCSS('display', 'list-item')
   expect(seen.bodies).toHaveLength(1)
   expect(seen.bodies[0].problems).toHaveLength(2)
   expect(seen.bodies[0].problems.map((p: any) => p.title).sort()).toEqual([

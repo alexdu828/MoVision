@@ -364,6 +364,7 @@ export interface ZabbixProblemAIResponse {
     risk_level: string
     key_findings?: string[]
     recommendations?: string[]
+    report_markdown?: string
   } | null
 }
 export interface ProblemSummaryItem {
@@ -383,6 +384,8 @@ export interface ProblemSummaryStats {
 }
 export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   stats: ProblemSummaryStats
+  /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
+  html?: string
 }
 export interface PatrolIssue {
   id: number

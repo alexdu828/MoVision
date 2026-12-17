@@ -264,9 +264,15 @@
         <div class="summary-card">
           <div class="summary-card-head">
             <span class="ai-badge">AI</span>
-            <span class="summary-card-note">已归并共性问题与根因，不逐条罗列问题清单</span>
+            <span class="summary-card-note">故障链分析报告 · 已归并共性问题与根因</span>
+            <span v-if="summaryResult.detail" class="summary-risk"
+              :class="'risk-' + (summaryResult.detail.risk_level || 'medium')">
+              风险 {{ riskLabel(summaryResult.detail.risk_level) }}
+            </span>
           </div>
-          <AiSuggestionCard :suggestion="summaryResult.suggestion || ''"
+          <div v-if="summaryResult.html" class="summary-markdown"
+            v-html="sanitizeHtml(summaryResult.html)" />
+          <AiSuggestionCard v-else :suggestion="summaryResult.suggestion || ''"
             :detail="summaryResult.detail || null" variant="card" />
         </div>
       </template>
@@ -308,8 +314,9 @@ import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDow
 import { reportAPI, noiseRuleAPI } from '@/api'
 import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
   ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'
-import { zabbixAiCache, aiCacheConfig, isStale } from '@/store/zabbixAiCache'
+import { zabbixAiCache, aiCacheConfig, isStale, riskLabel } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
+import { sanitizeHtml } from '@/utils/sanitize'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const { formatTs } = useTimeFormat()
@@ -779,6 +786,25 @@ onMounted(loadAll)
 .summary-card { padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
 .summary-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .summary-card-note { font-size: 12px; color: var(--c-text-muted); }
+.summary-risk { display: inline-block; height: 22px; line-height: 22px; padding: 0 8px; border-radius: 0; font-size: 12px; font-weight: 400; }
+.summary-risk.risk-low { background: var(--c-ok-soft); color: var(--c-ok); }
+.summary-risk.risk-medium { background: var(--c-warn-soft); color: var(--c-text); }
+.summary-risk.risk-high { background: var(--c-high-soft); color: var(--c-high); }
+.summary-risk.risk-critical { background: var(--c-danger-soft); color: var(--c-danger); }
+/* AI 故障链分析报告：按 Markdown 渲染分节标题、段落与列表，保证窄抽屉阅读层次 */
+.summary-markdown { font-size: 13px; line-height: 1.75; color: var(--c-text); overflow-wrap: anywhere; }
+.summary-markdown :deep(h3) { margin: 18px 0 8px; padding-left: 8px; border-left: 3px solid var(--c-purple); font-size: 14px; line-height: 1.4; font-weight: 600; color: var(--c-heading); }
+.summary-markdown :deep(h3:first-child) { margin-top: 0; }
+.summary-markdown :deep(p) { margin: 0 0 10px; }
+.summary-markdown :deep(p:last-child) { margin-bottom: 0; }
+.summary-markdown :deep(ul), .summary-markdown :deep(ol) { margin: 0; padding-left: 20px; }
+.summary-markdown :deep(li) { margin: 6px 0; line-height: 1.7; }
+.summary-markdown :deep(li:last-child) { margin-bottom: 0; }
+.summary-markdown :deep(strong) { font-weight: 600; color: var(--c-heading); }
+.summary-markdown :deep(code) { padding: 1px 4px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
+.summary-markdown :deep(pre) { margin: 10px 0; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); overflow-x: auto; }
+.summary-markdown :deep(pre code) { padding: 0; border: 0; background: transparent; }
+.summary-markdown :deep(blockquote) { margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--c-purple); background: var(--c-soft-bg); color: var(--c-text-sub); }
 /* 汇总结论来自 AI 结构化字段：块级展示并补充段落/列表间距，避免窄抽屉里挤成一团 */
 .summary-card :deep(.ai-structured) { display: block; width: 100%; line-height: 1.7; }
 .summary-card :deep(.ai-summary-line) { font-size: 13px; line-height: 1.8; color: var(--c-text); white-space: pre-line; overflow-wrap: anywhere; }

@@ -20,6 +20,7 @@ from app.services.ai.provider import OpenAICompatibleProvider
 from app.services.ai.contract import (
     build_suggestion_messages,
     build_summary_messages,
+    parse_summary_report,
     parse_suggestion_json,
 )
 
@@ -75,9 +76,9 @@ class BriefSuggestionGenerator:
 class OverallSummaryGenerator:
     """问题清单整体汇总生成器（故障分析「查看汇总」）。
 
-    输入为前端筛选/选中后的问题列表（已归一），输出与单条建议同构的
-    JSON（summary / risk_level / key_findings / recommendations），
-    由 AiSuggestionCard 直接展示；失败返回 None，由调用方降级提示。
+    输入为前端筛选/选中后的问题列表（已归一），输出 summary / risk_level /
+    report_markdown（Markdown 故障链分析报告），由前端渲染为结构化报告；
+    失败返回 None，由调用方降级提示。
     """
 
     def __init__(self, api_url: str, api_key: str, model: str,
@@ -94,11 +95,11 @@ class OverallSummaryGenerator:
         ]
         try:
             text = await self._provider.chat_completion(
-                messages, max_tokens=max(self.max_tokens, 800), temperature=self.temperature,
+                messages, max_tokens=max(self.max_tokens, 1600), temperature=self.temperature,
             )
             if not text:
                 return None
-            return parse_suggestion_json(text)
+            return parse_summary_report(text)
         except Exception as e:
             logger.warning("OverallSummaryGenerator 生成失败 count=%d: %s", len(problems), e)
             return None

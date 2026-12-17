@@ -62,7 +62,8 @@ def test_summary_messages_require_aggregate_not_list():
     system_prompt, user_prompt = contract.build_summary_messages(problems, stats)
     assert "不要输出问题清单" in user_prompt
     assert "问题A" in user_prompt
-    assert "key_findings" in system_prompt and "recommendations" in system_prompt
+    assert "report_markdown" in system_prompt
+    assert "故障链分析" in system_prompt and "处置建议" in system_prompt
 
 
 def test_summary_endpoint_success(monkeypatch):
@@ -90,6 +91,8 @@ def test_summary_endpoint_success(monkeypatch):
     assert res["stats"]["total"] == 2
     assert captured["stats"]["by_source"] == {"patrol": 1, "zabbix": 1}
     assert len(captured["problems"]) == 2
+    assert "<h3>一、故障概览</h3>" in res["html"]
+    assert "<li>共性问题指向资源瓶颈</li>" in res["html"]
 
 
 def test_summary_endpoint_rejects_empty(monkeypatch):
@@ -142,6 +145,14 @@ def test_overall_generator_degrades_on_provider_error(monkeypatch):
     assert asyncio.run(gen.generate(problems, contract.summarize_problem_stats(problems))) is None
 
 
+def test_summary_report_accepts_raw_markdown():
+    report = "## 一、故障概览\n\n核心数据库存在容量风险。\n\n## 二、故障链分析\n\n1. 根因 → 传导路径 → 影响面"
+    detail = contract.parse_summary_report(report)
+    assert detail["summary"] == "核心数据库存在容量风险。"
+    assert detail["report_markdown"] == report
+    assert contract.build_summary_markdown(detail) == report
+
+
 def test_overall_generator_parses_json(monkeypatch):
     seen = {}
 
@@ -152,13 +163,14 @@ def test_overall_generator_parses_json(monkeypatch):
         async def chat_completion(self, messages, **kwargs):
             seen["messages"] = messages
             seen["kwargs"] = kwargs
-            return '```json\n{"summary":"整体结论","risk_level":"high","key_findings":["根因"],"recommendations":["处置"]}\n```'
+            return '```json\n{"summary":"整体结论","risk_level":"high","report_markdown":"## 一、故障概览\\n\\n整体态势。\\n\\n## 二、故障链分析\\n\\n1. 根因 → 传导路径 → 影响面"}\n```'
 
     monkeypatch.setattr(tasks, "OpenAICompatibleProvider", FakeProvider)
     gen = tasks.OverallSummaryGenerator(**{k: CFG[k] for k in ("api_url", "api_key", "model", "timeout", "max_tokens", "temperature")})
     problems = [contract.normalize_summary_problem({"title": "问题A", "level": "crit"})]
     detail = asyncio.run(gen.generate(problems, contract.summarize_problem_stats(problems)))
     assert detail["summary"] == "整体结论"
-    assert detail["key_findings"] == ["根因"]
+    assert "故障链分析" in detail["report_markdown"]
+    assert contract.build_summary_markdown(detail).startswith("## 一、故障概览")
     assert "不要输出问题清单" in seen["messages"][1]["content"]
-    assert seen["kwargs"]["max_tokens"] >= 800
+    assert seen["kwargs"]["max_tokens"] >= 1600

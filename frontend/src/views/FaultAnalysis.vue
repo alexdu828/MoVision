@@ -680,14 +680,14 @@ onMounted(loadAll)
 .detail-hosts { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 84px; overflow-y: auto; }
 .detail-hosts .host-pill { margin: 0; }
 .ev-timeline { margin: 0; padding: 0 4px 0 0; list-style: none; max-height: 196px; overflow-y: auto; }
-.ev-item { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 0 4px 16px; font-size: 12px; line-height: 18px; }
+.ev-item { position: relative; display: flex; align-items: center; gap: 14px; padding: 4px 0 4px 16px; font-size: 12px; line-height: 18px; }
 .ev-item::before { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--c-border); }
 .ev-item:first-child::before { top: 12px; }
 .ev-item:last-child::before { bottom: calc(100% - 13px); }
 .ev-item::after { content: ''; position: absolute; left: 0; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--c-text-muted); }
 .ev-item.is-ack::after { background: var(--c-ok-deep); }
 .ev-item.is-unack::after { background: var(--c-danger); }
-.ev-time { color: var(--c-text-sub); white-space: nowrap; }
+.ev-time { color: var(--c-blue-deep); white-space: nowrap; }
 .ev-state { white-space: nowrap; }
 .detail-block-ai { min-width: 0; }
 .detail-block-ai .block-head { justify-content: space-between; }

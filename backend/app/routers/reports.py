@@ -306,17 +306,31 @@ async def batch_delete_tasks(
     return {"message": f"已删除 {len(ids)} 条报告"}
 
 async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> List[dict]:
-    """共享：拉取 Zabbix 当前活跃问题，并回查主机名。
+    """共享：拉取与 Zabbix 界面「活跃问题」同口径的问题，并回查主机名。
 
-    - Zabbix 7.4 已移除 problem.get 的 selectHosts 参数（unexpected parameter），
-      改用 trigger.get 按 objectid（触发器 ID，object=='0'）回查主机名。
+    过滤规则与 Zabbix Monitoring → Problems 一致：
+    - 仅未恢复的问题（recent=False），排除已抑制问题（suppressed=False）；
+    - 仅启用触发器（trigger.status=0）且位于监控主机（host.status=0）；
+    - 排除事件关联产生的从属问题（cause_eventid != 0）；
     - groupids 传 list 时按「命中任一主机组」过滤（problem.get 原生支持）。
+
+    注意：Zabbix 7.4 已移除 problem.get 的 selectHosts 参数（unexpected parameter），
+    改用 trigger.get 按 objectid（触发器 ID，object=='0'）回查主机与状态。
     """
+    # 先多取一些再过滤，避免禁用触发器/未监控主机的问题挤占 limit 配额。
+    fetch_limit = max(limit, 500)
     params = {
-        "output": ["eventid", "name", "severity", "clock", "acknowledged", "source", "object", "objectid"],
+        "output": [
+            "eventid", "name", "severity", "clock", "acknowledged",
+            "source", "object", "objectid", "suppressed", "r_eventid", "cause_eventid",
+        ],
         "sortfield": "eventid",
         "sortorder": "DESC",
-        "limit": limit,
+        "limit": fetch_limit,
+        "source": 0,
+        "object": 0,
+        "suppressed": False,
+        "recent": False,
     }
     if groupids:
         params["groupids"] = groupids if isinstance(groupids, list) else [groupids]
@@ -335,17 +349,35 @@ async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> Lis
             "trigger.get",
             {
                 "triggerids": trigger_ids,
-                "output": ["triggerid"],
-                "selectHosts": ["hostid", "host", "name"],
+                "output": ["triggerid", "status"],
+                "selectHosts": ["hostid", "host", "name", "status"],
             },
         )
         for t in (triggers or []):
-            host_map[str(t.get("triggerid"))] = t.get("hosts") or []
+            # status=0 表示触发器启用；只保留监控中的主机（status=0）。
+            if str(t.get("status", "0")) != "0":
+                host_map[str(t.get("triggerid"))] = []
+                continue
+            host_map[str(t.get("triggerid"))] = [
+                h for h in (t.get("hosts") or [])
+                if str(h.get("status", "0")) == "0"
+            ]
 
     sev_map = {0: "未分类", 1: "信息", 2: "警告", 3: "一般严重", 4: "严重", 5: "灾难"}
     items = []
     for p in (problems or []):
+        # 防御性二次校验：桩数据或旧版 API 可能未按服务端参数过滤。
+        if str(p.get("source", "0")) != "0" or str(p.get("object", "0")) != "0":
+            continue
+        if str(p.get("suppressed", "0")).lower() in ("1", "true"):
+            continue
+        if str(p.get("r_eventid", "0")) not in ("", "0", "None"):
+            continue
+        if str(p.get("cause_eventid", "0")) not in ("", "0", "None"):
+            continue
         hosts = host_map.get(str(p.get("objectid"))) or []
+        if not hosts:
+            continue
         items.append({
             "eventid": p.get("eventid"),
             "name": p.get("name", ""),
@@ -355,6 +387,8 @@ async def _fetch_zabbix_problems(client, groupids=None, limit: int = 100) -> Lis
             "acknowledged": bool(int(p.get("acknowledged", 0))),
             "hosts": [{"hostid": h.get("hostid"), "name": h.get("name") or h.get("host")} for h in hosts],
         })
+        if len(items) >= limit:
+            break
     return items
 
 

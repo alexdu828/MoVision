@@ -8,7 +8,7 @@
 
     <div class="stat-strip">
       <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ unifiedAll.length }}</div>
+        <div class="stat-strip-value">{{ totalProblemCount }}</div>
         <div class="stat-strip-label">问题合计</div>
       </div>
       <div class="stat-strip-item">
@@ -16,7 +16,7 @@
         <div class="stat-strip-label">巡检报告问题</div>
       </div>
       <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ zabbixRows.length }}</div>
+        <div class="stat-strip-value">{{ zabbixActiveCount }}</div>
         <div class="stat-strip-label">Zabbix 活跃问题</div>
       </div>
       <div class="stat-strip-item">
@@ -24,7 +24,7 @@
         <div class="stat-strip-label">严重 / 高风险</div>
       </div>
       <div class="stat-strip-aside">
-        <span class="strip-note">巡检问题统计近 7 天 · Zabbix 为实时活跃告警</span>
+        <span class="strip-note">巡检问题统计近 7 天 · Zabbix 为实时活跃问题条数（同 Zabbix 问题页口径）</span>
       </div>
     </div>
 
@@ -54,7 +54,7 @@
       <div class="panel-card-head">
         <div class="panel-card-title">
           <h2>问题清单</h2>
-          <span>{{ filteredRows.length }} 条</span>
+          <span>{{ filteredRows.length }} 项</span>
           <span v-if="selectedRows.length" class="sel-info">已选 {{ selectedRows.length }} 条</span>
           <el-button v-if="selectedRows.length" size="small" link type="primary" @click="clearSelection">清空选择</el-button>
         </div>
@@ -70,9 +70,9 @@
             <el-option label="信息" value="info" />
           </el-select>
           <div class="seg-group">
-            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'all' }" @click="sourceFilter = 'all'">全部 <small>{{ unifiedAll.length }}</small></button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'all' }" @click="sourceFilter = 'all'">全部 <small>{{ totalProblemCount }}</small></button>
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'patrol' }" @click="sourceFilter = 'patrol'">巡检报告 <small>{{ patrolRows.length }}</small></button>
-            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'zabbix' }" @click="sourceFilter = 'zabbix'">Zabbix <small>{{ zabbixRows.length }}</small></button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'zabbix' }" @click="sourceFilter = 'zabbix'">Zabbix <small>{{ zabbixActiveCount }}</small></button>
           </div>
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
             filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="loadZabbix">
@@ -479,7 +479,7 @@ const unifiedAll = computed<UnifiedRow[]>(() => {
       level: zabbixLevel(g.severity),
       levelLabel: g.severity_label || '未知',
       title: g.name,
-      subtitle: `Zabbix 告警 · 影响主机 ${g.hosts.length} 台`,
+      subtitle: `Zabbix 告警 · ${g.count} 条活跃 · 影响主机 ${g.hosts.length} 台`,
       timeText: formatTs(g.lastClock),
       hostsText,
       searchText: [g.name, g.severity_label, hostsText].filter(Boolean).join(' ').toLowerCase(),
@@ -496,8 +496,12 @@ const unifiedAll = computed<UnifiedRow[]>(() => {
 })
 
 const patrolRows = computed(() => unifiedAll.value.filter((r) => r.source === 'patrol'))
-const zabbixRows = computed(() => unifiedAll.value.filter((r) => r.source === 'zabbix'))
-const highRiskCount = computed(() => unifiedAll.value.filter((r) => r.level === 'crit' || r.level === 'high').length)
+// 统计口径与 Zabbix 界面一致：按活跃 problem 原始条数计数（表格仍按问题名聚合展示）。
+const zabbixActiveCount = computed(() => zabbixProblems.value.length)
+const totalProblemCount = computed(() => patrolRows.value.length + zabbixActiveCount.value)
+const highRiskCount = computed(() =>
+  patrolRows.value.filter((r) => r.level === 'crit' || r.level === 'high').length
+  + zabbixProblems.value.filter((p) => Number(p.severity) >= 3).length)
 
 // ─── 筛选 ───
 const keyword = ref('')
@@ -716,7 +720,7 @@ async function loadZabbix() {
   zabbixError.value = ''
   try {
     const data = await reportAPI.getZabbixProblems(
-      selectedGroupIds.value.length ? selectedGroupIds.value : undefined, 100)
+      selectedGroupIds.value.length ? selectedGroupIds.value : undefined, 500)
     zabbixProblems.value = data?.items || []
     maybeAutoTrigger()
   } catch (e: unknown) {

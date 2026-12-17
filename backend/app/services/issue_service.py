@@ -31,11 +31,11 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
     # 复用报告的 compute_report_alerts 口径（对齐"巡检报告-告警列表"区），
     # 跨近 7 天所有 completed 任务聚合，保证面板与报告口径一致。
     from app.services.report_service import compute_report_alerts
+    from app.services.report_scope import device_task_conditions
     SEV = {"info": 0, "warning": 2, "error": 3, "critical": 4}
     tasks = db.query(InspectionTask).filter(
         InspectionTask.finished_at >= time_from,
-        InspectionTask.status == TaskStatus.COMPLETED,
-        InspectionTask.trigger_type != "test",   # 模板测试不进入故障分析
+        *device_task_conditions(),   # 仅设备任务，排除业务链与模板测试
     ).all()
 
     severity_label = {"warning": "警告", "error": "错误", "critical": "严重"}

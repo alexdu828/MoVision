@@ -76,15 +76,15 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
 
 
 def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):
-    """每模板窗口内最近一次 completed 任务：{template_id: InspectionTask}。"""
+    """每模板窗口内最近一次 completed 设备任务：{template_id: InspectionTask}。"""
     if not tids:
         return {}
+    from app.services.report_scope import device_task_conditions
     tasks = (
         db.query(InspectionTask)
         .filter(
             InspectionTask.template_id.in_(tids),
-            InspectionTask.status == TaskStatus.COMPLETED,
-            InspectionTask.trigger_type != "test",   # 模板测试不进入周期报告
+            *device_task_conditions(),               # 仅设备任务，排除业务链与测试
             InspectionTask.finished_at >= start,
             InspectionTask.finished_at <= end,
         )
@@ -871,11 +871,9 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
 
     task = None
     if not manual:
+        from app.services.report_scope import business_task_conditions
         task = (db.query(InspectionTask)
-                .filter(InspectionTask.scope == "business",
-                        InspectionTask.chain_id == chain.id,
-                        InspectionTask.status == TaskStatus.COMPLETED,
-                        InspectionTask.trigger_type != "test",
+                .filter(*business_task_conditions(chain.id),
                         InspectionTask.finished_at >= start,
                         InspectionTask.finished_at <= end)
                 .order_by(InspectionTask.finished_at.desc()).first())

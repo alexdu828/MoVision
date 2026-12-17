@@ -156,9 +156,9 @@ async def get_health_score(
 ):
     """近 N 天健康度总览：最新评分/分级计数 + 时间正序趋势序列（面板 KPI 用）。"""
     time_from = datetime.now() - timedelta(days=days)
+    from app.services.report_scope import device_task_conditions
     tasks = db.query(InspectionTask).filter(
-        InspectionTask.status == TaskStatus.COMPLETED,
-        InspectionTask.trigger_type != "test",
+        *device_task_conditions(),
         InspectionTask.finished_at >= time_from,
     ).order_by(InspectionTask.finished_at.desc()).limit(50).all()
     if not tasks:

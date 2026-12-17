@@ -30,6 +30,7 @@ from app.models.models import (
 )
 from app.services.ai import digest as ai_digest
 from app.services import report_style as rst
+from app.services.report_scope import device_task_conditions
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +121,7 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
             InspectionTask.finished_at,
         )
         .filter(
-            InspectionTask.scope == "device",          # M11：排除业务链任务
-            InspectionTask.status == TaskStatus.COMPLETED,
-            InspectionTask.trigger_type != "test",     # 模板测试不进入周期报告
+            *device_task_conditions(),                 # M11：仅设备任务，排除业务链与测试
             InspectionTask.finished_at >= start,
             InspectionTask.finished_at < end,
         )
@@ -152,12 +151,12 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
                if label == "hosts"
                else sa_func.count(InspectionResult.id))
         q = (
-            db.query(sa_func.date(InspectionTask.finished_at).label("d"), col)
+            db.query(
+                sa_func.date(InspectionTask.finished_at).label("d"), col
+            )
             .join(InspectionResult, InspectionResult.task_id == InspectionTask.id)
             .filter(
-                InspectionTask.scope == "device",      # M11：排除业务链任务
-                InspectionTask.status == TaskStatus.COMPLETED,
-                InspectionTask.trigger_type != "test", # 模板测试不进入周期报告
+                *device_task_conditions(),         # M11：仅设备任务，排除业务链与测试
                 InspectionTask.finished_at >= start,
                 InspectionTask.finished_at < end,
             )
@@ -514,8 +513,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     # 容量预测：窗口内已完成任务的结果（inspector 已落 detail.capacity_forecast）
     from app.services.capacity_forecast import forecast_from_results
     _cap_task_ids = [t.id for t in db.query(InspectionTask.id).filter(
-        InspectionTask.status == TaskStatus.COMPLETED,
-        InspectionTask.trigger_type != "test",
+        *device_task_conditions(),
         InspectionTask.finished_at >= win_start,
         InspectionTask.finished_at < win_end).all()]
     _cap_results = db.query(InspectionResult).filter(

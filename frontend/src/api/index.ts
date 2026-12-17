@@ -92,7 +92,7 @@ export const inspectionAPI = {
   testSend: (taskId: number, data: { channel: 'email' | 'wechat' | 'dingtalk'; to_addr?: string }) =>
     http.post<any, { success: boolean; message: string }>(`/inspections/tasks/${taskId}/test-send`, data),
 
-  listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; trigger_type?: string; template_name?: string; start_date?: string; end_date?: string; include_test?: boolean; limit?: number; offset?: number }) =>
+  listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; trigger_type?: string; template_name?: string; start_date?: string; end_date?: string; scope?: string; include_test?: boolean; limit?: number; offset?: number }) =>
     http.get<any, any>('/inspections/tasks', { params }).then((r: any) => r?.items ?? r ?? []),
 
   listTasksByRange: (start: string, end: string) =>

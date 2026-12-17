@@ -61,6 +61,7 @@ async def list_tasks(
     template_name: Optional[str] = Query(None, description="模板名称(模糊搜索)"),
     start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
+    scope: Optional[str] = Query(None, description="巡检范围: device / business"),
     include_test: bool = Query(False, description="是否包含模板测试记录（默认排除）"),
     limit: int = Query(20, le=100),
     offset: int = Query(0, ge=0),
@@ -72,6 +73,8 @@ async def list_tasks(
     if not include_test:
         query = query.filter(or_(InspectionTask.trigger_type.is_(None),
                                  InspectionTask.trigger_type != "test"))
+    if scope:
+        query = query.filter(InspectionTask.scope == scope)
     if template_id:
         query = query.filter(InspectionTask.template_id == template_id)
     if schedule_job_id:

@@ -374,7 +374,7 @@ async function openRecords(row: any, kind: 'plan' | 'global') {
       // date_end 为排他边界 [start,end)，查询按 formatRange 口径收口到前一天
       const sd = (d.date_start || '').slice(0, 10)
       const ed = endDateParam(d.date_end)
-      const res: any = await http.get(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed`)
+      const res: any = await http.get(`/inspections/tasks?limit=100&start_date=${sd}&end_date=${ed}&status=completed&scope=device`)
       const items = res.items ?? res ?? []
       recRows.value = (items as any[]).map((t: any) => ({
         name: t.template_name, time: formatShort(t.started_at), score: t.overall_score,

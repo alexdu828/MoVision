@@ -388,6 +388,23 @@ def test_chain_report_scheduled_no_task_executes(db, fake_zx):
     assert "链状态：严重" in d.report_html
 
 
+def test_chain_report_ignores_device_scope_task_with_same_chain(db, fake_zx):
+    """业务链报告只复用 scope=business 任务，不得误用同 chain_id 的设备任务。"""
+    chain, dev, app = _two_node_chain(db)
+    plan = _mk_plan(db, chain)
+    finished = datetime(2026, 9, 7, 17, 0)
+    db.add(InspectionTask(
+        template_id=None, template_name="设备任务", scope="device",
+        chain_id=chain.id, status=TaskStatus.COMPLETED, trigger_type="manual",
+        started_at=finished - timedelta(minutes=1), finished_at=finished,
+        total_hosts=1, total_checks=1,
+    ))
+    db.commit()
+    d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30)))
+    assert d is not None
+    assert db.query(InspectionTask).filter(InspectionTask.scope == "business").count() == 1
+
+
 def test_chain_report_duplicate_skip_and_manual_override(db, fake_zx):
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)

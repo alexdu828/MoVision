@@ -1016,6 +1016,7 @@ async function refreshStatus(silent = false) {
 
 onMounted(loadChains)
 onBeforeUnmount(() => {
+  openSeq++
   stopPoll()
   window.removeEventListener('pointermove', onDragMove)
   window.removeEventListener('pointerup', onDragUp)

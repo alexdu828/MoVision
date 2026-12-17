@@ -147,7 +147,6 @@
                       <li v-for="ev in row.raw.events" :key="ev.eventid" class="ev-item" :class="ev.acknowledged ? 'is-ack' : 'is-unack'">
                         <span class="ev-time mono">{{ formatTs(ev.clock) }}</span>
                         <span class="ev-state" :class="ev.acknowledged ? 'ev-ack' : 'ev-unack'">{{ ev.acknowledged ? '已确认' : '未确认' }}</span>
-                        <span class="ev-id mono">#{{ ev.eventid }}</span>
                       </li>
                     </ol>
                   </div>
@@ -690,7 +689,6 @@ onMounted(loadAll)
 .ev-item.is-unack::after { background: var(--c-danger); }
 .ev-time { color: var(--c-text-sub); white-space: nowrap; }
 .ev-state { white-space: nowrap; }
-.ev-id { margin-left: auto; color: var(--c-text-muted); }
 .detail-block-ai { min-width: 0; }
 .detail-block-ai .block-head { justify-content: space-between; }
 .detail-cols .block-head { min-height: 30px; }

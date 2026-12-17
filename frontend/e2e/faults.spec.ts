@@ -125,7 +125,7 @@ test('FA3 故障分析：已处理故障独立 tab 展示恢复列表并支持�
   await expect(page.getByPlaceholder('搜索已处理故障或主机')).toBeVisible()
 
   const statStrip = page.locator('.stat-strip')
-  await expect(statStrip).toContainText('已处理故障（近 7 天）')
+  await expect(statStrip).toContainText('已处理故障')
   await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '已处理故障' })).toContainText('2')
   await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '平均 MTTR' })).toContainText('1.5 小时')
 

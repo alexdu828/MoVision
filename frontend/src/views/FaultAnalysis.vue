@@ -25,7 +25,7 @@
       </div>
       <div class="stat-strip-item">
         <div class="stat-strip-value">{{ resolvedProblems.length }}</div>
-        <div class="stat-strip-label">已处理故障（近 {{ resolvedDays }} 天）</div>
+        <div class="stat-strip-label">已处理故障</div>
       </div>
       <div class="stat-strip-item">
         <div class="stat-strip-value">{{ averageMttrText }}</div>

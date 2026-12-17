@@ -119,33 +119,59 @@
               </template>
 
               <template v-else>
-                <div class="detail-grid">
-                  <div><span class="detail-label">影响主机</span><span>{{ row.hostsText }}</span></div>
-                  <div><span class="detail-label">首次发生</span><span>{{ formatTs(row.raw.firstClock) }}</span></div>
-                  <div><span class="detail-label">最近发生</span><span>{{ formatTs(row.raw.lastClock) }}</span></div>
-                  <div><span class="detail-label">确认情况</span><span>{{ row.raw.acknowledgedCount }}/{{ row.raw.count }} 已确认</span></div>
+                <div class="detail-meta">
+                  <div class="meta-item"><span class="meta-label">首次发生</span><span class="meta-value mono">{{ formatTs(row.raw.firstClock) }}</span></div>
+                  <div class="meta-item"><span class="meta-label">最近发生</span><span class="meta-value mono">{{ formatTs(row.raw.lastClock) }}</span></div>
+                  <div class="meta-item"><span class="meta-label">确认情况</span><span class="meta-value">{{ row.raw.acknowledgedCount }}/{{ row.raw.count }} 已确认</span></div>
+                  <div class="meta-item"><span class="meta-label">重复次数</span><span class="meta-value">×{{ row.raw.count }}</span></div>
                 </div>
-                <div class="detail-events">
-                  <div class="detail-label">事件记录</div>
-                  <div v-for="ev in row.raw.events" :key="ev.eventid" class="detail-event">
-                    <span class="mono">{{ formatTs(ev.clock) }}</span>
-                    <span :class="ev.acknowledged ? 'ev-ack' : 'ev-unack'">{{ ev.acknowledged ? '已确认' : '未确认' }}</span>
-                    <span class="ev-id">event #{{ ev.eventid }}</span>
+
+                <div class="detail-block">
+                  <div class="block-head">
+                    <span class="block-title">影响主机</span>
+                    <span class="block-count">{{ row.raw.hosts.length }} 台</span>
+                  </div>
+                  <div class="detail-hosts">
+                    <span v-for="h in row.raw.hosts" :key="h.hostid" class="host-pill">{{ h.name }}</span>
+                    <span v-if="!row.raw.hosts.length" class="muted">—</span>
                   </div>
                 </div>
-                <div class="detail-suggest">
-                  <template v-if="zabbixAiCache[row.raw.name]">
-                    <span v-if="!zabbixAiCache[row.raw.name].error" class="ai-badge">AI</span>
-                    <AiSuggestionCard :suggestion="zabbixAiCache[row.raw.name].suggestion"
-                      :detail="zabbixAiCache[row.raw.name].detail" variant="card" />
-                    <div v-if="!aiCacheConfig.autoTrigger && isStale(row.raw.name)" class="ai-stale-hint">已过期 · 点击「重新分析」刷新</div>
-                  </template>
-                  <span v-else class="muted">尚未进行 AI 分析，点击下方按钮按需分析</span>
-                </div>
-                <div class="detail-actions">
-                  <el-button size="small" type="primary" plain :loading="aiLoading[row.raw.name]" @click="runZabbixAi(row.raw)">
-                    <el-icon><MagicStick /></el-icon>{{ zabbixAiCache[row.raw.name] ? '重新分析' : 'AI 分析' }}
-                  </el-button>
+
+                <div class="detail-cols">
+                  <div class="detail-block detail-block-timeline">
+                    <div class="block-head">
+                      <span class="block-title">事件记录</span>
+                      <span class="block-count">{{ row.raw.events.length }} 条</span>
+                    </div>
+                    <ol class="ev-timeline">
+                      <li v-for="ev in row.raw.events" :key="ev.eventid" class="ev-item" :class="ev.acknowledged ? 'is-ack' : 'is-unack'">
+                        <span class="ev-time mono">{{ formatTs(ev.clock) }}</span>
+                        <span class="ev-state" :class="ev.acknowledged ? 'ev-ack' : 'ev-unack'">{{ ev.acknowledged ? '已确认' : '未确认' }}</span>
+                        <span class="ev-id mono">#{{ ev.eventid }}</span>
+                      </li>
+                    </ol>
+                  </div>
+
+                  <div class="detail-block detail-block-ai">
+                    <div class="block-head">
+                      <span class="block-title">AI 结论</span>
+                      <el-button size="small" type="primary" plain :loading="aiLoading[row.raw.name]" @click="runZabbixAi(row.raw)">
+                        <el-icon><MagicStick /></el-icon>{{ zabbixAiCache[row.raw.name] ? '重新分析' : 'AI 分析' }}
+                      </el-button>
+                    </div>
+                    <div class="ai-panel">
+                      <template v-if="zabbixAiCache[row.raw.name]">
+                        <span v-if="!zabbixAiCache[row.raw.name].error" class="ai-badge">AI</span>
+                        <AiSuggestionCard :suggestion="zabbixAiCache[row.raw.name].suggestion"
+                          :detail="zabbixAiCache[row.raw.name].detail" variant="card" />
+                        <div v-if="!aiCacheConfig.autoTrigger && isStale(row.raw.name)" class="ai-stale-hint">已过期 · 点击「重新分析」刷新</div>
+                      </template>
+                      <div v-else class="ai-empty">
+                        <div>尚未进行 AI 分析</div>
+                        <div class="ai-empty-sub">点击右上角「AI 分析」生成结论与处置建议</div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </template>
             </div>
@@ -634,13 +660,46 @@ onMounted(loadAll)
 .detail-suggest { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; font-size: 13px; line-height: 22px; color: var(--c-text-sub); }
 .detail-suggest > .detail-label { line-height: 22px; margin-right: 2px; }
 .detail-actions { margin-top: 10px; }
-.detail-events { margin-bottom: 10px; font-size: 13px; }
-.detail-event { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--c-border); font-size: 12px; }
-.detail-event:last-child { border-bottom: none; }
 .ev-ack { color: var(--c-ok-deep); font-weight: 600; }
 .ev-unack { color: var(--c-danger); font-weight: 600; }
-.ev-id { color: var(--c-text-muted); }
 .ai-stale-hint { width: 100%; font-size: 12px; color: var(--c-warning-text); }
+
+/* ─── Zabbix 展开详情：概况条 + 影响主机 + 时间线/AI 双栏 ─── */
+.detail-meta {
+  display: flex; flex-wrap: wrap; gap: 6px 28px;
+  padding: 0 0 10px; margin-bottom: 12px; border-bottom: 1px solid var(--c-border);
+}
+.meta-item { display: inline-flex; align-items: baseline; gap: 8px; }
+.meta-label { font-size: 12px; color: var(--c-text-muted); }
+.meta-value { font-size: 13px; color: var(--c-heading); }
+.detail-block { margin-bottom: 12px; }
+.detail-cols { display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.detail-cols .detail-block { margin-bottom: 0; }
+.block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 24px; }
+.block-title { font-size: 12px; font-weight: 600; color: var(--c-heading); }
+.block-count { font-size: 11px; color: var(--c-text-muted); }
+.detail-hosts { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 84px; overflow-y: auto; }
+.detail-hosts .host-pill { margin: 0; }
+.ev-timeline { margin: 0; padding: 0 4px 0 0; list-style: none; max-height: 196px; overflow-y: auto; }
+.ev-item { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 0 4px 16px; font-size: 12px; line-height: 18px; }
+.ev-item::before { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--c-border); }
+.ev-item:first-child::before { top: 12px; }
+.ev-item:last-child::before { bottom: calc(100% - 13px); }
+.ev-item::after { content: ''; position: absolute; left: 0; top: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--c-text-muted); }
+.ev-item.is-ack::after { background: var(--c-ok-deep); }
+.ev-item.is-unack::after { background: var(--c-danger); }
+.ev-time { color: var(--c-text-sub); white-space: nowrap; }
+.ev-state { white-space: nowrap; }
+.ev-id { margin-left: auto; color: var(--c-text-muted); }
+.detail-block-ai { min-width: 0; }
+.detail-block-ai .block-head { justify-content: space-between; }
+.ai-panel { padding: 10px 12px; background: var(--c-card); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); min-height: 76px; font-size: 13px; line-height: 22px; color: var(--c-text-sub); }
+.ai-panel .ai-badge { margin-right: 6px; }
+.ai-empty { color: var(--c-text-muted); font-size: 13px; }
+.ai-empty-sub { font-size: 12px; color: var(--c-text-muted); }
+@media (max-width: 1100px) {
+  .detail-cols { grid-template-columns: minmax(0, 1fr); }
+}
 .zbx-noise-fold { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 8px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0; font-size: 12px; color: var(--c-text-sub); cursor: pointer; }
 .zbx-noise-fold:hover { background: var(--c-hover-bg); }
 .zbx-noise-ico { font-size: 14px; color: var(--c-warning-text); }

@@ -68,10 +68,16 @@
           <template #default="{ row }">
             <div class="plan-name-cell">
               <span class="plan-name">{{ row.name }}</span>
-              <el-tag v-if="row.group_name" size="small" type="info" style="margin-left:8px">{{ row.group_name }}</el-tag>
               <el-tag v-if="!row.enabled" size="small" type="warning" style="margin-left:4px">已停用</el-tag>
             </div>
             <div v-if="row.description" class="plan-desc">{{ row.description }}</div>
+          </template>
+        </el-table-column>
+        <!-- 分组列：从任务名内联标签拆出独立成列，表头漏斗可按分组筛选 -->
+        <el-table-column label="分组" column-key="group" min-width="120" :filters="groupFilterOptions" :filter-method="matchGroupFilter">
+          <template #default="{ row }">
+            <el-tag v-if="row.group_name" size="small" type="info">{{ row.group_name }}</el-tag>
+            <span v-else class="task-sub">未分组</span>
           </template>
         </el-table-column>
         <el-table-column label="巡检对象" min-width="250">
@@ -470,6 +476,16 @@ const filteredPlans = computed(() => plans.value.filter((p: any) => {
   const hay = [p.name, p.description, p.group_name, p.chain_name, ...(p.template_names || [])].filter(Boolean).join(' ').toLowerCase()
   return hay.includes(q)
 }))
+// 分组列表头筛选：选项 = 未分组 + 各分组，按 group_id 匹配（与顶部分组 chips 相互独立、可叠加）
+const GROUP_NONE = '__none__'
+const groupFilterOptions = computed(() => [
+  { text: '未分组', value: GROUP_NONE },
+  ...groups.value.map((g: any) => ({ text: g.name, value: g.id })),
+])
+function matchGroupFilter(value: any, row: any): boolean {
+  if (value === GROUP_NONE) return !row.group_id
+  return row.group_id === value
+}
 function planMore(cmd: string, row: any) {
   if (cmd === 'run') runNow(row)
   else if (cmd === 'reports') viewReports(row)

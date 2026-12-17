@@ -91,7 +91,7 @@
           <el-button size="small" plain type="primary" :disabled="!summaryTargetRows.length"
             :title="selectedRows.length ? `对已选的 ${selectedRows.length} 条问题进行整体分析` : `对当前筛选的 ${filteredRows.length} 条问题进行整体分析`"
             @click="openSummary">
-            <el-icon><Document /></el-icon> 深度分析（{{ summaryTargetRows.length }}）
+            <el-icon><MagicStick /></el-icon> 深度分析（{{ summaryTargetRows.length }}）
           </el-button>
           <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
@@ -310,7 +310,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Refresh, Search, MagicStick, Document, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
+import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import type { PatrolIssue, ZabbixProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
   ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'

@@ -23,6 +23,14 @@
         <div class="stat-strip-value" :class="{ 'is-danger': highRiskCount > 0 }">{{ highRiskCount }}</div>
         <div class="stat-strip-label">严重 / 高风险</div>
       </div>
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ resolvedProblems.length }}</div>
+        <div class="stat-strip-label">已处理故障（近 {{ resolvedDays }} 天）</div>
+      </div>
+      <div class="stat-strip-item">
+        <div class="stat-strip-value">{{ averageMttrText }}</div>
+        <div class="stat-strip-label">平均 MTTR</div>
+      </div>
       <div class="stat-strip-aside">
         <span class="strip-note">巡检问题统计近 7 天 · Zabbix 为实时活跃问题条数（同 Zabbix 问题页口径）</span>
       </div>
@@ -301,11 +309,6 @@
         <el-table-column label="持续时长" width="120">
           <template #default="{ row }"><span class="cell-strong">{{ row.durationText }}</span></template>
         </el-table-column>
-        <el-table-column label="确认状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.acknowledged ? 'success' : 'info'">{{ row.acknowledged ? '已确认' : '未确认' }}</el-tag>
-          </template>
-        </el-table-column>
       </el-table>
     </div>
 
@@ -543,8 +546,8 @@ interface ResolvedRow {
   hostsText: string
   clock: number
   r_clock: number
+  durationSeconds: number
   durationText: string
-  acknowledged: boolean
   searchText: string
 }
 function formatDuration(seconds?: number) {
@@ -559,24 +562,29 @@ const resolvedLevelFilter = ref<'all' | UnifiedRow['level']>('all')
 const resolvedRows = computed<ResolvedRow[]>(() => resolvedProblems.value.map((p) => {
   const hosts = p.hosts || []
   const hostsText = hosts.map((h) => h.name).join('、')
-  const acknowledged = !!p.acknowledged
   const clock = Number(p.clock) || 0
   const rClock = Number(p.r_clock) || 0
+  const durationSeconds = Math.max(0, Math.round(Number(p.duration_seconds ?? (rClock - clock)) || 0))
   return {
     key: `resolved-${p.eventid}`,
     level: zabbixLevel(Number(p.severity)),
     levelLabel: p.severity_label || '未知',
     title: p.name,
-    subtitle: `Zabbix 已恢复 · ${acknowledged ? '已确认' : '未确认'}`,
+    subtitle: '来源：Zabbix 已恢复事件',
     hosts,
     hostsText,
     clock,
     r_clock: rClock,
-    durationText: formatDuration(p.duration_seconds ?? (rClock - clock)),
-    acknowledged,
-    searchText: [p.name, p.severity_label, hostsText, acknowledged ? '已确认' : '未确认'].filter(Boolean).join(' ').toLowerCase(),
+    durationSeconds,
+    durationText: formatDuration(durationSeconds),
+    searchText: [p.name, p.severity_label, hostsText].filter(Boolean).join(' ').toLowerCase(),
   }
 }))
+const averageMttrText = computed(() => {
+  if (!resolvedRows.value.length) return '—'
+  const total = resolvedRows.value.reduce((sum, r) => sum + r.durationSeconds, 0)
+  return formatDuration(total / resolvedRows.value.length)
+})
 const filteredResolvedRows = computed(() => {
   const q = resolvedKeyword.value.trim().toLowerCase()
   return resolvedRows.value.filter((r) => {

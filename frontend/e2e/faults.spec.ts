@@ -124,14 +124,18 @@ test('FA3 故障分析：已处理故障独立 tab 展示恢复列表并支持�
   await page.getByRole('tab', { name: /已处理故障/ }).click()
   await expect(page.getByPlaceholder('搜索已处理故障或主机')).toBeVisible()
 
+  const statStrip = page.locator('.stat-strip')
+  await expect(statStrip).toContainText('已处理故障（近 7 天）')
+  await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '已处理故障' })).toContainText('2')
+  await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '平均 MTTR' })).toContainText('1.5 小时')
+
   const rows = page.locator('.panel-card .el-table__body .el-table__row')
   await expect(rows).toHaveCount(2)
+  await expect(page.locator('.panel-card .el-table__header-wrapper')).not.toContainText('确认状态')
   const diskRow = rows.filter({ hasText: '磁盘空间不足' })
   await expect(diskRow).toContainText('db-master')
-  await expect(diskRow).toContainText('已确认')
   await expect(diskRow).toContainText('1.0 小时')
   const cpuRow = rows.filter({ hasText: 'CPU 使用率过高' })
-  await expect(cpuRow).toContainText('未确认')
   await expect(cpuRow).toContainText('严重')
   await expect(cpuRow).toContainText('erp-app-01')
 
@@ -152,4 +156,7 @@ test('FA4 故障分析：已处理故障空态提示', async ({ page }) => {
   await page.getByRole('tab', { name: /已处理故障/ }).click()
   await expect(page.locator('.panel-card .el-table__empty-text')).toContainText('近 7 天无已处理故障')
   await expect(page.locator('.panel-card .el-table__body .el-table__row')).toHaveCount(0)
+  const statStrip = page.locator('.stat-strip')
+  await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '已处理故障' })).toContainText('0')
+  await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '平均 MTTR' })).toContainText('—')
 })

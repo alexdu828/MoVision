@@ -16,7 +16,7 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from html import escape
 from typing import List, Optional
 
@@ -46,8 +46,8 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     见 plan_service.effective_period）；各窗口语义与单选时代一致。
 
     daily  : 前一自然日 00:00 ~ 24:00，biz_date=发送日（v1.10.1 M2：需求语义“日报出前一天”）
-    weekly : 执行时刻所属自然周（周一起）~ 周期终点或 now，biz_date=发送日
-    monthly: 执行时刻所属月份 1 号 ~ 周期终点或 now，biz_date=发送日
+    weekly : 上一完整自然周（上周一 00:00 ~ 本周一 00:00），biz_date=发送日（M1 与全局轨统一）
+    monthly: 上一完整自然月（上月 1 日 00:00 ~ 本月 1 日 00:00），biz_date=发送日（M1）
 
     v1.6.0 多发送日：计划报告 biz_date 统一取**发送日**（每计划每天至多一份，
     同一周期内多个发送日各出一份周期累计报告，互不判重冲突）。
@@ -60,19 +60,19 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     """
     from app.services.plan_service import effective_period
     pt = period_type or effective_period(plan)["type"]
-    anchor = now - timedelta(minutes=plan.exec_lead_minutes or 60)
     if pt == "weekly":
-        start = (anchor - timedelta(days=(anchor.weekday()))).replace(
-            hour=0, minute=0, second=0, microsecond=0)
-        if start != (now - timedelta(days=(now.weekday()))).replace(
-                hour=0, minute=0, second=0, microsecond=0):
-            return start, start + timedelta(days=7), now.date()   # 锚点跨周期 → 完整周期
-        return start, now, now.date()
+        # M1：与全局综合报告统一——固定取上一完整自然周，避免周一发送仅覆盖几小时
+        today = now.date()
+        this_monday = today - timedelta(days=today.weekday())
+        start = datetime.combine(this_monday - timedelta(days=7), time.min)
+        end = datetime.combine(this_monday, time.min)
+        return start, end, now.date()
     if pt == "monthly":
-        start = anchor.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        if start != now.replace(day=1, hour=0, minute=0, second=0, microsecond=0):
-            return start, (start + timedelta(days=32)).replace(day=1), now.date()   # 完整周期 → 次月 1 号
-        return start, now, now.date()
+        # M1：上一完整自然月；biz_date 仍取发送日以维持判重不变式
+        first_this = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        start = (first_this - timedelta(days=1)).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0)
+        return start, first_this, now.date()
     # daily：前一自然日（biz_date 仍取发送日，“每计划每天至多一份”判重不变式不变）
     start = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return start, start + timedelta(days=1), now.date()
@@ -207,10 +207,11 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
     }
 
 
-def _fallback_plan_overview(ai_input: dict) -> str:
+def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
     t = ai_input.get("totals") or {}
+    reason_txt = f"（原因：{escape(reason)}）" if reason else ""
     parts = [
-        "<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>",
+        f"<p><strong>AI 分析暂不可用{reason_txt}，以下为静态汇总。</strong></p>",
         f"<p>本期覆盖 {t.get('covered', 0)}/{t.get('template_count', 0)} 个模板，"
         f"主机 {t.get('total_hosts', 0)} 台，问题 {t.get('total_issues', 0)} 个，"
         f"平均得分 {t.get('avg_score') if t.get('avg_score') is not None else '-'}。</p>",
@@ -457,9 +458,10 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
     from app.models.models import SystemSetting
 
     def sget(key, default=""):
-        """读取 SystemSetting 键值（缺省空串）；邮件发送内部小工具。"""
+        """读取 SystemSetting 键值（缺省空串）；敏感键自动解密。"""
+        from app.services.secret_box import decrypt_setting
         row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-        return (row.value if row and row.value else default)
+        return decrypt_setting(key, row.value) if row and row.value else default
 
     host, user, password = sget("smtp_host"), sget("smtp_user"), sget("smtp_password")
     if not host or not user:
@@ -537,10 +539,11 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
 
     from app.services.ai import digest as ai_digest
     ai_input = _plan_ai_input(plan, snap, categories, start, end)
+    setattr(db, "_ai_degrade_reason", "")
     ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input) \
         if (categories or task_ids) else None
     if not ai_overview:
-        ai_overview = _fallback_plan_overview(ai_input)
+        ai_overview = _fallback_plan_overview(ai_input, getattr(db, "_ai_degrade_reason", ""))
 
     digest = DigestReport(
         period_type=period_type,
@@ -814,14 +817,15 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
 
 
-def _chain_fallback_overview(data: dict) -> str:
+def _chain_fallback_overview(data: dict, reason: str = "") -> str:
     """AI 不可用时的静态降级：链状态 + 节点概览 + 根因 + 影响面。"""
     t = data["totals"]
     status = data["status"]
     st = status.get("status", "unknown")
     score = status.get("score")
+    reason_txt = f"（原因：{escape(reason)}）" if reason else ""
     parts = [
-        "<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>",
+        f"<p><strong>AI 分析暂不可用{reason_txt}，以下为静态汇总。</strong></p>",
         f"<p>业务链「{escape(data['chain'].name)}」当前状态：{_STATUS_LABEL.get(st, st)}，"
         f"服务分 {score if score is not None else '—'}；"
         f"节点 {t['node_count']} 个，主机 {t['total_hosts']} 台，"
@@ -852,10 +856,15 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     chain = db.query(BizChain).filter(BizChain.id == plan.chain_id).first() if plan.chain_id else None
     if chain is None:
         logger.error(f"[plan] 计划 {plan.name} 关联业务链 {plan.chain_id} 不存在，报告跳过")
+        from app.services.scheduler_service import notify_plan_failure
+        await notify_plan_failure(
+            plan.id, f"{plan.name} 业务链报告",
+            f"关联业务链 {plan.chain_id} 不存在或已删除")
         return None
 
     task = await run_business_inspection(
-        db, chain, trigger_type="manual" if manual else "scheduled")
+        db, chain, trigger_type="manual" if manual else "scheduled",
+        plan_id=plan.id)
 
     data = _chain_report_data(db, chain, task, now)
     status = data["status"]
@@ -877,9 +886,11 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         "totals": t,
         "top_issues": data["top_issues"],
     }
+    setattr(db, "_ai_degrade_reason", "")
     ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input) if t["total_checks"] else None
     if not ai_overview:
-        ai_overview = _chain_fallback_overview(data)
+        reason = getattr(db, "_ai_degrade_reason", "") or ("" if t["total_checks"] else "本期无检查数据")
+        ai_overview = _chain_fallback_overview(data, reason)
 
     digest = DigestReport(
         period_type=period_type,

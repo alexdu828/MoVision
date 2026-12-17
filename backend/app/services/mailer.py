@@ -49,12 +49,21 @@ def _deliver(subject: str, body: str, subtype: str, to_list: List[str],
     try:
         if user and pw:
             server.login(user, pw)
-        # strip 收件人（"a@x, b@y" 带空格会被服务器拒收）；部分拒收视为失败
+        # strip 收件人（"a@x, b@y" 带空格会被服务器拒收）
+        # N4：区分全部拒收与部分拒收——部分拒收记成功并告警清单，避免整体失败
+        # 触发自愈重发导致已收件人收到重复邮件；仅全部拒收才抛异常
         recipients = [x.strip() for x in to_list if x.strip()]
+        if not recipients:
+            raise smtplib.SMTPException("无有效收件人")
         refused = server.sendmail(frm, recipients, msg.as_string())
         if refused:
-            logger.error("部分收件人被拒收: %s", list(refused))
-            raise smtplib.SMTPException(f"部分收件人被拒收: {list(refused)}")
+            refused_list = list(refused)
+            if len(refused) >= len(recipients):
+                logger.error("全部收件人被拒收: %s", refused_list)
+                raise smtplib.SMTPException(f"全部收件人被拒收: {refused_list}")
+            logger.warning(
+                "部分收件人被拒收（已送达其余 %d 人，不重发）: %s",
+                len(recipients) - len(refused), refused_list)
     finally:
         server.quit()
 

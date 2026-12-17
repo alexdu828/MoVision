@@ -9,10 +9,17 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+from dataclasses import dataclass
+
 from app.models.models import InspectionTask, InspectionResult, Severity
 from app.services.report_style import PERIOD_LABEL
 
-from dataclasses import dataclass
+
+def _host_score_hex(score: float) -> str:
+    from app.services.thresholds import score_thresholds
+    ok, warn = score_thresholds()
+    return "#24a148" if score >= ok else "#161616" if score >= warn else "#da1e28"
+
 
 # AI 风险等级 → 中文（AI 独立业务风险判断，不复用巡检 severity 标签）
 RISK_LEVEL_LABELS = {"low": "低", "medium": "中", "high": "高", "critical": "严重"}
@@ -318,7 +325,7 @@ class ReportService:
 
             matrix_rows += f"""<tr>
                 <td class="sticky-col col-host" style="text-align:left"><span class="matrix-host">{escape(hname)}</span></td>
-                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{host_scores.get(hname,0)>=80 and "#24a148" or host_scores.get(hname,0)>=60 and "#161616" or "#da1e28"}">{int(host_scores.get(hname,0))}</span></td>
+                <td class="sticky-col col-score" style="text-align:center"><span class="matrix-score" style="color:{_host_score_hex(host_scores.get(hname,0))}">{int(host_scores.get(hname,0))}</span></td>
                 {cells}
             </tr>"""
 

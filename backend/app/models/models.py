@@ -125,7 +125,8 @@ class ScheduleJob(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(200), nullable=False, comment="任务名称")
-    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=False, comment="关联模板ID")
+    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id"), nullable=True, comment="关联模板ID（综合报告调度行该列为空）")
+    kind = Column(String(30), nullable=False, default="inspection", server_default="inspection", comment="调度类型: inspection / digest_weekly / digest_monthly")
     # 汇总分析计划 v1.5.0：计划保存时自动维护的执行任务携带 plan_id；手工/存量任务为 NULL。
     # 注意：notify_*/report_* 列自 v1.5.0 计内已废弃（由迁移 0014 删除），新代码一律不得读写。
     plan_id = Column(Integer, ForeignKey("public.patrol_report_plans.id"), index=True, nullable=True, comment="所属汇总分析计划（NULL=手工/存量任务）")
@@ -161,6 +162,8 @@ class InspectionTask(Base):
     scope = Column(String(20), nullable=False, default="device", comment="巡检范围：device=设备模板 / business=业务链")
     chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="SET NULL"),
                       nullable=True, comment="业务链ID（scope=business）")
+    plan_id = Column(Integer, ForeignKey("public.patrol_report_plans.id", ondelete="SET NULL"),
+                     index=True, nullable=True, comment="归属汇总分析计划（M10）")
     schedule_job_id = Column(Integer, ForeignKey("public.patrol_schedule_jobs.id"), nullable=True, comment="触发此任务的调度ID")
     status = Column(SAEnum(TaskStatus, native_enum=False), default=TaskStatus.PENDING, comment="执行状态")
     trigger_type = Column(String(20), default="manual", comment="触发方式: manual / scheduled")
@@ -475,3 +478,20 @@ class BizEdge(Base):
                          comment="目标连接点边 top/right/bottom/left；空=前端按相对位置自动")
     style = Column(JSON, nullable=True,
                    comment="线条样式 {shape:line|curve, color, width, dash}；空=默认")
+
+
+class AICallLog(Base):
+    """AI 调用审计与 Token 用量（P1：调用日志 + Token 用量 + 降级原因）。"""
+    __tablename__ = "patrol_ai_call_logs"
+    __table_args__ = {"schema": "public", "comment": "AI 调用日志（Token 用量/降级原因）"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    scene = Column(String(50), nullable=False, default="", comment="调用场景: digest/trend/overview/...")
+    model = Column(String(120), nullable=False, default="", comment="模型名称")
+    success = Column(Boolean, nullable=False, default=True, comment="是否成功")
+    prompt_tokens = Column(Integer, nullable=False, default=0, comment="输入 Token")
+    completion_tokens = Column(Integer, nullable=False, default=0, comment="输出 Token")
+    total_tokens = Column(Integer, nullable=False, default=0, comment="总 Token")
+    duration_ms = Column(Integer, nullable=False, default=0, comment="耗时毫秒")
+    degrade_reason = Column(String(500), nullable=False, default="", comment="降级/失败原因")
+    created_at = Column(DateTime, default=datetime.now, index=True, comment="调用时间")

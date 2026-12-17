@@ -134,11 +134,11 @@ def test_window_for_periods():
     # v1.10.1 M2：daily=前一自然日（需求语义“日报出前一天”），biz_date 仍=发送日
     s, e, b = window_for(_plan(periods=[_p("daily")]), now)
     assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 8, 0, 0), date(2026, 9, 8))
-    # v1.6.0：计划报告 biz_date 统一=发送日（多发送日各出一份周期累计报告）
+    # M1：计划周/月报与全局轨统一为“上一完整自然周期”，biz_date 仍=发送日
     s, e, b = window_for(_plan(periods=[_p("weekly")]), now)
-    assert s == datetime(2026, 9, 7, 0, 0) and e == now and b == date(2026, 9, 8)   # 窗口本周一，判重发送日
+    assert (s, e, b) == (datetime(2026, 8, 31, 0, 0), datetime(2026, 9, 7, 0, 0), date(2026, 9, 8))
     s, e, b = window_for(_plan(periods=[_p("monthly")]), now)
-    assert s == datetime(2026, 9, 1, 0, 0) and e == now and b == date(2026, 9, 8)
+    assert (s, e, b) == (datetime(2026, 8, 1, 0, 0), datetime(2026, 9, 1, 0, 0), date(2026, 9, 8))
 
 
 def test_window_for_cross_midnight():
@@ -170,17 +170,18 @@ def test_multi_day_same_period_two_reports(db):
     _tpl(db, 1)
     now_wed = datetime(2026, 9, 9, 18, 30)      # 周三
     now_fri = datetime(2026, 9, 11, 18, 30)     # 周五（同周）
-    _task(db, 1, datetime(2026, 9, 9, 17, 30), score=90)
-    _task(db, 1, datetime(2026, 9, 11, 17, 30), score=85)
+    # M1：周报固定取上一完整自然周（8/31~9/7），数据落在该完整周内
+    _task(db, 1, datetime(2026, 9, 2, 17, 30), score=90)
+    _task(db, 1, datetime(2026, 9, 4, 17, 30), score=85)
     p = _plan(periods=[_p("weekly", days=[2, 4])])
     db.add(p); db.commit()
     d1 = asyncio.run(generate_plan_report(db, p, now=now_wed))
     d2 = asyncio.run(generate_plan_report(db, p, now=now_fri))
     assert d1 is not None and d2 is not None
     assert d1.biz_date == date(2026, 9, 9) and d2.biz_date == date(2026, 9, 11)
-    # 均为本自然周累计窗口
-    assert d1.date_start == datetime(2026, 9, 7, 0, 0) and d2.date_start == datetime(2026, 9, 7, 0, 0)
-    # 周五那份取的是周五最近一次（85），窗口覆盖周三数据
+    # 均为上一完整自然周窗口
+    assert d1.date_start == datetime(2026, 8, 31, 0, 0) and d2.date_start == datetime(2026, 8, 31, 0, 0)
+    # 第二份取窗口内最近一次（85）
     assert d2.overall_avg_score == 85
 
 

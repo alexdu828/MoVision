@@ -295,14 +295,22 @@ async def _run_plan_safe(plan_id: int, period_type: Optional[str] = None):
     from app.services.plan_report_service import generate_plan_report
     logger.info(f"任务报告调度触发: plan_id={plan_id} period={period_type or 'auto'}")
     db = SessionLocal()
+    plan_name = f"计划#{plan_id}"
     try:
         plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
         if not plan or not plan.enabled:
             return
+        plan_name = plan.name
         await generate_plan_report(db, plan, manual=False, period_type=period_type)
     except Exception as e:
         db.rollback()
-        logger.error(f"任务报告({plan_id})生成失败: {e}")
+        logger.exception(f"任务报告({plan_id})生成失败: {e}")
+        # M4：计划报告生成失败必须走告警通道，不能静默
+        try:
+            from app.services.scheduler_service import notify_plan_failure
+            await notify_plan_failure(plan_id, f"{plan_name} 报告生成", str(e))
+        except Exception as ne:
+            logger.warning(f"任务报告失败提醒发送异常: {ne}")
     finally:
         db.close()
 

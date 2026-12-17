@@ -228,10 +228,18 @@ async function runTest() {
   try {
     const created: any = await inspectionAPI.runTest(props.template.id)
     if (!created?.id) throw new Error('未返回测试任务')
-    const data: any = await inspectionAPI.getTaskDetail(created.id)
+    // M9：后端异步执行，轮询任务详情直到 completed/failed
+    let data: any = await inspectionAPI.getTaskDetail(created.id)
+    let guard = 0
+    while (props.modelValue && ['pending', 'running'].includes(data.task?.status) && guard < 600) {
+      await new Promise((r) => setTimeout(r, 1000))
+      guard += 1
+      if (!props.modelValue) return
+      data = await inspectionAPI.getTaskDetail(created.id)
+    }
     task.value = data.task
     results.value = data.results || []
-    if (data.task?.status === 'failed') error.value = ''
+    if (data.task?.status === 'failed') error.value = data.task?.error_message || '测试执行失败'
   } catch (e: any) {
     error.value = e?.response?.data?.detail || e?.message || '测试执行失败，请检查 Zabbix 配置或模板'
   } finally {

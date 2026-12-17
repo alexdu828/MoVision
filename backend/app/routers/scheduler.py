@@ -27,7 +27,8 @@ async def list_schedules(
     user: TokenPayload = Depends(get_current_user),
 ):
     """获取所有定时任务"""
-    query = db.query(ScheduleJob).order_by(ScheduleJob.id.desc())
+    # M12：digest 调度观测行由全局报告配置管理，不混入巡检调度列表
+    query = db.query(ScheduleJob).filter(ScheduleJob.kind == "inspection").order_by(ScheduleJob.id.desc())
     if enabled is not None:
         query = query.filter(ScheduleJob.enabled == enabled)
     jobs = query.all()
@@ -41,7 +42,7 @@ async def get_schedule(
     user: TokenPayload = Depends(get_current_user),
 ):
     """获取单个定时任务"""
-    job = db.query(ScheduleJob).filter(ScheduleJob.id == job_id).first()
+    job = db.query(ScheduleJob).filter(ScheduleJob.id == job_id, ScheduleJob.kind == "inspection").first()
     if not job:
         raise HTTPException(status_code=404, detail="调度任务不存在")
     return job
@@ -69,6 +70,7 @@ async def create_schedule(
 
     job = ScheduleJob(
         name=data.name,
+        kind="inspection",
         template_id=data.template_id,
         schedule_type=data.schedule_type,
         cron_expression=data.cron_expression,
@@ -78,6 +80,8 @@ async def create_schedule(
     db.add(job)
     db.commit()
     db.refresh(job)
+    from app.services.audit_service import audit
+    audit(db, "schedule_create", user.sub, str(job.id), f"name={job.name} cron={job.cron_expression or job.interval_seconds}s", commit=True)
 
     # 注册到 APScheduler（评审 M5：注册失败不吞——撤销 DB 行并报 5xx，
     # 避免"列表里有、实际永不触发"的僵尸任务）
@@ -104,6 +108,8 @@ async def update_schedule(
     job = db.query(ScheduleJob).filter(ScheduleJob.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="调度任务不存在")
+    if job.kind != "inspection":
+        raise HTTPException(status_code=400, detail="全局综合报告调度由系统设置维护，不可在此修改")
 
     update_data = data.model_dump(exclude_unset=True)
 
@@ -131,6 +137,8 @@ async def update_schedule(
         setattr(job, key, value)
     db.commit()
     db.refresh(job)
+    from app.services.audit_service import audit
+    audit(db, "schedule_update", user.sub, str(job.id), f"keys={','.join(sorted(update_data))}", commit=True)
 
     # 重新注册调度（评审 M5：注册失败不吞——配置已入库但调度器未生效时如实报 5xx，
     # 重启后端会按 DB 重放注册自愈）
@@ -159,11 +167,16 @@ async def delete_schedule(
     job = db.query(ScheduleJob).filter(ScheduleJob.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="调度任务不存在")
+    if job.kind != "inspection":
+        raise HTTPException(status_code=400, detail="全局综合报告调度由系统设置维护，不可在此删除")
 
     # 从调度器中移除
     scheduler = get_scheduler()
     await scheduler.remove_job(job.id)
 
+    name = job.name
     db.delete(job)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "schedule_delete", user.sub, str(job_id), f"name={name}", commit=True)
     return {"message": "已删除"}

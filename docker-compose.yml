@@ -62,6 +62,10 @@ services:
     container_name: zabbix-patrol-frontend
     ports:
       - "${PATROL_PORT:-8081}:80"
+      - "${PATROL_HTTPS_PORT:-8443}:443"
+    volumes:
+      # A4：放入 fullchain.pem/privkey.pem 即自动启用 HTTPS；目录为空时保持 HTTP-only
+      - ./docker/certs:/etc/nginx/certs:ro
     restart: unless-stopped
     networks:
       - zabbix74-net

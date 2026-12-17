@@ -426,7 +426,8 @@ async def get_zabbix_problem_groups(
 
 def _load_ai_config(db: Session):
     """从 SystemSetting 读取 AI 配置；总开关关闭或三件套不全返回 None（与报告层 _ai_ready 同口径）。"""
-    rows = {r.key: r.value for r in db.query(SystemSetting).all()}
+    from app.services.secret_box import decrypt_setting
+    rows = {r.key: decrypt_setting(r.key, r.value) for r in db.query(SystemSetting).all()}
     if (rows.get("ai_enabled") or "").strip().lower() != "true":
         return None
     api_url = (rows.get("ai_api_url") or "").strip()

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
+from html import escape
 import logging
 import re
 from datetime import date, datetime, time, timedelta
@@ -39,8 +40,9 @@ from app.services.report_style import PERIOD_LABEL
 
 def _setting(db, key: str, default: str = "") -> str:
     from app.models.models import SystemSetting
+    from app.services.secret_box import decrypt_setting
     row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-    return (row.value if row and row.value else default)
+    return decrypt_setting(key, row.value) if row and row.value else default
 
 
 def _smtp_ready(db) -> bool:
@@ -56,21 +58,46 @@ def _parse_targets(raw: str) -> List[str]:
     return [t.strip() for t in (raw or "").split(",") if t.strip()]
 
 
-def _collect_recipients(db) -> List[str]:
-    """全局综合报告收件人：启用计划 email 收件人并集 + 系统设置补充地址，去重。"""
-    to_list: List[str] = []
-    plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
-    for p in plans:
+def collect_recipient_sources(db) -> dict:
+    """N15：全局综合报告收件人构成（用于设置页/报告预览透明展示）。
+
+    返回实际并集、各启用计划贡献的邮箱、全局补充邮箱及去重后的完整来源。
+    """
+    plans_out = []
+    union: List[str] = []
+    for p in db.query(ReportPlan).filter(ReportPlan.enabled == True).all():
         methods = [m.strip() for m in (p.notify_method or "").split(",")]
         if "email" not in methods:
             continue
-        for t in _parse_targets(p.notify_target):
-            if t not in to_list:
-                to_list.append(t)
-    for t in _parse_targets(_setting(db, "global_digest_recipients")):
-        if t not in to_list:
-            to_list.append(t)
-    return to_list
+        emails = _parse_targets(p.notify_target)
+        if emails:
+            plans_out.append({"plan_id": p.id, "plan_name": p.name, "emails": emails})
+        for t in emails:
+            if t not in union:
+                union.append(t)
+    global_addrs = _parse_targets(_setting(db, "global_digest_recipients"))
+    for t in global_addrs:
+        if t not in union:
+            union.append(t)
+    sources = []
+    for t in union:
+        from_plans = [p["plan_name"] for p in plans_out if t in p["emails"]]
+        src = [f"计划:{n}" for n in from_plans]
+        if t in global_addrs:
+            src.append("全局补充")
+        sources.append({"email": t, "sources": src})
+    return {
+        "recipients": union,
+        "count": len(union),
+        "plans": plans_out,
+        "global_supplement": global_addrs,
+        "sources": sources,
+    }
+
+
+def _collect_recipients(db) -> List[str]:
+    """全局综合报告收件人：启用计划 email 收件人并集 + 系统设置补充地址，去重。"""
+    return collect_recipient_sources(db)["recipients"]
 
 
 def _trend_window(period_type: str, now: datetime) -> Tuple[datetime, datetime]:
@@ -219,11 +246,12 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
 # ─── 综合报告 HTML 渲染 ──────────────────────────────────────────────
 
 
-def _fallback_trend_overview(ai_input: dict) -> str:
+def _fallback_trend_overview(ai_input: dict, reason: str = "") -> str:
     totals = ai_input.get("totals") or {}
     score = totals.get("avg_score")
+    reason_txt = f"（原因：{escape(reason)}）" if reason else ""
     return (
-        '<p><strong>AI 分析暂不可用（未启用或调用失败），以下为静态汇总。</strong></p>'
+        f'<p><strong>AI 分析暂不可用{reason_txt}，以下为静态汇总。</strong></p>'
         f'<p>本期共 {totals.get("days", 0)} 天巡检数据，'
         f'平均得分 {score if score is not None else "-"}，'
         f'累计问题 {totals.get("total_issues", 0)} 个。逐日趋势见下方趋势表。</p>'
@@ -482,9 +510,10 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     prev_entries = _period_entries(db, win_start - span, win_start)
 
     ai_input, trend = _trend_ai_input(period_type, win_start, win_end, entries, prev_entries)
+    setattr(db, "_ai_degrade_reason", "")
     ai_overview = await ai_digest.generate_trend_digest_overview(db, period_type, ai_input)
     if not ai_overview:
-        ai_overview = _fallback_trend_overview(ai_input)
+        ai_overview = _fallback_trend_overview(ai_input, getattr(db, "_ai_degrade_reason", ""))
 
     # 分类聚合（与计划报告同口径，供邮件/导出分类分析段；失败降级为空不阻断）
     categories = {}

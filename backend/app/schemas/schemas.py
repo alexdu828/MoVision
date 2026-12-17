@@ -230,7 +230,8 @@ class ScheduleOut(BaseModel):
     """调度任务输出"""
     id: int
     name: str
-    template_id: int
+    template_id: int | None = None
+    kind: str = "inspection"
     plan_id: int | None = None   # 归属汇总分析计划（前端行内展开按此分组）
     template_name: str | None = None
     schedule_type: str
@@ -253,6 +254,7 @@ class InspectionTaskOut(BaseModel):
     """巡检任务记录输出"""
     id: int
     template_id: int | None = None   # 0016 起删模板置 NULL，历史任务保留
+    plan_id: int | None = None
     template_name: str
     status: str
     trigger_type: str

@@ -27,11 +27,14 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 
 # 复制 Nginx 配置
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+# A4：可选 HTTPS（挂载 /etc/nginx/certs 时自动启用 443 + 80 跳转）
+COPY docker/45-patrol-https.sh /docker-entrypoint.d/45-patrol-https.sh
+RUN chmod +x /docker-entrypoint.d/45-patrol-https.sh
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD wget -qO- http://127.0.0.1:80/api/v1/health || exit 1
 
-EXPOSE 80
+EXPOSE 80 443
 
 CMD ["nginx", "-g", "daemon off;"]

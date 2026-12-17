@@ -31,9 +31,11 @@ def score_to_severity(score) -> str:
         n = float(score)
     except (TypeError, ValueError):
         return "unknown"
-    if n >= 80:
+    from app.services.thresholds import score_thresholds
+    ok, warn = score_thresholds()
+    if n >= ok:
         return "healthy"
-    if n >= 60:
+    if n >= warn:
         return "warning"
     return "critical"
 

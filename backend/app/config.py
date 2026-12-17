@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     TREND_DAYS: int = 30              # 趋势分析默认回溯天数
     BASELINE_DAYS: int = 7            # 基线构建天数
 
+    # AI 月度 Token 额度（0=不预警）；超过时日志告警并在设置页标记超额
+    AI_MONTHLY_TOKEN_BUDGET: int = 0
+
+    # 评分阈值（A3）：正常 ≥ ok / 告警 ≥ warn / 严重 < warn；环境变量 PATROL_SCORE_* 可配置
+    SCORE_OK_THRESHOLD: int = 85
+    SCORE_WARN_THRESHOLD: int = 60
+
     # 通知配置
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -119,6 +126,15 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "安全硬性要求：PATROL_JWT_SECRET 过弱（公开示例值或长度小于 16）。"
                 "请更换为强随机密钥（推荐 openssl rand -hex 32）。"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_score_thresholds(self) -> "Settings":
+        if not (0 < self.SCORE_WARN_THRESHOLD < self.SCORE_OK_THRESHOLD <= 100):
+            raise RuntimeError(
+                f"配置错误：评分阈值非法 SCORE_OK={self.SCORE_OK_THRESHOLD}, "
+                f"SCORE_WARN={self.SCORE_WARN_THRESHOLD}（需 0 < warn < ok <= 100）"
             )
         return self
 

@@ -282,6 +282,8 @@ async def run_plan_now(
             digests.append({"period_type": p["type"], "digest_id": digest.id,
                             "status": digest.status,
                             "sent_to": digest.notify_snapshot or []})
+    from app.services.audit_service import audit
+    audit(db, "plan_run", user.sub, str(plan_id), f"name={plan.name} generated={len(digests)}", commit=True)
     return {
         "message": f"已生成 {len(digests)} 份报告" if digests else "未生成",
         "digests": digests,

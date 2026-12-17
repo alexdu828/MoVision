@@ -1,7 +1,7 @@
 """APScheduler 调度服务管理"""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -225,6 +225,7 @@ class SchedulerService:
         except Exception:
             pass
         specs = digest_job_specs(_load_digest_settings())
+        self._ensure_digest_rows(specs)
         for jid, period, trigger in specs:
             try:
                 self.scheduler.add_job(
@@ -241,20 +242,154 @@ class SchedulerService:
                 logger.warning(f"综合报告调度 ID 冲突: {jid}")
             except Exception as e:
                 logger.error(f"注册综合报告调度失败: {jid}: {e}")
+        # 注册完成后回写 APS 实际 next_run_time（首次注册时 add_job 前尚无该值）
+        self._ensure_digest_rows(specs)
+
+    @staticmethod
+    def _ensure_digest_rows(specs):
+        """M12：为全局综合报告调度建立可观测的 ScheduleJob 行（按 kind 幂等）。"""
+        db = SessionLocal()
+        try:
+            for jid, period, trigger in specs:
+                row = db.query(ScheduleJobModel).filter(
+                    ScheduleJobModel.kind == jid).first()
+                cron = (f"{trigger.fields[6]} {trigger.fields[5]} "
+                        f"{trigger.fields[2]} {trigger.fields[1]} "
+                        f"{trigger.fields[4]}")
+                if row is None:
+                    row = ScheduleJobModel(
+                        name=f"综合报告-{period}", template_id=None, kind=jid,
+                        schedule_type=ScheduleType.CRON, cron_expression=cron,
+                        enabled=True,
+                    )
+                    db.add(row)
+                    db.flush()
+                else:
+                    row.cron_expression = cron
+                    row.enabled = True
+                aps = get_scheduler().get_job(jid)
+                if aps and aps.next_run_time:
+                    row.next_run_at = aps.next_run_time
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"综合报告调度 DB 行维护失败: {e}")
+        finally:
+            db.close()
+
+    @staticmethod
+    def _record_digest_run(period: str, success: bool, error: str | None = None):
+        db = SessionLocal()
+        try:
+            row = db.query(ScheduleJobModel).filter(
+                ScheduleJobModel.kind == f"digest_{period}").first()
+            if row is None:
+                return
+            row.last_run_at = datetime.now()
+            row.last_run_status = "success" if success else "failed"
+            row.last_run_error = None if success else (error or "执行失败")[:500]
+            aps = get_scheduler().get_job(f"digest_{period}")
+            if aps and aps.next_run_time:
+                row.next_run_at = aps.next_run_time
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"综合报告调度运行状态回写失败: {e}")
+        finally:
+            db.close()
 
     @staticmethod
     async def _run_digest_safe(period: str):
-        """综合报告流水线安全包装：独立 Session + 异常兜底。"""
+        """综合报告流水线安全包装：独立 Session + 异常兜底 + M12 失败告警。"""
         logger.info(f"综合报告流水线触发: period={period}")
         from app.services.digest_service import run_digest_pipeline
         db = SessionLocal()
+        err = None
         try:
             await run_digest_pipeline(db, period, manual=False)
         except Exception as e:
             db.rollback()
+            err = str(e)
             logger.error(f"综合报告({period})执行失败: {e}")
+            await _alert_digest_exec_failure(period, e)
         finally:
             db.close()
+            SchedulerService._record_digest_run(period, err is None, err)
+
+
+async def notify_plan_failure(plan_id: int, job_name: str, error: str) -> None:
+    """M4：计划/业务链报告失败提醒——不受 schedule_job_id 限制，按计划渠道发送。"""
+    try:
+        db = SessionLocal()
+        try:
+            from app.models.models import ReportPlan
+            row = db.query(SystemSetting).filter(SystemSetting.key == "exec_fail_notify").first()
+            if row and (row.value or "").lower() == "false":
+                return
+            plan = db.query(ReportPlan).filter(ReportPlan.id == plan_id).first()
+            if not plan or not plan.enabled:
+                return
+            from app.services.notify_service import NotifyService
+            res = await NotifyService().send_exec_failure(plan, job_name, error[:500])
+            if not any(res.values()):
+                logger.error(f"计划失败提醒未送达 plan={plan_id} {job_name}: {error[:200]}")
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"计划失败提醒发送异常: {e}")
+
+
+async def _alert_digest_exec_failure(period: str, error: Exception) -> None:
+    """M12：全局综合报告调度执行失败告警——IM Webhook 优先，未配置/失败则 error 日志兜底。"""
+    try:
+        from app.services.notify_service import NotifyService
+        label = {"weekly": "周报", "monthly": "月报"}.get(period, period)
+        title = f"⛔ 全局综合{label}执行失败"
+        content = (f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
+                   f"> **错误**: {str(error)[:300]}")
+        res = await NotifyService().send_delivery_failure(title, content, ["wechat", "dingtalk"])
+        if not any(res.values()):
+            logger.error(f"综合报告({period})执行失败且 IM 提醒不可用: {e}")
+    except Exception as e:
+        logger.error(f"综合报告失败提醒发送异常: {e}")
+
+
+async def reconcile_missed_jobs(db: Session) -> list[str]:
+    """N7：启动对账——检测 next_run_at 已过期但未执行的调度缺口并告警。
+
+    判据：DB 记录的下一次执行时刻已超过宽限期仍未落执行记录
+    （last_run_at 为空或早于该时刻）。只告警不自动补跑，避免与正常触发重复。
+    """
+    now = datetime.now()
+    missed: list[str] = []
+    try:
+        rows = db.query(ScheduleJobModel).filter(ScheduleJobModel.enabled == True).all()
+        for j in rows:
+            if not j.next_run_at:
+                continue
+            if j.next_run_at > now - timedelta(seconds=300):
+                continue
+            if j.last_run_at and j.last_run_at >= j.next_run_at:
+                continue
+            missed.append(f"{j.name}(id={j.id}, 应执行 {j.next_run_at:%Y-%m-%d %H:%M})")
+    except Exception as e:
+        logger.warning(f"启动调度缺口对账失败: {e}")
+        return []
+    if not missed:
+        return []
+    text = "；".join(missed)
+    logger.error(f"启动调度缺口对账：{len(missed)} 个任务漏检: {text}")
+    try:
+        from app.services.notify_service import NotifyService
+        title = f"⚠️ 调度漏检告警（{len(missed)} 个任务）"
+        content = (f"> **时间**: {now:%Y-%m-%d %H:%M}\n\n"
+                   f"> **缺口**: {text[:800]}\n\n> **说明**: 服务宕机超过 misfire 宽限期导致任务被跳过")
+        res = await NotifyService().send_delivery_failure(title, content, ["wechat", "dingtalk"])
+        if not any(res.values()):
+            logger.error("调度漏检告警 IM 不可用，已记录后端日志")
+    except Exception as e:
+        logger.warning(f"调度漏检告警发送异常: {e}")
+    return missed
 
 
 async def _notify_exec_failure(schedule_job_id: int, error: str) -> None:
@@ -270,11 +405,7 @@ async def _notify_exec_failure(schedule_job_id: int, error: str) -> None:
             job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if not job or not job.plan_id:
                 return
-            plan = db.query(ReportPlan).filter(ReportPlan.id == job.plan_id).first()
-            if not plan or not plan.enabled:
-                return
-            from app.services.notify_service import NotifyService
-            await NotifyService().send_exec_failure(plan, job.name, error)
+            await notify_plan_failure(job.plan_id, job.name, error)
         finally:
             db.close()
     except Exception as e:
@@ -312,13 +443,14 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 return
 
             engine = InspectionEngine(token, api_url=api_url, timeout=api_timeout, verify=api_verify)
-            task = await engine.run(template, db)
+            task = await engine.run(template, db, trigger_type="scheduled")
             # v1.5.0 P4：单次巡检不再触发任何 AI（建议/概览），报告统一由计划/综合层做一次性 AI
-            # 将任务名称改为巡检计划名称，并记录触发它的调度计划 ID（用于执行历史关联）
+            # 将任务名称改为巡检计划名称，并记录触发它的调度计划/汇总分析计划 ID（M10）
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:
                 task.template_name = schedule_job.name
                 task.schedule_job_id = schedule_job.id
+                task.plan_id = schedule_job.plan_id
                 task.trigger_type = "scheduled"
                 db.commit()
 

@@ -9,26 +9,34 @@ v1.9.1 统一口径：全站（报告邮件 report_style、Dashboard、API level
 
 from typing import List, Tuple, Union
 
-# (阈值下限, 级别标签)，按阈值从大到小排列
+from app.config import settings
+
+# (阈值下限, 级别标签)，按阈值从大到小排列（A3：默认 85/60，环境变量可配）
 SCORE_LEVELS: List[Tuple[int, str]] = [
-    (80, "正常"),
-    (60, "告警"),
+    (settings.SCORE_OK_THRESHOLD, "正常"),
+    (settings.SCORE_WARN_THRESHOLD, "告警"),
 ]
+
+
+def score_thresholds() -> Tuple[int, int]:
+    """返回 (正常下限, 告警下限)。"""
+    return settings.SCORE_OK_THRESHOLD, settings.SCORE_WARN_THRESHOLD
 
 
 def get_health_score_level(score: Union[int, float, None]) -> str:
     """根据综合健康分返回级别标签。
 
-    - score >= 80 → 正常
-    - score >= 60 → 告警
-    - 其它（含 None / 负数 / 0~59）→ 严重
+    - score >= 正常下限（默认 85）→ 正常
+    - score >= 告警下限（默认 60）→ 告警
+    - 其它（含 None / 负数）→ 严重
 
     对 None 或负数不做异常抛出，统一降级为 "严重"，保证调用方健壮。
     """
     if score is None or not isinstance(score, (int, float)) or score < 0:
         return "严重"
-    if score >= 80:
+    ok, warn = score_thresholds()
+    if score >= ok:
         return "正常"
-    if score >= 60:
+    if score >= warn:
         return "告警"
     return "严重"

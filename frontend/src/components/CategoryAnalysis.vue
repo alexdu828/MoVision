@@ -20,7 +20,7 @@
           <span class="cat-name">{{ cat.label }}</span>
           <span class="cr-spacer"></span>
           <span class="cat-score" :style="{ color: scoreColor(cat.score) }">{{ cat.score }}<em>分</em></span>
-          <span class="cat-status" :class="{ 'st-ok': cat.score >= 80, 'st-warn': cat.score >= 60 && cat.score < 80, 'st-crit': cat.score < 60 }">{{ scoreLevel(cat.score) }}</span>
+          <span class="cat-status" :class="{ 'st-ok': scoreBand(cat.score) === 'ok', 'st-warn': scoreBand(cat.score) === 'warn', 'st-crit': scoreBand(cat.score) === 'err' }">{{ scoreLevel(cat.score) }}</span>
           <span class="cat-arrow">▸</span>
         </div>
         <div class="cr-bar" v-if="(cat.healthy + cat.warning + cat.error + cat.critical) > 0">
@@ -94,7 +94,7 @@ const props = withDefaults(defineProps<{
   variant?: 'panel' | 'plain'
 }>(), { categoryJson: null, variant: 'plain' })
 
-const { scoreColor, scoreLevel } = useScoreColor()
+const { scoreColor, scoreLevel, scoreBand } = useScoreColor()
 
 const catIcons: Record<string, string> = { infra: '⚡', service: '🔧', capacity: '💾', compute: '⚡', storage: '💾', network: '🌐', custom: '📊' }
 const activeCategories = computed<Record<string, CategoryStat>>(() => {

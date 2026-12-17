@@ -164,11 +164,15 @@ async def update_settings(
         # 密钥类字段：传空串或脱敏占位符「******」时视为「不修改」，避免误清空已存密码
         if key in SECRET_KEYS and (value is None or value == "" or value == "******"):
             continue
+        from app.services.secret_box import encrypt_setting
+        stored = encrypt_setting(key, str(value))
         row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         if row:
-            row.value = str(value)
+            row.value = stored
         else:
-            db.add(SystemSetting(key=key, value=str(value)))
+            db.add(SystemSetting(key=key, value=stored))
+    from app.services.audit_service import audit
+    audit(db, "settings_update", user.sub, "system_settings", f"keys={','.join(sorted(k for k in settings if k in ALLOWED))}")
     db.commit()
     # 全局报告调度变更 → 立即重注册（replace_existing 幂等）
     if any(k in settings for k in DIGEST_SCHEDULE_KEYS):
@@ -197,6 +201,26 @@ async def setup_complete(
 
 
 # ─── 登录日志 ───────────────────────────────────────────
+
+@router.get("/score-thresholds")
+async def get_score_thresholds(
+    _user: TokenPayload = Depends(get_current_user),
+):
+    """A3：评分阈值（正常下限/告警下限），前端评分着色统一读取。"""
+    return {"ok": settings.SCORE_OK_THRESHOLD, "warn": settings.SCORE_WARN_THRESHOLD}
+
+
+@router.get("/ai-usage")
+async def get_ai_usage(
+    days: int = 30,
+    db: Session = Depends(get_db),
+    _user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """AI Token 用量、月度额度与最近降级原因（P1 可观测性）。"""
+    from app.services.ai_usage_service import usage_summary
+    return usage_summary(db, days)
+
 
 @router.get("/login-logs")
 async def get_login_logs(
@@ -292,8 +316,9 @@ async def test_zabbix_connection(
         # 掩码/空凭据回查库中已存真实值（与 test-ai 同规则）：
         # GET /settings 脱敏为 ******，未重新输入直接测试时不能拿掩码去鉴权
         def _stored(key: str) -> str:
+            from app.services.secret_box import decrypt_setting
             row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-            return row.value if row and row.value else ""
+            return decrypt_setting(key, row.value) if row and row.value else ""
         if not api_token or (set(api_token) <= set("*•") and len(api_token) >= 3):
             api_token = _stored("zabbix_api_token")
         if not password or (set(password) <= set("*•") and len(password) >= 3):
@@ -389,7 +414,8 @@ async def test_smtp(
         if not password or (set(password) <= set("*•") and len(password) >= 3):
             row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_password").first()
             if row and row.value:
-                password = row.value
+                from app.services.secret_box import decrypt_setting
+                password = decrypt_setting("smtp_password", row.value)
         tls_off = str(config.get("tls_mode", "")).strip().lower() == "off"
         if not tls_off:
             row = db.query(SystemSetting).filter(SystemSetting.key == "smtp_tls_mode").first()
@@ -428,7 +454,8 @@ async def test_ai_config(
         if api_key and set(api_key) <= set("*•") and len(api_key) >= 3:
             row = db.query(SystemSetting).filter(SystemSetting.key == "ai_api_key").first()
             if row and row.value:
-                api_key = row.value
+                from app.services.secret_box import decrypt_setting
+                api_key = decrypt_setting("ai_api_key", row.value)
         if not api_key:
             return {"success": False, "message": "API Key 为空"}
         if not api_url:
@@ -529,8 +556,9 @@ async def list_ai_models(
         api_key = config.get("api_key", "")
 
         def _stored(key: str) -> str:
+            from app.services.secret_box import decrypt_setting
             row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-            return row.value if row and row.value else ""
+            return decrypt_setting(key, row.value) if row and row.value else ""
 
         if not api_key or (set(api_key) <= set("*•") and len(api_key) >= 3):
             api_key = _stored("ai_api_key")

@@ -89,6 +89,15 @@ def _today():
     return date.today()
 
 
+@router.get("/recipients")
+def digest_recipients(
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """N15：返回全局综合报告实际收件人并集及来源构成（计划/全局补充）。"""
+    return digest_service.collect_recipient_sources(db)
+
+
 @router.get("/overview")
 def digests_overview(
     db: Session = Depends(get_db),
@@ -234,6 +243,8 @@ async def generate_digest(
     if not digest:
         label = digest_service.PERIOD_LABEL.get(req.period_type, req.period_type)
         raise HTTPException(status_code=400, detail=f"周期内无可汇总的巡检数据，未生成综合{label}")
+    from app.services.audit_service import audit
+    audit(db, "digest_generate", _user.sub, str(digest.id), f"period={req.period_type} manual=true", commit=True)
     return _digest_item(digest)
 
 
@@ -248,8 +259,11 @@ def delete_digest(
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
+    detail = f"period={d.period_type} biz={d.biz_date}"
     db.delete(d)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "digest_delete", _user.sub, str(digest_id), detail, commit=True)
     return {"success": True}
 
 

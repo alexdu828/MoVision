@@ -253,8 +253,8 @@ def test_digest_report_svg_trend():
     html = _render_digest_html(_digest(), {"prev_period": None}, [])
     assert "<svg" in html and "</svg>" in html
     assert "<polyline" in html or "<path" in html
-    # 80/60 参考线
-    assert "80" in html and "60" in html
+    # 85/60 参考线（A3 默认阈值）
+    assert "85" in html and "60" in html
 
 
 def test_digest_report_svg_empty_trend():
@@ -265,7 +265,7 @@ def test_digest_report_svg_empty_trend():
 
 
 def test_digest_report_verdict_banner():
-    html = _render_digest_html(_digest(overall_avg_score=82.0), {"prev_period": None}, [])
+    html = _render_digest_html(_digest(overall_avg_score=85.0), {"prev_period": None}, [])
     assert "总体判定" in html or "整体状态" in html
     assert "#24a148" in html
 

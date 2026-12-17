@@ -39,7 +39,8 @@ class NotifyService:
             db = SessionLocal()
             try:
                 row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-                val = row.value if row and row.value else ""
+                from app.services.secret_box import decrypt_setting
+                val = decrypt_setting(key, row.value) if row and row.value else ""
             finally:
                 db.close()
             if val:
@@ -120,8 +121,9 @@ class NotifyService:
             from app.models.models import SystemSetting
             db = SessionLocal()
             try:
+                from app.services.secret_box import decrypt_setting
                 rows = {
-                    r.key: r.value
+                    r.key: decrypt_setting(r.key, r.value)
                     for r in db.query(SystemSetting).filter(
                         SystemSetting.key.in_(
                             ["smtp_host", "smtp_port", "smtp_from", "smtp_user", "smtp_password",

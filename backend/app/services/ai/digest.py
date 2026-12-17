@@ -35,7 +35,7 @@ DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个�
 
 ## 分类分析
 对**每个有数据的分类维度**，分别给出：
-1. 该维度的健康状态判定（正常/告警/严重；边界与全站一致：≥80 正常、60~79 告警、<60 严重）及依据
+1. 该维度的健康状态判定（正常/告警/严重；边界与全站一致：≥85 正常、60~84 告警、<60 严重）及依据
 2. 该维度下最突出的 1-2 个问题（具体主机、具体指标、具体值）
 3. 该维度的处置建议
 
@@ -78,8 +78,9 @@ DEFAULT_PROMPT_DIGEST_TREND = """你是资深 IT 运维专家。以下是本{per
 # ─── 内部工具 ────────────────────────────────────────────────────────────────
 
 def _setting(db, key: str) -> str:
+    from app.services.secret_box import decrypt_setting
     row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-    return (row.value or "").strip() if row else ""
+    return decrypt_setting(key, row.value).strip() if row else ""
 
 
 def _setting_num(db, key: str, default, cast=float):
@@ -101,12 +102,19 @@ def _ai_ready(db) -> bool:
     return True
 
 
-async def _call_llm(db, prompt: str) -> Optional[str]:
-    """调用 LLM 并把返回的 Markdown 转成消毒后的 HTML 片段；失败返回 None。"""
+async def _call_llm(db, prompt: str, scene: str = "digest") -> Optional[str]:
+    """调用 LLM 并把返回的 Markdown 转成消毒后的 HTML 片段；失败返回 None。
+    每次调用写入 AICallLog（Token 用量 / 耗时 / 失败原因）。"""
+    import time
+    from app.services.ai_usage_service import record_ai_call
+
     api_url = _setting(db, "ai_api_url")
     api_key = _setting(db, "ai_api_key")
     model = _setting(db, "ai_model")
     if not api_url or not api_key or not model:
+        setattr(db, "_ai_degrade_reason", "AI 配置不完整（api_url/api_key/model 缺失）")
+        record_ai_call(db, scene=scene, model=model, success=False,
+                       degrade_reason="AI 配置不完整")
         return None
 
     temperature = _setting_num(db, "ai_temperature", 0.3, float)
@@ -117,13 +125,27 @@ async def _call_llm(db, prompt: str) -> Optional[str]:
     from app.services.ai_analyzer import AIAnalyzer
 
     provider = OpenAICompatibleProvider(api_url, api_key, model, timeout=timeout)
-    content = await provider.chat_completion(
-        [{"role": "user", "content": prompt}],
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+    start = time.monotonic()
+    try:
+        content = await provider.chat_completion(
+            [{"role": "user", "content": prompt}],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    except Exception as e:
+        record_ai_call(db, scene=scene, model=model, success=False,
+                       duration_ms=int((time.monotonic() - start) * 1000),
+                       degrade_reason=str(e)[:500])
+        raise
+    elapsed_ms = int((time.monotonic() - start) * 1000)
     if not content or not content.strip():
+        record_ai_call(db, scene=scene, model=model, success=False,
+                       usage=provider.last_usage, duration_ms=elapsed_ms,
+                       degrade_reason="模型返回空内容")
+        setattr(db, "_ai_degrade_reason", "模型返回空内容")
         return None
+    record_ai_call(db, scene=scene, model=model, success=True,
+                   usage=provider.last_usage, duration_ms=elapsed_ms)
     # 复用 AIAnalyzer 的 Markdown→HTML 白名单消毒（实例状态不参与渲染逻辑）
     analyzer = AIAnalyzer(api_url, api_key, model)
     return analyzer._markdown_to_html(content.strip())
@@ -147,26 +169,38 @@ def _build_prompt(db, setting_key: str, default_prompt: str, digest_input: dict,
 
 async def generate_daily_digest_overview(db, digest_input: dict) -> Optional[str]:
     """计划报告的整体 AI 分析（全局日报已于 v1.9.0 下线），返回 HTML 片段；
-    AI 不可用/失败返回 None。"""
+    AI 不可用/失败返回 None，降级原因写入 db._ai_degrade_reason。"""
     if not _ai_ready(db):
+        reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
+                  else "AI 配置不完整（api_key 缺失）")
+        setattr(db, "_ai_degrade_reason", reason)
+        from app.services.ai_usage_service import mark_degraded
+        mark_degraded(db, "digest", reason, model=_setting(db, "ai_model"))
         return None
     try:
         prompt = _build_prompt(db, "ai_prompt_digest_daily", DEFAULT_PROMPT_DIGEST_DAILY, digest_input)
-        return await _call_llm(db, prompt)
+        return await _call_llm(db, prompt, scene="digest")
     except Exception as e:
         logger.warning("AI 巡检汇总分析失败: %s", e)
+        setattr(db, "_ai_degrade_reason", str(e)[:500])
         return None
 
 
 async def generate_trend_digest_overview(db, period_type: str, digest_input: dict) -> Optional[str]:
     """周报/月报 AI 总体分析 + 详细趋势分析，返回 HTML 片段；AI 不可用/失败返回 None。"""
     if not _ai_ready(db):
+        reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
+                  else "AI 配置不完整（api_key 缺失）")
+        setattr(db, "_ai_degrade_reason", reason)
+        from app.services.ai_usage_service import mark_degraded
+        mark_degraded(db, "trend", reason, model=_setting(db, "ai_model"))
         return None
     period_label = "周报" if period_type == "weekly" else "月报"
     try:
         prompt = _build_prompt(db, "ai_prompt_digest_trend", DEFAULT_PROMPT_DIGEST_TREND,
                                digest_input, period_label=period_label)
-        return await _call_llm(db, prompt)
+        return await _call_llm(db, prompt, scene="trend")
     except Exception as e:
         logger.warning("AI %s趋势分析失败: %s", period_label, e)
+        setattr(db, "_ai_degrade_reason", str(e)[:500])
         return None

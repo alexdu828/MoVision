@@ -9,6 +9,8 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
 import { useAuthStore } from '@/store/auth'
+import http from '@/api/http'
+import { setScoreThresholds } from '@/composables/useScoreColor'
 // 主题在模块加载时即应用（useTheme 模块级 apply）；此处仅保证首屏（含登录页）先于渲染生效
 import '@/composables/useTheme'
 import './assets/main.css'
@@ -25,5 +27,17 @@ app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 
 useAuthStore().restoreSession()
+
+// A3：评分阈值由后端配置（默认 85/60），登录态下异步同步到前端着色
+if (localStorage.getItem('patrol_token')) {
+  http.get('/settings/score-thresholds')
+    .then((r: unknown) => {
+      if (r && typeof r === 'object') {
+        const d = r as { ok?: unknown; warn?: unknown }
+        setScoreThresholds(Number(d.ok), Number(d.warn))
+      }
+    })
+    .catch(() => {})
+}
 
 app.mount('#app')

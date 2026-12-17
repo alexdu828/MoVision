@@ -61,6 +61,7 @@ class OpenAICompatibleProvider(AIProvider):
         self.api_key = api_key
         self.model = model
         self.timeout = timeout
+        self.last_usage: dict = {}
 
     async def chat_completion_message(self, messages: list[dict], **opts: Any) -> dict:
         """发起对话补全，返回 ``choices[0].message`` 原始字典。
@@ -93,6 +94,8 @@ class OpenAICompatibleProvider(AIProvider):
                 )
             data = resp.json()
 
+        usage = data.get("usage") if isinstance(data, dict) else None
+        self.last_usage = usage if isinstance(usage, dict) else {}
         return data["choices"][0]["message"]
 
     async def list_models(self) -> list[str]:

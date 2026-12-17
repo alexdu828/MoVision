@@ -177,6 +177,15 @@
           </el-form-item>
           <el-form-item label="全局报告补充收件人">
             <el-input v-model="notify.global_recipients" placeholder="管理层邮箱，逗号分隔；与启用计划的邮件收件人并集发送全局周/月报" />
+            <div class="recipient-preview">
+              <template v-if="recipientPreview?.count">
+                实际投递 {{ recipientPreview.count }} 人（去重后）：
+                <span v-for="s in recipientPreview.sources" :key="s.email" class="recipient-chip">
+                  {{ s.email }}（{{ s.sources.join('、') }}）
+                </span>
+              </template>
+              <template v-else>当前无实际收件人：请在启用的汇总分析计划中配置邮件渠道，或在上方填写补充邮箱。</template>
+            </div>
           </el-form-item>
           <el-form-item label=" ">
             <el-button size="small" @click="testSMTP" :loading="testingSMTP" :type="smtpResult === 'ok' ? 'success' : smtpResult === 'fail' ? 'danger' : undefined">
@@ -274,6 +283,11 @@
             </el-button>
             <el-button size="small" type="primary" :loading="savingAI" :disabled="settingsLoadFailed" :title="settingsLoadFailed ? '设置加载失败，请刷新页面重试' : undefined" @click="saveAI" style="margin-left: 12px">保存 AI 设置</el-button>
           </el-form-item>
+          <div v-if="aiUsage" class="form-hint">
+            近 {{ aiUsage.days }} 天 AI 调用 {{ aiUsage.summary.calls }} 次（成功 {{ aiUsage.summary.success }} / 失败 {{ aiUsage.summary.failed }}），
+            Token 合计 {{ aiUsage.summary.total_tokens }}；本月用量 {{ aiUsage.month.total_tokens }}<template v-if="aiUsage.monthly_budget"> / 额度 {{ aiUsage.monthly_budget }}<span v-if="aiUsage.over_budget" style="color:var(--el-color-danger)">（已超额）</span></template>。
+            <template v-if="aiUsage.recent_degraded.length">最近降级原因：{{ aiUsage.recent_degraded[0].reason || '未知' }}</template>
+          </div>
         </el-form>
       </el-tab-pane>
     </el-tabs>
@@ -402,7 +416,32 @@ function formatTime(t?: string) {
 }
 
 // 加载失败标记：禁用保存，避免用页面默认值全量覆盖库内配置
+interface RecipientPreview {
+  recipients: string[]
+  count: number
+  plans: string[]
+  global_supplement: string[]
+  sources: { email: string; sources: string[] }[]
+}
+interface AiUsageSummary {
+  calls: number
+  success: number
+  failed: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+interface AiUsageData {
+  days: number
+  summary: AiUsageSummary
+  month: AiUsageSummary
+  monthly_budget: number
+  over_budget: boolean
+  recent_degraded: { id: number; scene: string; reason: string; created_at: string }[]
+}
 const settingsLoadFailed = ref(false)
+const recipientPreview = ref<RecipientPreview | null>(null)
+const aiUsage = ref<AiUsageData | null>(null)
 // 服务端已存密钥掩码快照：编辑密钥时 blur 留空则恢复占位，避免状态区误显「未设置」
 const savedSecrets = reactive({ zabbix_password: '', zabbix_api_token: '', smtp_password: '', ai_api_key: '' })
 
@@ -448,6 +487,12 @@ async function loadAllSettings() {
   notify.test_email = res.smtp_test_email || ''
   notify.global_recipients = res.global_digest_recipients || ''
   notify.smtp_tls_mode = res.smtp_tls_mode === 'off' ? 'off' : 'required'
+  http.get('/periodic-reports/recipients')
+    .then((r: unknown) => { recipientPreview.value = r as RecipientPreview })
+    .catch(() => {})
+  http.get('/settings/ai-usage')
+    .then((r: unknown) => { aiUsage.value = r as AiUsageData })
+    .catch(() => {})
   savedSecrets.zabbix_password = form.zabbix_password
   savedSecrets.zabbix_api_token = form.zabbix_api_token
   savedSecrets.smtp_password = notify.smtp_password
@@ -650,6 +695,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.recipient-preview { font-size: 12px; color: var(--c-text-muted); line-height: 1.6; margin-top: 4px; }
+.recipient-chip { display: inline-block; margin-right: 8px; color: var(--c-text-sub); }
 .settings-tabs :deep(.el-tabs__header) { margin-bottom: 20px; }
 .settings-tabs :deep(.el-tabs__content) { padding: 0 4px; }
 .settings-h3 { margin: 16px 0 12px !important; }

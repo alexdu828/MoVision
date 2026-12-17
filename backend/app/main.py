@@ -45,6 +45,66 @@ def _seed_admin() -> None:
         logger.error("创建初始管理员失败: %s", e)
 
 
+def _cleanup_old_audit_logs() -> None:
+    try:
+        from app.database import SessionLocal
+        from app.services.audit_service import cleanup_old_audit_logs
+        db = SessionLocal()
+        try:
+            cleanup_old_audit_logs(db)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("审计日志保留期清理失败: %s", e)
+
+
+def _encrypt_existing_secrets() -> None:
+    """A4：启动时把存量明文敏感配置原地加密（幂等）。"""
+    try:
+        from app.database import SessionLocal
+        from app.services.secret_box import encrypt_existing_settings
+        db = SessionLocal()
+        try:
+            changed = encrypt_existing_settings(db)
+            if changed:
+                logger.info("启动迁移：已加密 %d 条敏感系统配置", changed)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error("敏感配置存量加密失败: %s", e)
+
+
+def _reconcile_orphan_tasks() -> None:
+    """M6：启动时把上次进程遗留的 RUNNING 任务收口为 FAILED。
+
+    进程重启/崩溃后内存中的巡检协程已消失，RUNNING 行会永久悬挂，
+    导致执行历史显示"运行中"且没有任何失败可见性。
+    """
+    try:
+        from app.database import SessionLocal
+        from app.models.models import InspectionTask, TaskStatus
+        db = SessionLocal()
+        try:
+            rows = db.query(InspectionTask).filter(
+                InspectionTask.status == TaskStatus.RUNNING).all()
+            now = datetime.now()
+            for t in rows:
+                t.status = TaskStatus.FAILED
+                t.error_message = "服务重启中断（任务未完成）"
+                t.finished_at = now
+                if t.started_at:
+                    t.duration_seconds = (now - t.started_at).total_seconds()
+                else:
+                    t.duration_seconds = 0.0
+            if rows:
+                db.commit()
+                logger.warning("启动对账：%d 个 RUNNING 孤儿任务已标记 FAILED", len(rows))
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error("启动对账 RUNNING 任务失败: %s", e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
@@ -60,6 +120,9 @@ async def lifespan(app: FastAPI):
     # 表结构由 Alembic 迁移接管（部署时执行: alembic upgrade head）
     # 启动时种子管理员（空表 + 配置了 PATROL_ADMIN_PASSWORD 时）
     _seed_admin()
+    _encrypt_existing_secrets()
+    _cleanup_old_audit_logs()
+    _reconcile_orphan_tasks()
     # 启动定时任务调度器并加载已启用的计划
     try:
         from app.services.scheduler_service import get_scheduler, SchedulerService
@@ -68,7 +131,13 @@ async def lifespan(app: FastAPI):
         get_scheduler()
         db = SessionLocal()
         try:
-            jobs = db.query(ScheduleJob).filter(ScheduleJob.enabled == True).all()
+            try:
+                from app.services.scheduler_service import reconcile_missed_jobs
+                await reconcile_missed_jobs(db)
+            except Exception as e:
+                logger.error(f"启动调度缺口对账失败: {e}")
+            jobs = db.query(ScheduleJob).filter(
+                ScheduleJob.enabled == True, ScheduleJob.kind == "inspection").all()
             if jobs:
                 svc = SchedulerService()
                 loaded = 0

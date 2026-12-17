@@ -179,7 +179,8 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
     def _val(key: str, row):
         """DB 值优先；未配置时回退 DEFAULT_SETTINGS（与 get_settings 读取口径一致）。"""
         if row is not None and row.value not in (None, ""):
-            return row.value
+            from app.services.secret_box import decrypt_setting
+            return decrypt_setting(key, row.value)
         return DEFAULT_SETTINGS.get(key, "")
 
     api_url = settings.ZABBIX_API_URL
@@ -282,6 +283,8 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
             ip_address=client_ip, user_agent=user_agent,
             status="failed", fail_reason=reason,
         ))
+        from app.services.audit_service import audit
+        audit(db, "login_failed", req.username, req.username, f"reason={reason} ip={client_ip}")
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
@@ -312,6 +315,8 @@ async def login(req: LoginRequest, request: Request, db: Session = Depends(get_d
         ip_address=client_ip, user_agent=user_agent,
         status="success",
     ))
+    from app.services.audit_service import audit
+    audit(db, "login_success", req.username, req.username, f"ip={client_ip} role={user_row.role}")
     db.commit()
 
     jwt_token = create_jwt(user_row.username, user_row.role, user_row.password_version or 0)

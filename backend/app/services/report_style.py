@@ -57,14 +57,16 @@ PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
 
 
 def score_color(v) -> str:
-    """评分 → 语义色（≥80 正常绿 / 60-79 正文色 / <60 严重红；黄字白底不可读故不用）"""
+    """评分 → 语义色（正常绿 / 告警正文色 / 严重红；A3 阈值默认 85/60 可配）"""
     if v is None or v == "" or v == "-":
         return MUTED
     try:
         n = float(v)
     except (TypeError, ValueError):
         return MUTED
-    return OK if n >= 80 else TEXT if n >= 60 else DANGER
+    from app.services.thresholds import score_thresholds
+    ok, warn = score_thresholds()
+    return OK if n >= ok else TEXT if n >= warn else DANGER
 
 
 def delta_html(d) -> str:
@@ -247,9 +249,11 @@ def verdict_banner(score, issues: int = 0, missing: int = 0) -> str:
             n = float(score)
         except (TypeError, ValueError):
             n = 0
-        if n >= 80:
+        from app.services.thresholds import score_thresholds
+        ok, warn = score_thresholds()
+        if n >= ok:
             color, label = OK, "正常"
-        elif n >= 60:
+        elif n >= warn:
             color, label = WARN, "告警"
         else:
             color, label = DANGER, "严重"
@@ -364,12 +368,14 @@ def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
         if bh > 0:
             bars += (f'<rect x="{x(i) - bw / 2:.1f}" y="{pad_t + ih - bh:.1f}" '
                      f'width="{bw:.1f}" height="{bh:.1f}" fill="#e0e0e0"/>')
-    # 顶/底轴线 + 100/80/60 参考线（Gray 30 虚线，Carbon 图表规范）
+    # 顶/底轴线 + 100/评分阈值参考线（Gray 30 虚线，Carbon 图表规范）
+    from app.services.thresholds import score_thresholds
+    _ok, _warn = score_thresholds()
     refs = (f'<line x1="{pad_l}" y1="{y(100):.1f}" x2="{width - pad_r}" y2="{y(100):.1f}" '
             f'stroke="#e0e0e0" stroke-width="1"/>'
             f'<line x1="{pad_l}" y1="{y(0):.1f}" x2="{width - pad_r}" y2="{y(0):.1f}" '
             f'stroke="#c6c6c6" stroke-width="1"/>')
-    for val, lbl in [(100, "100"), (80, "80"), (60, "60")]:
+    for val, lbl in [(100, "100"), (_ok, str(_ok)), (_warn, str(_warn))]:
         yy = y(val)
         if val != 100:
             refs += (f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{width - pad_r}" y2="{yy:.1f}" '

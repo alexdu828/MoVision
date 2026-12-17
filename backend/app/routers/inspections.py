@@ -1,5 +1,7 @@
 """巡检执行路由 - 手动触发与结果查询"""
 
+import asyncio
+import logging
 from datetime import datetime, date, time
 from typing import Literal, Optional
 
@@ -9,7 +11,10 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import InspectionTemplate, InspectionTask, InspectionResult, SystemSetting
+from app.models.models import (
+    InspectionTemplate, InspectionTask, InspectionResult, SystemSetting,
+    TaskStatus, ScheduleJob,
+)
 from app.schemas.schemas import (
     InspectionTaskOut, InspectionResultOut, InspectionDetailOut,
 )
@@ -19,6 +24,44 @@ from app.routers.auth import (
 from app.services.inspector import InspectionEngine
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+async def _run_inspection_bg(task_id: int, template_id: int, token: str,
+                             api_url: str | None, timeout: int | None,
+                             verify: bool | None, test: bool,
+                             schedule_job_id: int | None) -> None:
+    """M9：后台执行手动/测试巡检，使用独立 Session；接口不再阻塞请求。"""
+    from app.database import SessionLocal
+    from app.services.inspection_service import run_inspection_with_notify
+    db = SessionLocal()
+    try:
+        task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+        template = db.query(InspectionTemplate).filter(
+            InspectionTemplate.id == template_id).first()
+        if not task or not template:
+            logger.error(f"后台巡检任务缺少记录: task={task_id} template={template_id}")
+            return
+        engine = InspectionEngine(token, api_url=api_url, timeout=timeout, verify=verify)
+        task = await engine.run(
+            template, db, trigger_type="test" if test else "manual", task=task)
+        if not test:
+            await run_inspection_with_notify(db, None, template, task, schedule_job_id)
+    except Exception as e:
+        db.rollback()
+        logger.exception(f"后台巡检执行异常 task={task_id}: {e}")
+        try:
+            task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+            if task and task.status == TaskStatus.RUNNING:
+                task.status = TaskStatus.FAILED
+                task.error_message = str(e)[:500]
+                task.finished_at = datetime.now()
+                db.commit()
+        except Exception:
+            db.rollback()
+    finally:
+        db.close()
 
 
 @router.post("/run/{template_id}", response_model=InspectionTaskOut)
@@ -41,14 +84,29 @@ async def run_inspection(
     # 方向B：Zabbix 凭据统一走系统设置（zabbix_api_token / zabbix_username+password），
     # 由 get_zabbix_client 动态解析并做健康校验，不再依赖登录用户的会话态 token。
     zx_client = await get_zabbix_client(user)
-    engine = InspectionEngine(zx_client._auth_token, api_url=zx_client.url,
-                              timeout=zx_client.timeout, verify=zx_client.verify)
-    task = await engine.run(template, db, trigger_type="test" if test else "manual")
-    if not test:
-        # 编排（周期报告生成发送 / 非周期一行摘要通知）下沉到 service 层，
-        # router 仅做校验、鉴权与执行触发。
-        from app.services.inspection_service import run_inspection_with_notify
-        await run_inspection_with_notify(db, user, template, task, schedule_job_id)
+    # M9：接口只负责鉴权、建任务并入队，真正的 Zabbix 巡检在后台协程执行，
+    # 前端轮询 /inspections/tasks/{id} 获取状态，避免长巡检占满 worker/网关超时。
+    plan_id = None
+    if schedule_job_id:
+        job = db.query(ScheduleJob).filter(ScheduleJob.id == schedule_job_id).first()
+        plan_id = job.plan_id if job else None
+    task = InspectionTask(
+        template_id=template.id,
+        template_name=template.name,
+        plan_id=plan_id,
+        status=TaskStatus.RUNNING,
+        trigger_type="test" if test else "manual",
+        started_at=datetime.now(),
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    task_id = task.id
+    bg = asyncio.create_task(_run_inspection_bg(
+        task_id, template.id, zx_client._auth_token, zx_client.url,
+        zx_client.timeout, zx_client.verify, test, schedule_job_id))
+    _BG_TASKS.add(bg)
+    bg.add_done_callback(_BG_TASKS.discard)
     return task
 
 
@@ -218,6 +276,8 @@ async def test_send_task_report(
         raise
     except Exception as e:
         return {"success": False, "message": f"{channel_label}发送异常：{str(e)[:160]}"}
+    from app.services.audit_service import audit
+    audit(db, "report_send", user.sub, str(task_id), f"channel={payload.channel} ok={ok}", commit=True)
     return {"success": ok, "message": msg}
 
 

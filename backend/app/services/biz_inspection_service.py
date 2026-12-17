@@ -102,15 +102,30 @@ async def _run_app_node(node: BizNode, item_svc: ItemService, task: InspectionTa
     return out
 
 
+async def _alert_biz_failure(plan_id, chain, task) -> None:
+    """M4：业务链计划巡检失败时按计划渠道发出执行失败提醒。"""
+    if not plan_id:
+        return
+    try:
+        from app.services.scheduler_service import notify_plan_failure
+        await notify_plan_failure(
+            plan_id, f"业务链巡检({chain.name})",
+            task.error_message or "业务链巡检执行失败")
+    except Exception as e:
+        logger.warning(f"[biz] 业务链失败提醒发送异常: {e}")
+
+
 async def run_business_inspection(db: Session, chain: BizChain,
                                   trigger_type: str = "manual",
-                                  schedule_job_id: int | None = None) -> InspectionTask:
+                                  schedule_job_id: int | None = None,
+                                  plan_id: int | None = None) -> InspectionTask:
     """执行业务链巡检：单任务（scope=business）汇总全链节点结果。"""
     task = InspectionTask(
         template_id=None,
         template_name=chain.name,
         scope="business",
         chain_id=chain.id,
+        plan_id=plan_id,
         status=TaskStatus.RUNNING,
         trigger_type=trigger_type,
         schedule_job_id=schedule_job_id,
@@ -130,6 +145,7 @@ async def run_business_inspection(db: Session, chain: BizChain,
         task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
         db.commit()
         db.refresh(task)
+        await _alert_biz_failure(plan_id, chain, task)
         return task
 
     results: list[InspectionResult] = []
@@ -166,6 +182,7 @@ async def run_business_inspection(db: Session, chain: BizChain,
         task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
         db.commit()
         db.refresh(task)
+        await _alert_biz_failure(plan_id, chain, task)
         return task
 
     for r in results:

@@ -26,8 +26,8 @@ def _sig(sev, score=None):
 
 def test_score_to_severity():
     assert score_to_severity(90) == "healthy"
-    assert score_to_severity(80) == "healthy"
-    assert score_to_severity(79) == "warning"
+    assert score_to_severity(85) == "healthy"
+    assert score_to_severity(84) == "warning"
     assert score_to_severity(60) == "warning"
     assert score_to_severity(59) == "critical"
     assert score_to_severity(None) == "unknown"

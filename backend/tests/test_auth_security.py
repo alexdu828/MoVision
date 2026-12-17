@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
 from app.database import Base
-from app.models.models import LoginLog, PatrolUser, SystemSetting
+from app.models.models import AuditLog, LoginLog, PatrolUser, SystemSetting
 from app.routers import auth as m
 from app.schemas.schemas import LoginRequest
 from app.security import hash_password
@@ -35,7 +35,7 @@ def db():
         cur.execute("ATTACH DATABASE ':memory:' AS public")
         cur.close()
 
-    Base.metadata.create_all(engine, tables=[PatrolUser.__table__, LoginLog.__table__, SystemSetting.__table__])
+    Base.metadata.create_all(engine, tables=[PatrolUser.__table__, LoginLog.__table__, SystemSetting.__table__, AuditLog.__table__])
     s = sessionmaker(bind=engine)()
     yield s
     s.close()

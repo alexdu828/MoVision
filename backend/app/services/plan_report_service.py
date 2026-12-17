@@ -515,13 +515,15 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     if existing and not manual:
         logger.info(f"[plan] 计划 {plan.name} {biz} 报告已存在，跳过")
         return None
-    if existing and manual:
+    is_chain = getattr(plan, "target_type", "templates") == "chain"
+    if existing and manual and not is_chain:
         db.delete(existing)
         db.flush()
 
-    if getattr(plan, "target_type", "templates") == "chain":
+    if is_chain:
+        # 业务链需先现场巡检成功才覆盖旧报告；巡检失败时保留原报告不丢数据
         return await _generate_chain_plan_report(db, plan, now, start, end, biz, manual,
-                                                 period_type)
+                                                 period_type, existing)
 
     snap = _collect(db, plan, start, end)
     task_ids = snap["task_ids"]
@@ -844,7 +846,8 @@ def _chain_fallback_overview(data: dict, reason: str = "") -> str:
 
 async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: datetime,
                                       start: datetime, end: datetime, biz,
-                                      manual: bool, period_type: str) -> Optional[DigestReport]:
+                                      manual: bool, period_type: str,
+                                      existing: Optional[DigestReport] = None) -> Optional[DigestReport]:
     """chain 计划分支：到点/手动均现场执行业务巡检再出报告（同一发送 job，无独立执行 job）。
 
     报告是生成时刻的业务巡检快照，不复用窗口内旧任务：保证与业务画布在当前时点
@@ -866,6 +869,15 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     task = await run_business_inspection(
         db, chain, trigger_type="manual" if manual else "scheduled",
         plan_id=plan.id)
+    if task.status == TaskStatus.FAILED:
+        # 巡检失败已由 run_business_inspection -> _alert_biz_failure 发出失败提醒；
+        # 此处直接短路，绝不生成 status=success 的报告掩盖失败，也不重复提醒。
+        logger.error(f"[plan] 计划 {plan.name} 业务链巡检任务 #{task.id} 失败，报告跳过: "
+                     f"{task.error_message or task.status}")
+        return None
+    if existing is not None:
+        db.delete(existing)
+        db.flush()
 
     data = _chain_report_data(db, chain, task, now)
     status = data["status"]

@@ -116,6 +116,19 @@ def test_exec_cron_lead_and_stagger():
     assert exec_cron_for(p2, 0) == "30 23 * * *"
 
 
+def test_exec_cron_stagger_never_after_send():
+    """模板多/提前量小时，错峰偏移封顶到发送前 1 分钟，不能排到发送之后。"""
+    p = _plan(periods=[_p("daily", "18:30")], exec_lead_minutes=5)
+    assert exec_cron_for(p, 0) == "25 18 * * *"
+    assert exec_cron_for(p, 1) == "27 18 * * *"
+    assert exec_cron_for(p, 2) == "29 18 * * *"
+    assert exec_cron_for(p, 3) == "29 18 * * *"
+    # 跨零点：封顶偏移落在发送日当天零点后，仍在发送前；未封顶的前序模板仍前移一天
+    w = _plan(periods=[_p("weekly", "00:02", [0])], exec_lead_minutes=5)
+    assert exec_cron_for(w, 0) == "57 23 * * sun"
+    assert exec_cron_for(w, 2) == "1 0 * * mon"
+
+
 def test_exec_cron_weekly_monthly():
     w = _plan(periods=[_p("weekly")])                # days 缺省 → 回落 [0] 周一
     assert exec_cron_for(w, 0).endswith("* * mon")

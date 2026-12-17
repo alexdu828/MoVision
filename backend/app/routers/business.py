@@ -116,19 +116,25 @@ def _node_out(n: BizNode, state: dict) -> dict:
     }
 
 
-def _chain_out(chain: BizChain, node_count: int, status: dict) -> dict:
+def _chain_out(chain: BizChain, node_count: int, status: dict,
+               nodes: list[BizNode] | None = None) -> dict:
+    blame_name = ""
+    blame_id = (status or {}).get("blame_node_id")
+    if blame_id is not None:
+        node = next((n for n in (nodes or []) if n.id == blame_id), None)
+        blame_name = node.name if node else f"#{blame_id}"
     return {
         "id": chain.id, "name": chain.name, "description": chain.description or "",
         "critical": bool(chain.critical), "sort_order": chain.sort_order or 0,
         "root_node_ids": chain.root_node_ids or [], "node_count": node_count,
-        "status": status,
+        "status": status, "blame_node_name": blame_name,
     }
 
 
 def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
                 node_states: dict[int, dict], status: dict) -> dict:
     edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).order_by(BizEdge.id).all()
-    out = _chain_out(chain, len(nodes), status)
+    out = _chain_out(chain, len(nodes), status, nodes)
     out["nodes"] = [_node_out(n, node_states.get(n.id, {})) for n in nodes]
     out["edges"] = [{"id": e.id, "chain_id": e.chain_id, "source_id": e.source_id,
                      "target_id": e.target_id, "strength": e.strength,
@@ -166,7 +172,7 @@ async def list_chains(
             db, c, cnodes, host_results, app_results, live,
             chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
             device_task_ids=dev_task_ids)
-        out.append(_chain_out(c, len(cnodes), status))
+        out.append(_chain_out(c, len(cnodes), status, cnodes))
     return out
 
 

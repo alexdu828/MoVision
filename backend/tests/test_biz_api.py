@@ -311,8 +311,10 @@ def test_critical_propagates_to_app_root(db):
     # 列表页同口径
     lst = _call(biz.list_chains, db=db, user=VIEWER)
     assert lst[0]["status"]["status"] == "critical" and lst[0]["status"]["score"] == 0.0
+    assert lst[0]["blame_node_name"] == detail["nodes"][1]["name"]
     # 详情节点 state 同构
     got = _call(biz.get_chain, cid, db=db, user=VIEWER)
+    assert got["blame_node_name"] == detail["nodes"][1]["name"]
     assert got["nodes"][0]["state"]["final"] == "critical"
     assert got["status"]["status"] == "critical"
 

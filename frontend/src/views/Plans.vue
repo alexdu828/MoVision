@@ -105,9 +105,10 @@
         <el-table-column label="执行任务" min-width="250">
           <template #default="{ row }">
             <div class="task-cell">
-              <span class="task-count">{{ tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务' }}</span>
+              <span class="task-count">{{ row.target_type === 'chain' ? '发送时现场巡检' : (tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务') }}</span>
               <span class="task-sub" v-if="periodsOf(row).length">{{ periodsLine(row) }} 发送</span>
-              <span class="task-sub">提前 {{ row.exec_lead_minutes }} 分钟执行巡检{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
+              <span v-if="row.target_type === 'chain'" class="task-sub">到点执行业务链巡检并汇总{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
+              <span v-else class="task-sub">提前 {{ row.exec_lead_minutes }} 分钟执行巡检{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
             </div>
           </template>
         </el-table-column>
@@ -203,7 +204,7 @@
           </el-select>
           <el-time-picker v-model="periodCfg.monthly.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px;margin-left:8px" />
         </el-form-item>
-        <el-form-item label="执行提前量">
+        <el-form-item v-if="form.target_type !== 'chain'" label="执行提前量">
           <el-input-number v-model="form.exec_lead_minutes" :min="5" :max="720" :step="15" /> <span class="tip">分钟（巡检自动安排在发送前）</span>
         </el-form-item>
         <el-form-item label="通知渠道">
@@ -224,7 +225,7 @@
           <div class="pv-title">⚙ 保存后自动编排</div>
           <div v-if="form.target_type === 'chain'" class="pv-body">
             <template v-if="form.chain_id">
-              {{ periodsPreviewText }}发送前 {{ form.exec_lead_minutes }} 分钟执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无逐模板错峰），各周期到点分别汇总生成业务报告并发送。
+              {{ periodsPreviewText }}到点现场执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无独立执行任务），随后汇总生成业务报告并发送。
             </template>
             <span v-else style="color:var(--c-text-muted)">尚未选择业务链</span>
           </div>
@@ -407,9 +408,14 @@ const periodsPreviewText = computed(() => {
 function execTimes(row: PeriodRow): string {
   const n = Array.isArray(row.template_ids) ? row.template_ids.length : 1
   const [h, m] = effectiveSendTime(row).split(':').map(Number)
-  const base = ((h * 60 + m - (row.exec_lead_minutes ?? 60)) % 1440 + 1440) % 1440
+  const send = h * 60 + m
+  const lead = row.exec_lead_minutes ?? 60
+  const maxOffset = Math.max(0, lead - 1)
   const fmt = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
-  const times = Array.from({ length: Math.min(n, 4) }, (_, i) => fmt((base + i * 2) % 1440))
+  const times = Array.from({ length: Math.min(n, 4) }, (_, i) => {
+    const raw = send - lead + Math.min(i * 2, maxOffset)
+    return fmt(((raw % 1440) + 1440) % 1440)
+  })
   return times.join(' / ') + (n > 4 ? ` …共${n}个` : '')
 }
 
@@ -623,7 +629,9 @@ async function save() {
   try {
     if (f.id) await http.put(`/report-plans/${f.id}`, body)
     else await http.post('/report-plans', body)
-    ElMessage.success(f.id ? '任务已更新，执行编排已同步' : '任务已创建，巡检执行已自动编排')
+    ElMessage.success(f.id
+      ? '任务已更新，执行编排已同步'
+      : (f.target_type === 'chain' ? '任务已创建，报告发送已排期' : '任务已创建，巡检执行已自动编排'))
     drawer.value = false
     load()
   } catch { /* 拦截器已统一提示 */ }
@@ -634,7 +642,9 @@ async function toggle(row: ReportPlan, v: boolean) {
   try {
     await http.put(`/report-plans/${row.id}`, { enabled: v })
     row.enabled = v
-    ElMessage.success(v ? '已启用（执行任务同步恢复）' : '已停用（执行任务与报告发送一并暂停）')
+    const chain = row.target_type === 'chain'
+    ElMessage.success(v ? (chain ? '已启用（报告发送已恢复）' : '已启用（执行任务同步恢复）')
+      : (chain ? '已停用（报告发送已暂停）' : '已停用（执行任务与报告发送一并暂停）'))
   } catch { /* 拦截器已统一提示 */ }
 }
 
@@ -735,7 +745,7 @@ onMounted(load)
 .plans-page { max-width: none; }
 .mono { font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;color:var(--c-text-sub) }
 .tip { font-size:12px;color:var(--c-text-muted);margin-left:6px }
-.preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:6px }
+.preview { margin-top:8px;padding:10px 12px;background:var(--c-soft-bg);border:1px dashed var(--c-border);border-radius:0 }
 .remind-link {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--c-blue-deep); cursor: default;
@@ -756,7 +766,7 @@ onMounted(load)
 .task-sub { font-size: 12px; color: var(--c-text-muted); }
 .more-btn {
   width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
-  border: none; border-radius: 6px; background: transparent;
+  border: none; border-radius: 0; background: transparent;
   color: var(--c-text-muted); cursor: pointer; transition: all .15s ease;
 }
 .more-btn:hover { color: var(--c-blue-deep); background: var(--c-blue-soft); }

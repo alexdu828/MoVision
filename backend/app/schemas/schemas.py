@@ -633,6 +633,7 @@ class BizChainOut(BaseModel):
     root_node_ids: list[int] = Field(default_factory=list)
     node_count: int = 0
     status: BizChainStatusOut = Field(default_factory=BizChainStatusOut)
+    blame_node_name: str = ""
 
 
 class BizChainDetail(BizChainOut):

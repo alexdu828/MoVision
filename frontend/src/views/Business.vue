@@ -127,7 +127,7 @@
           <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
             class="biz-node" :class="{ selected: isNodeSelected(n) }"
             @pointerdown="onNodePointerDown(n, $event)">
-            <rect :width="NODE_W" :height="NODE_H" rx="8" class="node-box"
+            <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
               :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
             <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
             <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
@@ -442,29 +442,15 @@ function trunc(s: string, n: number) { return s.length > n ? s.slice(0, n) + '�
 const mode = ref<'list' | 'canvas'>('list')
 const chains = ref<BizChainListItem[]>([])
 const listLoading = ref(false)
-const blameNames = ref<Record<number, string>>({})
 
 async function loadChains() {
   listLoading.value = true
-  try {
-    chains.value = await bizAPI.list()
-    // 列表契约只带 blame_node_id，短板节点名按链并发取详情解析（链数量少）
-    const entries = await Promise.all(chains.value
-      .filter(c => c.status.blame_node_id != null)
-      .map(async c => {
-        try {
-          const d = await bizAPI.get(c.id)
-          const n = d.nodes.find(x => x.id === c.status.blame_node_id)
-          return [c.id, n?.name || `#${c.status.blame_node_id}`] as const
-        } catch { return [c.id, `#${c.status.blame_node_id}`] as const }
-      }))
-    blameNames.value = Object.fromEntries(entries)
-  } catch { /* 拦截器已提示 */ }
+  try { chains.value = await bizAPI.list() } catch { /* 拦截器已提示 */ }
   finally { listLoading.value = false }
 }
 
 function blameName(c: BizChainListItem) {
-  return blameNames.value[c.id] || `#${c.status.blame_node_id}`
+  return c.blame_node_name || `#${c.status.blame_node_id}`
 }
 
 const createVisible = ref(false)
@@ -495,7 +481,7 @@ async function removeChain(c: BizChainListItem) {
   try {
     await bizAPI.delete(c.id)
     ElMessage.success('已删除')
-    loadChains()
+    await loadChains()
   } catch { /* 拦截器已提示 */ }
 }
 
@@ -538,17 +524,44 @@ function cloneCanvas(d: BizChainDetail) {
   selection.value = null
 }
 
+let openSeq = 0
+
+function resetCanvas() {
+  detail.value = null
+  nodes.value = []
+  edges.value = []
+  rootIds.value = []
+  chainStatus.value = { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
+  tempId = -1
+  dirty.value = false
+  selection.value = null
+  statusLoading.value = false
+}
+
 async function openCanvas(id: number) {
+  const seq = ++openSeq
+  stopPoll()
   chainId.value = id
   mode.value = 'canvas'
   canvasLoading.value = true
-  loadRefData()
+  resetCanvas()
   try {
-    cloneCanvas(await bizAPI.get(id))
-  } catch { /* 拦截器已提示 */ }
-  finally { canvasLoading.value = false }
-  stopPoll()
-  pollTimer = setInterval(() => { if (mode.value === 'canvas' && !saving.value) refreshStatus(true) }, 30000)
+    const [, d] = await Promise.all([loadRefData(), bizAPI.get(id)])
+    if (seq !== openSeq) return
+    cloneCanvas(d)
+    pollTimer = setInterval(() => {
+      if (mode.value === 'canvas' && !saving.value && !dirty.value) refreshStatus(true)
+    }, 30000)
+  } catch { /* 拦截器已提示 */
+    if (seq === openSeq) {
+      mode.value = 'list'
+      chainId.value = null
+      detail.value = null
+      loadChains()
+    }
+  } finally {
+    if (seq === openSeq) canvasLoading.value = false
+  }
 }
 
 function stopPoll() {
@@ -561,10 +574,12 @@ async function backToList() {
       await ElMessageBox.confirm('有未保存的修改，离开将丢弃。确定返回？', '未保存', { type: 'warning' })
     } catch { return }
   }
+  openSeq++
   stopPoll()
   mode.value = 'list'
   chainId.value = null
   detail.value = null
+  resetCanvas()
   loadChains()
 }
 
@@ -972,9 +987,11 @@ async function save() {
       source_side: e.source_side ?? null, target_side: e.target_side ?? null, style: e.style ?? null,
     })),
   }
+  const cid = chainId.value
   saving.value = true
   try {
-    const res = await bizAPI.save(chainId.value, payload)
+    const res = await bizAPI.save(cid, payload)
+    if (chainId.value !== cid) return
     cloneCanvas(res)
     ElMessage.success('已保存')
   } catch { /* 400 环错误等由拦截器展示 detail */ }
@@ -982,17 +999,19 @@ async function save() {
 }
 
 async function refreshStatus(silent = false) {
-  if (chainId.value == null) return
+  const cid = chainId.value
+  if (cid == null) return
   if (!silent) statusLoading.value = true
   try {
-    const res = await bizAPI.status(chainId.value)
+    const res = await bizAPI.status(cid)
+    if (chainId.value !== cid || mode.value !== 'canvas') return
     chainStatus.value = { status: res.status, score: res.score, blame_node_id: res.blame_node_id, blame_path: res.blame_path }
     for (const n of nodes.value) {
       const st = res.nodes[n.id]
       if (st) n.state = { ...st, blame_path: [...(st.blame_path || [])] }
     }
   } catch { /* 拦截器已提示 */ }
-  finally { if (!silent) statusLoading.value = false }
+  finally { if (!silent && chainId.value === cid) statusLoading.value = false }
 }
 
 onMounted(loadChains)
@@ -1027,7 +1046,7 @@ onBeforeUnmount(() => {
 .canvas-wrap {
   position: relative;
   border: 1px solid var(--c-border);
-  border-radius: 8px;
+  border-radius: 0;
   overflow: auto;
   height: calc(100dvh - 250px);
   min-height: 420px;

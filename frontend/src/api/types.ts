@@ -206,6 +206,7 @@ export interface BizChainListItem {
   root_node_ids: number[]
   node_count: number
   status: BizChainStatus
+  blame_node_name: string
 }
 
 /** 应用节点检查项（现有 check 结构简化版：type + item_key + name） */
@@ -217,7 +218,7 @@ export interface BizAppCheck {
 
 /** 应用节点监控项（从主机监控项清单选择：itemid + key_ + name） */
 export interface BizAppItem {
-  itemid: number
+  itemid: number | string
   key_: string
   name: string
 }
@@ -230,7 +231,7 @@ export interface BizItemLink {
 
 /** GET /business/host-items 主机监控项清单条目 */
 export interface BizHostItem {
-  itemid: number
+  itemid: number | string
   key_: string
   name: string
   units: string

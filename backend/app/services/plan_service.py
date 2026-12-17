@@ -102,9 +102,13 @@ def exec_cron_for(plan: ReportPlan, index: int) -> str:
     前一日——weekly 星期几前移一天（周一发送 → 周日执行）、monthly 日期前移一天
     （1 号无法前移，由 validate_plan_schedule 在保存时拦截）；daily 无星期概念，
     仅取时刻（窗口语义已按“前一自然日”覆盖前一日执行）。
+    错峰偏移封顶为提前量 - 1 分钟：模板数较多/提前量较小时，最后一个模板仍保证
+    在发送前至少 1 分钟执行，不会排到发送之后导致报告漏掉该模板。
     """
     period = effective_period(plan)
-    raw = _send_time_minutes(period["send_time"]) - (plan.exec_lead_minutes or 60) + 2 * index
+    lead = plan.exec_lead_minutes or 60
+    offset = min(2 * index, max(0, lead - 1))
+    raw = _send_time_minutes(period["send_time"]) - lead + offset
     wrap = raw < 0
     hh, mm = divmod(raw % (24 * 60), 60)
     if period["type"] == "weekly":

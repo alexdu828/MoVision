@@ -285,6 +285,38 @@ def test_run_credentials_failure_marks_failed(db, monkeypatch):
     assert "Zabbix" in task.error_message and task.finished_at is not None
 
 
+def test_chain_plan_failed_inspection_skips_report_and_keeps_existing(db, fake_zx, monkeypatch):
+    """业务链巡检 FAILED：不生成成功报告、不重复提醒，且保留同周期旧报告。"""
+    chain, dev, app = _two_node_chain(db)
+    plan = _mk_plan(db, chain)
+    now = datetime(2026, 9, 8, 18, 30)
+    old = _run(generate_plan_report(db, plan, now=now))
+    assert old is not None and old.status == "success"
+
+    async def boom(user=None):
+        raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(bis, "get_zabbix_client", boom)
+    alerts = []
+
+    async def fake_notify(*args, **kwargs):
+        alerts.append(args)
+
+    from app.services import scheduler_service
+    monkeypatch.setattr(scheduler_service, "notify_plan_failure", fake_notify)
+
+    d = _run(generate_plan_report(db, plan, now=now, manual=True))
+    assert d is None
+    failed = (db.query(InspectionTask)
+              .filter(InspectionTask.scope == "business")
+              .order_by(InspectionTask.id.desc()).first())
+    assert failed.status == TaskStatus.FAILED and failed.plan_id == plan.id
+    assert len(alerts) == 1          # 仅巡检服务失败提醒，报告管线不重复发送
+    db.expire_all()
+    remain = db.query(DigestReport).filter(DigestReport.plan_id == plan.id).all()
+    assert [x.id for x in remain] == [old.id]
+
+
 def test_run_empty_chain_no_data(db, fake_zx):
     chain = _mk_chain(db)
     task = _run(bis.run_business_inspection(db, chain))

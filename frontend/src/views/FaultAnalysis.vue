@@ -139,7 +139,7 @@
 
       <template v-if="activeTab === 'active'">
         <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好"
-          @selection-change="onSelectionChange">
+          :default-sort="{ prop: 'timeValue', order: 'descending' }" @selection-change="onSelectionChange">
         <el-table-column type="selection" width="44" />
         <el-table-column type="expand" width="44">
           <template #default="{ row }">
@@ -260,7 +260,8 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="发生时间" width="150">
+        <el-table-column label="发生时间" prop="timeValue" width="150" sortable :sort-method="sortByTime"
+          :sort-orders="['descending', 'ascending']">
           <template #default="{ row }"><span class="mono muted">{{ row.timeText }}</span></template>
         </el-table-column>
         <el-table-column label="操作" width="116">
@@ -524,9 +525,21 @@ interface UnifiedRow {
   title: string
   subtitle: string
   timeText: string
+  timeValue: number
   hostsText: string
   searchText: string
   raw: UnifiedRaw
+}
+
+function parseTimeValue(value?: string | null): number {
+  if (!value || value === '—') return 0
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (m) {
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+      Number(m[4]), Number(m[5]), Number(m[6] || 0)).getTime()
+  }
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : 0
 }
 
 const patrolLevel = (sev: string): UnifiedRow['level'] =>
@@ -605,6 +618,7 @@ const unifiedAll = computed<UnifiedRow[]>(() => {
       title: i.description,
       subtitle: `巡检模板：${i.task_name || '—'}`,
       timeText: i.triggered_at || '—',
+      timeValue: parseTimeValue(i.triggered_at),
       hostsText: i.host_name || '',
       searchText: [i.description, i.host_name, i.check_name, i.task_name, i.suggestion, i.ai_suggestion].filter(Boolean).join(' ').toLowerCase(),
       raw: i,
@@ -620,17 +634,20 @@ const unifiedAll = computed<UnifiedRow[]>(() => {
       title: g.name,
       subtitle: `Zabbix 告警 · ${g.count} 条活跃 · 影响主机 ${g.hosts.length} 台`,
       timeText: formatTs(g.lastClock),
+      timeValue: Number(g.lastClock || 0) * 1000,
       hostsText,
       searchText: [g.name, g.severity_label, hostsText].filter(Boolean).join(' ').toLowerCase(),
       raw: { ...g },
     })
   }
   return rows.sort((a, b) => {
+    const t = b.timeValue - a.timeValue
+    if (t !== 0) return t
     const r = (LEVEL_RANK[a.level] ?? 9) - (LEVEL_RANK[b.level] ?? 9)
     if (r !== 0) return r
     const c = (b.raw.count ?? b.raw.alert_count ?? 0) - (a.raw.count ?? a.raw.alert_count ?? 0)
     if (c !== 0) return c
-    return String(b.timeText).localeCompare(String(a.timeText))
+    return a.title.localeCompare(b.title, 'zh-Hans-CN')
   })
 })
 
@@ -669,6 +686,7 @@ function clearSelection() {
 }
 const sourceText = (r: UnifiedRow) => r.source === 'patrol' ? '巡检报告' : 'Zabbix'
 const sortBySource = (a: UnifiedRow, b: UnifiedRow) => sourceText(a).localeCompare(sourceText(b))
+const sortByTime = (a: UnifiedRow, b: UnifiedRow) => a.timeValue - b.timeValue
 const sortByLevel = (a: UnifiedRow, b: UnifiedRow) =>
   (LEVEL_RANK[a.level] ?? 9) - (LEVEL_RANK[b.level] ?? 9) || sortByTitle(a, b)
 const sortByTitle = (a: UnifiedRow, b: UnifiedRow) => a.title.localeCompare(b.title, 'zh-Hans-CN')

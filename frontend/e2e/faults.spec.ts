@@ -77,6 +77,11 @@ test('FA1 故障分析：菜单入口 + 巡检/Zabbix 问题统一归集与折�
   await expect(page.locator('.stat-strip')).toContainText('巡检报告问题')
   const rows = page.locator('.panel-card .el-table__body .el-table__row')
   await expect(rows).toHaveCount(4)
+  // 默认按最近发生时间倒序展示
+  await expect(rows.nth(0)).toContainText('db-master — 磁盘使用率：94.2%')
+  await expect(rows.nth(1)).toContainText('erp-app-01 — CPU 使用率：91.0%')
+  await expect(rows.nth(2)).toContainText('CPU 使用率过高')
+  await expect(rows.nth(3)).toContainText('磁盘空间不足')
   const patrolRow = rows.filter({ hasText: 'db-master — 磁盘使用率：94.2%' })
   await expect(patrolRow.getByText('巡检报告')).toBeVisible()
   await expect(patrolRow.getByText('严重')).toBeVisible()

@@ -293,7 +293,7 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column prop="metric" width="132" sortable :sort-method="sortByValue">
+        <el-table-column prop="metric" width="152" sortable :sort-method="sortByValue">
           <template #header>
             <span title="巡检按近 7 天出现次数排序，Zabbix 按重复次数排序">当前值 / 次数</span>
           </template>
@@ -1416,6 +1416,7 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
+:deep(.el-table th.el-table__cell.is-sortable > .cell) { white-space: nowrap; }
 .faults-page { max-width: none; }
 .updated-at { font-size: 12px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
 .stat-strip { row-gap: 8px; }

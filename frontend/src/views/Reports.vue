@@ -48,10 +48,10 @@
                   <span :class="'type-tag type-' + r.period_type">{{ PERIOD_LABELS[r.period_type] || r.period_type }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
+              <el-table-column label="统计周期" min-width="150" sortable :sort-method="sortByRange">
                 <template #default="{ row: r }"><span class="mono">{{ formatRange(r) }}</span></template>
               </el-table-column>
-              <el-table-column :label="row.target_type === 'chain' ? '覆盖节点' : '覆盖模板'" width="100" align="center" sortable :sort-method="sortByReports">
+              <el-table-column :label="row.target_type === 'chain' ? '覆盖节点' : '覆盖模板'" width="112" align="center" sortable :sort-method="sortByReports">
                 <template #default="{ row: r }"><span class="mono">{{ coverCount(r) }}</span></template>
               </el-table-column>
               <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortByScore">
@@ -106,16 +106,16 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="最近类型" width="96" align="center" sortable :sort-method="sortGroupsByPeriodType"
+      <el-table-column label="最近类型" width="124" align="center" sortable :sort-method="sortGroupsByPeriodType"
         :filters="PERIOD_FILTERS" :filter-method="filterGroupPeriodType">
         <template #default="{ row }">
           <span :class="'type-tag type-' + row.latest.period_type">{{ PERIOD_LABELS[row.latest.period_type] || row.latest.period_type }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="最近统计周期" min-width="190" sortable :sort-method="sortGroupsByRange">
+      <el-table-column label="最近统计周期" min-width="150" sortable :sort-method="sortGroupsByRange">
         <template #default="{ row }"><span class="mono">{{ formatRange(row.latest) }}</span></template>
       </el-table-column>
-      <el-table-column :label="planCoverLabel" width="100" align="center" sortable :sort-method="sortGroupsByReports">
+      <el-table-column :label="planCoverLabel" width="112" align="center" sortable :sort-method="sortGroupsByReports">
         <template #default="{ row }"><span class="mono">{{ coverCount(row.latest) }}</span></template>
       </el-table-column>
       <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortGroupsByScore">
@@ -139,7 +139,7 @@
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="报告数" width="88" align="center" sortable :sort-method="sortGroupsByTotal">
+      <el-table-column label="报告数" width="100" align="center" sortable :sort-method="sortGroupsByTotal">
         <template #default="{ row }"><span class="mono">{{ row.total }}</span></template>
       </el-table-column>
     </el-table>
@@ -157,10 +157,10 @@
           <span :class="'type-tag type-' + row.period_type">{{ PERIOD_LABELS[row.period_type] || row.period_type }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
+      <el-table-column label="统计周期" min-width="150" sortable :sort-method="sortByRange">
         <template #default="{ row }"><span class="mono">{{ formatRange(row) }}</span></template>
       </el-table-column>
-      <el-table-column :label="planCoverLabel" width="104" align="center" sortable :sort-method="sortByReports">
+      <el-table-column :label="planCoverLabel" width="112" align="center" sortable :sort-method="sortByReports">
         <template #default="{ row }"><span class="mono">{{ coverCount(row) }}</span></template>
       </el-table-column>
       <el-table-column label="得分" width="96" align="center" sortable :sort-method="sortByScore">
@@ -351,6 +351,58 @@
         <!-- ─── 分类分析卡片（Phase 2：category_json 存在时渲染）─── -->
         <CategoryAnalysis :category-json="drawerData.category_json" />
 
+        <!-- ─── 模板巡检覆盖与未知项明细（计划报告新快照；旧报告缺字段时隐藏）─── -->
+        <div v-if="drawerHasCoverage" style="margin-top:16px">
+          <div style="font-size:14px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
+            模板巡检覆盖 <span style="font-size:12px;font-weight:400;color:var(--c-text-muted);margin-left:6px">配置/执行主机、检查项与未知项</span>
+          </div>
+          <el-table :data="drawerTemplateRows" size="small" stripe style="width:100%">
+            <el-table-column label="模板" min-width="120">
+              <template #default="{ row }"><span style="font-weight: 400">{{ row.template_name }}</span></template>
+            </el-table-column>
+            <el-table-column label="主机(执行/配置)" width="112" align="center">
+              <template #default="{ row }">
+                <span class="mono">{{ row.hosts }}<template v-if="row.expected_hosts"> / {{ row.expected_hosts }}</template></span>
+                <div v-if="row.skipped_count" style="font-size:11px;color:var(--c-warning-text);line-height:1.4">跳过 {{ row.skipped_count }} 台</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="检查项" width="86" align="center">
+              <template #default="{ row }">
+                <span class="mono">{{ row.configured_checks || '—' }}</span>
+                <div v-if="row.total_checks" style="font-size:11px;color:var(--c-text-muted);line-height:1.4">{{ row.total_checks }} 条</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="未知" width="58" align="center">
+              <template #default="{ row }">
+                <span :style="{ color: row.unknown ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.unknown }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="告警/错误/严重" width="102" align="center">
+              <template #default="{ row }"><span class="mono">{{ row.warning }} / {{ row.error }} / {{ row.critical }}</span></template>
+            </el-table-column>
+          </el-table>
+          <el-alert v-if="drawerSkippedText.length" type="warning" :closable="false" show-icon style="margin-top:8px"
+            :title="'未纳入本次巡检主机（Zabbix 未监控或引擎跳过）：' + drawerSkippedText.join('；')" />
+          <el-alert v-if="drawerDqNotes.length" type="warning" :closable="false" show-icon style="margin-top:8px"
+            :title="'疑似数据质量提示：' + drawerDqNotes.join('；')" />
+          <el-collapse v-if="drawerUnknownItems.length" style="margin-top:8px">
+            <el-collapse-item :title="`未知/缺失监控项明细（${drawerUnknownItems.length} 项）`">
+              <el-table :data="drawerUnknownItems" size="small" stripe style="width:100%" max-height="260">
+                <el-table-column label="模板" min-width="100">
+                  <template #default="{ row }"><span style="font-weight: 400">{{ row.template_name }}</span></template>
+                </el-table-column>
+                <el-table-column label="主机" min-width="95">
+                  <template #default="{ row }"><span class="mono">{{ row.host }}</span></template>
+                </el-table-column>
+                <el-table-column label="检查项" min-width="110" prop="check" />
+                <el-table-column label="当前值 / 原因" min-width="150">
+                  <template #default="{ row }"><span class="mono" style="font-size:11px">{{ row.value }}</span></template>
+                </el-table-column>
+              </el-table>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+
         <!-- ─── 逐日趋势（v1.9.0 全局周/月报：trend_json 逐日直聚，无子报告落库） ─── -->
         <div v-if="drawerIsGlobal && drawerTrend.length" style="margin-top:16px">
           <div style="font-size:14px;font-weight: 600;margin-bottom:8px;color:var(--c-heading)">
@@ -431,10 +483,15 @@
             <el-tag v-else size="small" :type="row.badge === 'completed' || row.badge === 'healthy' ? 'success' : row.badge === 'failed' || row.badge === 'error' || row.badge === 'critical' ? 'danger' : row.badge === 'warning' ? 'warning' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中', healthy: '正常', warning: '告警', error: '错误', critical: '严重', unknown: '未知' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="主机" :width="recIsChain ? 120 : 60" align="center">
+        <el-table-column label="主机" :width="recIsChain ? 120 : 76" align="center">
           <template #default="{ row }">
             <span v-if="recIsChain" style="font-weight: 400">{{ row.host || '—' }}</span>
-            <span v-else class="mono">{{ row.hosts }}</span>
+            <span v-else class="mono">{{ row.hosts }}<template v-if="row.expectedHosts">/{{ row.expectedHosts }}</template></span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!recIsChain" label="未知" width="55" align="center">
+          <template #default="{ row }">
+            <span :style="{ color: row.unknown ? 'var(--c-warning-text)' : 'var(--c-text-muted)', fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.unknown ?? '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="问题" width="60" align="center">
@@ -504,10 +561,30 @@ interface RecRow {
   score?: number
   issues?: number
   hosts?: number
+  expectedHosts?: number
+  unknown?: number
   host?: string
   badge?: number | string | null
   badgeKind: 'delta' | 'status'
   task_id?: number
+}
+interface DrawerTemplateRow {
+  template_name: string
+  hosts: number
+  expected_hosts: number
+  skipped_count: number
+  configured_checks: number
+  total_checks: number
+  unknown: number
+  warning: number
+  error: number
+  critical: number
+}
+interface DrawerUnknownItem {
+  template_name: string
+  host: string
+  check: string
+  value: string
 }
 
 const router = useRouter()
@@ -817,6 +894,8 @@ async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
           score: num(r.score) ?? num(r.avg_score),
           issues: num(r.issues) ?? num(r.total_issues),
           hosts: num(r.hosts) ?? num(r.total_hosts),
+          expectedHosts: num(r.expected_hosts) ?? num(r.host_count),
+          unknown: num(r.unknown),
           badge: num(r.delta) ?? num(r.score_delta), badgeKind: 'delta', task_id: num(r.task_id),
         }))
         if (plan) {
@@ -910,6 +989,71 @@ const drawerTrend = computed(() => {
     ? (t as unknown[]).filter((r): r is TrendRow => typeof r === 'object' && r !== null && typeof (r as TrendRow).date === 'string')
     : []
 })
+const drawerIsChain = computed(() => drawerData.value?.target_type === 'chain')
+const drawerSnapshotRows = computed<Record<string, unknown>[]>(() => {
+  const t = drawerData.value?.trend_json
+  if (drawerIsGlobal.value || drawerIsChain.value || !Array.isArray(t)) return []
+  return (t as unknown[]).filter(
+    (r): r is Record<string, unknown> =>
+      typeof r === 'object' && r !== null && typeof (r as Record<string, unknown>).template_name === 'string',
+  )
+})
+const drawerTemplateRows = computed<DrawerTemplateRow[]>(() =>
+  drawerSnapshotRows.value.map((r) => ({
+    template_name: String(r.template_name ?? ''),
+    hosts: Number(r.hosts ?? r.total_hosts ?? 0),
+    expected_hosts: Number(r.expected_hosts ?? 0),
+    skipped_count: Number(
+      r.skipped_host_count ?? (Array.isArray(r.skipped_hosts) ? r.skipped_hosts.length : 0) ?? 0,
+    ),
+    configured_checks: Number(r.configured_checks ?? 0),
+    total_checks: Number(r.total_checks ?? 0),
+    unknown: Number(r.unknown ?? 0),
+    warning: Number(r.warning ?? 0),
+    error: Number(r.error ?? 0),
+    critical: Number(r.critical ?? 0),
+  })),
+)
+const drawerHasCoverage = computed(() =>
+  drawerSnapshotRows.value.some((r) =>
+    r.expected_hosts !== undefined || r.skipped_hosts !== undefined || r.configured_checks !== undefined
+    || r.unknown !== undefined || (Array.isArray(r.unknown_items) && r.unknown_items.length > 0)),
+)
+const drawerUnknownItems = computed<DrawerUnknownItem[]>(() => {
+  const items: DrawerUnknownItem[] = []
+  for (const r of drawerSnapshotRows.value) {
+    const list = Array.isArray(r.unknown_items) ? r.unknown_items : []
+    for (const raw of list) {
+      if (typeof raw !== 'object' || raw === null) continue
+      const item = raw as Record<string, unknown>
+      items.push({
+        template_name: String(r.template_name ?? ''),
+        host: String(item.host ?? ''),
+        check: String(item.check ?? ''),
+        value: String(item.value ?? ''),
+      })
+    }
+  }
+  return items
+})
+const drawerSkippedText = computed(() =>
+  drawerSnapshotRows.value.flatMap((r) => {
+    const count = Number(r.skipped_host_count ?? (Array.isArray(r.skipped_hosts) ? r.skipped_hosts.length : 0) ?? 0)
+    if (!count) return []
+    const names = Array.isArray(r.skipped_hosts) ? r.skipped_hosts.map(String) : []
+    return [`${String(r.template_name ?? '')} ${count} 台${names.length ? `（${names.join('、')}）` : ''}`]
+  }),
+)
+const drawerDqNotes = computed(() =>
+  drawerSnapshotRows.value.flatMap((r) =>
+    (Array.isArray(r.check_stats) ? r.check_stats : []).flatMap((raw) => {
+      if (typeof raw !== 'object' || raw === null) return []
+      const s = raw as Record<string, unknown>
+      if (s.constant_value === undefined || s.constant_value === null) return []
+      return [`${String(r.template_name ?? '')} / ${String(s.check ?? '')}：${String(s.total ?? 0)} 台均为 ${String(s.constant_value)}`]
+    }),
+  ),
+)
 
 async function openDrawer(row: DigestRow) {
   const label = ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[row.period_type] || ''
@@ -952,6 +1096,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
+:deep(.el-table th.el-table__cell.is-sortable > .cell) { white-space: nowrap; }
 :deep(.clickable-row) { cursor: pointer; }
 .rec-tip { font-size:14px;color:var(--c-text-sub);background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0;padding:8px 12px;margin-bottom:12px;line-height:1.6 }
 .list-trunc { margin-top:8px;font-size:12px;color:var(--c-warning-text);font-weight:400 }

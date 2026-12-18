@@ -187,19 +187,138 @@ def _prev_window(period_type: str, start: datetime, end: datetime):
     return start - span, start
 
 
+def _sev_value(severity) -> str:
+    return severity.value if isinstance(severity, Severity) else str(severity)
+
+
+def _base_check_name(name: str) -> str:
+    """结果 check_name 匹配到监控项后会带「 · 实际项名」后缀；覆盖统计按配置项归并。"""
+    return str(name or "").split(" · ", 1)[0].strip()
+
+
+def _template_task_details(tpl: Optional[InspectionTemplate], task: InspectionTask,
+                           results: list[dict]) -> dict:
+    """单模板任务的完整覆盖信息：配置/执行主机差集、检查项分布、UNKNOWN 明细。
+
+    全部来自落库快照（模板配置 + 任务结果），不额外访问 Zabbix，保证报告可重放。
+    旧任务仅写任务计数、没有结果行时退化为任务计数，不改变既有统计口径。
+    """
+    checks = getattr(tpl, "checks", None) or []
+    enabled_checks = [
+        c for c in checks
+        if isinstance(c, dict) and c.get("enabled", True) is not False
+    ]
+    configured_names = [
+        str(c.get("name") or c.get("type") or "未命名检查项")
+        for c in enabled_checks
+    ]
+    stats: dict[str, dict] = {
+        name: {
+            "check": name, "configured": True, "total": 0,
+            "healthy": 0, "warning": 0, "error": 0, "critical": 0, "unknown": 0,
+        }
+        for name in configured_names
+    }
+    unknown_items: list[dict] = []
+    values_by_check: dict[str, set] = {}
+    for r in results:
+        check = _base_check_name(r.get("check_name", ""))
+        if not check:
+            continue
+        stat = stats.get(check)
+        if stat is None:
+            stat = stats.setdefault(check, {
+                "check": check, "configured": False, "total": 0,
+                "healthy": 0, "warning": 0, "error": 0, "critical": 0, "unknown": 0,
+            })
+        sev = _sev_value(r.get("severity"))
+        stat["total"] += 1
+        if sev in ("healthy", "warning", "error", "critical", "unknown"):
+            stat[sev] += 1
+        if sev == "unknown":
+            unknown_items.append({
+                "host": r.get("host_name") or "",
+                "check": check,
+                "value": str(r.get("current_value") or ""),
+            })
+        value = str(r.get("current_value") or "").strip()
+        if value:
+            values_by_check.setdefault(check, set()).add(value)
+    check_stats = list(stats.values())
+    for stat in check_stats:
+        vals = values_by_check.get(stat["check"], set())
+        # 全员健康且所有样本完全同值：常见于采集模板写死/指标断连，标为疑似数据质量。
+        if stat["total"] >= 5 and stat["healthy"] == stat["total"] and len(vals) == 1:
+            stat["constant_value"] = next(iter(vals))
+
+    host_ids = list(getattr(tpl, "host_ids", None) or [])
+    host_names = list(getattr(tpl, "host_names", None) or [])
+    expected_hosts = len(host_ids) or int(getattr(tpl, "host_count", 0) or 0) or len(host_names)
+    executed_host_ids = {
+        int(r["host_id"]) for r in results if r.get("host_id") is not None
+    }
+    executed_hosts = len(executed_host_ids) if results else int(task.total_hosts or 0)
+    skipped_hosts: list[str] = []
+    skipped_count = 0
+    if host_ids and results:
+        name_by_id: dict[int, str] = {}
+        if len(host_names) == len(host_ids):
+            name_by_id = {
+                int(hid): str(name) for hid, name in zip(host_ids, host_names)
+            }
+        skipped_ids = [int(hid) for hid in host_ids if int(hid) not in executed_host_ids]
+        skipped_count = len(skipped_ids)
+        skipped_hosts = [name_by_id.get(hid, f"主机#{hid}") for hid in skipped_ids]
+    elif expected_hosts and not host_ids:
+        skipped_count = max(0, expected_hosts - executed_hosts)
+
+    if results:
+        unknown_count = sum(s["unknown"] for s in check_stats)
+        healthy_count = sum(s["healthy"] for s in check_stats)
+        total_checks = len(results)
+    else:
+        healthy_count = int(task.healthy_count or 0)
+        total_checks = int(task.total_checks or 0)
+        known = (
+            healthy_count
+            + int(task.warning_count or 0)
+            + int(task.error_count or 0)
+            + int(task.critical_count or 0)
+        )
+        unknown_count = max(0, total_checks - known)
+
+    unknown_items.sort(key=lambda x: (x["check"], x["host"]))
+    return {
+        "expected_hosts": expected_hosts,
+        "executed_hosts": executed_hosts,
+        "skipped_hosts": skipped_hosts,
+        "skipped_host_count": skipped_count,
+        "configured_checks": len(enabled_checks),
+        "total_checks": total_checks,
+        "healthy": healthy_count,
+        "unknown": unknown_count,
+        "check_stats": check_stats,
+        "unknown_items": unknown_items,
+    }
+
+
 def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
              period_type: Optional[str] = None) -> dict:
     """统计快照：模板行 + 缺失清单 + 合计 + 上周期环比 + 周/月趋势。
 
     period_type 为空时按旧调用语义视为日报（同长度前置窗口）；生成管线传入真实
     周期，以便周报/月报使用自然周期环比与趋势序列。
+
+    模板行同时保留完整覆盖明细：配置/执行主机及跳过名单、检查项覆盖、
+    UNKNOWN（缺失/不支持监控项）逐项明细；仅写入已有 JSON 字段，不改表结构。
     """
     pt = period_type or "daily"
     tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
-    names = {
-        t.id: t.name for t in db.query(InspectionTemplate)
+    templates = {
+        t.id: t for t in db.query(InspectionTemplate)
         .filter(InspectionTemplate.id.in_(tids or [-1])).all()
     }
+    names = {tid: tpl.name for tid, tpl in templates.items()}
     cur = _latest_tasks(db, tids, start, end)
 
     prev_start, prev_end = _prev_window(pt, start, end)
@@ -208,6 +327,35 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
     daily_series, weekly_series, run_counts = (
         _period_series(db, tids, start, end) if pt in ("weekly", "monthly") else ([], [], {})
     )
+
+    # 一次取回本期任务的结果明细：同时供模板覆盖统计、UNKNOWN 明细与主机去重使用。
+    cur_task_ids = [t.id for t in cur.values() if t is not None]
+    results_by_task: dict[int, list[dict]] = {}
+    if cur_task_ids:
+        result_rows = (
+            db.query(
+                InspectionResult.id.label("id"),
+                InspectionResult.task_id.label("task_id"),
+                InspectionResult.host_id.label("host_id"),
+                InspectionResult.host_name.label("host_name"),
+                InspectionResult.check_name.label("check_name"),
+                InspectionResult.severity.label("severity"),
+                InspectionResult.current_value.label("current_value"),
+            )
+            .filter(InspectionResult.task_id.in_(cur_task_ids))
+            .order_by(InspectionResult.task_id.asc(), InspectionResult.id.asc())
+            .all()
+        )
+        for rr in result_rows:
+            results_by_task.setdefault(rr.task_id, []).append({
+                "id": rr.id,
+                "task_id": rr.task_id,
+                "host_id": rr.host_id,
+                "host_name": rr.host_name,
+                "check_name": rr.check_name,
+                "severity": rr.severity,
+                "current_value": rr.current_value,
+            })
 
     rows, missing = [], []
     for tid in tids:
@@ -220,7 +368,9 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
         delta = None
         if p is not None and t.overall_score is not None and p.overall_score is not None:
             delta = round(float(t.overall_score) - float(p.overall_score), 1)
-        rows.append({
+        details = _template_task_details(
+            templates.get(tid), t, results_by_task.get(t.id, []))
+        row = {
             "template_id": tid,
             "template_name": names.get(tid, "已删除模板"),
             "task_id": t.id,
@@ -233,7 +383,9 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
             "error": t.error_count or 0,
             "critical": t.critical_count or 0,
             "runs": run_counts.get(tid, 1) if pt != "daily" else 1,
-        })
+        }
+        row.update(details)
+        rows.append(row)
 
     scores = [r["score"] for r in rows if r["score"] is not None]
     task_ids = [r["task_id"] for r in rows]
@@ -241,18 +393,10 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
     # 回退任务快照的 total_hosts（兼容仅写任务计数、未落结果的场景）。
     host_ids: set = set()
     by_task: dict[int, set] = {}
-    if task_ids:
-        host_rows = (
-            db.query(InspectionResult.task_id, InspectionResult.host_id)
-            .filter(
-                InspectionResult.task_id.in_(task_ids),
-                InspectionResult.host_id.isnot(None),
-            )
-            .distinct()
-            .all()
-        )
-        for tid, hid in host_rows:
-            by_task.setdefault(tid, set()).add(hid)
+    for tid, items in results_by_task.items():
+        ids = {int(r["host_id"]) for r in items if r.get("host_id") is not None}
+        if ids:
+            by_task[tid] = ids
     no_result_hosts = 0
     for r in rows:
         task_host_ids = by_task.get(r["task_id"])
@@ -283,6 +427,7 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
             "covered": len(rows),
             "total_hosts": len(host_ids) + no_result_hosts,
             "total_issues": sum(r["issues"] for r in rows),
+            "unknown": sum(int(r.get("unknown") or 0) for r in rows),
             "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
             "run_count": sum(run_counts.values()) if run_counts else len(rows),
         },
@@ -365,9 +510,33 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
         "delta": r["delta"],
         "runs": r.get("runs", 1),
         "hosts": r["hosts"],
+        "expected_hosts": r.get("expected_hosts", r["hosts"]),
+        "skipped_hosts": r.get("skipped_hosts", []),
+        "skipped_host_count": r.get("skipped_host_count", len(r.get("skipped_hosts") or [])),
+        "configured_checks": r.get("configured_checks", 0),
+        "total_checks": r.get("total_checks", 0),
+        "healthy": r.get("healthy", 0),
         "issues": r["issues"],
+        "warning": r.get("warning", 0),
+        "error": r.get("error", 0),
         "critical": r["critical"],
+        "unknown": r.get("unknown", 0),
+        "check_stats": [
+            {k: s.get(k) for k in
+             ("check", "configured", "total", "healthy", "warning", "error",
+              "critical", "unknown", "constant_value") if k in s}
+            for s in (r.get("check_stats") or [])
+        ],
     } for r in snap["rows"]]
+    unknown_items = []
+    for r in snap["rows"]:
+        for item in r.get("unknown_items") or []:
+            unknown_items.append({
+                "template": r["template_name"],
+                "host": item.get("host", ""),
+                "check": item.get("check", ""),
+                "value": item.get("value", ""),
+            })
     return {
         "scope": "plan",
         "plan_name": plan.name,
@@ -383,6 +552,7 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
         "weekly_series": snap.get("weekly_series", []) if period_type == "monthly" else [],
         "categories": cats,
         "top_issues": (top_issues or [])[:20],
+        "unknown_items": unknown_items[:60],
         "capacity_forecasts": (capacity_forecasts or [])[:20] if period_type == "monthly" else [],
         "missing_templates": snap["missing"],
     }
@@ -397,6 +567,15 @@ def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
         f"主机 {t.get('total_hosts', 0)} 台，问题 {t.get('total_issues', 0)} 个，"
         f"平均得分 {t.get('avg_score') if t.get('avg_score') is not None else '-'}。</p>",
     ]
+    if t.get("unknown"):
+        parts.append(f"<p style='color:#b28600'>⚠ 未知/缺失监控项：{t.get('unknown')} 项"
+                     f"（监控项不存在或不受支持，不计入问题数）</p>")
+    skipped = [
+        f"{r.get('template')} {r.get('skipped_host_count') or 0} 台"
+        for r in ai_input.get("template_rows") if r.get("skipped_host_count")
+    ]
+    if skipped:
+        parts.append(f"<p style='color:#b28600'>⚠ 未纳入本次巡检主机：{escape('；'.join(skipped))}</p>")
     if ai_input.get("missing_templates"):
         parts.append(f"<p style='color:#da1e28'>⚠ 缺失模板（当期无成功巡检）："
                      f"{escape('、'.join(ai_input['missing_templates']))}</p>")
@@ -448,6 +627,14 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             "</table></td></tr>"
         )
 
+    critical_count = sum(int(r.get("critical") or 0) for r in snap["rows"])
+    row_unknown = sum(int(r.get("unknown") or 0) for r in snap["rows"])
+    cat_unknown = sum(
+        int(c.get("unknown") or 0)
+        for c in (digest.category_json or {}).values()
+        if isinstance(c, dict)
+    )
+    unknown_count = row_unknown or cat_unknown
     kpis = [
         ("平均得分", (f"{t['avg_score']}" if t["avg_score"] is not None else "—"),
          rst.score_color(t["avg_score"])),
@@ -455,6 +642,8 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         ("主机数", str(t["total_hosts"]), rst.INK),
         ("问题数", str(t["total_issues"]),
          rst.WARN if t["total_issues"] else rst.OK),
+        ("未知/缺失", str(unknown_count),
+         rst.WARN if unknown_count else rst.OK),
         ("缺失模板", str(len(snap["missing"])),
          rst.DANGER if snap["missing"] else rst.OK),
     ]
@@ -509,12 +698,49 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                 ["周起始", "均分", "问题数", "有数据天数", "执行次数"], trend_rows)
         trend_sec = rst.section("月度走势（按周）", trend_body)
 
-    # 模板得分表：周/月增加执行次数列
+    # 模板得分表：周/月增加执行次数列；同时展示配置/执行主机、检查项与未知项
     show_runs = period in ("weekly", "monthly")
     rows_html = ""
     for r in snap["rows"]:
         d = r["delta"]
         d_s = "—" if d is None else rst.delta_html(d)
+        hosts = int(r.get("hosts") or 0)
+        expected_hosts = int(r.get("expected_hosts") or 0)
+        skipped_count = int(
+            r.get("skipped_host_count") or len(r.get("skipped_hosts") or []) or 0)
+        if expected_hosts:
+            host_text = f"{hosts} / {expected_hosts}"
+            host_color = rst.WARN if skipped_count else ""
+        else:
+            host_text = str(hosts)
+            host_color = ""
+        host_html = f"{escape(host_text)}"
+        if skipped_count:
+            host_html += (
+                f'<div style="font-size:12px;color:{rst.WARN};line-height:1.4;">'
+                f"跳过 {skipped_count} 台</div>"
+            )
+        configured_checks = int(r.get("configured_checks") or 0)
+        total_checks = int(r.get("total_checks") or 0)
+        check_note = ""
+        if configured_checks or total_checks:
+            check_parts = []
+            if configured_checks:
+                check_parts.append(f"{configured_checks} 项")
+            if total_checks:
+                check_parts.append(f"{total_checks} 条")
+            check_note = (
+                f'<div style="font-size:12px;color:{rst.MUTED};line-height:1.4;">'
+                f"{' · '.join(check_parts)}</div>"
+            )
+        host_html += check_note
+        unknown = int(r.get("unknown") or 0)
+        if "unknown" in r:
+            unknown_html = str(unknown)
+            unknown_color = rst.WARN if unknown else ""
+        else:
+            unknown_html = "—"
+            unknown_color = ""
         row_html = (
             td(escape(r["template_name"]), bold=True)
             + td(escape(r["run_at"]), mono=True, color=rst.MUTED)
@@ -525,7 +751,8 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         if show_runs:
             row_html += td(str(r.get("runs", 1)), align="right")
         row_html += (
-            td(str(r["hosts"]), align="right")
+            td(host_html, align="right", color=host_color)
+            + td(unknown_html, align="right", color=unknown_color)
             + td(f'{r["warning"]} / {r["error"]} / {r["critical"]}', align="right")
         )
         rows_html += "<tr>" + row_html + "</tr>"
@@ -544,8 +771,96 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         missing_cells += (
             td("—", align="right", color=rst.MUTED)
             + td("—", align="right", color=rst.MUTED)
+            + td("—", align="right", color=rst.MUTED)
         )
         rows_html += "<tr>" + missing_cells + "</tr>"
+
+    # 跳过主机原因提示（模板配置主机与实际执行结果 host_id 差集）
+    skipped_parts = []
+    for r in snap["rows"]:
+        skipped_count = int(
+            r.get("skipped_host_count") or len(r.get("skipped_hosts") or []) or 0)
+        if skipped_count <= 0:
+            continue
+        skipped_names = [str(x) for x in (r.get("skipped_hosts") or [])]
+        names_txt = f"（{'、'.join(skipped_names)}）" if skipped_names else ""
+        skipped_parts.append(f"{r['template_name']} {skipped_count} 台{names_txt}")
+    skipped_tr = ""
+    if skipped_parts:
+        skipped_tr = (
+            "<tr><td style=\"padding:0 24px;\">"
+            '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+            '<tr><td style="background:#fff8e1;border:1px solid #e0e0e0;'
+            'padding:10px 12px;color:#8a6d00;font-size:12px;line-height:1.6;">'
+            f"⚠ 以下模板有主机未纳入本期巡检（Zabbix 未监控或引擎跳过）："
+            f"{escape('；'.join(skipped_parts))}</td></tr>"
+            "</table></td></tr>"
+        )
+
+    # 模板检查项覆盖：逐模板逐指标展示检查数/健康/未知/告警错误严重
+    check_rows_html = ""
+    dq_notes = []
+    for r in snap["rows"]:
+        for s in r.get("check_stats") or []:
+            check_name = str(s.get("check") or "")
+            if s.get("configured") is False:
+                check_name += "（未配置）"
+            check_label = escape(check_name)
+            check_rows_html += "<tr>" + (
+                td(escape(r["template_name"]), bold=True)
+                + td(check_label)
+                + td(str(int(s.get("total") or 0)), align="right")
+                + td(str(int(s.get("healthy") or 0)), align="right")
+                + td(str(int(s.get("unknown") or 0)), align="right",
+                     color=rst.WARN if int(s.get("unknown") or 0) else "")
+                + td(f'{int(s.get("warning") or 0)} / {int(s.get("error") or 0)} / '
+                     f'{int(s.get("critical") or 0)}', align="right")
+            ) + "</tr>"
+            if s.get("constant_value") is not None:
+                dq_notes.append(
+                    f"{r['template_name']} / {check_name}：{int(s.get('total') or 0)} 台均为 "
+                    f"{s.get('constant_value')}，疑似监控项取值恒定"
+                )
+    if check_rows_html:
+        coverage_body = rst.data_table(
+            ["模板", "检查项", "检查数", "健康", "未知", "告警/错误/严重"],
+            check_rows_html)
+        if dq_notes:
+            coverage_body += (
+                '<div style="margin-top:10px;padding:10px 12px;background:#fff8e1;'
+                'border:1px solid #e0e0e0;font-size:12px;color:#8a6d00;line-height:1.6;">'
+                f"⚠ 数据质量提示：{escape('；'.join(dq_notes))}，请核对 Zabbix 监控项采集值。</div>"
+            )
+    else:
+        coverage_body = ""
+
+    # UNKNOWN 明细（监控项不存在/不支持等），不从问题统计中隐去
+    unknown_rows_html = ""
+    unknown_detail_count = 0
+    for r in snap["rows"]:
+        for item in r.get("unknown_items") or []:
+            unknown_detail_count += 1
+            unknown_rows_html += "<tr>" + (
+                td(escape(r["template_name"]))
+                + td(escape(str(item.get("host") or "")), bold=True)
+                + td(escape(str(item.get("check") or "")))
+                + td(escape(str(item.get("value") or "")), mono=True, color=rst.MUTED)
+            ) + "</tr>"
+    if unknown_rows_html:
+        unknown_body = (
+            f'<div style="margin-bottom:8px;font-size:12px;color:{rst.MUTED};">'
+            "监控项不存在/不受支持（Zabbix state=1）或数据无法判定时记为未知，"
+            "不计入告警/错误/严重问题数。</div>"
+            + rst.data_table(["模板", "主机", "检查项", "当前值 / 原因"], unknown_rows_html)
+        )
+    elif unknown_count:
+        unknown_body = (
+            f'<div style="padding:12px 14px;border:1px solid #e0e0e0;background:#ffffff;'
+            f'font-size:14px;color:{rst.MUTED};line-height:1.6;">'
+            f"本期有 {unknown_count} 项未知，但旧报告快照未落库未知项明细。</div>"
+        )
+    else:
+        unknown_body = ""
 
     # 异常明细表
     issues_html = ""
@@ -566,12 +881,6 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
-    critical_count = sum(int(r.get("critical") or 0) for r in snap["rows"])
-    unknown_count = sum(
-        int(c.get("unknown") or 0)
-        for c in (digest.category_json or {}).values()
-        if isinstance(c, dict)
-    )
     pieces = rst.brand_header(title, meta)
     pieces += rst.verdict_banner(
         t["avg_score"], issues=t["total_issues"],
@@ -588,10 +897,18 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     table_headers = ["模板", "最近执行", "得分", "环比"]
     if show_runs:
         table_headers.append("执行次数")
-    table_headers += ["主机数", "告警/错误/严重"]
+    table_headers += ["主机(执行/配置)", "未知", "告警/错误/严重"]
     table_title = {"daily": "模板得分", "weekly": "模板周度表现",
                    "monthly": "模板月度表现"}.get(period, "模板得分")
     pieces += rst.section(table_title, rst.data_table(table_headers, rows_html))
+    pieces += skipped_tr
+    if coverage_body:
+        pieces += rst.section("模板检查项覆盖", coverage_body)
+    if unknown_body:
+        unknown_title = "未知/缺失监控项明细"
+        if unknown_detail_count:
+            unknown_title += f"（{unknown_detail_count} 项）"
+        pieces += rst.section(unknown_title, unknown_body)
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
                           rst.data_table(["级别", "主机", "检查项", "当前值", "阈值"], issues_html))
 

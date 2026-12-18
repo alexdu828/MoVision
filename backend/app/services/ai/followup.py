@@ -8,13 +8,24 @@
 
 import base64
 import json
+import logging
 import os
 import time
 import uuid
 from collections import OrderedDict
-from typing import Optional
+from typing import Any, Optional
 
+from app.services.ai.mcp import (
+    MCPClient,
+    MCPToolCallRecord,
+    MCP_MAX_CALL_RECORDS,
+    MCP_MAX_ROUNDS,
+    discover_mcp_tools,
+    stringify_mcp_result,
+)
 from app.services.ai.provider import OpenAICompatibleProvider
+
+logger = logging.getLogger(__name__)
 
 # 单次追问限制
 MAX_FOLLOWUP_FILES = 4
@@ -146,7 +157,8 @@ def build_followup_system_prompt(context: dict) -> str:
         "请以初步分析报告为背景，结合用户在对话中补充的文字、截图、日志或配置文件等证据，"
         "回答用户的追问，帮助其确认根因、评估影响面或细化处置与验证步骤。\n"
         "回答要求：\n"
-        "1. 直接回答用户问题，中文、专业、精炼；需要分点或步骤时使用标准 Markdown（## 小标题、- 列表、1. 有序列表、**加粗**、`代码`）。\n"
+        "1. 直接回答用户问题，中文、专业、精炼；需要分点或步骤时使用标准 Markdown（## 小标题、- 列表、1. 有序列表、**加粗**、`代码`），"
+        "需要对比多台主机、多个指标或前后变化时使用标准 Markdown 表格（表头 + | --- | 分隔行）。\n"
         "2. 明确区分【报告已有结论】、【附件/追问证据】与【推断】；证据不足时说明还需要补充什么，不要编造日志、指标或主机信息。\n"
         "3. 如用户上传了截图，请结合截图中可见的报错、指标、时间或拓扑信息进行分析；看不清或无法确认时明确说明。\n"
         "4. 不要重复整篇初步报告，不要输出 JSON，不要包含 HTML 标签。\n"
@@ -274,18 +286,140 @@ def save_followup_session(conversation_id: str, owner: str, messages: list[dict]
 # ─── 模型调用 ────────────────────────────────────────────────────────
 
 class FollowUpGenerator:
-    """基于初步报告的多轮追问生成器；异常向上抛出，由路由层统一转 502。"""
+    """基于初步报告的多轮追问生成器；异常向上抛出，由路由层统一转 502。
+
+    ``mcp_clients`` 为空时保持纯文本/多模态单轮调用；注册 MCP 客户端后自动发现工具，
+    在有限轮次内执行 Function Calling 并把调用记录随回答返回。
+    """
 
     def __init__(self, api_url: str, api_key: str, model: str,
-                 temperature: float = 0.3, max_tokens: int = 600, timeout: int = 60) -> None:
+                 temperature: float = 0.3, max_tokens: int = 600, timeout: int = 60,
+                 mcp_clients: Optional[list[MCPClient]] = None) -> None:
         self._provider = OpenAICompatibleProvider(api_url, api_key, model, timeout=timeout)
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self._mcp_clients = list(mcp_clients or [])
 
     async def answer(self, messages: list[dict]) -> str:
-        text = await self._provider.chat_completion(
-            messages,
-            max_tokens=max(self.max_tokens, 1600),
-            temperature=self.temperature,
+        text, _ = await self.answer_with_tools(messages)
+        return text
+
+    async def answer_with_tools(self, messages: list[dict]) -> tuple[str, list[dict]]:
+        """返回 ``(最终回答文本, 本轮 MCP 工具调用记录)``。"""
+        if not self._mcp_clients:
+            text = await self._provider.chat_completion(
+                messages,
+                max_tokens=max(self.max_tokens, 1600),
+                temperature=self.temperature,
+            )
+            return (text or "").strip(), []
+        return await self._answer_with_mcp(messages)
+
+    async def _answer_with_mcp(self, messages: list[dict]) -> tuple[str, list[dict]]:
+        tool_index = await discover_mcp_tools(self._mcp_clients)
+        if not tool_index:
+            text = await self._provider.chat_completion(
+                messages,
+                max_tokens=max(self.max_tokens, 1600),
+                temperature=self.temperature,
+            )
+            return (text or "").strip(), []
+        tool_defs = [spec.to_openai_tool() for _, spec in tool_index.values()]
+        chat_messages = list(messages)
+        records: list[dict] = []
+        for round_idx in range(MCP_MAX_ROUNDS + 1):
+            last_round = round_idx >= MCP_MAX_ROUNDS
+            message = await self._provider.chat_completion_message(
+                chat_messages,
+                max_tokens=max(self.max_tokens, 1600),
+                temperature=self.temperature,
+                tools=tool_defs,
+                tool_choice="none" if last_round else "auto",
+            )
+            if not isinstance(message, dict):
+                return "", records
+            tool_calls = message.get("tool_calls") or []
+            if not tool_calls or last_round:
+                return (message.get("content") or "").strip(), records
+            chat_messages.append({
+                "role": "assistant",
+                "content": message.get("content") or "",
+                "tool_calls": tool_calls,
+            })
+            for idx, call in enumerate(tool_calls):
+                record, tool_content = await self._execute_mcp_tool(
+                    call, tool_index, round_idx, idx,
+                )
+                if len(records) < MCP_MAX_CALL_RECORDS:
+                    records.append(record.to_dict())
+                chat_messages.append({
+                    "role": "tool",
+                    "tool_call_id": record.id,
+                    "content": tool_content,
+                })
+        return "", records
+
+    async def _execute_mcp_tool(
+        self,
+        call: Any,
+        tool_index: dict,
+        round_idx: int,
+        idx: int,
+    ) -> tuple[MCPToolCallRecord, str]:
+        item_call = call if isinstance(call, dict) else {}
+        call_id = str(item_call.get("id") or f"call_{round_idx}_{idx}")
+        fn = item_call.get("function") if isinstance(item_call.get("function"), dict) else {}
+        openai_name = str(fn.get("name") or "")
+        raw_args = fn.get("arguments")
+        arguments: Any = {}
+        error = ""
+        if isinstance(raw_args, dict):
+            arguments = raw_args
+        elif isinstance(raw_args, str) and raw_args.strip():
+            try:
+                parsed = json.loads(raw_args)
+            except Exception:
+                arguments = {"_raw": raw_args[:500]}
+                error = "工具参数不是合法 JSON"
+            else:
+                if isinstance(parsed, dict):
+                    arguments = parsed
+                else:
+                    error = "工具参数必须是 JSON 对象"
+        elif raw_args not in (None, ""):
+            error = "工具参数格式无效"
+
+        started = time.monotonic()
+        target = tool_index.get(openai_name)
+        if not error and target is None:
+            error = f"未知工具：{openai_name or '(空)'}"
+        if error or target is None:
+            record = MCPToolCallRecord(
+                id=call_id, server="", tool=openai_name, arguments=arguments,
+                error=error[:500], duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return record, json.dumps({"ok": False, "error": error[:500]}, ensure_ascii=False)
+
+        client, spec = target
+        result = ""
+        error = ""
+        try:
+            raw_result = await client.call_tool(spec.name, arguments)
+            result = stringify_mcp_result(raw_result)
+        except Exception as exc:
+            logger.warning("MCP 工具调用失败（%s/%s）: %s", spec.server, spec.name, exc)
+            error = f"MCP 工具调用失败：{exc}"[:500]
+        record = MCPToolCallRecord(
+            id=call_id,
+            server=spec.server,
+            tool=spec.name,
+            arguments=arguments,
+            result=result if not error else "",
+            error=error,
+            duration_ms=int((time.monotonic() - started) * 1000),
         )
-        return (text or "").strip()
+        if error:
+            tool_content = json.dumps({"ok": False, "error": error}, ensure_ascii=False)
+        else:
+            tool_content = json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+        return record, tool_content

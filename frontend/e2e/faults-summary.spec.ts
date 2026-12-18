@@ -59,12 +59,21 @@ async function mockApi(page: Page) {
         ? {
             conversation_id: 'conv-followup-1',
             answer: '## 判断\n\n- 倾向 **固件降频**，需结合日志确认。',
-            html: '<h3>判断</h3><ul class="ai-list"><li>倾向 <strong>固件降频</strong>，需结合日志确认。</li></ul>',
+            html: '<h3>判断</h3><ul class="ai-list"><li>倾向 <strong>固件降频</strong>，需结合日志确认。</li></ul>'
+              + '<div class="md-table-wrap"><table class="ai-table"><thead><tr><th>主机</th><th class="md-align-right">使用率</th></tr></thead>'
+              + '<tbody><tr><td>db-master</td><td class="md-align-right">94.2%</td></tr></tbody></table></div>',
+            tool_calls: [{
+              id: 'call_1', server: 'zabbix', tool: 'get_host_cpu',
+              arguments: { host: 'db-master' }, result: '{"cpu":91.2}', error: '', duration_ms: 35,
+            }],
+            mcp_available: true,
           }
         : {
             conversation_id: 'conv-followup-1',
             answer: '## 处置\n\n1. 先核对事件日志时间线\n2. 再观察 CPU 频率',
             html: '<h3>处置</h3><ol class="ai-list"><li>先核对事件日志时间线</li><li>再观察 CPU 频率</li></ol>',
+            tool_calls: [],
+            mcp_available: true,
           })
     }
     if (path === '/api/v1/reports/problems/ai-summary' && method === 'POST') {
@@ -126,6 +135,7 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
   await expect(drawer.locator('.summary-risk')).toContainText('风险 高')
   await expect(drawer.locator('.summary-markdown h3')).toHaveCount(3)
   await expect(drawer.locator('.summary-markdown li').first()).toHaveCSS('display', 'list-item')
+  await expect(drawer.locator('.followup-mcp-chip')).toContainText('MCP 工具预留')
   expect(seen.bodies).toHaveLength(1)
   expect(seen.bodies[0].problems).toHaveLength(2)
   expect(seen.bodies[0].problems.map((p: any) => p.title).sort()).toEqual([
@@ -193,6 +203,14 @@ test('FS3 深度根因分析可带附件多轮追问并回传上下文', async (
   await expect(drawer.locator('.followup-msg.is-user')).toContainText('event.log')
   await expect(drawer.locator('.followup-msg.is-assistant .summary-markdown h3')).toContainText('判断')
   await expect(drawer.locator('.followup-msg.is-assistant')).toContainText('固件降频')
+  await expect(drawer.locator('.followup-msg.is-assistant .summary-markdown table.ai-table')).toContainText('94.2%')
+  await expect(drawer.locator('.followup-msg.is-assistant .summary-markdown td.md-align-right')).toHaveText('94.2%')
+  await expect(drawer.locator('.followup-mcp-chip')).toContainText('MCP 已接入')
+  const tool = drawer.locator('.followup-tool')
+  await expect(tool).toHaveCount(1)
+  await expect(tool.locator('.followup-tool-summary')).toContainText('zabbix · get_host_cpu')
+  await tool.locator('.followup-tool-summary').click()
+  await expect(tool.locator('.followup-tool-pre').last()).toContainText('91.2')
   await expect(drawer.locator('.followup-draft')).toHaveCount(0)
   await expect(drawer.locator('.summary-followup textarea')).toHaveValue('')
 
@@ -220,4 +238,78 @@ test('FS3 深度根因分析可带附件多轮追问并回传上下文', async (
   expect(second).toContain('请结合日志判断根因')
   expect(second).toContain('[本轮附件：event.log]')
   expect(second).toContain('倾向 **固件降频**')
+})
+
+test('FS4 窄屏追问与长附件名不产生横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockApi(page)
+  await login(page)
+  await page.goto('/faults')
+  await page.getByRole('button', { name: /汇总分析（4）/ }).click()
+  const drawer = page.locator('.el-drawer')
+  await expect(drawer.locator('.summary-followup')).toBeVisible()
+
+  const longName = 'prod-db-master-cpu-throttling-event-2026-12-18-very-long-log-file-name.log'
+  await drawer.locator('.followup-file-input').setInputFiles({
+    name: longName, mimeType: 'text/plain', buffer: Buffer.from('CPU throttled at 10:00'),
+  })
+  await expect(drawer.locator('.followup-draft')).toContainText(longName.slice(0, 20))
+  await drawer.locator('.summary-followup textarea').fill('窄屏布局检查')
+
+  const geometry = await drawer.evaluate((root) => {
+    const rootRect = root.getBoundingClientRect()
+    const draft = root.querySelector('.followup-draft') as HTMLElement
+    const draftName = root.querySelector('.followup-draft-name') as HTMLElement
+    const actions = root.querySelector('.followup-actions') as HTMLElement
+    const buttons = Array.from(actions.querySelectorAll('button')).map((el) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, right: r.right, width: r.width }
+    })
+    const draftRect = draft.getBoundingClientRect()
+    const nameRect = draftName.getBoundingClientRect()
+    return {
+      rootLeft: rootRect.left,
+      rootRight: rootRect.right,
+      drawerOverflow: root.scrollWidth - root.clientWidth,
+      draftRight: draftRect.right,
+      draftWidth: draftRect.width,
+      nameEllipsis: draftName.scrollWidth > draftName.clientWidth,
+      nameRight: nameRect.right,
+      buttons,
+    }
+  })
+  expect(geometry.drawerOverflow).toBeLessThanOrEqual(1)
+  expect(geometry.draftRight).toBeLessThanOrEqual(geometry.rootRight + 1)
+  expect(geometry.nameRight).toBeLessThanOrEqual(geometry.rootRight + 1)
+  expect(geometry.nameEllipsis).toBe(true)
+  expect(geometry.buttons).toHaveLength(2)
+  for (const button of geometry.buttons) {
+    expect(button.left).toBeGreaterThanOrEqual(geometry.rootLeft - 1)
+    expect(button.right).toBeLessThanOrEqual(geometry.rootRight + 1)
+  }
+
+  await drawer.getByRole('button', { name: /^发送$/ }).click()
+  await expect(drawer.locator('.followup-msg.is-assistant .summary-markdown table.ai-table')).toBeVisible()
+  const after = await drawer.evaluate((root) => {
+    const rootRect = root.getBoundingClientRect()
+    const bubble = root.querySelector('.followup-msg.is-assistant .followup-bubble') as HTMLElement
+    const tableWrap = root.querySelector('.md-table-wrap') as HTMLElement
+    const actions = root.querySelector('.followup-actions') as HTMLElement
+    const buttons = Array.from(actions.querySelectorAll('button')).map((el) => el.getBoundingClientRect())
+    return {
+      rootLeft: rootRect.left,
+      rootRight: rootRect.right,
+      drawerOverflow: root.scrollWidth - root.clientWidth,
+      bubbleRight: bubble.getBoundingClientRect().right,
+      tableRight: tableWrap.getBoundingClientRect().right,
+      buttons: buttons.map((r) => ({ left: r.left, right: r.right })),
+    }
+  })
+  expect(after.drawerOverflow).toBeLessThanOrEqual(1)
+  expect(after.bubbleRight).toBeLessThanOrEqual(after.rootRight + 1)
+  expect(after.tableRight).toBeLessThanOrEqual(after.rootRight + 1)
+  for (const button of after.buttons) {
+    expect(button.left).toBeGreaterThanOrEqual(after.rootLeft - 1)
+    expect(button.right).toBeLessThanOrEqual(after.rootRight + 1)
+  }
 })

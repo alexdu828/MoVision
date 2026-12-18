@@ -441,9 +441,17 @@
 
         <div class="summary-followup">
           <div class="followup-head">
-            <div>
-              <span class="followup-title">继续追问</span>
-              <span class="followup-sub">基于以上初步分析，可补充截图或附件证据</span>
+            <div class="followup-head-text">
+              <div class="followup-title-row">
+                <span class="followup-title">继续追问</span>
+                <span class="followup-mcp-chip" :class="{ 'is-ready': followupMcpAvailable }"
+                  :title="followupMcpAvailable
+                    ? 'AI 可按需调用已接入的 MCP 工具'
+                    : '已预留 MCP 工具调用能力，接入 MCP 服务后自动启用'">
+                  {{ followupMcpAvailable ? 'MCP 已接入' : 'MCP 工具预留' }}
+                </span>
+              </div>
+              <div class="followup-sub">基于以上初步分析，可补充截图或附件证据</div>
             </div>
             <el-button v-if="followupMessages.length" size="small" text :disabled="followupLoading"
               @click="resetFollowup">清空对话</el-button>
@@ -459,6 +467,23 @@
                 <template v-if="m.role === 'assistant'">
                   <div v-if="m.html" class="summary-markdown" v-html="sanitizeHtml(m.html)" />
                   <div v-else class="followup-text">{{ m.content }}</div>
+                  <div v-if="m.toolCalls?.length" class="followup-tools">
+                    <details v-for="tc in m.toolCalls" :key="tc.id" class="followup-tool">
+                      <summary class="followup-tool-summary">
+                        <span class="followup-tool-tag">MCP</span>
+                        <span class="followup-tool-name">{{ tc.server || 'MCP' }} · {{ tc.tool }}</span>
+                        <span class="followup-tool-state" :class="{ 'is-error': !!tc.error }">
+                          {{ tc.error ? '失败' : '已调用' }}
+                        </span>
+                      </summary>
+                      <div class="followup-tool-body">
+                        <div class="followup-tool-label">参数</div>
+                        <pre class="followup-tool-pre">{{ formatFollowupToolPayload(tc.arguments) }}</pre>
+                        <div class="followup-tool-label">{{ tc.error ? '错误' : '返回' }}</div>
+                        <pre class="followup-tool-pre">{{ tc.error || formatFollowupToolPayload(tc.result) }}</pre>
+                      </div>
+                    </details>
+                  </div>
                 </template>
                 <template v-else>
                   <div v-if="m.content" class="followup-text">{{ m.content }}</div>
@@ -495,10 +520,10 @@
               <input ref="followupFileInput" class="followup-file-input" type="file" multiple
                 accept="image/png,image/jpeg,image/webp,image/gif,.txt,.log,.md,.csv,.json,.yaml,.yml,.xml,.conf,.ini,.properties,.sql,.sh,.py,.js,.ts,.html,.css"
                 @change="onFollowupFilePicked" />
-              <el-button size="small" plain :disabled="followupLoading" @click="openFollowupFilePicker">添加图片 / 附件</el-button>
-              <span class="followup-hint">图片需模型支持视觉</span>
-              <el-button size="small" type="primary" :loading="followupLoading" :disabled="!canSendFollowup"
-                @click="sendFollowup">发送</el-button>
+              <el-button size="small" plain :disabled="followupLoading"
+                title="图片需当前模型支持视觉输入" @click="openFollowupFilePicker">添加图片 / 附件</el-button>
+              <el-button class="followup-send" size="small" type="primary" :loading="followupLoading"
+                :disabled="!canSendFollowup" @click="sendFollowup">发送</el-button>
             </div>
           </div>
         </div>
@@ -541,7 +566,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import type { PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
-  ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'
+  ProblemSummaryItem, ProblemSummaryResponse, ProblemSummaryFollowupToolCall } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale, riskLabel } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
 import { sanitizeHtml } from '@/utils/sanitize'
@@ -906,6 +931,7 @@ interface FollowupMessage {
   content: string
   html?: string
   attachments?: FollowupSentAttachment[]
+  toolCalls?: ProblemSummaryFollowupToolCall[]
 }
 const FOLLOWUP_MAX_FILES = 4
 const FOLLOWUP_MAX_IMAGES = 3
@@ -923,6 +949,7 @@ const followupMessages = ref<FollowupMessage[]>([])
 const followupLoading = ref(false)
 const followupError = ref('')
 const followupConversationId = ref('')
+const followupMcpAvailable = ref(false)
 const followupFileInput = ref<HTMLInputElement | null>(null)
 const followupScrollRef = ref<HTMLElement | null>(null)
 const followupPreviewUrls = new Set<string>()
@@ -949,6 +976,7 @@ function resetFollowup() {
   followupLoading.value = false
   followupError.value = ''
   followupConversationId.value = ''
+  followupMcpAvailable.value = false
   followupQuestion.value = ''
   followupDrafts.value = []
   followupMessages.value = []
@@ -1020,6 +1048,25 @@ function buildFollowupHistory() {
     return { role: m.role, content }
   }).filter((m) => m.content)
 }
+function formatFollowupToolPayload(value: unknown) {
+  if (value == null || value === '') return '（空）'
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (/^[\[{]/.test(trimmed)) {
+      try {
+        return JSON.stringify(JSON.parse(trimmed), null, 2)
+      } catch {
+        return value
+      }
+    }
+    return value
+  }
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
 function onFollowupKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
     event.preventDefault()
@@ -1064,12 +1111,14 @@ async function sendFollowup() {
     const res = await reportAPI.followupSummary(form)
     if (seq !== followupSeq) return
     followupConversationId.value = res.conversation_id || followupConversationId.value
+    followupMcpAvailable.value = !!res.mcp_available
     const answer = (res.answer || '').trim()
     followupMessages.value.push({
       id: ++followupIdSeed,
       role: 'assistant',
       content: answer,
       html: res.html || '',
+      toolCalls: res.tool_calls || [],
     })
     if (!answer) followupError.value = 'AI 未返回有效回答，请重试'
   } catch (e: unknown) {
@@ -1438,6 +1487,16 @@ onMounted(loadAll)
 .summary-markdown :deep(pre) { margin: 10px 0; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); overflow-x: auto; }
 .summary-markdown :deep(pre code) { padding: 0; border: 0; background: transparent; }
 .summary-markdown :deep(blockquote) { margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--c-purple); background: var(--c-soft-bg); color: var(--c-text-sub); }
+.summary-markdown :deep(hr) { margin: 12px 0; border: 0; border-top: 1px solid var(--c-border); }
+.summary-markdown :deep(del) { color: var(--c-text-muted); }
+.summary-markdown :deep(.md-table-wrap) { margin: 10px 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--c-border); }
+.summary-markdown :deep(.ai-table) { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.6; }
+.summary-markdown :deep(.ai-table th), .summary-markdown :deep(.ai-table td) { padding: 6px 8px; border-right: 1px solid var(--c-border); border-bottom: 1px solid var(--c-border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.summary-markdown :deep(.ai-table th) { background: var(--c-soft-bg); color: var(--c-heading); font-weight: 600; white-space: nowrap; }
+.summary-markdown :deep(.ai-table tr:last-child td) { border-bottom: 0; }
+.summary-markdown :deep(.ai-table th:last-child), .summary-markdown :deep(.ai-table td:last-child) { border-right: 0; }
+.summary-markdown :deep(.ai-table .md-align-center) { text-align: center; }
+.summary-markdown :deep(.ai-table .md-align-right) { text-align: right; }
 /* 汇总结论来自 AI 结构化字段：块级展示并补充段落/列表间距，避免窄抽屉里挤成一团 */
 .summary-card :deep(.ai-structured) { display: block; width: 100%; line-height: 1.7; }
 .summary-card :deep(.ai-summary-line) { font-size: 13px; line-height: 1.8; color: var(--c-text); white-space: pre-line; overflow-wrap: anywhere; }
@@ -1448,12 +1507,16 @@ onMounted(loadAll)
 .summary-card :deep(.ai-sub-list li) { margin: 5px 0; line-height: 1.65; overflow-wrap: anywhere; }
 .summary-card :deep(.ai-sub-list li:last-child) { margin-bottom: 0; }
 .summary-card :deep(.ai-plain-note) { margin-top: 10px; }
-.summary-followup { margin-top: 14px; padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); }
+.summary-followup { min-width: 0; margin-top: 14px; padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); }
 .followup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.followup-head-text { flex: 1; min-width: 0; }
+.followup-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .followup-title { font-size: 14px; font-weight: 600; color: var(--c-heading); }
-.followup-sub { margin-left: 8px; font-size: 12px; color: var(--c-text-muted); }
+.followup-mcp-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border: 1px dashed var(--c-border); background: var(--c-soft-bg); font-size: 11px; color: var(--c-text-muted); white-space: nowrap; }
+.followup-mcp-chip.is-ready { border-style: solid; border-color: var(--c-purple); background: var(--c-purple-soft); color: var(--c-purple); }
+.followup-sub { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
 .followup-empty { padding: 12px; background: var(--c-soft-bg); border: 1px dashed var(--c-border); font-size: 12px; line-height: 1.7; color: var(--c-text-muted); }
-.followup-messages { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+.followup-messages { display: flex; flex-direction: column; gap: 10px; max-height: clamp(200px, 42vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .followup-msg { display: flex; align-items: flex-start; gap: 8px; }
 .followup-msg.is-user { flex-direction: row-reverse; }
 .followup-role { flex: 0 0 auto; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--c-text-muted); background: var(--c-soft-bg); border: 1px solid var(--c-border); }
@@ -1465,19 +1528,40 @@ onMounted(loadAll)
 .followup-bubble .summary-markdown { font-size: 13px; line-height: 1.7; }
 .followup-bubble .summary-markdown :deep(h3) { margin: 10px 0 6px; font-size: 13px; }
 .followup-bubble .summary-markdown :deep(h3:first-child) { margin-top: 0; }
+.followup-bubble .summary-markdown :deep(.md-table-wrap) { margin: 8px 0; }
+.followup-bubble .summary-markdown :deep(.ai-table) { font-size: 11px; }
+.followup-tools { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.followup-tool { min-width: 0; border: 1px solid var(--c-border); background: var(--c-card); font-size: 11px; color: var(--c-text-sub); }
+.followup-tool-summary { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 7px; cursor: pointer; list-style: none; }
+.followup-tool-summary::-webkit-details-marker { display: none; }
+.followup-tool-summary::before { content: '▸'; flex: 0 0 auto; color: var(--c-text-muted); font-size: 10px; transition: transform .15s ease; }
+.followup-tool[open] .followup-tool-summary::before { transform: rotate(90deg); }
+.followup-tool-tag { flex: 0 0 auto; padding: 0 4px; border: 1px solid var(--c-purple); color: var(--c-purple); background: var(--c-purple-soft); font-size: 10px; line-height: 16px; }
+.followup-tool-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
+.followup-tool-state { flex: 0 0 auto; color: var(--c-text-muted); white-space: nowrap; }
+.followup-tool-state.is-error { color: var(--c-danger); }
+.followup-tool-body { padding: 0 7px 7px; border-top: 1px solid var(--c-border); }
+.followup-tool-label { margin: 6px 0 3px; font-size: 10px; color: var(--c-text-muted); }
+.followup-tool-pre { margin: 0; padding: 6px; max-height: 160px; overflow: auto; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .followup-msg-atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.followup-msg-att { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 6px; background: var(--c-card); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
-.followup-thumb { display: block; width: 64px; height: 48px; object-fit: cover; border: 1px solid var(--c-border); }
-.followup-att-name, .followup-draft-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.followup-msg-att { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 3px 6px; background: var(--c-card); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
+.followup-thumb { display: block; flex: 0 0 auto; width: 64px; height: 48px; object-fit: cover; border: 1px solid var(--c-border); }
+.followup-att-name, .followup-draft-name { display: block; flex: 1 1 auto; min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .followup-error { margin-top: 8px; padding: 6px 8px; background: var(--c-danger-soft); color: var(--c-danger); font-size: 12px; line-height: 1.6; }
 .followup-composer { margin-top: 10px; }
 .followup-drafts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.followup-draft { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
-.followup-draft-x { padding: 0 2px; border: 0; background: transparent; color: var(--c-text-muted); font-size: 14px; line-height: 1; cursor: pointer; }
+.followup-draft { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 6px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
+.followup-draft-x { flex: 0 0 auto; padding: 0 2px; border: 0; background: transparent; color: var(--c-text-muted); font-size: 14px; line-height: 1; cursor: pointer; }
 .followup-draft-x:hover { color: var(--c-danger); }
-.followup-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.followup-hint { flex: 1; min-width: 0; font-size: 11px; color: var(--c-text-muted); text-align: right; }
+.followup-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.followup-send { margin-left: auto; }
 .followup-file-input { display: none; }
+@media (max-width: 480px) {
+  .summary-followup { padding: 12px; }
+  .followup-head { gap: 6px; }
+  .followup-messages { max-height: clamp(200px, 38vh, 320px); }
+  .followup-actions { gap: 6px; }
+}
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }

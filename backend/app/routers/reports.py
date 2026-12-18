@@ -24,6 +24,7 @@ from app.routers.auth import (
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
 from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator
+from app.services.ai.mcp import get_mcp_clients
 from app.services.ai.followup import (
     FollowUpGenerator,
     MAX_ANSWER_CHARS,
@@ -877,15 +878,22 @@ async def followup_problem_summary(
         cid = ""
     messages.append(build_followup_user_message(q, attachments))
 
+    mcp_clients = get_mcp_clients()
     generator = FollowUpGenerator(
         cfg["api_url"], cfg["api_key"], cfg["model"],
         temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
+        mcp_clients=mcp_clients,
     )
     try:
-        answer = await generator.answer(messages)
+        answer, tool_calls = await generator.answer_with_tools(messages)
     except Exception as exc:
         logger.warning("深度根因分析追问失败: %s", exc)
-        hint = "；当前模型可能不支持图片输入，请更换支持视觉的模型或改用文本附件" if image_count else ""
+        hints = []
+        if image_count:
+            hints.append("当前模型可能不支持图片输入，请更换支持视觉的模型或改用文本附件")
+        if mcp_clients:
+            hints.append("当前模型可能不支持工具调用（tools），请更换支持 Function Calling 的模型")
+        hint = f"；{'；'.join(hints)}" if hints else ""
         raise HTTPException(status_code=502, detail=f"追问失败：{exc}{hint}")
     if not answer:
         raise HTTPException(status_code=502, detail="AI 未返回有效回答，请检查系统设置中的 AI 模型配置后重试")
@@ -896,4 +904,10 @@ async def followup_problem_summary(
     answer_html = AIAnalyzer(
         cfg["api_url"], cfg["api_key"], cfg["model"],
     )._markdown_to_html(answer)
-    return {"conversation_id": cid, "answer": answer, "html": answer_html}
+    return {
+        "conversation_id": cid,
+        "answer": answer,
+        "html": answer_html,
+        "tool_calls": tool_calls,
+        "mcp_available": bool(mcp_clients),
+    }

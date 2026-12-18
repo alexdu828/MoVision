@@ -56,12 +56,14 @@ def test_analyzer_runs_with_injected_provider():
 # ─── HTTP 层：线程内桩服务器（真实 socket，无外部依赖）──
 
 
-def _stub_server(response: dict, status: int = 200):
+def _stub_server(response: dict, status: int = 200, captured: list | None = None):
     """启动一次性 OpenAI 兼容桩服务器，返回 (base_url, 清理函数)。"""
 
     class _Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if captured is not None:
+                captured.append(json.loads(raw.decode("utf-8")))
             body = json.dumps(response).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -105,6 +107,34 @@ def test_thinking_model_empty_content_still_alive():
         assert message_has_output(msg)  # 判活通过
         # chat_completion 契约不变：仍返回 str（本例空串）
         assert asyncio.run(p.chat_completion([{"role": "user", "content": "回复 OK"}])) == ""
+    finally:
+        cleanup()
+
+
+def test_chat_completion_forwards_tools_and_tool_choice():
+    captured: list = []
+    url, cleanup = _stub_server(
+        {"choices": [{"message": {"role": "assistant", "content": "OK"}}]},
+        captured=captured,
+    )
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "mcp__zabbix__get_host_cpu",
+            "description": "查询 CPU",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }]
+    try:
+        p = OpenAICompatibleProvider(url, "k", "m", timeout=5)
+        msg = asyncio.run(p.chat_completion_message(
+            [{"role": "user", "content": "hi"}],
+            tools=tools,
+            tool_choice="auto",
+        ))
+        assert msg["content"] == "OK"
+        assert captured[0]["tools"] == tools
+        assert captured[0]["tool_choice"] == "auto"
     finally:
         cleanup()
 

@@ -138,10 +138,52 @@ class AIAnalyzer:
 
     # 允许 LLM 直接输出的安全 HTML 标签（其余标签一律转义，防 XSS）
     _ALLOWED_TAGS = {
-        "p", "br", "strong", "em", "b", "i", "code", "pre",
-        "ul", "ol", "li", "blockquote", "h3", "h4", "span",
+        "p", "br", "strong", "em", "b", "i", "code", "pre", "del",
+        "ul", "ol", "li", "blockquote", "h3", "h4", "hr", "span",
+        "table", "thead", "tbody", "tr", "th", "td",
     }
     _TAG_RE = re.compile(r'(</?[\w-]+(?:\s+[^>]*)?>)')
+
+    @staticmethod
+    def _split_table_row(line: str) -> list[str]:
+        """拆分 Markdown 表格行；兼容有/无首尾竖线与转义竖线 ``\\|``。"""
+        s = line.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if s.endswith("|") and not s.endswith(r"\|"):
+            s = s[:-1]
+        cells = re.split(r"(?<!\\)\|", s)
+        return [c.strip().replace(r"\|", "|") for c in cells]
+
+    @staticmethod
+    def _table_alignments(line: str) -> list[str] | None:
+        """表头分隔行 -> 各列对齐方式；不是合法分隔行返回 None。"""
+        if "|" not in line:
+            return None
+        cells = AIAnalyzer._split_table_row(line)
+        if not cells:
+            return None
+        aligns: list[str] = []
+        for cell in cells:
+            compact = cell.replace(" ", "")
+            if not re.fullmatch(r":?-+:?", compact):
+                return None
+            if compact.startswith(":") and compact.endswith(":"):
+                aligns.append("center")
+            elif compact.endswith(":"):
+                aligns.append("right")
+            else:
+                aligns.append("left")
+        return aligns
+
+    @classmethod
+    def _is_table_start(cls, lines: list[str], idx: int) -> bool:
+        if idx + 1 >= len(lines) or "|" not in lines[idx] or "|" not in lines[idx + 1]:
+            return False
+        aligns = cls._table_alignments(lines[idx + 1])
+        if not aligns:
+            return False
+        return len(aligns) == len(cls._split_table_row(lines[idx]))
 
     def _sanitize_tag(self, tag: str) -> str:
         """白名单标签保留（仅 class 属性），其余转义。"""
@@ -166,11 +208,21 @@ class AIAnalyzer:
         for idx, part in enumerate(parts):
             if idx % 2 == 1:  # 标签
                 out.append(self._sanitize_tag(part))
-            else:  # 纯文本：先转义，再 **加粗** / *斜体* / `代码`
+            else:  # 纯文本：先转义，再处理代码/加粗/删除线/斜体
                 esc = html.escape(part, quote=False)
+                codes: list[str] = []
+
+                def _stash_code(m: re.Match) -> str:
+                    codes.append(f"<code>{m.group(1)}</code>")
+                    return f"\x01{len(codes) - 1}\x02"
+
+                # 先保护行内代码，避免 `a*b*c` 被斜体规则误伤
+                esc = re.sub(r'`([^`]+?)`', _stash_code, esc)
                 esc = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', esc)
+                esc = re.sub(r'~~(.+?)~~', r'<del>\1</del>', esc)
                 esc = re.sub(r'(?<!\*)\*(?!\*)(.+?)\*(?!\*)', r'<em>\1</em>', esc)
-                esc = re.sub(r'`(.+?)`', r'<code>\1</code>', esc)
+                for cidx, code in enumerate(codes):
+                    esc = esc.replace(f"\x01{cidx}\x02", code)
                 out.append(esc)
         return "".join(out)
 
@@ -218,8 +270,53 @@ class AIAnalyzer:
                 out.append(f"<blockquote>{self._render_inline(stripped[1:].strip())}</blockquote>")
                 i += 1
                 continue
-            # 无序列表 - / *
-            um = re.match(r'^[-*]\s+(.*)$', raw)
+            # Markdown 表格（GFM）：表头 + 分隔行 + 数据行
+            if self._is_table_start(lines, i):
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
+                header = self._split_table_row(raw)
+                aligns = self._table_alignments(lines[i + 1]) or []
+                while len(aligns) < len(header):
+                    aligns.append("left")
+
+                def _cell(tag: str, value: str, align: str) -> str:
+                    cls = f' class="md-align-{align}"' if align in ("center", "right") else ""
+                    return f"<{tag}{cls}>{value}</{tag}>"
+
+                ths = "".join(
+                    _cell("th", self._render_inline(cell), align)
+                    for cell, align in zip(header, aligns)
+                )
+                out.append('<div class="md-table-wrap">')
+                out.append(f'<table class="ai-table"><thead><tr>{ths}</tr></thead><tbody>')
+                i += 2
+                while i < n:
+                    row_line = lines[i]
+                    row_stripped = row_line.strip()
+                    if (not row_stripped or "|" not in row_line
+                            or row_stripped.startswith(("#", "```", ">"))
+                            or re.match(r'^[-*+]\s+', row_line)
+                            or re.match(r'^\d+[.)]\s+', row_line)):
+                        break
+                    cells = self._split_table_row(row_line)[:len(header)]
+                    cells += [""] * (len(header) - len(cells))
+                    tds = "".join(
+                        _cell("td", self._render_inline(cell), align)
+                        for cell, align in zip(cells, aligns)
+                    )
+                    out.append(f"<tr>{tds}</tr>")
+                    i += 1
+                out.append("</tbody></table></div>")
+                continue
+            # 分隔线 --- / *** / ___
+            if re.fullmatch(r'([-*_])(?:\s*\1){2,}', stripped):
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
+                out.append("<hr>")
+                i += 1
+                continue
+            # 无序列表 - / * / +
+            um = re.match(r'^[-*+]\s+(.*)$', raw)
             if um:
                 if list_type != "ul":
                     if list_type:
@@ -229,8 +326,8 @@ class AIAnalyzer:
                 out.append(f"<li>{self._render_inline(um.group(1))}</li>")
                 i += 1
                 continue
-            # 有序列表 1.
-            om = re.match(r'^\d+\.\s+(.*)$', raw)
+            # 有序列表 1. / 1)
+            om = re.match(r'^\d+[.)]\s+(.*)$', raw)
             if om:
                 if list_type != "ol":
                     if list_type:
@@ -252,8 +349,9 @@ class AIAnalyzer:
             para = [raw]
             i += 1
             while (i < n and lines[i].strip() != ""
-                   and not lines[i].lstrip().startswith(("#", "-", "*", ">", "```"))
-                   and not re.match(r'^\d+\.\s', lines[i])):
+                   and not lines[i].lstrip().startswith(("#", "-", "*", "+", ">", "```", "|"))
+                   and not re.match(r'^\d+[.)]\s', lines[i])
+                   and not self._is_table_start(lines, i)):
                 para.append(lines[i].rstrip())
                 i += 1
             out.append(f"<p>{self._render_inline(' '.join(para))}</p>")

@@ -413,11 +413,24 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
   html?: string
 }
+export interface ProblemSummaryFollowupToolCall {
+  id: string
+  server: string
+  tool: string
+  arguments: unknown
+  result?: string
+  error?: string
+  duration_ms?: number
+}
 export interface ProblemSummaryFollowupResponse {
   conversation_id: string
   answer: string
   /** 后端将 Markdown 回答经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
   html?: string
+  /** 本轮 AI 调用 MCP 工具的记录（预留能力；未接入 MCP 服务时为空） */
+  tool_calls?: ProblemSummaryFollowupToolCall[]
+  /** 是否已注册可用 MCP 客户端 */
+  mcp_available?: boolean
 }
 export interface PatrolIssue {
   id: number

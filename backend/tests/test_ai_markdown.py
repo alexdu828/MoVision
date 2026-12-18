@@ -116,6 +116,92 @@ def test_list_closed_before_paragraph_and_code_block(analyzer):
     ) in html
 
 
+def test_markdown_table_renders_with_alignment_and_inline(analyzer):
+    md = (
+        "| 主机 | 指标 | 使用率 |\n"
+        "| :--- | :---: | ---: |\n"
+        "| db-master | **CPU** | 91.2% |\n"
+        "| `cache-01` | 内存 | 88% |"
+    )
+    html = analyzer._markdown_to_html(md)
+    assert '<div class="md-table-wrap">' in html
+    assert '<table class="ai-table"><thead><tr>' in html
+    assert "<th>主机</th>" in html
+    assert '<th class="md-align-center">指标</th>' in html
+    assert '<th class="md-align-right">使用率</th>' in html
+    assert "<td>db-master</td>" in html
+    assert '<td class="md-align-center"><strong>CPU</strong></td>' in html
+    assert '<td class="md-align-right">91.2%</td>' in html
+    assert "<td><code>cache-01</code></td>" in html
+    assert html.count("<tr>") == 3
+
+
+def test_markdown_table_without_outer_pipes_and_escaped_cell(analyzer):
+    md = (
+        "设备 | 状态\n"
+        "--- | ---\n"
+        "a\\|b | 正常"
+    )
+    html = analyzer._markdown_to_html(md)
+    assert '<table class="ai-table">' in html
+    assert "<td>a|b</td>" in html
+    assert "<td>正常</td>" in html
+
+
+def test_paragraph_before_table_and_list_before_table_close_properly(analyzer):
+    md = (
+        "先说明一下：\n"
+        "| 项 | 值 |\n"
+        "| --- | --- |\n"
+        "| A | 1 |\n\n"
+        "- 列表项\n"
+        "| 项 | 值 |\n"
+        "| --- | --- |\n"
+        "| B | 2 |"
+    )
+    html = analyzer._markdown_to_html(md)
+    assert "<p>先说明一下：</p>" in html
+    assert "<p>先说明一下： | 项 | 值 |" not in html
+    assert "</ul>\n<div class=\"md-table-wrap\">" in html
+    assert html.count('<table class="ai-table">') == 2
+
+
+def test_malformed_table_falls_back_to_paragraph(analyzer):
+    md = "| 不是表格 | 缺分隔行 |\n| 普通文本 | x |"
+    html = analyzer._markdown_to_html(md)
+    assert "<table" not in html
+    assert "<p>" in html
+
+
+def test_table_cell_html_is_escaped_and_table_tags_whitelisted(analyzer):
+    html = analyzer._markdown_to_html(
+        "| 名称 |\n| --- |\n| <script>alert(1)</script> |\n"
+        "<table class=\"evil\" onclick=\"x\"><tr><td>ok</td></tr></table>"
+    )
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<script>" not in html
+    # 白名单允许 table 标签但丢弃 onclick，仅保留 class
+    assert '<table class="evil">' in html
+    assert "onclick" not in html
+
+
+def test_extra_markdown_features(analyzer):
+    html = analyzer._markdown_to_html(
+        "+ 项一\n+ 项二\n\n"
+        "1) 步骤一\n2) 步骤二\n\n"
+        "---\n\n"
+        "~~删除~~ 与 `a*b*c`"
+    )
+    assert '<ul class="ai-list">' in html
+    assert "<li>项一</li>" in html
+    assert '<ol class="ai-list">' in html
+    assert "<li>步骤一</li>" in html
+    assert "<hr>" in html
+    assert "<del>删除</del>" in html
+    assert "<code>a*b*c</code>" in html
+    assert "<em>" not in html
+
+
 def test_code_block_escaped(analyzer):
     html = analyzer._markdown_to_html("```\nrm -rf <dir>\n```")
     assert "<pre><code>" in html

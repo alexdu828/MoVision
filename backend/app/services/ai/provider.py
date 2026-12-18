@@ -83,6 +83,10 @@ class OpenAICompatibleProvider(AIProvider):
             payload["max_tokens"] = opts["max_tokens"]
         if opts.get("response_format") is not None:
             payload["response_format"] = opts["response_format"]
+        if opts.get("tools") is not None:
+            payload["tools"] = opts["tools"]
+        if opts.get("tool_choice") is not None:
+            payload["tool_choice"] = opts["tool_choice"]
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(self.api_url, json=payload, headers=headers)

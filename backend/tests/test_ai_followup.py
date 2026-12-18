@@ -10,6 +10,7 @@ from starlette.datastructures import Headers
 
 from app.routers import reports as reports_router
 from app.services.ai import followup
+from app.services.ai.mcp import clear_mcp_clients
 
 CFG = {
     "api_url": "http://ai.test/v1",
@@ -33,8 +34,10 @@ CONTEXT = {
 @pytest.fixture(autouse=True)
 def _clean_followup_sessions():
     followup.clear_followup_sessions()
+    clear_mcp_clients()
     yield
     followup.clear_followup_sessions()
+    clear_mcp_clients()
 
 
 def _upload(name: str, data: bytes, content_type: str) -> UploadFile:
@@ -45,21 +48,28 @@ def _upload(name: str, data: bytes, content_type: str) -> UploadFile:
     )
 
 
-def _patch_generator(monkeypatch, answer="## 判断\n\n- 倾向 **固件降频**", error=None):
+def _patch_generator(monkeypatch, answer="## 判断\n\n- 倾向 **固件降频**", error=None,
+                     tool_calls=None, mcp_clients=None, captured=None):
     calls = []
 
     class FakeGenerator:
         def __init__(self, *args, **kwargs):
-            pass
+            if captured is not None:
+                captured.append(kwargs)
 
-        async def answer(self, messages):
+        async def answer_with_tools(self, messages):
             calls.append(list(messages))
             if error:
                 raise RuntimeError(error)
-            return answer
+            return answer, list(tool_calls or [])
+
+        async def answer(self, messages):
+            text, _ = await self.answer_with_tools(messages)
+            return text
 
     monkeypatch.setattr(reports_router, "FollowUpGenerator", FakeGenerator)
     monkeypatch.setattr(reports_router, "_load_ai_config", lambda db: CFG)
+    monkeypatch.setattr(reports_router, "get_mcp_clients", lambda: list(mcp_clients or []))
     return calls
 
 
@@ -95,6 +105,8 @@ def test_followup_sends_report_image_and_text_attachment(monkeypatch):
     assert res["answer"].startswith("## 判断")
     assert "<h3>判断</h3>" in res["html"]
     assert "<strong>固件降频</strong>" in res["html"]
+    assert res["tool_calls"] == []
+    assert res["mcp_available"] is False
 
     messages = calls[0]
     assert messages[0]["role"] == "system"
@@ -165,6 +177,33 @@ def test_followup_isolates_conversation_by_owner(monkeypatch):
     assert second["conversation_id"] != first["conversation_id"]
     bob_messages = calls[-1]
     assert [m["role"] for m in bob_messages] == ["system", "user"]
+
+
+def test_followup_passes_registered_mcp_clients_and_returns_tool_calls(monkeypatch):
+    client = object()
+    captured = []
+    records = [{
+        "id": "call_1", "server": "zabbix", "tool": "get_host_cpu",
+        "arguments": {"host": "db-master"}, "result": "91.2%", "error": "", "duration_ms": 12,
+    }]
+    _patch_generator(
+        monkeypatch, tool_calls=records, mcp_clients=[client], captured=captured,
+    )
+    res = _call()
+    assert res["mcp_available"] is True
+    assert res["tool_calls"] == records
+    assert captured[0]["mcp_clients"] == [client]
+
+
+def test_followup_provider_error_mentions_vision_and_tools(monkeypatch):
+    _patch_generator(
+        monkeypatch, error="tools not supported", mcp_clients=[object()],
+    )
+    with pytest.raises(HTTPException) as exc:
+        _call(files=[_upload("shot.png", PNG_BYTES, "image/png")])
+    assert exc.value.status_code == 502
+    assert "视觉" in exc.value.detail
+    assert "工具调用" in exc.value.detail
 
 
 def test_followup_provider_error_mentions_vision_for_images(monkeypatch):

@@ -188,7 +188,8 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "直接输出 Markdown 报告正文，不要输出 JSON，不要用 Markdown 代码块包裹，不要输出解释文字或开场白。"
         "第一行必须严格输出 `风险等级：<等级>`，其中 <等级> 只能是 low、medium、high、critical 之一"
         "（例如：风险等级：high），然后空一行，再输出报告正文。\n"
-        "报告正文使用标准 Markdown 语法（## 二级标题、- 无序列表、1. 有序列表、**加粗**、`代码`），"
+        "报告正文使用标准 Markdown 语法（## 二级标题、- 无序列表、1. 有序列表、**加粗**、`代码`、"
+        "需要对比多个对象或指标时使用 Markdown 表格），"
         "严格按以下五个章节组织：\n"
         "## 一、故障概览\n（3-4 句话说明整体态势、主要矛盾与风险等级判断依据）\n"
         "## 二、故障链分析\n（用有序列表归纳 2-4 条主要故障链；每条按“根因 → 传导路径 → 影响面”描述，"
@@ -331,10 +332,11 @@ def _normalize_markdown(md: str) -> str:
         m = re.match(r'^\s*\*\*([一二三四五六七八九十0-9]+[、.].*?)\*\*\s*$', line)
         if m:
             line = f"## {m.group(1)}"
-        # 列表符后补空格：-根因 / 1、动作 / 1.动作
-        line = re.sub(r'^(\s*)[-*+](?=\S)', r'\1- ', line)
-        line = re.sub(r'^(\s*)(\d+)[、)](?=\S)', r'\1\2. ', line)
-        line = re.sub(r'^(\s*)(\d+)\.(?=[^\d\s])', r'\1\2. ', line)
+        # 列表符后补空格：-根因 / 1、动作 / 1.动作（跳过表格行，避免破坏 | --- | 分隔行）
+        if "|" not in line:
+            line = re.sub(r'^(\s*)[-*+](?=\S)', r'\1- ', line)
+            line = re.sub(r'^(\s*)(\d+)[、)](?=\S)', r'\1\2. ', line)
+            line = re.sub(r'^(\s*)(\d+)\.(?=[^\d\s])', r'\1\2. ', line)
         lines.append(line)
     return "\n".join(lines).strip()
 

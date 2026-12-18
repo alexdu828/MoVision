@@ -2,7 +2,7 @@
   <div class="page-container">
     <PageHeader title="系统设置" />
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="系统级配置：Zabbix 系统凭据、显示设置、全局报告调度、通知渠道与 AI 分析。各分页填写后需点击对应「保存」按钮才会落库，保存后即时生效。" />
+      title="系统级配置：Zabbix 系统凭据、显示设置、全局报告调度、通知渠道、AI 分析与 MCP 服务。各分页填写后需点击对应「保存」按钮才会落库，保存后即时生效。" />
 
     <el-tabs v-model="activeTab" class="settings-tabs">
       <!-- ⚙ 系统配置 -->
@@ -290,16 +290,22 @@
           </div>
         </el-form>
       </el-tab-pane>
+
+      <!-- 🔌 MCP 服务 -->
+      <el-tab-pane name="mcp"><template #label><el-icon><Connection /></el-icon> MCP 配置</template>
+        <McpSettingsPanel v-if="activeTab === 'mcp'" />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { Setting, Lock, Bell, MagicStick, UploadFilled } from '@element-plus/icons-vue'
+import { Setting, Lock, Bell, MagicStick, UploadFilled, Connection } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRawFile } from 'element-plus'
 import http from '@/api/http'
 import { isTestResult, type TestResult } from './SetupWizard.vue'
+import McpSettingsPanel from '@/components/McpSettingsPanel.vue'
 
 interface LoginLogRow {
   id: number

@@ -482,6 +482,51 @@ export interface ReportPlan {
   group_name?: string | null
 }
 
+/** MCP 服务配置（设置页） */
+export type MCPTransport = 'stdio' | 'http' | 'sse'
+
+export interface MCPServer {
+  id: number
+  name: string
+  description: string
+  enabled: boolean
+  transport: MCPTransport
+  command: string
+  args: string[]
+  url: string
+  headers: Record<string, string>
+  env: Record<string, string>
+  timeout: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface MCPServerPayload {
+  name: string
+  description?: string
+  enabled: boolean
+  transport: MCPTransport
+  command?: string
+  args?: string[]
+  url?: string
+  headers?: Record<string, string>
+  env?: Record<string, string>
+  timeout: number
+}
+
+export interface MCPToolPreview {
+  name: string
+  description: string
+  openai_name: string
+}
+
+export interface MCPTestResult {
+  success: boolean
+  message: string
+  tools: MCPToolPreview[]
+  duration_ms: number
+}
+
 /** 任务创建/更新载荷（chain 任务 template_ids=[]、chain_id 必填；periods 传入即整体替换） */
 export interface ReportPlanForm {
   name: string

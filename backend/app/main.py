@@ -74,6 +74,22 @@ def _encrypt_existing_secrets() -> None:
         logger.error("敏感配置存量加密失败: %s", e)
 
 
+def _load_mcp_clients() -> None:
+    """启动时把已启用的 MCP 服务配置注册到进程内注册表。"""
+    try:
+        from app.database import SessionLocal
+        from app.services.ai.mcp_settings import sync_mcp_clients
+        db = SessionLocal()
+        try:
+            clients = sync_mcp_clients(db)
+            if clients:
+                logger.info("已加载 %d 个启用的 MCP 服务", len(clients))
+        finally:
+            db.close()
+    except Exception as e:
+        logger.error("加载 MCP 服务配置失败（设置页保存后仍会刷新）: %s", e)
+
+
 def _reconcile_orphan_tasks() -> None:
     """M6：启动时把上次进程遗留的 RUNNING 任务收口为 FAILED。
 
@@ -122,6 +138,7 @@ async def lifespan(app: FastAPI):
     _seed_admin()
     _encrypt_existing_secrets()
     _cleanup_old_audit_logs()
+    _load_mcp_clients()
     _reconcile_orphan_tasks()
     # 启动定时任务调度器并加载已启用的计划
     try:

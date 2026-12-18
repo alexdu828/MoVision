@@ -108,6 +108,13 @@ def clear_mcp_clients() -> None:
     _CLIENTS.clear()
 
 
+def replace_mcp_clients(clients: list[MCPClient]) -> None:
+    """整体替换注册表（设置页保存/启停/启动加载时使用，确保配置即时生效）。"""
+    _CLIENTS.clear()
+    for client in clients:
+        register_mcp_client(client)
+
+
 def get_mcp_clients() -> list[MCPClient]:
     """返回当前已注册的 MCP 客户端副本；默认空列表。"""
     return list(_CLIENTS)

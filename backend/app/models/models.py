@@ -500,3 +500,26 @@ class AICallLog(Base):
     duration_ms = Column(Integer, nullable=False, default=0, comment="耗时毫秒")
     degrade_reason = Column(String(500), nullable=False, default="", comment="降级/失败原因")
     created_at = Column(DateTime, default=datetime.now, index=True, comment="调用时间")
+
+class MCPServer(Base):
+    """MCP 服务配置（设置页维护，持久化后供追问链路动态注册工具客户端）。"""
+    __tablename__ = "patrol_mcp_servers"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_patrol_mcp_servers_name"),
+        {"schema": "public", "comment": "MCP 服务配置"},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False, comment="服务标识（工具名前缀）")
+    description = Column(String(500), nullable=False, default="", comment="说明")
+    enabled = Column(Boolean, nullable=False, default=True, server_default="true", comment="是否启用")
+    transport = Column(String(20), nullable=False, default="stdio", comment="stdio/http/sse")
+    command = Column(String(1000), nullable=False, default="", comment="stdio 启动命令")
+    args = Column(JSON, nullable=False, default=list, comment="stdio 启动参数")
+    url = Column(String(2000), nullable=False, default="", comment="http/sse 服务地址")
+    # headers/env 整体加密后落库（secret_box），避免鉴权信息明文存储
+    headers_enc = Column(Text, nullable=False, default="", comment="加密 JSON：HTTP 请求头")
+    env_enc = Column(Text, nullable=False, default="", comment="加密 JSON：stdio 环境变量")
+    timeout = Column(Integer, nullable=False, default=30, server_default="30", comment="连接/调用超时（秒）")
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)

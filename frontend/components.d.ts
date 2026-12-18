@@ -54,6 +54,7 @@ declare module 'vue' {
     ElTimeSelect: typeof import('element-plus/es')['ElTimeSelect']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElUpload: typeof import('element-plus/es')['ElUpload']
+    McpSettingsPanel: typeof import('./src/components/McpSettingsPanel.vue')['default']
     PageHeader: typeof import('./src/components/PageHeader.vue')['default']
     PlanTasksTable: typeof import('./src/components/PlanTasksTable.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']

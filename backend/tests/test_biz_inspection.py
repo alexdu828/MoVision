@@ -1,11 +1,11 @@
-"""P2 业务巡检单元测试：执行引擎 + chain 计划报告管线。
+"""业务巡检与业务链报告测试（统一主机+监控项+健康触发器节点模型）。
 
-内存 SQLite（ATTACH public，与 test_plan_report/test_biz_api 一致）+ 桩 Zabbix，
-不触真实网络/AI/SMTP。覆盖：
-- run_business_inspection：任务归属、设备节点逐模板执行（node_id 归属）、
-  应用节点实时触发器判级、单节点失败隔离、凭据失败落 FAILED、空链无数据；
-- chain 计划报告：手动执行+渲染（判定条/节点明细/根因路径/影响面）、
-  根因传导、调度复用窗口任务、判重与手动覆盖、AI 静态降级、链删除跳过。
+覆盖：
+- run_business_inspection：任务归属、监控项明细由所选触发器判级、
+  未覆盖触发器额外落结果、同主机多节点隔离、单节点失败隔离、
+  凭据失败 FAILED、空链无数据；
+- chain 计划报告：手动/调度现场执行、渲染（判定条/节点明细/根因路径/影响面）、
+  根因传导、判重与手动覆盖、AI 静态降级、链删除跳过、业务画布与报告同状态。
 """
 
 import asyncio
@@ -21,7 +21,6 @@ from app.models.models import (
     InspectionTemplate, ReportPlan, Severity, SystemSetting, TaskStatus,
 )
 from app.services import biz_inspection_service as bis
-from app.services import plan_report_service as prs
 from app.services.plan_report_service import generate_plan_report
 
 
@@ -46,7 +45,23 @@ def db():
 
 
 CPU_KEY = "system.cpu.util[,user]"
-APP_KEY = "net.tcp.listen[8080]"
+MEM_KEY = "vm.memory.size[pused]"
+DISK_KEY = "vfs.fs.size[/,pused]"
+SVC_KEY = "net.tcp.listen[8080]"
+
+M_CPU = {"itemid": "1001", "key_": CPU_KEY, "name": "CPU 使用率", "unit": "%"}
+M_MEM = {"itemid": "1002", "key_": MEM_KEY, "name": "内存使用率", "unit": "%"}
+M_DISK = {"itemid": "1003", "key_": DISK_KEY, "name": "磁盘使用率", "unit": "%"}
+M_SVC = {"itemid": "2001", "key_": SVC_KEY, "name": "端口监听", "unit": ""}
+
+T_CPU = {"triggerid": "9001", "description": "CPU 过高", "priority": 4,
+         "itemids": ["1001"]}
+T_MEM = {"triggerid": "9002", "description": "内存过高", "priority": 3,
+         "itemids": ["1002"]}
+T_DISK = {"triggerid": "9003", "description": "磁盘过高", "priority": 4,
+          "itemids": ["1003"]}
+T_SVC = {"triggerid": "9004", "description": "端口异常", "priority": 4,
+         "itemids": ["2001"]}
 
 
 def _run(coro):
@@ -60,11 +75,9 @@ def _mk_chain(db, name="支付服务", root_ids=None):
     return c
 
 
-def _mk_node(db, chain, name, node_type="device", host_id=None, host_name="",
-             template_ids=None, app_items=None):
-    n = BizNode(chain_id=chain.id, name=name, node_type=node_type,
-                host_id=host_id, host_name=host_name,
-                template_ids=template_ids or [], app_items=app_items or [])
+def _mk_node(db, chain, name, host_id=10, host_name="", metrics=None, triggers=None):
+    n = BizNode(chain_id=chain.id, name=name, host_id=host_id, host_name=host_name,
+                metrics=metrics or [], triggers=triggers or [])
     db.add(n)
     db.commit()
     return n
@@ -105,8 +118,8 @@ class FakeZabbix:
     """桩 Zabbix JSON-RPC：host.get / item.get / trigger.get / problem.get。"""
 
     def __init__(self, hosts=None, items=None, triggers=None, problems=None):
-        self.hosts = hosts or {}          # {hostid: host dict}
-        self.items = items or {}          # {hostid: [item dict]}
+        self.hosts = hosts or {}
+        self.items = items or {}
         self.triggers = triggers or []
         self.problems = problems or []
         self._auth_token = "fake-token"
@@ -128,52 +141,90 @@ class FakeZabbix:
         if method == "item.get":
             hid = int(params.get("hostids", [0])[0])
             items = self.items.get(hid, [])
-            flt = (params.get("filter") or {}).get("key_")
-            if flt:
-                items = [i for i in items if i.get("key_") in flt]
+            keys = (params.get("filter") or {}).get("key_")
+            if keys:
+                items = [i for i in items if i.get("key_") in keys]
             return items
         if method == "trigger.get":
-            return self.triggers
+            ids = set(params.get("triggerids") or [])
+            out = []
+            for t in self.triggers:
+                if ids and str(t.get("triggerid")) not in ids:
+                    continue
+                t2 = dict(t)
+                t2["items"] = [{"itemid": x} for x in (t.get("itemids") or [])]
+                out.append(t2)
+            return out
         if method == "problem.get":
-            return self.problems
+            ids = set(params.get("objectids") or [])
+            return [p for p in self.problems
+                    if not ids or str(p.get("objectid")) in ids]
         return []
 
 
 @pytest.fixture()
 def fake_zx(monkeypatch):
-    """默认桩：主机 10（db-01，CPU 95 → critical）+ 主机 20（app-01，端口触发器告警）。"""
+    """默认桩：主机 10（db-01）与 20（app-01），setup() 可配置触发器状态。"""
     fake = FakeZabbix(
-        hosts={10: {"hostid": "10", "host": "db-01", "name": "db-01",
-                    "interfaces": [{"ip": "10.0.0.10"}]}},
-        items={
-            10: [{"itemid": "1001", "hostid": "10", "key_": CPU_KEY,
-                  "name": "CPU utilization", "lastvalue": "95", "units": "%"}],
-            20: [{"itemid": "2001", "hostid": "20", "key_": APP_KEY,
-                  "name": "端口监听", "lastvalue": "1", "units": ""}],
+        hosts={
+            10: {"hostid": "10", "host": "db-01", "name": "db-01",
+                 "interfaces": [{"ip": "10.0.0.10"}]},
+            20: {"hostid": "20", "host": "app-01", "name": "app-01",
+                 "interfaces": [{"ip": "10.0.0.20"}]},
         },
-        triggers=[{"triggerid": "9001", "value": "1", "priority": "4",
-                   "items": [{"itemid": "2001"}]}],
-        problems=[{"objectid": "9001", "severity": 4}],
+        items={
+            10: [
+                {"itemid": "1001", "hostid": "10", "key_": CPU_KEY,
+                 "name": "CPU utilization", "lastvalue": "95", "units": "%"},
+                {"itemid": "1002", "hostid": "10", "key_": MEM_KEY,
+                 "name": "Memory", "lastvalue": "50", "units": "%"},
+                {"itemid": "1003", "hostid": "10", "key_": DISK_KEY,
+                 "name": "Disk", "lastvalue": "95", "units": "%"},
+            ],
+            20: [
+                {"itemid": "2001", "hostid": "20", "key_": SVC_KEY,
+                 "name": "端口监听", "lastvalue": "1", "units": ""},
+            ],
+        },
+        triggers=[
+            {"triggerid": "9001", "value": "0", "priority": "4",
+             "itemids": ["1001"]},
+            {"triggerid": "9002", "value": "0", "priority": "3",
+             "itemids": ["1002"]},
+            {"triggerid": "9003", "value": "0", "priority": "4",
+             "itemids": ["1003"]},
+            {"triggerid": "9004", "value": "0", "priority": "4",
+             "itemids": ["2001"]},
+        ],
+        problems=[],
     )
 
     async def factory(user=None):
         return fake
 
     monkeypatch.setattr(bis, "get_zabbix_client", factory)
-    # 服务内部裸建 ZabbixClient 也走桩（不触真实网络）
     monkeypatch.setattr(bis, "ZabbixClient", lambda **kw: fake)
     return fake
 
 
+def _set_trigger(fake: FakeZabbix, triggerid: str, value: str = "1",
+                 severity: int | None = None):
+    for t in fake.triggers:
+        if t["triggerid"] == triggerid:
+            t["value"] = value
+            if value == "1" and severity is not None:
+                fake.problems = [p for p in fake.problems
+                                 if str(p.get("objectid")) != triggerid]
+                fake.problems.append({"objectid": triggerid, "severity": severity})
+
+
 def _two_node_chain(db):
-    """支付应用(20) 强依赖 数据库主机(10, 模板1)；根=应用节点。"""
-    _mk_tpl(db, 1)
+    """支付应用(20) 强依赖 数据库主机(10)；根=应用节点。"""
     chain = _mk_chain(db)
     dev = _mk_node(db, chain, "数据库主机", host_id=10, host_name="db-01",
-                   template_ids=[1])
-    app = _mk_node(db, chain, "支付应用", node_type="application",
-                   host_id=20, host_name="app-01",
-                   app_items=[{"itemid": "2001", "key_": APP_KEY, "name": "端口监听"}])
+                   metrics=[dict(M_DISK)], triggers=[dict(T_DISK)])
+    app = _mk_node(db, chain, "支付应用", host_id=20, host_name="app-01",
+                   metrics=[dict(M_SVC)], triggers=[dict(T_SVC)])
     _mk_edge(db, chain, app, dev)
     chain.root_node_ids = [app.id]
     db.commit()
@@ -183,6 +234,8 @@ def _two_node_chain(db):
 # ─── 业务巡检执行 ───────────────────────────────────────
 
 def test_run_business_inspection_task_and_node_results(db, fake_zx):
+    _set_trigger(fake_zx, "9003", "1", 4)
+    _set_trigger(fake_zx, "9004", "1", 4)
     chain, dev, app = _two_node_chain(db)
     task = _run(bis.run_business_inspection(db, chain))
     assert task.scope == "business" and task.chain_id == chain.id
@@ -193,85 +246,77 @@ def test_run_business_inspection_task_and_node_results(db, fake_zx):
     rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
     assert len(rs) == 2
     dev_r = next(r for r in rs if r.node_id == dev.id)
-    assert dev_r.host_id == 10 and dev_r.check_type == "cpu_usage"
-    assert dev_r.item_key == CPU_KEY and dev_r.severity == Severity.CRITICAL  # 95 > 90
+    assert dev_r.host_id == 10 and dev_r.check_type == "zabbix_item"
+    assert dev_r.check_name == "磁盘使用率" and dev_r.item_key == DISK_KEY
+    assert dev_r.severity == Severity.CRITICAL and dev_r.current_value == "95"
     app_r = next(r for r in rs if r.node_id == app.id)
-    assert app_r.check_type == "app_item" and app_r.item_key == APP_KEY
     assert app_r.host_id == 20 and app_r.item_id == 2001
+    assert app_r.check_type == "zabbix_item" and app_r.item_key == SVC_KEY
     assert app_r.severity == Severity.CRITICAL and app_r.current_value == "1"
 
-    # 汇总统计：2 主机 2 检查，全 critical → 0 分
     assert task.total_hosts == 2 and task.total_checks == 2
     assert task.critical_count == 2 and task.overall_score == 0
 
 
-def test_run_device_node_multiple_templates(db, fake_zx):
-    _mk_tpl(db, 1)
-    t2 = InspectionTemplate(id=2, name="内存模板", host_group_ids=[1], checks=[{
-        "type": "memory_usage", "name": "内存使用率",
-        "item_key": "vm.memory.size[pused]",
-        "warning": {"operator": "gt", "value": 80}, "enabled": True,
-    }])
-    db.add(t2)
-    fake_zx.items[10].append({"itemid": "1002", "hostid": "10",
-                              "key_": "vm.memory.size[pused]", "name": "内存",
-                              "lastvalue": "50", "units": "%"})
-    db.commit()
+def test_run_node_metrics_graded_by_selected_triggers(db, fake_zx):
+    """同一节点的多个监控项：各自按关联触发器判级，未覆盖指标为 unknown。"""
+    _set_trigger(fake_zx, "9002", "1", 2)
     chain = _mk_chain(db)
-    dev = _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
-                   template_ids=[1, 2])
+    node = _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+                    metrics=[dict(M_CPU), dict(M_MEM), dict(M_DISK)],
+                    triggers=[dict(T_CPU), dict(T_MEM)])
     task = _run(bis.run_business_inspection(db, chain))
     rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
-    assert len(rs) == 2 and all(r.node_id == dev.id for r in rs)
-    mem = next(r for r in rs if r.check_type == "memory_usage")
-    assert mem.severity == Severity.HEALTHY
+    assert len(rs) == 3 and all(r.node_id == node.id for r in rs)
+    by_key = {r.item_key: r for r in rs}
+    assert by_key[CPU_KEY].severity == Severity.HEALTHY
+    assert by_key[MEM_KEY].severity == Severity.WARNING
+    assert by_key[DISK_KEY].severity == Severity.UNKNOWN
 
 
-def test_run_app_node_no_trigger_unknown(db, fake_zx):
-    """无触发器覆盖的监控项 = unknown（无监控≠正常）。"""
+def test_run_uncovered_trigger_extra_result(db, fake_zx):
+    """未被任何所选监控项覆盖的触发器额外落 zabbix_trigger 结果。"""
+    _set_trigger(fake_zx, "9003", "1", 4)  # 磁盘触发器 item 1103 不在 metrics
     chain = _mk_chain(db)
-    _mk_node(db, chain, "应用", node_type="application", host_id=20,
-             app_items=[{"itemid": "2999", "key_": "no.trigger.key", "name": "无触发器"}])
-    fake_zx.triggers = []
-    fake_zx.problems = []
+    node = _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+                    metrics=[dict(M_CPU)], triggers=[dict(T_CPU), dict(T_DISK)])
     task = _run(bis.run_business_inspection(db, chain))
     rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
-    assert len(rs) == 1 and rs[0].severity == Severity.UNKNOWN
-    assert task.status == TaskStatus.COMPLETED
+    assert len(rs) == 2 and all(r.node_id == node.id for r in rs)
+    item_r = next(r for r in rs if r.check_type == "zabbix_item")
+    trig_r = next(r for r in rs if r.check_type == "zabbix_trigger")
+    assert item_r.item_key == CPU_KEY and item_r.severity == Severity.HEALTHY
+    assert trig_r.check_name == "磁盘过高" and trig_r.severity == Severity.CRITICAL
+
+
+def test_run_same_host_multiple_nodes_isolated(db, fake_zx):
+    _set_trigger(fake_zx, "9001", "1", 4)
+    chain = _mk_chain(db)
+    a = _mk_node(db, chain, "CPU节点", host_id=10, host_name="db-01",
+                 metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
+    b = _mk_node(db, chain, "内存节点", host_id=10, host_name="db-01",
+                 metrics=[dict(M_MEM)], triggers=[dict(T_MEM)])
+    task = _run(bis.run_business_inspection(db, chain))
+    rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
+    by_node = {r.node_id: r for r in rs}
+    assert by_node[a.id].severity == Severity.CRITICAL
+    assert by_node[b.id].severity == Severity.HEALTHY
 
 
 def test_run_node_failure_isolated(db, fake_zx, monkeypatch):
-    """单节点失败不拖垮整链：坏节点跳过，其余节点结果照常落库。"""
     chain, dev, app = _two_node_chain(db)
-    orig = bis._run_app_node
+    orig = bis._run_node
 
     async def boom(node, *a, **kw):
-        if node.node_type == "application":
+        if node.id == app.id:
             raise RuntimeError("app node boom")
         return await orig(node, *a, **kw)
 
-    monkeypatch.setattr(bis, "_run_app_node", boom)
+    monkeypatch.setattr(bis, "_run_node", boom)
     task = _run(bis.run_business_inspection(db, chain))
     assert task.status == TaskStatus.COMPLETED
     rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
     assert len(rs) == 1 and rs[0].node_id == dev.id
-
-
-def test_run_template_failure_isolated(db, fake_zx, monkeypatch):
-    """设备节点单模板执行异常隔离：其余模板结果保留。"""
-    _mk_tpl(db, 1)
-    _mk_tpl(db, 2, name="模板2")
-    chain = _mk_chain(db)
-    dev = _mk_node(db, chain, "数据库", host_id=10, template_ids=[1, 2])
-
-    async def flaky(self, host, checks, *a, **kw):
-        if any(c.get("type") == "cpu_usage" for c in checks):
-            raise RuntimeError("template boom")
-        return []
-
-    monkeypatch.setattr(bis.InspectionEngine, "_check_single_host", flaky)
-    task = _run(bis.run_business_inspection(db, chain))
-    assert task.status == TaskStatus.COMPLETED and task.total_checks == 0
 
 
 def test_run_credentials_failure_marks_failed(db, monkeypatch):
@@ -311,7 +356,7 @@ def test_chain_plan_failed_inspection_skips_report_and_keeps_existing(db, fake_z
               .filter(InspectionTask.scope == "business")
               .order_by(InspectionTask.id.desc()).first())
     assert failed.status == TaskStatus.FAILED and failed.plan_id == plan.id
-    assert len(alerts) == 1          # 仅巡检服务失败提醒，报告管线不重复发送
+    assert len(alerts) == 1
     db.expire_all()
     remain = db.query(DigestReport).filter(DigestReport.plan_id == plan.id).all()
     assert [x.id for x in remain] == [old.id]
@@ -325,49 +370,27 @@ def test_run_empty_chain_no_data(db, fake_zx):
 
 
 def test_run_missing_host_isolated(db, fake_zx):
-    """绑定主机不存在：节点隔离，任务仍完成（无数据）。"""
-    _mk_tpl(db, 1)
     chain = _mk_chain(db)
-    _mk_node(db, chain, "幽灵主机", host_id=999, template_ids=[1])
+    _mk_node(db, chain, "幽灵主机", host_id=999, host_name="ghost",
+             metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
     task = _run(bis.run_business_inspection(db, chain))
     assert task.status == TaskStatus.COMPLETED and task.total_checks == 0
 
 
 # ─── chain 计划报告 ─────────────────────────────────────
 
-def _biz_task(db, chain, finished, results_spec):
-    """直接造一条 completed business 任务（调度复用路径用）。"""
-    t = InspectionTask(template_id=None, template_name=chain.name, scope="business",
-                       chain_id=chain.id, status=TaskStatus.COMPLETED,
-                       trigger_type="manual", started_at=finished - timedelta(minutes=1),
-                       finished_at=finished, total_hosts=len(results_spec),
-                       total_checks=len(results_spec))
-    db.add(t)
-    db.flush()
-    for node, host_id, sev, key in results_spec:
-        db.add(InspectionResult(task_id=t.id, node_id=node.id, host_id=host_id,
-                                host_name=node.host_name or f"host{host_id}",
-                                check_type="cpu_usage", check_name="检查",
-                                item_key=key, severity=sev, current_value="1"))
-    db.commit()
-    return t
-
-
 def test_chain_report_manual_executes_and_renders(db, fake_zx):
+    _set_trigger(fake_zx, "9003", "1", 4)  # DB critical；应用自身 healthy
     chain, dev, app = _two_node_chain(db)
-    fake_zx.triggers[0]["value"] = "0"                # 应用自身健康，故障来自下游
-    fake_zx.problems = []
     plan = _mk_plan(db, chain)
     now = datetime(2026, 9, 8, 18, 30)
     d = _run(generate_plan_report(db, plan, now=now, manual=True))
     assert d is not None and d.plan_id == plan.id and d.biz_date == date(2026, 9, 8)
     assert d.status == "success"
 
-    # 手动触发内联执行了一次业务巡检
     tasks = db.query(InspectionTask).filter(InspectionTask.scope == "business").all()
     assert len(tasks) == 1 and tasks[0].chain_id == chain.id
 
-    # 根因传导：db critical → 强依赖应用 critical；服务分取路径短板 0
     assert d.overall_avg_score == 0
     assert d.total_issues == 1 and d.total_hosts == 2
     html = d.report_html
@@ -376,46 +399,49 @@ def test_chain_report_manual_executes_and_renders(db, fake_zx):
     assert "节点明细" in html and "数据库主机" in html and "支付应用" in html
     assert "根因路径" in html and "传导路径：支付应用 → 数据库主机" in html
     assert "影响面" in html
-    # AI 未启用 → 静态降级
     assert "AI 分析暂不可用" in d.ai_overview
-    # 节点状态快照落 trend_json
     assert {r["node_id"] for r in d.trend_json} == {dev.id, app.id}
     assert all(r["status"] == "critical" for r in d.trend_json)
     assert d.notify_snapshot == []
+    assert "业务巡检任务 #" not in html
 
 
 def test_chain_report_impact_shared_hosts(db, fake_zx):
-    """影响面：其他链绑定相同主机 → 报告列出链名。"""
+    """影响面：其他链绑定相同主机 → 报告列出链名与主机名。"""
     chain, dev, app = _two_node_chain(db)
     other = _mk_chain(db, name="清算服务")
-    _mk_node(db, other, "清算库", host_id=10, host_name="db-01")
+    _mk_node(db, other, "清算库", host_id=10, host_name="db-01",
+             metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
     plan = _mk_plan(db, chain)
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
     assert "清算服务" in d.report_html
-    assert "清算服务" in d.ai_overview      # 降级文案含影响面
+    assert "db-01" in d.report_html
+    assert "清算服务" in d.ai_overview
 
 
 def test_chain_report_scheduled_executes_fresh_task(db, fake_zx):
-    """调度触发：不复用窗口旧任务，现场执行业务巡检形成当前快照并标注口径。"""
+    """调度触发：现场执行业务巡检形成当前快照，不复用窗口旧任务。"""
+    _set_trigger(fake_zx, "9003", "1", 4)
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
-    # 窗口内旧任务为全健康；现场巡检桩为 critical → 报告必须反映新任务
-    old = _biz_task(db, chain, datetime(2026, 9, 7, 17, 30), [
-        (dev, 10, Severity.HEALTHY, CPU_KEY),
-        (app, 20, Severity.HEALTHY, APP_KEY),
-    ])
+    finished = datetime(2026, 9, 7, 17, 30)
+    old = InspectionTask(template_name=chain.name, scope="business", chain_id=chain.id,
+                         status=TaskStatus.COMPLETED, trigger_type="manual",
+                         started_at=finished - timedelta(minutes=1), finished_at=finished)
+    db.add(old)
+    db.commit()
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30)))
     tasks = (db.query(InspectionTask)
              .filter(InspectionTask.scope == "business").order_by(InspectionTask.id).all())
     assert len(tasks) == 2 and tasks[-1].id > old.id
     assert tasks[-1].trigger_type == "scheduled"
     assert d is not None and d.overall_avg_score == 0
-    assert f"业务巡检任务 #{tasks[-1].id}" in d.report_html
-    assert "业务巡检快照" in d.report_html and "画布展示实时状态" in d.report_html
+    assert "业务巡检快照" in d.report_html and "画布展示 Zabbix 实时触发器状态" in d.report_html
+    assert "业务巡检任务 #" not in d.report_html
 
 
 def test_chain_report_scheduled_no_task_executes(db, fake_zx):
-    """调度触发但窗口内无任务 → 现场执行业务巡检再出报告。"""
+    _set_trigger(fake_zx, "9003", "1", 4)
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30)))
@@ -425,7 +451,6 @@ def test_chain_report_scheduled_no_task_executes(db, fake_zx):
 
 
 def test_chain_report_ignores_device_scope_task_with_same_chain(db, fake_zx):
-    """业务链报告只执行 scope=business 任务，不得误用同 chain_id 的设备任务。"""
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
     finished = datetime(2026, 9, 7, 17, 0)
@@ -447,7 +472,7 @@ def test_chain_report_duplicate_skip_and_manual_override(db, fake_zx):
     now = datetime(2026, 9, 8, 18, 30)
     d1 = _run(generate_plan_report(db, plan, now=now))
     assert d1 is not None
-    assert _run(generate_plan_report(db, plan, now=now)) is None   # 判重跳过
+    assert _run(generate_plan_report(db, plan, now=now)) is None
     d2 = _run(generate_plan_report(db, plan, now=now, manual=True))
     assert d2 is not None
     assert db.query(DigestReport).filter(DigestReport.plan_id == plan.id).count() == 1
@@ -456,6 +481,7 @@ def test_chain_report_duplicate_skip_and_manual_override(db, fake_zx):
 def test_canvas_and_chain_report_same_state_after_generation(db, fake_zx, monkeypatch):
     """同一时刻：报告生成后，画布与报告节点状态/链状态/服务分一致。"""
     from app.routers import business as biz
+    _set_trigger(fake_zx, "9003", "1", 4)
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
 
@@ -472,10 +498,6 @@ def test_canvas_and_chain_report_same_state_after_generation(db, fake_zx, monkey
 
 
 def test_chain_report_healthy_chain(db, fake_zx):
-    """全健康链：判定条正常，无故障传导文案。"""
-    fake_zx.items[10][0]["lastvalue"] = "10"          # CPU 10 → healthy
-    fake_zx.triggers[0]["value"] = "0"                # 触发器未告警
-    fake_zx.problems = []
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
@@ -486,10 +508,8 @@ def test_chain_report_healthy_chain(db, fake_zx):
 
 
 def test_chain_report_weak_dependency_degrades(db, fake_zx):
-    """弱依赖：db critical → 应用降级 warning（服务状态取根）。"""
+    _set_trigger(fake_zx, "9003", "1", 4)
     chain, dev, app = _two_node_chain(db)
-    fake_zx.triggers[0]["value"] = "0"                # 应用自身健康
-    fake_zx.problems = []
     e = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).first()
     e.strength = "weak"
     db.commit()
@@ -509,12 +529,10 @@ def test_chain_report_email_not_configured_not_blocking(db, fake_zx):
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain, notify_method="email", notify_target="ops@a.com")
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
-    # SMTP 未配置 → 发送失败不阻断落库
     assert d is not None and d.notify_snapshot == []
 
 
 def test_templates_plan_path_unchanged(db):
-    """存量 templates 计划不受 chain 分支影响（无任务 → 缺失警示照常）。"""
     _mk_tpl(db, 1)
     p = ReportPlan(name="核心日报", template_ids=[1],
                    periods=[{"type": "daily", "send_time": "18:30", "days": []}],
@@ -524,19 +542,3 @@ def test_templates_plan_path_unchanged(db):
     d = _run(generate_plan_report(db, p, now=datetime(2026, 9, 8, 18, 30)))
     assert d is not None and "未执行或执行失败" in d.report_html
     assert db.query(InspectionTask).filter(InspectionTask.scope == "business").count() == 0
-
-def test_run_device_node_skips_disabled_and_missing_templates(db, fake_zx, caplog):
-    disabled = _mk_tpl(db, 1, name="禁用模板")
-    disabled.enabled = False
-    db.commit()
-    chain = _mk_chain(db)
-    _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
-             template_ids=[1, 999])
-    with caplog.at_level("WARNING"):
-        task = _run(bis.run_business_inspection(db, chain))
-    assert task.status == TaskStatus.COMPLETED
-    assert db.query(InspectionResult).filter(InspectionResult.task_id == task.id).count() == 0
-    assert task.total_checks == 0 and task.total_hosts == 0
-    assert task.overall_score is None
-    assert "模板 1" in caplog.text and "模板 999" in caplog.text
-    assert "不存在或已禁用" in caplog.text

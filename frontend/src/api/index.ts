@@ -3,7 +3,7 @@ import http from './http'
 import type {
   LoginRequest, LoginResponse, PatrolUser, Host, HostGroup, InspectionTemplate,
   ScheduleJob, InspectionTask, HealthScoreData, BizChainListItem, BizChainDetail,
-  BizChainSavePayload, BizChainStatusOut, BizHostItem,
+  BizChainSavePayload, BizChainStatusOut, BizHostItem, BizHostTrigger,
   ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, ProblemSummaryItem,
   ProblemSummaryResponse, PatrolIssue,
   InspectionDetailOut,
@@ -193,4 +193,7 @@ export const bizAPI = {
 
   hostItems: (hostId: number) =>
     http.get<unknown, BizHostItem[]>('/business/host-items', { params: { host_id: hostId } }),
+
+  hostTriggers: (hostId: number) =>
+    http.get<unknown, BizHostTrigger[]>('/business/host-triggers', { params: { host_id: hostId } }),
 }

@@ -1,13 +1,12 @@
-"""业务链巡检执行服务（P2 业务巡检）。
+"""业务链巡检执行服务（业务视图）。
 
 沿业务链节点编排一次巡检，结果归属节点（InspectionResult.node_id）：
-- 设备节点：按绑定 template_ids 逐模板复用 InspectionEngine 单主机检查逻辑
-  （_check_single_host），主机限定为节点绑定的 host_id；
-- 应用节点：按 app_items 取 Zabbix 实时状态——lastvalue 作展示值，
-  关联触发器的当前问题 severity 作判级（无触发器覆盖 = unknown）。
+- 所有节点统一按「绑定主机 + 节点监控项」拉取 Zabbix 监控项当前值，落指标明细；
+- 指标判级来自节点所选健康触发器的实时状态（多个触发器取最严重）；
+- 未被任何所选指标覆盖的触发器单独落一条检查结果，保证节点健康变化可追溯。
 
-单节点/单模板失败隔离，不拖垮整链；任务汇总统计与设备巡检同口径
-（HealthScorer）。Zabbix 凭据不可达时任务落 FAILED（保留首因）。
+单节点失败隔离，不拖垮整链；任务汇总统计与模板巡检同口径（HealthScorer）。
+Zabbix 凭据不可达时任务落 FAILED（保留首因）。
 """
 
 import logging
@@ -16,88 +15,122 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models.models import (
-    BizChain, BizNode, InspectionResult, InspectionTask,
-    InspectionTemplate, Severity, TaskStatus,
+    BizChain, BizNode, InspectionResult, InspectionTask, Severity, TaskStatus,
 )
 from app.routers.auth import get_zabbix_client
+from app.services.biz_propagation import SEV_RANK
+from app.services.chain_state import fetch_live_trigger_signals
 from app.services.health_scorer import HealthScorer
-from app.services.inspector import InspectionEngine
-from app.zabbix.client import HostService, ItemService, HistoryService, ZabbixClient
+from app.zabbix.client import HostService, ItemService, ZabbixClient
 
 logger = logging.getLogger(__name__)
 
-# Zabbix trigger severity → 本系统 severity 及实时信号采集统一由 chain_state 提供
-async def _live_app_signals(client: ZabbixClient, nodes: list[BizNode]) -> dict[int, dict[str, str]]:
-    """应用节点监控项的 Zabbix 实时触发器状态（与业务画布共用同一实现）。"""
-    from app.services.chain_state import fetch_live_app_signals
+_TRIGGER_STATUS_TEXT = {
+    "healthy": "正常",
+    "warning": "警告",
+    "error": "一般严重",
+    "critical": "严重",
+    "unknown": "未知",
+}
+
+
+def _worst_severity(values: list[str]) -> str:
+    known = [v for v in values if v in SEV_RANK]
+    if not known:
+        return "unknown"
+    return max(known, key=lambda v: SEV_RANK[v])
+
+
+async def _live_trigger_signals(client: ZabbixClient, nodes: list[BizNode]) -> dict[int, dict[str, str]]:
+    """节点所选触发器的 Zabbix 实时状态（与业务画布共用同一实现）。"""
     try:
-        return await fetch_live_app_signals(client, nodes)
+        return await fetch_live_trigger_signals(client, nodes)
     except Exception as e:
-        logger.warning(f"[biz] 应用节点实时信号采集失败（已降级 unknown）: {e}")
+        logger.warning(f"[biz] 节点触发器实时信号采集失败（已降级 unknown）: {e}")
         return {}
 
 
-async def _run_device_node(node: BizNode, templates: dict[int, InspectionTemplate],
-                           engine: InspectionEngine, client: ZabbixClient,
-                           host_svc: HostService, item_svc: ItemService,
-                           history_svc: HistoryService, task: InspectionTask,
-                           host_cache: dict[int, dict]) -> list[InspectionResult]:
-    """设备节点：绑定主机 × 逐模板执行现有单主机检查逻辑，结果补 node_id。"""
-    if node.host_id is None or not node.template_ids:
+async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
+                    task: InspectionTask, live_node: dict[str, str],
+                    host_cache: dict[int, dict]) -> list[InspectionResult]:
+    """统一节点执行：监控项明细 + 触发器健康状态判级。"""
+    if node.host_id is None:
         return []
+    metrics = [m for m in (node.metrics or []) if isinstance(m, dict)]
+    triggers = [t for t in (node.triggers or []) if isinstance(t, dict)]
+    if not metrics and not triggers:
+        return []
+
     host = host_cache.get(node.host_id)
     if host is None:
         hosts = await host_svc.get_hosts(host_ids=[node.host_id])
         if not hosts:
-            raise RuntimeError(f"主机 {node.host_id} 不存在")
+            raise RuntimeError("节点绑定的主机不存在")
         host = hosts[0]
         host_cache[node.host_id] = host
-    out: list[InspectionResult] = []
-    for tid in node.template_ids:
-        tpl = templates.get(tid)
-        if tpl is None:
-            logger.warning(f"[biz] 节点 {node.name}({node.id}) 模板 {tid} 不存在或已禁用（跳过）")
-            continue
-        try:
-            rs = await engine._check_single_host(
-                host, tpl.checks or [], client, item_svc, history_svc, task)
-        except Exception as e:
-            logger.warning(f"[biz] 节点 {node.name}({node.id}) 模板 {tpl.name} 执行失败（已隔离）: {e}")
-            continue
-        for r in rs:
-            r.node_id = node.id
-        out.extend(rs)
-    return out
+    host_name = node.host_name or host.get("name") or host.get("host") or node.name
 
-
-async def _run_app_node(node: BizNode, item_svc: ItemService, task: InspectionTask,
-                        live: dict[int, dict[str, str]]) -> list[InspectionResult]:
-    """应用节点：逐 app_item 落结果（lastvalue 展示 + 触发器状态判级）。"""
-    if node.host_id is None or not node.app_items:
-        return []
-    keys = [it.get("key_", "") for it in node.app_items if it.get("key_")]
+    keys = []
+    for m in metrics:
+        key = str(m.get("key_") or "").strip()
+        if key and key not in keys:
+            keys.append(key)
     items = await item_svc.get_by_keys(node.host_id, keys) if keys else []
-    by_key = {it.get("key_", ""): it for it in items}
-    live_host = live.get(node.host_id, {})
+    by_key = {str(it.get("key_") or ""): it for it in items}
+
     out: list[InspectionResult] = []
-    for it in node.app_items:
-        key = it.get("key_", "")
+    covered_trigger_ids: set[str] = set()
+    for m in metrics:
+        key = str(m.get("key_") or "").strip()
         if not key:
             continue
         zitem = by_key.get(key) or {}
-        iid = zitem.get("itemid")
+        iid = str(zitem.get("itemid") or m.get("itemid") or "").strip()
+        severities: list[str] = []
+        for t in triggers:
+            tid = str(t.get("triggerid") or "").strip()
+            if not tid:
+                continue
+            raw_ids = t.get("itemids") or []
+            if isinstance(raw_ids, str):
+                raw_ids = [raw_ids]
+            t_itemids = {str(x).strip() for x in raw_ids if str(x).strip()}
+            if iid and iid in t_itemids:
+                covered_trigger_ids.add(tid)
+                if tid in live_node:
+                    severities.append(live_node[tid])
+        severity = _worst_severity(severities)
         out.append(InspectionResult(
             task_id=task.id,
             node_id=node.id,
             host_id=node.host_id,
-            host_name=node.host_name or zitem.get("name") or f"host{node.host_id}",
-            check_type="app_item",
-            check_name=it.get("name") or key,
+            host_name=host_name,
+            check_type="zabbix_item",
+            check_name=str(m.get("name") or key),
             item_key=key,
-            item_id=int(iid) if iid else None,
+            item_id=int(iid) if iid.isdigit() else None,
             current_value=zitem.get("lastvalue") or "N/A",
-            unit=zitem.get("units", ""),
-            severity=Severity(live_host.get(key, "unknown")),
+            unit=str(zitem.get("units") or m.get("unit") or ""),
+            severity=Severity(severity),
+        ))
+
+    for t in triggers:
+        tid = str(t.get("triggerid") or "").strip()
+        if not tid or tid in covered_trigger_ids:
+            continue
+        severity = live_node.get(tid, "unknown")
+        out.append(InspectionResult(
+            task_id=task.id,
+            node_id=node.id,
+            host_id=node.host_id,
+            host_name=host_name,
+            check_type="zabbix_trigger",
+            check_name=str(t.get("description") or "未命名触发器"),
+            item_key="",
+            item_id=None,
+            current_value=_TRIGGER_STATUS_TEXT.get(severity, "未知"),
+            unit="",
+            severity=Severity(severity),
         ))
     return out
 
@@ -150,28 +183,16 @@ async def run_business_inspection(db: Session, chain: BizChain,
 
     results: list[InspectionResult] = []
     try:
-        tids = {tid for n in nodes if n.node_type == "device"
-                for tid in (n.template_ids or []) if isinstance(tid, int)}
-        templates = {t.id: t for t in db.query(InspectionTemplate)
-                     .filter(InspectionTemplate.id.in_(tids or [-1]),
-                             InspectionTemplate.enabled == True).all()}
         async with ZabbixClient(url=zx.url, timeout=zx.timeout, verify=zx.verify) as client:
             client._auth_token = zx._auth_token
-            engine = InspectionEngine(zx._auth_token, api_url=zx.url,
-                                      timeout=zx.timeout, verify=zx.verify)
             host_svc = HostService(client)
             item_svc = ItemService(client)
-            history_svc = HistoryService(client)
-            live = await _live_app_signals(client, nodes)
+            latest = await _live_trigger_signals(client, nodes)
             host_cache: dict[int, dict] = {}
             for node in nodes:
                 try:
-                    if node.node_type == "device":
-                        rs = await _run_device_node(node, templates, engine, client,
-                                                    host_svc, item_svc, history_svc,
-                                                    task, host_cache)
-                    else:
-                        rs = await _run_app_node(node, item_svc, task, live)
+                    rs = await _run_node(node, host_svc, item_svc, task,
+                                         latest.get(node.id, {}), host_cache)
                     results.extend(rs)
                 except Exception as e:
                     logger.warning(f"[biz] 节点 {node.name}({node.id}) 巡检失败（已隔离）: {e}")
@@ -198,7 +219,7 @@ async def run_business_inspection(db: Session, chain: BizChain,
         task.critical_count = score_result["critical_count"]
         task.overall_score = score_result["overall_score"]
     else:
-        # 无数据语义与设备巡检一致：不按 0 分收尾，overall_score=None 不参与均分
+        # 无数据语义与模板巡检一致：不按 0 分收尾，overall_score=None 不参与均分
         task.total_hosts = 0
         task.total_checks = 0
         task.healthy_count = 0

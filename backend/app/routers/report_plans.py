@@ -45,7 +45,7 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
     chain_name = ""
     if target_type == "chain" and plan.chain_id:
         chain = db.query(BizChain).filter(BizChain.id == plan.chain_id).first()
-        chain_name = chain.name if chain else f"#{plan.chain_id}(已删除)"
+        chain_name = chain.name if chain else "已删除业务链"
     elif target_type == "chain":
         # 孤儿链计划：链删除后 FK SET NULL 置空 chain_id（0020 设计保留历史），
         # 跨字段校验已下移至 ReportPlanCreate，此处明示状态而非 500。
@@ -66,7 +66,7 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
         "enabled": bool(plan.enabled),
         "created_at": plan.created_at,
         "updated_at": plan.updated_at,
-        "template_names": [names.get(i, f"#{i}(已删除)") for i in ids],
+        "template_names": [names.get(i, "已删除模板") for i in ids],
         "shared_templates": shared,
         "chain_name": chain_name,
     }

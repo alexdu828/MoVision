@@ -1,43 +1,25 @@
-"""业务链路由（业务视图 P1：定义层 CRUD + 状态现算）。
+"""业务链路由：定义层 CRUD + 状态现算。
 
-链是纯定义层：节点/边整体保存（前端新建节点用负数临时 id，后端事务内映射真实 id），
-DAG 校验拒绝成环；状态不落库，渲染时从巡检结果经传播引擎现算。
+业务链节点统一为「Zabbix 主机 + 监控项 + 健康触发器」：
+- 节点基础健康状态来自所选触发器的 Zabbix 实时状态（多个触发器取最严重）；
+- 节点监控项用于监控项级依赖关联与业务巡检明细；
+- 同一业务链允许同一主机出现多个节点，状态按节点所选触发器分别计算。
 
-状态信号口径：
-- 设备节点：该主机最近 completed 任务的结果，按 health_scorer 口径
-  （healthy100/warning60/error30/critical0/unknown50）取均值 → score_to_severity 判级；
-  items 为该主机全部结果的 item_key→severity（监控项级关联判定用）。
-- 应用节点：host_id 绑定主机时按 app_items 的 key_ 匹配该主机结果，取逐监控项 items
-  与最严重 severity；app_items 空时回退旧 checks（type+item_key 全局匹配，兼容）。
-
-边 item_links=[{source_key,target_key}] 非空时为监控项级关联（透传传播引擎）；空=节点级。
-查询控制：一次取全部相关主机最近任务结果，内存分组，避免 N+1。
+边 item_links=[{source_key,target_key}] 非空时为监控项级关联；空=节点级。
 """
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import (
-    BizChain, BizNode, BizEdge, InspectionResult, InspectionTemplate,
-)
+from app.models.models import BizChain, BizNode, BizEdge
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
 from app.schemas.schemas import BizChainCreate, BizChainOut, BizChainSave, BizChainDetail
-from app.zabbix.client import ItemService
+from app.zabbix.client import ItemService, TriggerService
 from app.services import chain_state as cs
 from app.services.biz_propagation import detect_cycle, chain_status
 
 router = APIRouter()
-
-
-def _collect_host_ids(nodes: list[BizNode]) -> set[int]:
-    """全部需取结果的主机 id：设备节点 + 绑定主机的应用节点。"""
-    return cs.collect_host_ids(nodes)
-
-
-def _need_legacy_app_results(nodes: list[BizNode]) -> bool:
-    """存在旧版兼容应用节点（无 host_id 或 app_items 空）才需全局结果。"""
-    return cs.need_legacy_app_results(nodes)
 
 
 def _get_chain_or_404(db: Session, chain_id: int, lock: bool = False) -> BizChain:
@@ -50,71 +32,22 @@ def _get_chain_or_404(db: Session, chain_id: int, lock: bool = False) -> BizChai
     return chain
 
 
-# ─── 信号采集（批量，避免 N+1）─────────────────────────────
-
-def _latest_results_by_host(db: Session, host_ids: set[int]) -> dict[int, list[InspectionResult]]:
-    """每主机最近 completed 设备任务的结果（兼容包装）。"""
-    return cs.latest_device_results_by_host(db, host_ids)[0]
-
-
-def _latest_app_results(db: Session) -> list[InspectionResult]:
-    """旧版兼容：全局最近 completed 设备任务结果（兼容包装）。"""
-    return cs.latest_device_task_results(db)
-
-
-async def _live_app_signals(nodes: list[BizNode]) -> dict[int, dict[str, str]]:
-    """应用节点监控项的 Zabbix 实时状态（与业务巡检共用 chain_state 实现）。"""
-    return await cs.live_signals_for_nodes(nodes, get_zabbix_client)
-
-
-def _build_signals(nodes: list[BizNode],
-                   host_results: dict[int, list[InspectionResult]],
-                   app_results: list[InspectionResult],
-                   live_signals: dict[int, dict[str, str]] | None = None,
-                   node_results_by_node: dict[int, list[InspectionResult]] | None = None) -> dict[int, dict]:
-    return cs.build_signals(nodes, host_results, app_results, live_signals,
-                            node_results_by_node=node_results_by_node)
-
-
-def _chain_task_context(db: Session, chains: list[BizChain]):
-    """批量取各链最新 business 任务及其按节点分组结果。"""
-    chain_tasks = cs.latest_business_tasks_by_chain(db, [c.id for c in chains])
-    task_results = cs.results_by_node_for_tasks(db, {t.id for t in chain_tasks.values()})
-    return chain_tasks, task_results
+def _live_signals(nodes: list[BizNode]) -> dict:
+    """节点所选触发器的 Zabbix 实时状态（同主机多节点按节点隔离）。"""
+    return cs.live_signals_for_nodes(nodes, get_zabbix_client)
 
 
 def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
-                   host_results: dict[int, list[InspectionResult]],
-                   app_results: list[InspectionResult],
-                   live_signals: dict[int, dict[str, str]] | None = None,
-                   chain_task=None, task_node_results: dict[int, list[InspectionResult]] | None = None,
-                   device_task_ids: dict[int, int] | None = None) -> tuple[dict, dict[int, dict]]:
-    """返回 (链状态, 每节点状态 dict)。
-
-    设备节点优先采用该链最新 business 任务的节点级结果（且不早于该主机最新设备任务），
-    与业务链报告同源；应用节点始终使用最近设备巡检结果 + Zabbix 实时信号。
-    """
-    node_results = None
-    if chain_task is not None and task_node_results is not None:
-        chosen: dict[int, list[InspectionResult]] = {}
-        for n in nodes:
-            if n.node_type != "device":
-                continue
-            latest_dev = (device_task_ids or {}).get(n.host_id, -1) if n.host_id is not None else -1
-            if chain_task.id >= latest_dev:
-                chosen[n.id] = task_node_results.get(n.id, [])
-        if chosen:
-            node_results = chosen
-    return cs.evaluate_chain(db, chain, nodes, host_results, app_results,
-                             live_signals, node_results_by_node=node_results)
+                   live_signals: dict | None = None) -> tuple[dict, dict[int, dict]]:
+    """返回 (链状态, 每节点状态 dict)。"""
+    return cs.evaluate_chain(db, chain, nodes, live_signals=live_signals)
 
 
 def _node_out(n: BizNode, state: dict) -> dict:
     return {
-        "id": n.id, "chain_id": n.chain_id, "name": n.name, "node_type": n.node_type,
+        "id": n.id, "chain_id": n.chain_id, "name": n.name,
         "host_id": n.host_id, "host_name": n.host_name or "",
-        "template_ids": n.template_ids or [], "checks": n.checks or [],
-        "app_items": n.app_items or [],
+        "metrics": n.metrics or [], "triggers": n.triggers or [],
         "pos_x": n.pos_x or 0.0, "pos_y": n.pos_y or 0.0, "state": state,
     }
 
@@ -125,7 +58,7 @@ def _chain_out(chain: BizChain, node_count: int, status: dict,
     blame_id = (status or {}).get("blame_node_id")
     if blame_id is not None:
         node = next((n for n in (nodes or []) if n.id == blame_id), None)
-        blame_name = node.name if node else f"#{blame_id}"
+        blame_name = node.name if node else ""
     return {
         "id": chain.id, "name": chain.name, "description": chain.description or "",
         "critical": bool(chain.critical), "sort_order": chain.sort_order or 0,
@@ -148,41 +81,71 @@ def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
     return out
 
 
-def _node_item_keys(node: BizNode,
-                    template_item_keys: dict[int, set[str]]) -> set[str] | None:
-    """节点可被 item_links 引用的监控项 key 集合。
-
-    应用节点：app_items 优先，空时回退旧 checks（与前端 nodeItemKeys 口径一致）。
-    设备节点：绑定模板 checks 的 item_key 并集；未绑定模板的旧设备节点返回 None，
-    表示无从校验（保留历史数据兼容，不阻断保存）。
-    """
-    if node.node_type == "application":
-        if node.app_items:
-            return {
-                str(it.get("key_") or "").strip()
-                for it in node.app_items
-                if isinstance(it, dict) and str(it.get("key_") or "").strip()
-            }
-        return {
-            str(c.get("item_key") or "").strip()
-            for c in (node.checks or [])
-            if isinstance(c, dict) and str(c.get("item_key") or "").strip()
-        }
-    if not node.template_ids:
-        return None
-    keys: set[str] = set()
-    for tid in node.template_ids:
-        keys |= template_item_keys.get(tid, set())
-    return keys
+def _clean_metrics(raw: list[dict], node_name: str) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        itemid = str(item.get("itemid") or "").strip()
+        key = str(item.get("key_") or "").strip()
+        name = str(item.get("name") or "").strip() or key
+        unit = str(item.get("unit", item.get("units")) or "").strip()
+        if not key:
+            raise HTTPException(
+                status_code=400, detail=f"节点「{node_name}」的监控项信息不完整，请重新选择")
+        uniq = itemid or key
+        if uniq in seen:
+            continue
+        seen.add(uniq)
+        out.append({"itemid": itemid, "key_": key, "name": name, "unit": unit})
+    return out
 
 
-def _validate_item_links(links: list[dict], src_node: BizNode, tgt_node: BizNode,
-                         template_item_keys: dict[int, set[str]]) -> list[dict]:
-    """校验并规整监控项级关联，拒绝空 key、重复项与不属于节点可选监控项的 key。"""
+def _clean_triggers(raw: list[dict], node_name: str) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        tid = str(item.get("triggerid") or "").strip()
+        if not tid:
+            raise HTTPException(
+                status_code=400, detail=f"节点「{node_name}」的健康触发器信息不完整，请重新选择")
+        description = str(item.get("description") or "").strip() or "未命名触发器"
+        try:
+            priority = int(item.get("priority") or 0)
+        except (TypeError, ValueError):
+            priority = 0
+        raw_ids = item.get("itemids") or []
+        if isinstance(raw_ids, str):
+            raw_ids = [raw_ids]
+        itemids = []
+        for x in raw_ids:
+            sx = str(x).strip()
+            if sx and sx not in itemids:
+                itemids.append(sx)
+        if tid in seen:
+            continue
+        seen.add(tid)
+        out.append({"triggerid": tid, "description": description,
+                    "priority": priority, "itemids": itemids})
+    return out
+
+
+def _metric_names(node: BizNode) -> dict[str, str]:
+    return {
+        str(m.get("key_") or "").strip(): str(m.get("name") or m.get("key_") or "").strip()
+        for m in (node.metrics or []) if isinstance(m, dict) and str(m.get("key_") or "").strip()
+    }
+
+
+def _validate_item_links(links: list[dict], src_node: BizNode, tgt_node: BizNode) -> list[dict]:
+    """校验并规整监控项级关联：仅允许节点所选监控项，提示使用可读名称。"""
     if not links:
         return []
-    src_keys = _node_item_keys(src_node, template_item_keys)
-    tgt_keys = _node_item_keys(tgt_node, template_item_keys)
+    src_names = _metric_names(src_node)
+    tgt_names = _metric_names(tgt_node)
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for raw in links:
@@ -190,36 +153,34 @@ def _validate_item_links(links: list[dict], src_node: BizNode, tgt_node: BizNode
         source_key = str(link.get("source_key") or "").strip()
         target_key = str(link.get("target_key") or "").strip()
         if not source_key or not target_key:
-            raise HTTPException(status_code=400, detail="监控项级关联缺少监控项 Key")
-        if src_keys is not None and source_key not in src_keys:
+            raise HTTPException(status_code=400, detail="监控项级关联未选择完整监控项")
+        if source_key not in src_names:
             raise HTTPException(
                 status_code=400,
-                detail=f"监控项级关联 source_key「{source_key}」不属于节点「{src_node.name}」的监控项",
+                detail=f"监控项级关联的源监控项不属于节点「{src_node.name}」",
             )
-        if tgt_keys is not None and target_key not in tgt_keys:
+        if target_key not in tgt_names:
             raise HTTPException(
                 status_code=400,
-                detail=f"监控项级关联 target_key「{target_key}」不属于节点「{tgt_node.name}」的监控项",
+                detail=f"监控项级关联的目标监控项不属于节点「{tgt_node.name}」",
             )
         pair = (source_key, target_key)
         if pair in seen:
             raise HTTPException(
                 status_code=400,
-                detail=f"监控项级关联重复: {source_key} → {target_key}",
+                detail=f"监控项级关联重复：「{src_names[source_key]}」→「{tgt_names[target_key]}」",
             )
         seen.add(pair)
         out.append({"source_key": source_key, "target_key": target_key})
     return out
 
 
-# ─── 端点 ─────────────────────────────────────────────────
-
 @router.get("/chains", response_model=list[BizChainOut])
 async def list_chains(
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """链列表（含现算状态）。一次取全部相关主机最近任务结果，内存分组，避免 N+1。"""
+    """链列表（含现算状态）；一次采集全部节点触发器实时信号。"""
     chains = db.query(BizChain).order_by(BizChain.sort_order, BizChain.id).all()
     if not chains:
         return []
@@ -227,19 +188,11 @@ async def list_chains(
     nodes_by_chain: dict[int, list[BizNode]] = {}
     for n in nodes:
         nodes_by_chain.setdefault(n.chain_id, []).append(n)
-    host_results, dev_task_ids = cs.latest_device_results_by_host(
-        db, _collect_host_ids(nodes))
-    app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    live = await _live_app_signals(nodes)
-    chain_tasks, task_results = _chain_task_context(db, chains)
+    live = await _live_signals(nodes)
     out = []
     for c in chains:
         cnodes = nodes_by_chain.get(c.id, [])
-        ct = chain_tasks.get(c.id)
-        status, _ = _compute_chain(
-            db, c, cnodes, host_results, app_results, live,
-            chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
-            device_task_ids=dev_task_ids)
+        status, _ = _compute_chain(db, c, cnodes, live)
         out.append(_chain_out(c, len(cnodes), status, cnodes))
     return out
 
@@ -269,16 +222,8 @@ async def get_chain(
     """链详情：定义 + 每节点现算状态。"""
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    host_results, dev_task_ids = cs.latest_device_results_by_host(
-        db, _collect_host_ids(nodes))
-    app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    live = await _live_app_signals(nodes)
-    chain_tasks, task_results = _chain_task_context(db, [chain])
-    ct = chain_tasks.get(chain.id)
-    status, node_states = _compute_chain(
-        db, chain, nodes, host_results, app_results, live,
-        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
-        device_task_ids=dev_task_ids)
+    live = await _live_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, live)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -296,7 +241,6 @@ async def save_chain(
     同过映射。本次未出现的旧节点/边删除。DAG 校验成环 400。
     乐观锁：请求携带 version 时必须与库内版本一致，否则 409 且不落任何修改。
     """
-    # 行锁串行化并发保存：后到事务等前一事务提交后读到新版本，从而返回 409
     chain = _get_chain_or_404(db, chain_id, lock=True)
     if data.version is not None and data.version != (chain.version or 1):
         raise HTTPException(
@@ -304,30 +248,6 @@ async def save_chain(
             detail=f"业务链已被其他用户修改（当前版本 {chain.version or 1}，提交版本 {data.version}），请刷新后重试",
         )
 
-    # 绑定模板必须真实存在；同时缓存各模板可用监控项 key 供 item_links 校验
-    template_ids = {
-        tid for nd in data.nodes if nd.node_type == "device"
-        for tid in (nd.template_ids or [])
-    }
-    template_item_keys: dict[int, set[str]] = {}
-    if template_ids:
-        tpl_rows = db.query(InspectionTemplate).filter(
-            InspectionTemplate.id.in_(template_ids)).all()
-        found_tpl_ids = {t.id for t in tpl_rows}
-        missing_tpl_ids = sorted(template_ids - found_tpl_ids)
-        if missing_tpl_ids:
-            raise HTTPException(
-                status_code=400,
-                detail=f"关联的巡检模板不存在: {', '.join(str(i) for i in missing_tpl_ids)}",
-            )
-        for tpl in tpl_rows:
-            template_item_keys[tpl.id] = {
-                str(c.get("item_key") or "").strip()
-                for c in (tpl.checks or [])
-                if isinstance(c, dict) and str(c.get("item_key") or "").strip()
-            }
-
-    # 链级字段（未提供则保留）
     if data.name is not None:
         chain.name = data.name
     if data.description is not None:
@@ -340,31 +260,39 @@ async def save_chain(
     old_nodes = {n.id: n for n in db.query(BizNode).filter(BizNode.chain_id == chain_id).all()}
     old_edges = {e.id: e for e in db.query(BizEdge).filter(BizEdge.chain_id == chain_id).all()}
 
+    cleaned: list[tuple[object, list[dict], list[dict]]] = []
+    for nd in data.nodes:
+        if nd.host_id is None:
+            raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择主机")
+        metrics = _clean_metrics(nd.metrics, nd.name)
+        triggers = _clean_triggers(nd.triggers, nd.name)
+        if not metrics:
+            raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择监控项")
+        if not triggers:
+            raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择健康触发器")
+        cleaned.append((nd, metrics, triggers))
+
     id_map: dict[int, int] = {}
     keep_nodes: set[int] = set()
     nodes_by_id: dict[int, BizNode] = {}
-    for nd in data.nodes:
+    for nd, metrics, triggers in cleaned:
         if nd.id is not None and nd.id > 0:
             node = old_nodes.get(nd.id)
             if node is None:
                 db.rollback()
-                raise HTTPException(status_code=400, detail=f"节点不存在: {nd.id}")
+                raise HTTPException(status_code=400, detail="节点不存在或已失效，请刷新后重试")
             node.name = nd.name
-            node.node_type = nd.node_type
             node.host_id = nd.host_id
             node.host_name = nd.host_name
-            node.template_ids = nd.template_ids
-            node.checks = nd.checks
-            node.app_items = nd.app_items
+            node.metrics = metrics
+            node.triggers = triggers
             node.pos_x = nd.pos_x
             node.pos_y = nd.pos_y
             id_map[nd.id] = nd.id
-            nodes_by_id[node.id] = node
         else:
-            node = BizNode(chain_id=chain_id, name=nd.name, node_type=nd.node_type,
+            node = BizNode(chain_id=chain_id, name=nd.name,
                            host_id=nd.host_id, host_name=nd.host_name,
-                           template_ids=nd.template_ids, checks=nd.checks,
-                           app_items=nd.app_items,
+                           metrics=metrics, triggers=triggers,
                            pos_x=nd.pos_x, pos_y=nd.pos_y)
             db.add(node)
             db.flush()
@@ -380,7 +308,7 @@ async def save_chain(
     def _map(nid: int) -> int:
         if nid in id_map:
             return id_map[nid]
-        raise HTTPException(status_code=400, detail=f"边引用了不存在的节点: {nid}")
+        raise HTTPException(status_code=400, detail="引用了不存在的节点，请刷新后重试")
 
     keep_edges: set[int] = set()
     edge_dicts = []
@@ -403,8 +331,7 @@ async def save_chain(
             )
         seen_pairs.add(pair)
         try:
-            item_links = _validate_item_links(
-                ed.item_links, nodes_by_id[src], nodes_by_id[tgt], template_item_keys)
+            item_links = _validate_item_links(ed.item_links, nodes_by_id[src], nodes_by_id[tgt])
         except HTTPException:
             db.rollback()
             raise
@@ -412,7 +339,7 @@ async def save_chain(
             edge = old_edges.get(ed.id)
             if edge is None:
                 db.rollback()
-                raise HTTPException(status_code=400, detail=f"依赖边不存在: {ed.id}")
+                raise HTTPException(status_code=400, detail="依赖边不存在或已失效，请刷新后重试")
             edge.source_id, edge.target_id, edge.strength = src, tgt, ed.strength
             edge.item_links = item_links
             edge.source_side, edge.target_side = ed.source_side, ed.target_side
@@ -440,26 +367,17 @@ async def save_chain(
             raise HTTPException(status_code=400, detail="根节点列表存在重复节点")
         chain.root_node_ids = mapped_roots
 
-    # DAG 校验（基于映射后的真实 id；成环回滚整个事务）
     cycle = detect_cycle([{"id": i} for i in keep_nodes], edge_dicts)
     if cycle:
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"依赖关系存在环: {cycle}")
+        raise HTTPException(status_code=400, detail="依赖关系存在环: 节点依赖不能形成闭环")
 
     chain.version = int(chain.version or 1) + 1
     db.commit()
     db.refresh(chain)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    host_results, dev_task_ids = cs.latest_device_results_by_host(
-        db, _collect_host_ids(nodes))
-    app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    live = await _live_app_signals(nodes)
-    chain_tasks, task_results = _chain_task_context(db, [chain])
-    ct = chain_tasks.get(chain.id)
-    status, node_states = _compute_chain(
-        db, chain, nodes, host_results, app_results, live,
-        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
-        device_task_ids=dev_task_ids)
+    live = await _live_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, live)
     return _detail_out(db, chain, nodes, node_states, status)
 
 
@@ -488,16 +406,8 @@ async def get_chain_status(
     """轻量状态刷新（画布轮询用）：链状态 + 每节点状态。"""
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).all()
-    host_results, dev_task_ids = cs.latest_device_results_by_host(
-        db, _collect_host_ids(nodes))
-    app_results = _latest_app_results(db) if _need_legacy_app_results(nodes) else []
-    live = await _live_app_signals(nodes)
-    chain_tasks, task_results = _chain_task_context(db, [chain])
-    ct = chain_tasks.get(chain.id)
-    status, node_states = _compute_chain(
-        db, chain, nodes, host_results, app_results, live,
-        chain_task=ct, task_node_results=task_results.get(ct.id) if ct else None,
-        device_task_ids=dev_task_ids)
+    live = await _live_signals(nodes)
+    status, node_states = _compute_chain(db, chain, nodes, live)
     return {**status, "nodes": node_states}
 
 
@@ -507,7 +417,7 @@ async def host_items(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """主机监控项清单（应用节点监控项选择器用）：从 Zabbix item.get 拉取。"""
+    """主机监控项清单（节点指标选择器用）：从 Zabbix item.get 拉取。"""
     try:
         async with await get_zabbix_client(user) as client:
             items = await ItemService(client).get_by_host(host_id)
@@ -517,3 +427,36 @@ async def host_items(
         raise HTTPException(status_code=502, detail=f"Zabbix 监控项拉取失败: {e}")
     return [{"itemid": i.get("itemid"), "key_": i.get("key_", ""), "name": i.get("name", ""),
              "units": i.get("units", ""), "lastvalue": i.get("lastvalue", "")} for i in items]
+
+
+@router.get("/host-triggers")
+async def host_triggers(
+    host_id: int,
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """主机触发器清单（节点健康状态选择器用）：从 Zabbix trigger.get 拉取。"""
+    try:
+        async with await get_zabbix_client(user) as client:
+            triggers = await TriggerService(client).get_by_host(host_id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Zabbix 触发器拉取失败: {e}")
+    out = []
+    for t in triggers or []:
+        raw_items = t.get("items") or []
+        itemids = [str(i.get("itemid")) for i in raw_items
+                   if isinstance(i, dict) and i.get("itemid") is not None]
+        try:
+            priority = int(t.get("priority") or 0)
+        except (TypeError, ValueError):
+            priority = 0
+        out.append({
+            "triggerid": str(t.get("triggerid") or ""),
+            "description": str(t.get("description") or ""),
+            "priority": priority,
+            "value": str(t.get("value") or "0"),
+            "itemids": itemids,
+        })
+    return out

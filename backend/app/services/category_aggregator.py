@@ -88,7 +88,7 @@ def aggregate_by_category(
         }
     """
     # 查询窗口内所有已完成的设备巡检任务（M11：与 _period_entries 同口径——
-    # 业务链结果 check_type="app_item" 会按未知类型兜底归入 service 分类，
+    # 业务链结果 check_type="zabbix_item"/"zabbix_trigger" 不属于设备模板检查项，
     # 混入其得分/主机统计将扭曲全局报告分类分析；唯一调用方为全局报告链路）
     from app.services.report_scope import device_task_conditions
     q = db.query(InspectionTask).filter(

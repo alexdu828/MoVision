@@ -1,15 +1,36 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 
 const STATUS = { status: 'healthy', score: 92, blame_node_id: null, blame_path: [] }
+const METRIC_GATEWAY = { itemid: '1003', key_: 'gateway.ping', name: '网关连通性', unit: '' }
+const METRIC_ORDER = { itemid: '1002', key_: 'order.latency', name: '订单延迟', unit: 'ms' }
+const METRIC_DB = { itemid: '1001', key_: 'system.cpu.util', name: 'CPU 使用率', unit: '%' }
+const TRIGGER_GATEWAY = { triggerid: '9003', description: '网关不可达', priority: 5, itemids: ['1003'] }
+const TRIGGER_ORDER = { triggerid: '9002', description: '订单延迟过高', priority: 4, itemids: ['1002'] }
+const TRIGGER_DB = { triggerid: '9001', description: 'CPU 过高', priority: 4, itemids: ['1001'] }
+const HOSTS = [
+  { hostid: '101', host: 'gateway-01', name: 'gateway-01', status: '0', groups: [] },
+  { hostid: '102', host: 'order-01', name: 'order-01', status: '0', groups: [] },
+  { hostid: '103', host: 'db-01', name: 'db-01', status: '0', groups: [] },
+]
+const HOST_ITEMS = [
+  { itemid: '1001', key_: 'system.cpu.util', name: 'CPU 使用率', units: '%', lastvalue: '12' },
+  { itemid: '1002', key_: 'order.latency', name: '订单延迟', units: 'ms', lastvalue: '30' },
+  { itemid: '1003', key_: 'gateway.ping', name: '网关连通性', units: '', lastvalue: '1' },
+]
+const HOST_TRIGGERS = [
+  { triggerid: '9001', description: 'CPU 过高', priority: 4, value: '0', itemids: ['1001'] },
+  { triggerid: '9002', description: '订单延迟过高', priority: 4, value: '0', itemids: ['1002'] },
+  { triggerid: '9003', description: '网关不可达', priority: 5, value: '0', itemids: ['1003'] },
+]
 const NODES = [
   {
-    id: 1, chain_id: 1, name: '网关', node_type: 'device', host_id: null, host_name: '',
-    template_ids: [], checks: [], app_items: [], pos_x: 120, pos_y: 140,
+    id: 1, chain_id: 1, name: '网关', host_id: 101, host_name: 'gateway-01',
+    metrics: [METRIC_GATEWAY], triggers: [TRIGGER_GATEWAY], pos_x: 120, pos_y: 140,
     state: { base: 'healthy', final: 'healthy', blame_path: [], score: 95 },
   },
   {
-    id: 2, chain_id: 1, name: '订单服务', node_type: 'application', host_id: null, host_name: '',
-    template_ids: [], checks: [], app_items: [], pos_x: 520, pos_y: 140,
+    id: 2, chain_id: 1, name: '订单服务', host_id: 102, host_name: 'order-01',
+    metrics: [METRIC_ORDER], triggers: [TRIGGER_ORDER], pos_x: 520, pos_y: 140,
     state: { base: 'healthy', final: 'healthy', blame_path: [], score: 90 },
   },
 ]
@@ -24,9 +45,7 @@ const ITEM = {
 const DETAIL = { ...ITEM, nodes: NODES, edges: EDGES }
 const SAVE_DETAIL = {
   ...DETAIL,
-  nodes: DETAIL.nodes.map(n => (
-    n.node_type === 'application' ? { ...n, host_id: 101, host_name: 'order-host' } : n
-  )),
+  nodes: DETAIL.nodes.map(n => ({ ...n })),
 }
 
 function mockApi(page: Page) {
@@ -39,7 +58,9 @@ function mockApi(page: Page) {
       return json({ access_token: 't', username: 'admin', role: 'admin' })
     if (path === '/api/v1/business/chains' && method === 'GET') return json([ITEM])
     if (path === '/api/v1/business/chains/1' && method === 'GET') return json(DETAIL)
-    if (path === '/api/v1/templates/hosts') return json([])
+    if (path === '/api/v1/business/host-items') return json(HOST_ITEMS)
+    if (path === '/api/v1/business/host-triggers') return json(HOST_TRIGGERS)
+    if (path === '/api/v1/templates/hosts') return json(HOSTS)
     if (path === '/api/v1/templates') return json([])
     return json({})
   })
@@ -157,7 +178,9 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
       const statusNodes = Object.fromEntries(stored.nodes.map((n: any) => [n.id, n.state]))
       return json({ ...stored.status, nodes: statusNodes })
     }
-    if (path === '/api/v1/templates/hosts') return json([])
+    if (path === '/api/v1/business/host-items') return json(HOST_ITEMS)
+    if (path === '/api/v1/business/host-triggers') return json(HOST_TRIGGERS)
+    if (path === '/api/v1/templates/hosts') return json(HOSTS)
     if (path === '/api/v1/templates') return json([])
     return json({})
   })
@@ -171,23 +194,23 @@ const P1_DETAIL = {
   status: { status: 'critical', score: 35, blame_node_id: 3, blame_path: [1, 2, 3] },
   nodes: [
     {
-      id: 1, chain_id: 1, name: LONG_NAME, node_type: 'device', host_id: null, host_name: LONG_HOST,
-      template_ids: [], checks: [], app_items: [], pos_x: 80, pos_y: 60,
+      id: 1, chain_id: 1, name: LONG_NAME, host_id: 101, host_name: LONG_HOST,
+      metrics: [METRIC_GATEWAY], triggers: [TRIGGER_GATEWAY], pos_x: 80, pos_y: 60,
       state: { base: 'critical', final: 'critical', blame_path: [1, 2, 3], score: 35 },
     },
     {
-      id: 2, chain_id: 1, name: '订单服务', node_type: 'application', host_id: null, host_name: '',
-      template_ids: [], checks: [], app_items: [], pos_x: 360, pos_y: 60,
+      id: 2, chain_id: 1, name: '订单服务', host_id: 102, host_name: 'order-01',
+      metrics: [METRIC_ORDER], triggers: [TRIGGER_ORDER], pos_x: 360, pos_y: 60,
       state: { base: 'error', final: 'error', blame_path: [2, 3], score: 48 },
     },
     {
-      id: 3, chain_id: 1, name: '数据库节点', node_type: 'device', host_id: null, host_name: 'db-01',
-      template_ids: [], checks: [], app_items: [], pos_x: 640, pos_y: 60,
+      id: 3, chain_id: 1, name: '数据库节点', host_id: 103, host_name: 'db-01',
+      metrics: [METRIC_DB], triggers: [TRIGGER_DB], pos_x: 640, pos_y: 60,
       state: { base: 'critical', final: 'critical', blame_path: [3], score: 20 },
     },
     {
-      id: 4, chain_id: 1, name: '独立报表节点', node_type: 'application', host_id: null, host_name: '',
-      template_ids: [], checks: [], app_items: [], pos_x: 80, pos_y: 360,
+      id: 4, chain_id: 1, name: '独立报表节点', host_id: 104, host_name: 'report-01',
+      metrics: [METRIC_DB], triggers: [TRIGGER_DB], pos_x: 80, pos_y: 360,
       state: { base: 'healthy', final: 'healthy', blame_path: [], score: 98 },
     },
   ],
@@ -299,7 +322,7 @@ test('业务画布 P0：缩放/平移/拖拽/防重叠/连线反馈/改接', asy
 
   // 新增节点不重叠
   const existing = await page.locator('.biz-node').evaluateAll(els => els.map(e => e.getAttribute('transform')))
-  await page.getByRole('button', { name: '+ 设备节点' }).click()
+  await page.getByRole('button', { name: '+ 节点' }).click()
   await expect(page.locator('.biz-node')).toHaveCount(3)
   const allT = await page.locator('.biz-node').evaluateAll(els => els.map(e => e.getAttribute('transform')))
   const added = allT.find(t => !existing.includes(t))!
@@ -369,7 +392,7 @@ test('业务画布 P0：缩放/平移/拖拽/防重叠/连线反馈/改接', asy
   await expect(page.locator('.node-link-ring:not(.invalid)')).toBeVisible()
   await page.mouse.up()
   await expect(page.locator('.edge-rel')).toContainText('订单服务')
-  await expect(page.locator('.edge-rel')).toContainText('设备节点 3')
+  await expect(page.locator('.edge-rel')).toContainText('节点 3')
   await expect(page.locator('.edge-hit')).toHaveCount(edgeCountBefore + 1)
 })
 
@@ -386,10 +409,11 @@ test('业务画布 P1：长文本截断与原生提示、故障传播路径高�
   expect(shownName).not.toBe(LONG_NAME)
   const shownSub = await firstNode.locator('.node-sub').textContent()
   expect(shownSub).toContain('…')
-  expect(shownSub).toBe(LONG_HOST.slice(0, shownSub!.length - 1) + '…')
+  expect(shownSub!.startsWith(LONG_HOST.slice(0, shownSub!.length - 1))).toBe(true)
   const nodeTip = firstNode.locator('title').first()
   await expect(nodeTip).toContainText(LONG_NAME)
-  await expect(nodeTip).toContainText(`主机：${LONG_HOST}`)
+  await expect(nodeTip).toContainText(LONG_HOST)
+  await expect(nodeTip).toContainText('1 项指标 · 1 个触发器')
   await expect(nodeTip).toContainText('状态：严重（35 分）')
 
   // blame_path = [1,2,3]：仅 1→2、2→3 高亮，非路径边 4→1 不流动
@@ -450,7 +474,7 @@ test('业务画布 P1：hover 反馈、拖拽即选抽屉避让、键盘微调�
   const n3 = page.locator('.biz-node').nth(2)
   await n3.click()
   await expect(page.locator('.biz-drawer')).toBeVisible()
-  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('设备节点配置')
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
   await expect.poll(async () => world.getAttribute('transform')).not.toBe(beforeSelect)
   await page.waitForTimeout(400)
   const drawerBox = await page.locator('.biz-drawer').boundingBox()
@@ -467,7 +491,7 @@ test('业务画布 P1：hover 反馈、拖拽即选抽屉避让、键盘微调�
   await page.mouse.down()
   await page.mouse.move(c2.x + 30, c2.y + 15, { steps: 5 })
   await expect(page.locator('.biz-drawer')).toBeVisible()
-  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('应用节点配置')
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
   await expect(page.locator('.biz-node.selected')).toHaveCount(1)
   await expect(page.getByText('未保存', { exact: true })).toBeVisible()
   await page.mouse.up()
@@ -768,6 +792,50 @@ test('业务画布 P3：409 冲突保留本地草稿，刷新后按新版本保�
   await expect(page.getByText('未保存', { exact: true })).toBeHidden()
 })
 
+test('业务画布 P3：节点配置可选择主机/监控项/触发器且选项不展示内部 ID', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const drawer = page.locator('.biz-drawer')
+  await page.locator('.biz-node').nth(0).click()
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('节点配置')
+  await expect(drawer).toContainText('网关连通性')
+  await expect(drawer).toContainText('网关不可达')
+  await expect(drawer).not.toContainText('1003')
+  await expect(drawer).not.toContainText('9003')
+
+  await page.getByRole('button', { name: '+ 节点' }).click()
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('节点配置')
+  await drawer.locator('.el-form-item').filter({ hasText: /^主机/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'order-01' }).click()
+
+  await drawer.locator('.el-form-item').filter({ hasText: /^监控项/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟' }).click()
+  await drawer.locator('.el-drawer__header').click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^健康触发器/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟过高' }).click()
+  await drawer.locator('.el-drawer__header').click()
+
+  await expect(drawer).toContainText('订单延迟')
+  await expect(drawer).toContainText('订单延迟过高')
+  await expect(drawer).not.toContainText('1002')
+  await expect(drawer).not.toContainText('9002')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  const added = putBodies[0].nodes.find((n: any) => n.id <= 0)
+  expect(added.host_id).toBe(102)
+  expect(added.metrics).toEqual([{ itemid: '1002', key_: 'order.latency', name: '订单延迟', unit: 'ms' }])
+  expect(added.triggers).toEqual([TRIGGER_ORDER])
+  expect(added).not.toHaveProperty('node_type')
+  expect(added).not.toHaveProperty('template_ids')
+})
+
 test('业务画布 P3：重复边在保存前被前端拦截', async ({ page }) => {
   let putCount = 0
   page.on('request', req => { if (req.method() === 'PUT') putCount += 1 })
@@ -788,7 +856,7 @@ test('业务画布 P3：非法监控项关联在保存前被前端拦截', async
   page.on('request', req => { if (req.method() === 'PUT') putCount += 1 })
   const badLinkDetail = {
     ...SAVE_DETAIL,
-    edges: [{ ...EDGES[0], item_links: [{ source_key: 'gateway.ping', target_key: 'order.latency' }] }],
+    edges: [{ ...EDGES[0], item_links: [{ source_key: 'gateway.ping', target_key: 'order.missing' }] }],
   }
   await mockCustomApi(page, badLinkDetail)
   await login(page)
@@ -797,25 +865,37 @@ test('业务画布 P3：非法监控项关联在保存前被前端拦截', async
   await page.locator('.biz-node').nth(0).click()
   await nodeNameInput(page).fill('再改名')
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.getByText(/监控项级关联 target 监控项「order\.latency」不属于节点/)).toBeVisible()
+  await expect(page.getByText('监控项级关联的目标监控项「所选监控项」不属于节点「订单服务」')).toBeVisible()
   expect(putCount).toBe(0)
 })
 
-test('业务画布 P3：设备节点关联不存在的模板在保存前被前端拦截', async ({ page }) => {
+test('业务画布 P3：节点未选择监控项或健康触发器时保存被拦截', async ({ page }) => {
   let putCount = 0
   page.on('request', req => { if (req.method() === 'PUT') putCount += 1 })
-  const missingTemplateDetail = {
+  const noMetrics = {
     ...SAVE_DETAIL,
-    nodes: SAVE_DETAIL.nodes.map((n, i) => (i === 0 ? { ...n, template_ids: [999] } : n)),
+    nodes: SAVE_DETAIL.nodes.map((n, i) => (i === 0 ? { ...n, metrics: [] } : n)),
   }
-  await mockCustomApi(page, missingTemplateDetail)
+  await mockCustomApi(page, noMetrics)
   await login(page)
   await page.goto('/business/1')
-  await expect(page.locator('.biz-node')).toHaveCount(2)
   await page.locator('.biz-node').nth(0).click()
-  await nodeNameInput(page).fill('改了名')
+  await nodeNameInput(page).fill('网关2')
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.getByText('设备节点「改了名」关联的巡检模板不存在，请重新选择')).toBeVisible()
+  await expect(page.getByText('节点「网关2」未选择监控项')).toBeVisible()
+  expect(putCount).toBe(0)
+
+  await page.goto('/business')
+  const noTriggers = {
+    ...SAVE_DETAIL,
+    nodes: SAVE_DETAIL.nodes.map((n, i) => (i === 1 ? { ...n, triggers: [] } : n)),
+  }
+  await mockCustomApi(page, noTriggers)
+  await page.goto('/business/1')
+  await page.locator('.biz-node').nth(1).click()
+  await nodeNameInput(page).fill('订单2')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByText('节点「订单2」未选择健康触发器')).toBeVisible()
   expect(putCount).toBe(0)
 })
 
@@ -920,7 +1000,7 @@ test('业务画布 P2：自动布局/网格吸附/小地图/键盘可达性与�
   await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
   await n2.focus()
   await page.keyboard.press('Enter')
-  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('应用节点配置')
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
 
   // 键盘替代手柄连线：当前节点（source）依赖选定目标
   await n1.click()

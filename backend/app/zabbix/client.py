@@ -209,6 +209,23 @@ class ItemService:
         })
 
 
+class TriggerService:
+    """触发器相关 API"""
+
+    def __init__(self, client: ZabbixClient):
+        self._client = client
+
+    async def get_by_host(self, host_id: int) -> list[dict]:
+        """获取主机触发器及其关联监控项（用于节点健康状态选择器）。"""
+        return await self._client.call("trigger.get", {
+            "output": ["triggerid", "description", "priority", "value"],
+            "hostids": [host_id],
+            "selectItems": ["itemid"],
+            "sortfield": "priority",
+            "sortorder": "DESC",
+        })
+
+
 class HistoryService:
     """历史数据 API"""
 

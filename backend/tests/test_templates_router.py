@@ -347,18 +347,16 @@ def test_delete_template_reference_rules_and_history(client, db):
     chain = BizChain(name="业务链", root_node_ids=[])
     db.add(chain)
     db.commit()
-    node = BizNode(chain_id=chain.id, name="设备节点", node_type="device",
-                   host_id=10, template_ids=[t.id])
+    node = BizNode(chain_id=chain.id, name="设备节点", host_id=10, host_name="host10",
+                   metrics=[{"itemid": "1001", "key_": "system.cpu.util",
+                             "name": "CPU 使用率", "unit": "%"}],
+                   triggers=[{"triggerid": "9001", "description": "CPU 过高",
+                              "priority": 4, "itemids": ["1001"]}])
     db.add(node)
-    db.commit()
-    r = client.delete(f"/api/v1/templates/{t.id}")
-    assert r.status_code == 400 and "业务链节点" in r.json()["detail"]
-
-    db.delete(node)
-    db.commit()
     history = InspectionTask(template_id=t.id, template_name=t.name, status=TaskStatus.COMPLETED)
     db.add(history)
     db.commit()
+    # 业务节点已与巡检模板解耦：存在统一节点不阻止模板删除
     r = client.delete(f"/api/v1/templates/{t.id}")
     assert r.status_code == 200, r.text
     assert "历史 1 条" in r.json()["message"]

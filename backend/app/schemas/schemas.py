@@ -645,12 +645,10 @@ class BizNodeIn(BaseModel):
     """整体保存的节点入参：id 缺省/负数 = 新建（负数为前端临时 id，后端映射真实 id）"""
     id: int | None = None
     name: str = Field(..., min_length=1, max_length=200)
-    node_type: str = Field(default="device", pattern="^(device|application)$")
     host_id: int | None = None
     host_name: str = ""
-    template_ids: list[int] = Field(default_factory=list)
-    checks: list[dict] = Field(default_factory=list)
-    app_items: list[dict] = Field(default_factory=list)  # [{itemid,key_,name}]（0019 监控项选择）
+    metrics: list[dict] = Field(default_factory=list)  # [{itemid,key_,name,unit}]
+    triggers: list[dict] = Field(default_factory=list)  # [{triggerid,description,priority,itemids}]
     pos_x: float = 0.0
     pos_y: float = 0.0
 
@@ -718,12 +716,10 @@ class BizNodeOut(BaseModel):
     id: int
     chain_id: int
     name: str
-    node_type: str
     host_id: int | None = None
     host_name: str = ""
-    template_ids: list[int] = Field(default_factory=list)
-    checks: list[dict] = Field(default_factory=list)
-    app_items: list[dict] = Field(default_factory=list)
+    metrics: list[dict] = Field(default_factory=list)
+    triggers: list[dict] = Field(default_factory=list)
     pos_x: float = 0.0
     pos_y: float = 0.0
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)

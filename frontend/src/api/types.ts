@@ -214,18 +214,20 @@ export interface BizChainListItem {
   blame_node_name: string
 }
 
-/** 应用节点检查项（现有 check 结构简化版：type + item_key + name） */
-export interface BizAppCheck {
-  type: string
-  item_key: string
-  name: string
-}
-
-/** 应用节点监控项（从主机监控项清单选择：itemid + key_ + name） */
-export interface BizAppItem {
+/** 节点指标（从主机监控项清单选择：itemid + key_ + name） */
+export interface BizNodeMetric {
   itemid: number | string
   key_: string
   name: string
+  unit?: string
+}
+
+/** 节点健康触发器（从主机触发器清单选择：triggerid + description + priority + itemids） */
+export interface BizNodeTrigger {
+  triggerid: string
+  description: string
+  priority: number
+  itemids: string[]
 }
 
 /** 边监控项级关联：source 节点监控项 key → target 节点监控项 key */
@@ -243,6 +245,15 @@ export interface BizHostItem {
   lastvalue: string
 }
 
+/** GET /business/host-triggers 主机触发器清单条目 */
+export interface BizHostTrigger {
+  triggerid: string
+  description: string
+  priority: number
+  value: string
+  itemids: string[]
+}
+
 export interface BizNodeState {
   base: BizSeverity
   final: BizSeverity
@@ -254,12 +265,10 @@ export interface BizNode {
   id: number
   chain_id: number
   name: string
-  node_type: 'device' | 'application'
   host_id: number | null
   host_name: string
-  template_ids: number[]
-  checks: BizAppCheck[]
-  app_items: BizAppItem[]
+  metrics: BizNodeMetric[]
+  triggers: BizNodeTrigger[]
   pos_x: number
   pos_y: number
   state: BizNodeState
@@ -297,12 +306,10 @@ export interface BizChainDetail extends BizChainListItem {
 export interface BizNodeSave {
   id?: number
   name: string
-  node_type: 'device' | 'application'
   host_id?: number | null
   host_name?: string
-  template_ids?: number[]
-  checks?: BizAppCheck[]
-  app_items?: BizAppItem[]
+  metrics?: BizNodeMetric[]
+  triggers?: BizNodeTrigger[]
   pos_x: number
   pos_y: number
 }

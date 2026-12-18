@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import (
-    InspectionTemplate, InspectionTask, ScheduleJob, ReportPlan, BizNode,
+    InspectionTemplate, InspectionTask, ScheduleJob, ReportPlan,
 )
 from app.schemas.schemas import (
     TemplateCreate, TemplateUpdate, TemplateOut,
@@ -417,7 +417,7 @@ async def delete_template(
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
     template_name = template.name
-    # 真实引用：汇总计划（template_ids）、业务链设备节点、启用中的调度任务
+    # 真实引用：汇总计划（template_ids）、启用中的调度任务
     plans = [
         p for p in db.query(ReportPlan).all()
         if template_id in (p.template_ids or [])
@@ -426,12 +426,6 @@ async def delete_template(
         raise HTTPException(
             status_code=400,
             detail=f"该模板被 {len(plans)} 个巡检计划关联（{plans[0].name}），请先解除关联后再删除",
-        )
-    nodes = [n for n in db.query(BizNode).all() if template_id in (n.template_ids or [])]
-    if nodes:
-        raise HTTPException(
-            status_code=400,
-            detail=f"该模板被 {len(nodes)} 个业务链节点引用（{nodes[0].name}），请先解除关联后再删除",
         )
     jobs = db.query(ScheduleJob).filter(ScheduleJob.template_id == template_id).all()
     active_jobs = [j for j in jobs if j.enabled]

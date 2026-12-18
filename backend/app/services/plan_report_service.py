@@ -118,7 +118,7 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> d
     for tid in tids:
         t = cur.get(tid)
         if t is None:
-            missing.append(names.get(tid, f"#{tid}"))
+            missing.append(names.get(tid, "已删除模板"))
             continue
         issues = (t.warning_count or 0) + (t.error_count or 0) + (t.critical_count or 0)
         p = prev.get(tid)
@@ -127,7 +127,7 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> d
             delta = round(float(t.overall_score) - float(p.overall_score), 1)
         rows.append({
             "template_id": tid,
-            "template_name": names.get(tid, f"#{tid}"),
+            "template_name": names.get(tid, "已删除模板"),
             "task_id": t.id,
             "run_at": t.finished_at.strftime("%m-%d %H:%M") if t.finished_at else "—",
             "score": t.overall_score,
@@ -622,8 +622,7 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         if r.node_id is not None:
             by_node.setdefault(r.node_id, []).append(r)
 
-    signals = build_signals(nodes, host_results=None, app_results=[], live_signals=None,
-                            node_results_by_node=by_node)
+    signals = build_signals(nodes, live_signals=None, node_results_by_node=by_node)
     edge_dicts = [{"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
                    "item_links": e.item_links or []} for e in edges]
     status, states = compute_states(nodes, edge_dicts, signals, chain.root_node_ids or [])
@@ -638,11 +637,18 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         if other_nodes:
             chain_names = {c.id: c.name for c in db.query(BizChain).filter(
                 BizChain.id.in_({n.chain_id for n in other_nodes})).all()}
-            agg: dict[int, set] = {}
+            agg: dict[int, dict] = {}
             for n in other_nodes:
-                agg.setdefault(n.chain_id, set()).add(n.host_id)
-            impact = [{"chain_id": cid, "chain_name": chain_names.get(cid, f"#{cid}"),
-                       "host_ids": sorted(hids)} for cid, hids in agg.items()]
+                bucket = agg.setdefault(n.chain_id, {"host_ids": set(), "host_names": set()})
+                bucket["host_ids"].add(n.host_id)
+                if n.host_name:
+                    bucket["host_names"].add(n.host_name)
+            impact = [{
+                "chain_id": cid,
+                "chain_name": chain_names.get(cid, "已删除业务链"),
+                "host_ids": sorted(bucket["host_ids"]),
+                "host_names": sorted(bucket["host_names"]),
+            } for cid, bucket in agg.items()]
 
     node_rows = []
     for n in nodes:
@@ -651,7 +657,7 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         issues = sum(1 for r in rs if r.severity in
                      (Severity.WARNING, Severity.ERROR, Severity.CRITICAL))
         node_rows.append({
-            "node_id": n.id, "name": n.name, "node_type": n.node_type,
+            "node_id": n.id, "name": n.name,
             "host_id": n.host_id, "host_name": n.host_name or "",
             "status": st.final, "base": st.base, "score": st.score,
             "checks": len(rs), "issues": issues, "blame_path": list(st.blame_path),
@@ -717,10 +723,9 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     snap_at = (getattr(task, "finished_at", None) or getattr(task, "started_at", None)
                or getattr(task, "created_at", None))
     snap_txt = snap_at.strftime('%Y-%m-%d %H:%M') if snap_at else "—"
-    task_id = getattr(task, "id", "—")
     meta = (f"业务链：{chain.name} · 统计窗口：{win} · "
             f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')} · "
-            f"数据源：业务巡检任务 #{task_id}（执行时间 {snap_txt}）")
+            f"数据源：业务巡检（执行时间 {snap_txt}）")
 
     def td(text, color="", bold=False, mono=False, align="left", colspan=0):
         return rst.cell(text, bold=bold, align=align, color=color, mono=mono, colspan=colspan)
@@ -739,12 +744,9 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     rows_html = ""
     for r in data["node_rows"]:
         clr = _STATUS_COLOR.get(r["status"], rst.FAINT)
-        kind = "设备" if r["node_type"] == "device" else "应用"
         rows_html += "<tr>" + (
             td(escape(r["name"]), bold=True)
-            + td(kind, color=rst.MUTED)
-            + td(escape(r["host_name"] or (f"host{r['host_id']}" if r["host_id"] else "—")),
-                 color=rst.MUTED)
+            + td(escape(r["host_name"] or "—"), color=rst.MUTED)
             + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>')
             + td(f'{r["score"] if r["score"] is not None else "—"}',
                  color=rst.score_color(r["score"]), align="right")
@@ -753,14 +755,14 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
                  color=rst.DANGER if r["issues"] else rst.OK)
         ) + "</tr>"
     if not rows_html:
-        rows_html = "<tr>" + td("业务链暂无节点", color=rst.MUTED, colspan=7) + "</tr>"
+        rows_html = "<tr>" + td("业务链暂无节点", color=rst.MUTED, colspan=6) + "</tr>"
 
     # 根因路径：仅故障态渲染（健康/未知链的 blame_path 为自身，无传导可言）
     path = status.get("blame_path") or []
     if path and status.get("status") in ("warning", "error", "critical"):
-        names = " → ".join(escape(node_names.get(i, f"#{i}")) for i in path)
+        names = " → ".join(escape(node_names.get(i, "未知节点")) for i in path)
         root_id = status.get("blame_node_id")
-        root_name = escape(node_names.get(root_id, f"#{root_id}"))
+        root_name = escape(node_names.get(root_id, "未知节点"))
         blame_body = (
             f'<div style="font-size:13px;">根因节点：<b style="color:{rst.DANGER}">{root_name}</b></div>'
             f'<div style="margin-top:6px;font-size:12px;color:{rst.MUTED};">传导路径：{names}</div>'
@@ -771,9 +773,10 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     # 影响面：共享主机的其他业务链
     impact_html = ""
     for c in data["impact"]:
+        host_names = c.get("host_names") or []
         impact_html += "<tr>" + (
             td(escape(c["chain_name"]), bold=True)
-            + td(escape("、".join(f"host{h}" for h in c["host_ids"])), mono=True, color=rst.MUTED)
+            + td(escape("、".join(host_names) if host_names else "—"), color=rst.MUTED)
         ) + "</tr>"
     if not impact_html:
         impact_html = "<tr>" + td("无其他业务链共享本链主机", color=rst.OK, colspan=2) + "</tr>"
@@ -798,15 +801,15 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     pieces += _chain_status_banner(status)
     snapshot_note = (
         '<div style="font-size:12px;line-height:1.7;color:#525252;">'
-        f'本报告为 <b>{escape(snap_txt)}</b> 业务巡检快照（任务 #{task_id}）；'
-        '业务画布展示实时状态（最近巡检结果 + Zabbix 实时触发器），'
+        f'本报告为 <b>{escape(snap_txt)}</b> 业务巡检快照；'
+        '业务画布展示 Zabbix 实时触发器状态，'
         '可能随之后变化，不回写本报告。</div>'
     )
     pieces += rst.section("数据口径", snapshot_note)
     pieces += rst.section("AI 整体分析", ai_body)
     pieces += rst.kpi_row(kpis)
     pieces += rst.section("节点明细", rst.data_table(
-        ["节点", "类型", "主机", "状态", "主机分", "检查项", "问题数"], rows_html))
+        ["节点", "主机", "状态", "节点分", "检查项", "问题数"], rows_html))
     pieces += rst.section("根因路径", blame_body)
     pieces += rst.section("影响面（共享主机的其他业务链）", rst.data_table(
         ["业务链", "共享主机"], impact_html))
@@ -838,7 +841,7 @@ def _chain_fallback_overview(data: dict, reason: str = "") -> str:
     path = status.get("blame_path") or []
     if path and st in ("warning", "error", "critical"):
         names = {r["node_id"]: r["name"] for r in data["node_rows"]}
-        parts.append("<p>根因路径：" + escape(" → ".join(names.get(i, f"#{i}") for i in path)) + "</p>")
+        parts.append("<p>根因路径：" + escape(" → ".join(names.get(i, "未知节点") for i in path)) + "</p>")
     if data["impact"]:
         parts.append("<p>影响面：" + escape("、".join(c["chain_name"] for c in data["impact"]))
                      + "（共享主机，需同步关注）</p>")
@@ -864,7 +867,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         from app.services.scheduler_service import notify_plan_failure
         await notify_plan_failure(
             plan.id, f"{plan.name} 业务链报告",
-            f"关联业务链 {plan.chain_id} 不存在或已删除")
+            "关联的业务链不存在或已删除")
         return None
 
     task = await run_business_inspection(
@@ -892,9 +895,9 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         "chain": {
             "name": chain.name, "status": status.get("status"), "score": status.get("score"),
             "blame_path": status.get("blame_path"),
-            "nodes": [{k: r[k] for k in ("name", "node_type", "status", "score",
+            "nodes": [{k: r[k] for k in ("name", "status", "score",
                                          "checks", "issues")} for r in data["node_rows"]],
-            "impact": [{"chain_name": c["chain_name"], "host_ids": c["host_ids"]}
+            "impact": [{"chain_name": c["chain_name"], "host_names": c["host_names"]}
                        for c in data["impact"]],
         },
         "totals": t,
@@ -980,13 +983,12 @@ async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestR
         else:
             failed.append("email: SMTP 未配置或投递失败（详见后端日志）")
     names = {r["node_id"]: r["name"] for r in data["node_rows"]}
-    path_txt = (" → ".join(names.get(i, f"#{i}") for i in (status.get("blame_path") or []))
+    path_txt = (" → ".join(names.get(i, "未知节点") for i in (status.get("blame_path") or []))
                 if st in ("warning", "error", "critical") else "")
     task = data.get("task")
     snap_at = (getattr(task, "finished_at", None) or getattr(task, "started_at", None)
                or getattr(task, "created_at", None))
     snap_txt = snap_at.strftime('%Y-%m-%d %H:%M') if snap_at else "—"
-    task_id = getattr(task, "id", "—")
     im_text = (f"> **业务链**: {data['chain'].name}\n\n"
                f"> **链状态**: {_STATUS_LABEL.get(st, st)}\n\n"
                f"> **服务分**: {status.get('score') if status.get('score') is not None else '—'}/100\n\n"
@@ -995,8 +997,8 @@ async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestR
                + (f"> ⚠️ **影响面**: {', '.join(c['chain_name'] for c in data['impact'])}\n\n"
                   if data["impact"] else "")
                + f"> **窗口**: {digest.date_start:%m-%d %H:%M} ~ {digest.date_end:%m-%d %H:%M}\n\n"
-               + f"> **数据口径**: 业务巡检快照（任务 #{task_id}，{snap_txt}）；"
-                 "画布为实时状态，可能随之后变化")
+               + f"> **数据口径**: 业务巡检快照（{snap_txt}）；"
+                 "画布为实时触发器状态，可能随之后变化")
     notify = NotifyService()
     for ch in channels:
         if ch not in ("wechat", "dingtalk"):

@@ -2,8 +2,8 @@
 
 语义（与产品定义一致）：
 - 边 source→target 表示「source 的运行依赖 target」；target 故障向 source 传播。
-- 设备节点基础状态来自巡检结果（主机分 80/60 判级，与全站口径一致）；
-  应用节点基础状态来自绑定检查项 severity；无信号 = unknown。
+- 节点基础状态来自所选健康触发器的实时 severity（多触发器取最重）；
+  无信号 = unknown。
 - 传播规则（取「自身基础状态」与「全部下游传播影响」的最严重者）：
   - 强依赖 target 为 critical/error → source 至少 critical（强依赖故障必传导）
   - 强依赖 target 为 warning → source 至少 warning
@@ -47,7 +47,7 @@ class NodeState:
     propagated: str = "unknown"    # 下游传播来的最严重状态
     final: str = "unknown"         # max(base, propagated)
     blame_path: list = field(default_factory=list)  # 根因路径 [自身, ..., 根因节点]
-    score: Optional[float] = None  # 设备节点主机分（服务短板计分用）
+    score: Optional[float] = None  # 节点健康分（服务短板计分用）
 
 
 def detect_cycle(nodes: list[dict], edges: list[dict]) -> Optional[list[int]]:
@@ -79,13 +79,13 @@ def propagate(nodes: list[dict], edges: list[dict],
               signals: dict[int, dict]) -> dict[int, NodeState]:
     """计算每节点最终状态与根因路径（支持监控项级关联）。
 
-    nodes: [{id, node_type, ...}]
+    nodes: [{id, name, host_id, metrics, triggers, ...}]
     edges: [{source_id, target_id, strength, item_links?}]
            item_links=[{source_key,target_key}] 非空时为监控项级关联：
            仅当 target 的指定项故障时传导至 source 的指定项；空=节点级整体关联。
     signals: {node_id: {"severity": str, "score": float|None, "items": {key: sev}?}}
-             设备节点传主机分判级 severity + score；应用节点传监控项最严重 severity；
-             items 为逐监控项 severity（监控项级关联判定用）。
+             severity 由节点所选健康触发器状态决定；items 为节点监控项逐项 severity
+             （监控项级关联判定用）。
     """
     states: dict[int, NodeState] = {}
     item_sevs: dict[int, dict[str, str]] = {}   # 每节点逐监控项最终状态
@@ -185,10 +185,10 @@ def propagate(nodes: list[dict], edges: list[dict],
 
 
 def chain_status(states: dict[int, NodeState], root_ids: list[int]) -> dict:
-    """服务状态 = 根节点最严重者；服务分 = 根因路径上主机分的短板（min）。
+    """服务状态 = 根节点最严重者；服务分 = 根因路径上节点分的短板（min）。
 
-    分数沿根因路径取（而非仅根节点）：根是应用节点无主机分时，
-    分数取传导路径上设备节点的最差值，与状态语义一致。
+    分数沿根因路径取（而非仅根节点）：根节点无分数时，
+    分数取传导路径上节点的最差值，与状态语义一致。
     返回 {status, score, blame_node_id, blame_path}。
     """
     roots = [states[i] for i in root_ids if i in states]

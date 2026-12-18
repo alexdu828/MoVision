@@ -422,7 +422,7 @@ class AuditLog(Base):
 class BizChain(Base):
     """业务链 = 业务服务的可自定义依赖图（节点 + 有向依赖边）。
 
-    链是纯定义层，不影响设备巡检执行；业务巡检（P2）按链编排检查并沿边传播状态。
+    链是纯定义层，不影响模板与计划巡检；业务巡检按链编排检查并沿边传播状态。
     """
     __tablename__ = "patrol_biz_chains"
     __table_args__ = {"schema": "public", "comment": "业务链定义"}
@@ -440,7 +440,7 @@ class BizChain(Base):
 
 
 class BizNode(Base):
-    """业务链节点：设备节点（主机+多选模板）或应用节点（主机+应用相关监控项选择）。"""
+    """业务链节点：绑定 Zabbix 主机，直接选择该主机的监控项与健康触发器。"""
     __tablename__ = "patrol_biz_nodes"
     __table_args__ = {"schema": "public", "comment": "业务链节点"}
 
@@ -448,12 +448,12 @@ class BizNode(Base):
     chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="CASCADE"),
                       nullable=False, comment="所属业务链")
     name = Column(String(200), nullable=False, comment="节点名")
-    node_type = Column(String(20), nullable=False, default="device", comment="device/application")
-    host_id = Column(Integer, nullable=True, comment="绑定 Zabbix 主机 ID（设备/应用节点均锚定真实主机）")
+    host_id = Column(Integer, nullable=True, comment="绑定 Zabbix 主机 ID")
     host_name = Column(String(200), default="", comment="主机名快照（展示用）")
-    template_ids = Column(JSON, default=list, comment="设备节点关联模板（多选，业务巡检按此执行）")
-    checks = Column(JSON, default=list, comment="应用节点旧版手填检查项（兼容保留，新定义用 app_items）")
-    app_items = Column(JSON, default=list, comment="应用节点监控项选择 [{itemid,key_,name}]（Zabbix 应用相关项）")
+    metrics = Column(JSON, default=list,
+                     comment="节点监控项 [{itemid,key_,name,unit}]")
+    triggers = Column(JSON, default=list,
+                      comment="健康触发器 [{triggerid,description,priority,itemids}]")
     pos_x = Column(Float, default=0, comment="画布坐标 X")
     pos_y = Column(Float, default=0, comment="画布坐标 Y")
 

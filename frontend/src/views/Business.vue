@@ -1,11 +1,11 @@
 <!-- 业务视图（P2）：业务链列表 + SVG 依赖画布 + Dify 式侧弹配置面板
-  链 = 节点（设备/应用）+ 有向依赖边；状态由后端传播引擎现算，画布按 state.final 着色。
+  链 = 节点（主机 + 监控项 + 健康触发器）+ 有向依赖边；状态由后端传播引擎现算，画布按 state.final 着色。
   保存为整体 PUT：新建节点用负数临时 id，边引用同批负 id，后端映射真实 id。 -->
 <template>
   <div class="page-container">
     <!-- ========== 链列表视图 ========== -->
     <template v-if="mode === 'list'">
-      <PageHeader title="业务视图" desc="以依赖图定义业务服务：设备节点绑定主机与模板，应用节点绑定主机监控项；支持监控项级依赖关联，故障沿依赖边传播，定位业务短板。">
+      <PageHeader title="业务视图" desc="以依赖图定义业务服务：节点绑定 Zabbix 主机，选择该主机的监控项作为指标、触发器作为健康状态；支持监控项级依赖关联，故障沿依赖边传播，定位业务短板。">
         <template #actions>
           <el-button type="primary" size="small" @click="openCreate">
             <el-icon><Plus /></el-icon> 新建链
@@ -14,7 +14,7 @@
       </PageHeader>
 
       <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-        title="业务链由设备节点 / 应用节点与有向依赖边组成：状态由后端传播引擎实时计算，故障沿依赖边传播并定位业务短板。点击链名称进入画布编排。" />
+        title="业务链由业务节点与有向依赖边组成：每个节点绑定一台 Zabbix 主机及其监控项、健康触发器，状态由后端传播引擎实时计算，故障沿依赖边传播并定位业务短板。点击链名称进入画布编排。" />
 
       <el-table :data="chains" v-loading="listLoading" stripe style="width:100%"
         :row-class-name="() => 'clickable-row'" @row-click="(row: BizChainListItem) => openCanvas(row.id)">
@@ -48,11 +48,18 @@
             <span v-else style="color:var(--c-text-muted)">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="124" fixed="right">
           <template #default="{ row }">
             <div class="cell-ops" @click.stop>
-              <el-button link type="primary" @click="openCanvas(row.id)">进入画布</el-button>
-              <el-button link type="danger" @click="removeChain(row)">删除</el-button>
+              <el-button size="small" link type="primary" @click="openCanvas(row.id)"><el-icon><EditPen /></el-icon>进入画布</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => chainMore(cmd, row)">
+                <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="remove" divided>删除业务链</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </template>
         </el-table-column>
@@ -75,8 +82,7 @@
           <button v-if="statusError" type="button" class="status-locate status-retry"
             title="重新刷新业务链状态" @click="refreshStatus()">状态刷新失败，重试</button>
           <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
-          <el-button size="small" @click="addNode('device')">+ 设备节点</el-button>
-          <el-button size="small" @click="addNode('application')">+ 应用节点</el-button>
+          <el-button size="small" @click="addNode()">+ 节点</el-button>
           <el-button size="small" @click="selectChain()">链设置</el-button>
           <el-button size="small" :loading="statusLoading" @click="refreshStatus">刷新状态</el-button>
           <el-button size="small" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</el-button>
@@ -244,7 +250,7 @@
           <span class="lg-item"><i class="lg-line weak"></i>弱依赖</span>
           <span class="lg-item"><i class="lg-line fault"></i>故障传播路径</span>
         </div>
-        <el-empty v-if="detail && !nodes.length" :image-size="60" description="空画布：点上方「+ 设备节点 / + 应用节点」添加节点" class="canvas-empty" />
+        <el-empty v-if="detail && !nodes.length" :image-size="60" description="空画布：点上方「+ 节点」添加业务节点" class="canvas-empty" />
         <div v-if="canvasError && !detail" class="canvas-error-panel" role="alert">
           <el-empty :image-size="60" :description="`加载业务链失败：${canvasError}`">
             <el-button type="primary" @click="retryLoadCanvas">重试</el-button>
@@ -290,88 +296,54 @@
       <!-- 节点配置 -->
       <template v-else-if="selectedNode">
         <el-form label-width="90px" label-position="left">
-          <el-form-item label="节点类型">
-            <el-tag size="small" :type="selectedNode.node_type === 'device' ? 'primary' : 'success'">
-              {{ selectedNode.node_type === 'device' ? '设备节点' : '应用节点' }}
-            </el-tag>
-            <span class="drawer-tip">状态：{{ sevText(selectedNode.state.final) }}<template v-if="selectedNode.state.score != null">（{{ Math.round(selectedNode.state.score) }} 分）</template></span>
+          <el-form-item label="状态">
+            <span class="drawer-status">当前：{{ sevText(selectedNode.state.final) }}<template v-if="selectedNode.state.score != null">（{{ Math.round(selectedNode.state.score) }} 分）</template></span>
           </el-form-item>
           <el-form-item label="名称" required>
             <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
           </el-form-item>
-
-          <!-- 设备节点：主机 + 模板 + 检查项预览 -->
-          <template v-if="selectedNode.node_type === 'device'">
-            <el-form-item label="主机">
-              <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
-                @change="(v: number | null) => onHostChange(selectedNode!, v)">
-                <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="关联模板">
-              <el-select v-model="selectedNode.template_ids" multiple filterable placeholder="业务巡检按此执行" style="width:100%" @change="dirty = true">
-                <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" :disabled="!t.enabled">
-                  <span>{{ t.name }}</span>
-                  <span v-if="!t.enabled" style="float:right;color:var(--c-text-muted);font-size:12px">已禁用</span>
-                </el-option>
-              </el-select>
-            </el-form-item>
-            <el-form-item label="检查项预览">
-              <div class="check-preview">
-                <template v-if="boundTemplates.length">
-                  <div v-for="t in boundTemplates" :key="t.id" class="pv-group">
-                    <div class="pv-title">{{ t.name }}</div>
-                    <div v-for="(ck, i) in t.checks || []" :key="i" class="pv-row">
-                      <el-tag size="small" type="info">{{ typeLabel(ck.type) }}</el-tag>
-                      <span class="pv-name">{{ ck.name }}</span>
-                      <span v-if="ck.item_key" class="pv-key mono">{{ ck.item_key }}</span>
-                    </div>
-                    <div v-if="!(t.checks || []).length" class="pv-empty">该模板暂无检查项</div>
-                  </div>
-                </template>
-                <div v-else class="pv-empty">未关联模板</div>
-              </div>
-            </el-form-item>
-          </template>
-
-          <!-- 应用节点：主机 + 监控项多选；旧手填检查项保留为高级兼容区 -->
-          <template v-else>
-            <el-form-item label="主机" required>
-              <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
-                @change="(v: number | null) => onAppHostChange(selectedNode!, v)">
-                <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="监控项">
-              <el-select :model-value="selectedNode.app_items.map(i => i.key_)" multiple filterable
-                :loading="appItemsLoading" :disabled="selectedNode.host_id == null"
-                :placeholder="selectedNode.host_id == null ? '请先选择主机' : '从主机监控项清单多选'"
-                style="width:100%" @change="(keys: string[]) => onAppItemsChange(selectedNode!, keys)">
-                <el-option v-for="it in hostItemList(selectedNode.host_id)" :key="it.itemid" :label="`${it.name} (${it.key_})`" :value="it.key_">
-                  <span>{{ it.name }}</span>
-                  <span class="item-opt-key mono">{{ it.key_ }}</span>
-                </el-option>
-              </el-select>
-            </el-form-item>
-            <el-collapse class="advanced-checks">
-              <el-collapse-item :title="`高级：手填检查项（兼容旧定义，${(selectedNode.checks || []).length} 项）`">
-                <div class="drawer-tip item-links-tip">仅在未选择监控项时按手填检查项判定节点状态</div>
-                <div class="app-checks">
-                  <div v-for="(ck, i) in selectedNode.checks" :key="i" class="app-check-row">
-                    <el-select v-model="ck.type" placeholder="类型" style="width:100%" @change="dirty = true">
-                      <el-option v-for="(label, val) in CHECK_TYPES" :key="val" :label="label" :value="val" />
-                    </el-select>
-                    <el-input v-model="ck.item_key" placeholder="监控项 Key" @input="dirty = true" />
-                    <el-input v-model="ck.name" placeholder="显示名称" @input="dirty = true" />
-                    <el-button link type="danger" @click="selectedNode!.checks.splice(i, 1); dirty = true">删除</el-button>
-                  </div>
-                  <el-button size="small" style="width:100%" @click="selectedNode!.checks.push({ type: 'custom_item', item_key: '', name: '' }); dirty = true">
-                    + 添加检查项
-                  </el-button>
-                </div>
-              </el-collapse-item>
-            </el-collapse>
-          </template>
+          <el-form-item label="主机" required>
+            <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
+              @change="(v: number | null) => onHostChange(selectedNode!, v)">
+              <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+            </el-select>
+            <div v-if="selectedNode.host_id == null" class="drawer-tip drawer-hint">先选择主机，再选择该主机的监控项与触发器</div>
+          </el-form-item>
+          <el-form-item label="监控项">
+            <el-select :model-value="selectedNode.metrics.map(m => m.key_)" multiple filterable
+              :loading="hostItemsLoadingFor(selectedNode.host_id)" :disabled="selectedNode.host_id == null"
+              :placeholder="selectedNode.host_id == null ? '请先选择主机' : '从主机监控项多选作为指标'"
+              style="width:100%" @change="(keys: string[]) => onMetricsChange(selectedNode!, keys)">
+              <el-option v-for="it in hostItemOptions(selectedNode)" :key="it.key_" :label="it.name || '未命名监控项'" :value="it.key_">
+                <span>{{ it.name || '未命名监控项' }}</span>
+                <span v-if="it.units" class="item-opt-key">{{ it.units }}</span>
+              </el-option>
+            </el-select>
+            <div v-if="hostItemsErrorFor(selectedNode.host_id)" class="drawer-error">
+              <span>监控项清单加载失败</span>
+              <el-button link type="primary" size="small" @click="retryHostItems(selectedNode!.host_id)">重试</el-button>
+            </div>
+            <div class="drawer-tip drawer-hint">已选 {{ selectedNode.metrics.length }} 项，用于节点指标与边级关联</div>
+          </el-form-item>
+          <el-form-item label="健康触发器">
+            <el-select :model-value="selectedNode.triggers.map(t => t.triggerid)" multiple filterable
+              :loading="hostTriggersLoadingFor(selectedNode.host_id)" :disabled="selectedNode.host_id == null"
+              :placeholder="selectedNode.host_id == null ? '请先选择主机' : '选择触发器判定节点健康状态'"
+              style="width:100%" @change="(ids: string[]) => onTriggersChange(selectedNode!, ids)">
+              <el-option v-for="t in hostTriggerOptions(selectedNode)" :key="t.triggerid" :label="t.description || '未命名触发器'" :value="t.triggerid">
+                <span>{{ t.description || '未命名触发器' }}</span>
+                <span class="item-opt-meta">
+                  <el-tag size="small" :type="priorityTagType(t.priority)">{{ priorityLabel(t.priority) }}</el-tag>
+                  <span v-if="t.value === '1'" class="opt-problem">当前问题</span>
+                </span>
+              </el-option>
+            </el-select>
+            <div v-if="hostTriggersErrorFor(selectedNode.host_id)" class="drawer-error">
+              <span>触发器清单加载失败</span>
+              <el-button link type="primary" size="small" @click="retryHostTriggers(selectedNode!.host_id)">重试</el-button>
+            </div>
+            <div class="drawer-tip drawer-hint">节点健康状态取所选触发器中的最严重状态；未选择时为未知</div>
+          </el-form-item>
 
           <el-form-item v-if="nodes.length > 1" label="建立依赖">
             <div class="link-quick">
@@ -462,7 +434,7 @@
                 @click="selectedEdge!.item_links.push({ source_key: '', target_key: '' }); dirty = true">
                 + 添加关联
               </el-button>
-              <div class="drawer-tip item-links-tip">{{ selectedEdge.item_links.length ? '仅关联的监控项之间传播故障；两端 key 需与节点监控项匹配，不匹配时保存将被拒绝' : '未配置：按节点级整体关联，任一监控项故障即沿边传播' }}</div>
+              <div class="drawer-tip item-links-tip">{{ selectedEdge.item_links.length ? '仅所选监控项之间传播故障；两端监控项需属于对应节点，否则保存会被拒绝' : '未配置：按节点级整体关联，任一监控项故障即沿边传播' }}</div>
             </div>
           </el-form-item>
           <el-form-item>
@@ -524,11 +496,11 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
-import { bizAPI, hostAPI, templateAPI } from '@/api'
+import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
+import { bizAPI, hostAPI } from '@/api'
 import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
-  BizSeverity, BizChainSavePayload, BizHostItem, Host, InspectionTemplate,
+  BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger, Host,
 } from '@/api/types'
 
 const NODE_W = 160
@@ -571,11 +543,14 @@ function autoSides(s: BizNode, t: BizNode): [Side, Side] {
   return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
 }
 
-const CHECK_TYPES: Record<string, string> = {
-  cpu_usage: 'CPU 使用率', cpu_load: 'CPU 负载', memory_usage: '内存使用率',
-  disk_usage: '磁盘使用率', disk_io: '磁盘 IO', network_in: '网络入流量',
-  network_out: '网络出流量', ping_loss: 'PING 丢包率', system_uptime: '系统运行时间',
-  custom_item: '自定义监控项',
+const PRIORITY_TEXT: Record<number, string> = {
+  0: '未分类', 1: '信息', 2: '警告', 3: '一般严重', 4: '严重', 5: '灾难',
+}
+function priorityLabel(p: number) { return PRIORITY_TEXT[p] || '未分类' }
+function priorityTagType(p: number): 'info' | 'warning' | 'danger' {
+  if (p >= 4) return 'danger'
+  if (p >= 2) return 'warning'
+  return 'info'
 }
 const SEV_TEXT: Record<BizSeverity, string> = {
   healthy: '健康', warning: '告警', error: '错误', critical: '严重', unknown: '未知',
@@ -595,7 +570,6 @@ function sevTextColor(s: BizSeverity) {
   if (s === 'error' || s === 'critical') return 'var(--c-danger)'
   return 'var(--c-text-muted)'
 }
-function typeLabel(t: string) { return CHECK_TYPES[t] || t }
 
 /** 文本显示宽度：ASCII 按 1、中文/全角按 2，用于按实际宽度截断节点文本 */
 function charUnits(ch: string) {
@@ -634,7 +608,11 @@ async function loadChains() {
 }
 
 function blameName(c: BizChainListItem) {
-  return c.blame_node_name || `#${c.status.blame_node_id}`
+  return c.blame_node_name || '未知节点'
+}
+
+function chainMore(cmd: string, row: BizChainListItem) {
+  if (cmd === 'remove') removeChain(row)
 }
 
 function confirmDiscard(message = '有未保存的修改，离开将丢弃。确定离开？') {
@@ -667,7 +645,7 @@ async function createChain() {
 
 async function removeChain(c: BizChainListItem) {
   try {
-    await ElMessageBox.confirm(`删除业务链「${c.name}」？其节点与依赖边将一并删除，不影响设备巡检任务。`, '删除业务链', { type: 'warning' })
+    await ElMessageBox.confirm(`删除业务链「${c.name}」？其节点与依赖边将一并删除，不影响巡检模板与计划。`, '删除业务链', { type: 'warning' })
   } catch { return /* 取消 */ }
   try {
     await bizAPI.delete(c.id)
@@ -695,15 +673,12 @@ let tempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const hosts = ref<Host[]>([])
-const templates = ref<InspectionTemplate[]>([])
 let refDataLoaded = false
 
 async function loadRefData() {
   if (refDataLoaded) return
   try {
-    const [hs, ts] = await Promise.all([hostAPI.getHosts(), templateAPI.list()])
-    hosts.value = hs || []
-    templates.value = ts || []
+    hosts.value = (await hostAPI.getHosts()) || []
     refDataLoaded = true
   } catch { /* 拦截器已提示 */ }
 }
@@ -711,9 +686,8 @@ async function loadRefData() {
 function cloneNode(n: BizNode): BizNode {
   return {
     ...n,
-    template_ids: [...(n.template_ids || [])],
-    checks: (n.checks || []).map(c => ({ ...c })),
-    app_items: (n.app_items || []).map(i => ({ ...i })),
+    metrics: (n.metrics || []).map(m => ({ ...m })),
+    triggers: (n.triggers || []).map(t => ({ ...t, itemids: [...(t.itemids || [])] })),
     state: { ...n.state, blame_path: [...(n.state.blame_path || [])] },
   }
 }
@@ -1096,19 +1070,16 @@ const blameNodeName = computed(() => {
 })
 
 function nodeSubFull(n: BizNode) {
-  if (n.node_type === 'device') {
-    return `主机：${n.host_name || (n.host_id != null ? `主机 #${n.host_id}` : '未绑定主机')}`
-  }
-  const items = (n.app_items || []).length
-  const checks = (n.checks || []).length
-  if (items) return `监控项：${items} 项`
-  return checks ? `检查项：${checks} 项` : '监控项：0 项'
+  if (n.host_id == null) return '未选择主机'
+  const host = hosts.value.find(h => Number(h.hostid) === n.host_id)
+  const hostName = n.host_name || host?.name || host?.host || '已选主机'
+  return `${hostName} · ${(n.metrics || []).length} 项指标 · ${(n.triggers || []).length} 个触发器`
 }
 
 function nodeSub(n: BizNode) {
   const reserve = rootIds.value.includes(n.id) ? 26 : 0
   const px = NODE_W - 28 - 12 - reserve
-  return fitWidth(nodeSubFull(n).replace(/^(主机|监控项|检查项)：/, ''), Math.max(4, Math.floor(px / 6.2)))
+  return fitWidth(nodeSubFull(n), Math.max(4, Math.floor(px / 6.2)))
 }
 
 function nodeNameText(n: BizNode) {
@@ -1127,7 +1098,7 @@ function nodeTooltip(n: BizNode) {
 }
 
 function nodeName(id: number) {
-  return nodes.value.find(n => n.id === id)?.name || `#${id}`
+  return nodes.value.find(n => n.id === id)?.name || '未知节点'
 }
 
 // ==================== 选择与抽屉 ====================
@@ -1158,7 +1129,7 @@ const selectedEdge = computed(() => {
 })
 const drawerTitle = computed(() => {
   if (selection.value?.kind === 'multi') return `多选（${selectedNodes.value.length + selectedEdges.value.length} 项）`
-  if (selection.value?.kind === 'node') return selectedNode.value?.node_type === 'device' ? '设备节点配置' : '应用节点配置'
+  if (selection.value?.kind === 'node') return '节点配置'
   if (selection.value?.kind === 'edge') return '依赖边配置'
   return '链设置'
 })
@@ -1398,96 +1369,150 @@ function pasteClipboard(offset = 60) {
   ensureSelectionVisible()
 }
 
-const boundTemplates = computed(() => {
-  const n = selectedNode.value
-  if (!n || n.node_type !== 'device') return []
-  return templates.value.filter(t => (n.template_ids || []).includes(t.id))
-})
-
-function onHostChange(n: BizNode, hostId: number | null) {
-  const h = hosts.value.find(x => Number(x.hostid) === hostId)
+function onHostChange(n: BizNode, hostId: number | null | undefined) {
+  const hid = hostId == null ? null : Number(hostId)
+  const h = hosts.value.find(x => Number(x.hostid) === hid)
+  n.host_id = hid
   n.host_name = h ? (h.name || h.host) : ''
+  n.metrics = []
+  n.triggers = []
   dirty.value = true
+  if (hid != null) loadHostCatalog(hid)
 }
 
-// ==================== 监控项清单与监控项级关联 ====================
-/** 主机监控项清单缓存（应用节点选择器与边关联下拉共用） */
+// ==================== 主机监控项 / 触发器清单 ====================
 const hostItemsCache = ref<Record<number, BizHostItem[]>>({})
 const hostItemsLoading = ref<Record<number, boolean>>({})
-const appItemsLoading = computed(() => {
-  const n = selectedNode.value
-  return n?.node_type === 'application' && n.host_id != null && !!hostItemsLoading.value[n.host_id]
-})
+const hostItemsError = ref<Record<number, string>>({})
+const hostTriggersCache = ref<Record<number, BizHostTrigger[]>>({})
+const hostTriggersLoading = ref<Record<number, boolean>>({})
+const hostTriggersError = ref<Record<number, string>>({})
 
 async function loadHostItems(hostId: number | null) {
   if (hostId == null || hostItemsCache.value[hostId] || hostItemsLoading.value[hostId]) return
+  hostItemsError.value[hostId] = ''
   hostItemsLoading.value[hostId] = true
   try {
     hostItemsCache.value[hostId] = (await bizAPI.hostItems(hostId)) || []
-  } catch { /* 拦截器已提示 */ }
-  finally { hostItemsLoading.value[hostId] = false }
+  } catch {
+    hostItemsError.value[hostId] = '监控项清单加载失败'
+  } finally { hostItemsLoading.value[hostId] = false }
 }
+
+async function loadHostTriggers(hostId: number | null) {
+  if (hostId == null || hostTriggersCache.value[hostId] || hostTriggersLoading.value[hostId]) return
+  hostTriggersError.value[hostId] = ''
+  hostTriggersLoading.value[hostId] = true
+  try {
+    hostTriggersCache.value[hostId] = (await bizAPI.hostTriggers(hostId)) || []
+  } catch {
+    hostTriggersError.value[hostId] = '触发器清单加载失败'
+  } finally { hostTriggersLoading.value[hostId] = false }
+}
+
+function loadHostCatalog(hostId: number | null) {
+  if (hostId == null) return
+  void loadHostItems(hostId)
+  void loadHostTriggers(hostId)
+}
+
+function retryHostItems(hostId: number | null) { void loadHostItems(hostId) }
+function retryHostTriggers(hostId: number | null) { void loadHostTriggers(hostId) }
+function hostItemsLoadingFor(hostId: number | null) { return hostId != null && !!hostItemsLoading.value[hostId] }
+function hostTriggersLoadingFor(hostId: number | null) { return hostId != null && !!hostTriggersLoading.value[hostId] }
+function hostItemsErrorFor(hostId: number | null) { return hostId != null ? (hostItemsError.value[hostId] || '') : '' }
+function hostTriggersErrorFor(hostId: number | null) { return hostId != null ? (hostTriggersError.value[hostId] || '') : '' }
 
 function hostItemList(hostId: number | null): BizHostItem[] {
   return hostId != null ? (hostItemsCache.value[hostId] || []) : []
 }
 
-function onAppHostChange(n: BizNode, hostId: number | null) {
-  onHostChange(n, hostId)
-  n.app_items = []
-  loadHostItems(hostId)
+function hostTriggerList(hostId: number | null): BizHostTrigger[] {
+  return hostId != null ? (hostTriggersCache.value[hostId] || []) : []
 }
 
-function onAppItemsChange(n: BizNode, keys: string[]) {
-  const list = hostItemList(n.host_id)
-  n.app_items = keys.map(k => {
-    const it = list.find(x => x.key_ === k)
-    return it ? { itemid: it.itemid, key_: it.key_, name: it.name } : (n.app_items.find(x => x.key_ === k) || { itemid: 0, key_: k, name: k })
-  })
-  dirty.value = true
-}
-
-/** 节点可选监控项：应用节点取 app_items（回退旧 checks）；设备节点取绑定模板检查项 key */
-function nodeItemKeys(id: number): { key: string; label: string }[] {
-  const n = nodes.value.find(x => x.id === id)
-  if (!n) return []
-  const out: { key: string; label: string }[] = []
-  const push = (key: string, name: string) => {
-    if (key && !out.some(o => o.key === key)) out.push({ key, label: name && name !== key ? `${name} (${key})` : key })
-  }
-  if (n.node_type === 'application') {
-    if ((n.app_items || []).length) {
-      for (const it of n.app_items) push(it.key_, it.name)
-    } else {
-      for (const c of n.checks || []) push(c.item_key || '', c.name)
-    }
-  } else {
-    for (const t of templates.value.filter(t => (n.template_ids || []).includes(t.id))) {
-      for (const c of t.checks || []) push(c.item_key || '', c.name)
+function hostItemOptions(n: BizNode): BizHostItem[] {
+  const out = hostItemList(n.host_id).map(it => ({ ...it }))
+  for (const m of n.metrics || []) {
+    if (!out.some(x => x.key_ === m.key_)) {
+      out.push({ itemid: m.itemid, key_: m.key_, name: m.name || m.key_, units: m.unit || '', lastvalue: '' })
     }
   }
   return out
 }
 
-/** 打开抽屉时按需拉取监控项清单；选中切换后确保目标不被右侧抽屉遮挡 */
+function hostTriggerOptions(n: BizNode): (BizNodeTrigger & { value?: string })[] {
+  const out: (BizNodeTrigger & { value?: string })[] = hostTriggerList(n.host_id)
+    .map(t => ({ ...t, itemids: [...(t.itemids || [])] }))
+  for (const t of n.triggers || []) {
+    if (!out.some(x => x.triggerid === t.triggerid)) {
+      out.push({ ...t, itemids: [...(t.itemids || [])] })
+    }
+  }
+  return out
+}
+
+function onMetricsChange(n: BizNode, keys: string[]) {
+  const list = hostItemList(n.host_id)
+  const picked: BizNodeMetric[] = []
+  for (const key of keys) {
+    const it = list.find(x => x.key_ === key)
+    if (it) {
+      picked.push({ itemid: it.itemid, key_: it.key_, name: it.name || it.key_, unit: it.units || '' })
+      continue
+    }
+    const old = (n.metrics || []).find(x => x.key_ === key)
+    if (old) picked.push({ ...old })
+  }
+  n.metrics = picked
+  dirty.value = true
+}
+
+function onTriggersChange(n: BizNode, ids: string[]) {
+  const list = hostTriggerList(n.host_id)
+  const picked: BizNodeTrigger[] = []
+  for (const id of ids) {
+    const t = list.find(x => x.triggerid === id)
+    if (t) {
+      picked.push({ triggerid: t.triggerid, description: t.description, priority: t.priority, itemids: [...(t.itemids || [])] })
+      continue
+    }
+    const old = (n.triggers || []).find(x => x.triggerid === id)
+    if (old) picked.push({ ...old, itemids: [...(old.itemids || [])] })
+  }
+  n.triggers = picked
+  dirty.value = true
+}
+
+/** 节点可选监控项：来自节点已选指标（边级关联下拉共用） */
+function nodeItemKeys(id: number): { key: string; label: string }[] {
+  const n = nodes.value.find(x => x.id === id)
+  if (!n) return []
+  const out: { key: string; label: string }[] = []
+  for (const it of n.metrics || []) {
+    const key = (it.key_ || '').trim()
+    if (!key || out.some(o => o.key === key)) continue
+    out.push({ key, label: it.name || '未命名监控项' })
+  }
+  return out
+}
+
+/** 打开抽屉时按需拉取主机清单；选中切换后确保目标不被右侧抽屉遮挡 */
 watch(() => selection.value, sel => {
   if (!sel || sel.kind === 'chain' || sel.kind === 'multi') return
   if (sel.kind === 'node') {
     const n = nodes.value.find(x => x.id === sel.id)
-    if (n?.node_type === 'application') loadHostItems(n.host_id)
-  } else if (sel.kind === 'edge') {
-    const e = edges.value.find(x => x.id === sel.id)
-    if (!e) return
-    for (const nid of [e.source_id, e.target_id]) {
-      const n = nodes.value.find(x => x.id === nid)
-      if (n?.node_type === 'device') loadHostItems(n.host_id)
-    }
+    if (n?.host_id != null) loadHostCatalog(n.host_id)
   }
   nextTick(() => {
     if (mode.value !== 'canvas' || dragging.value || linking.value || panning.value || marquee.value) return
     ensureSelectionVisible()
   })
 }, { immediate: true })
+
+watch(() => selectedNode.value?.host_id, hid => {
+  if (hid != null) loadHostCatalog(hid)
+})
 
 function toggleRoot(id: number, on: boolean) {
   if (on && !rootIds.value.includes(id)) rootIds.value.push(id)
@@ -1527,13 +1552,13 @@ function findFreeSpot() {
   return { x: Math.round(maxX / GRID) * GRID, y: 60 }
 }
 
-function addNode(type: 'device' | 'application') {
+function addNode() {
   const idx = nodes.value.length
   const id = tempId--
   const spot = findFreeSpot()
   nodes.value.push({
-    id, chain_id: chainId.value!, name: type === 'device' ? `设备节点 ${idx + 1}` : `应用节点 ${idx + 1}`,
-    node_type: type, host_id: null, host_name: '', template_ids: [], checks: [], app_items: [],
+    id, chain_id: chainId.value!, name: `节点 ${idx + 1}`,
+    host_id: null, host_name: '', metrics: [], triggers: [],
     pos_x: spot.x, pos_y: spot.y,
     state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
   })
@@ -2351,21 +2376,11 @@ function apiErrorInfo(err: unknown): { status?: number; detail: string } {
   return { status: e?.response?.status, detail }
 }
 
-/** 节点可作为 item_links 端点的监控项 key 集合；null 表示无从校验（旧设备节点无模板 / 模板未加载） */
-function nodeLinkKeys(id: number): Set<string> | null {
+/** 节点可作为 item_links 端点的监控项 key 集合 */
+function nodeLinkKeys(id: number): Set<string> {
   const n = nodes.value.find(x => x.id === id)
   if (!n) return new Set()
-  if (n.node_type === 'application') {
-    if ((n.app_items || []).length) {
-      return new Set(n.app_items.map(i => (i.key_ || '').trim()).filter(Boolean))
-    }
-    return new Set((n.checks || []).map(c => (c.item_key || '').trim()).filter(Boolean))
-  }
-  const ids = n.template_ids || []
-  if (!ids.length) return null
-  const bound = templates.value.filter(t => ids.includes(t.id))
-  if (bound.length !== ids.length) return null
-  return new Set(nodeItemKeys(id).map(k => (k.key || '').trim()).filter(Boolean))
+  return new Set((n.metrics || []).map(m => (m.key_ || '').trim()).filter(Boolean))
 }
 
 async function retryLoadCanvas() {
@@ -2385,14 +2400,11 @@ async function save() {
   if (!detail.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
   if (hasCycle()) { ElMessage.error('依赖关系存在环，请调整连线后再保存'); return }
   for (const n of nodes.value) {
+    const label = n.name.trim() || '未命名节点'
     if (!n.name.trim()) { ElMessage.warning('节点名称不能为空'); return }
-    if (n.node_type === 'device' && refDataLoaded
-      && (n.template_ids || []).some(id => !templates.value.some(t => t.id === id))) {
-      ElMessage.warning(`设备节点「${n.name}」关联的巡检模板不存在，请重新选择`); return
-    }
-    if (n.node_type === 'application' && n.host_id == null) {
-      ElMessage.warning(`应用节点「${n.name}」未选择主机`); return
-    }
+    if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择主机`); return }
+    if (!(n.metrics || []).length) { ElMessage.warning(`节点「${label}」未选择监控项`); return }
+    if (!(n.triggers || []).length) { ElMessage.warning(`节点「${label}」未选择健康触发器`); return }
   }
   const seenEdgePairs = new Set<string>()
   for (const e of edges.value) {
@@ -2413,11 +2425,13 @@ async function save() {
     for (const l of links) {
       const sk = (l.source_key || '').trim()
       const tk = (l.target_key || '').trim()
-      if (srcKeys && !srcKeys.has(sk)) {
-        ElMessage.warning(`监控项级关联 source 监控项「${sk}」不属于节点「${srcNode?.name || e.source_id}」`); return
+      if (!srcKeys.has(sk)) {
+        const skName = srcNode?.metrics?.find(m => (m.key_ || '').trim() === sk)?.name || '所选监控项'
+        ElMessage.warning(`监控项级关联的源监控项「${skName}」不属于节点「${srcNode?.name || '未知节点'}」`); return
       }
-      if (tgtKeys && !tgtKeys.has(tk)) {
-        ElMessage.warning(`监控项级关联 target 监控项「${tk}」不属于节点「${tgtNode?.name || e.target_id}」`); return
+      if (!tgtKeys.has(tk)) {
+        const tkName = tgtNode?.metrics?.find(m => (m.key_ || '').trim() === tk)?.name || '所选监控项'
+        ElMessage.warning(`监控项级关联的目标监控项「${tkName}」不属于节点「${tgtNode?.name || '未知节点'}」`); return
       }
       const pairKey = `${sk}->${tk}`
       if (seenLinks.has(pairKey)) {
@@ -2436,12 +2450,15 @@ async function save() {
     nodes: nodes.value.map(n => ({
       id: n.id,
       name: n.name,
-      node_type: n.node_type,
       host_id: n.host_id,
       host_name: n.host_name,
-      template_ids: n.node_type === 'device' ? n.template_ids : [],
-      checks: n.node_type === 'application' ? n.checks : [],
-      app_items: n.node_type === 'application' ? n.app_items : [],
+      metrics: (n.metrics || []).map(m => ({
+        itemid: m.itemid, key_: m.key_, name: m.name, unit: m.unit || '',
+      })),
+      triggers: (n.triggers || []).map(t => ({
+        triggerid: t.triggerid, description: t.description, priority: t.priority,
+        itemids: [...(t.itemids || [])],
+      })),
       pos_x: n.pos_x,
       pos_y: n.pos_y,
     })),
@@ -2564,6 +2581,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* ===== 链列表 ===== */
+.more-btn {
+  width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 0; background: transparent;
+  color: var(--c-text-muted); cursor: pointer; transition: all .15s ease;
+}
+.more-btn:hover { color: var(--c-blue-deep); background: var(--c-blue-soft); }
+.cell-ops { display: flex; align-items: center; gap: 4px; }
+.cell-ops .el-button.is-link { padding: 0 2px; height: 26px; font-size: 13px; gap: 4px; }
+.cell-ops .el-button.is-link .el-icon { margin-right: 2px; }
 .chain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; min-height: 60px; }
 .chain-card { cursor: pointer; border: 1px solid var(--c-border); border-radius: 0; position: relative; transition: border-color .15s; }
 .chain-card:hover { border-color: var(--c-blue); }
@@ -2731,13 +2757,9 @@ onBeforeUnmount(() => {
 
 /* ===== 抽屉面板 ===== */
 .drawer-tip { font-size: 12px; color: var(--c-text-muted); margin-left: 8px; }
-.check-preview { width: 100%; max-height: 260px; overflow: auto; background: var(--c-soft-bg); border: 1px dashed var(--c-border); border-radius: 0; padding: 8px 10px; }
-.pv-group + .pv-group { margin-top: 10px; }
-.pv-title { font-size: 12px; font-weight: 600; color: var(--c-heading); margin-bottom: 4px; }
-.pv-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; }
-.pv-name { color: var(--c-text-sub); }
-.pv-key { color: var(--c-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pv-empty { font-size: 12px; color: var(--c-text-muted); }
+.drawer-status { font-size: 12px; color: var(--c-text-sub); }
+.drawer-hint { width: 100%; margin: 4px 0 0; line-height: 1.4; }
+.drawer-error { width: 100%; margin-top: 4px; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--c-danger); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .multi-summary { margin-bottom: 14px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); }
 .multi-count { font-size: 13px; font-weight: 600; color: var(--c-heading); }
@@ -2746,13 +2768,12 @@ onBeforeUnmount(() => {
 .align-actions .el-button + .el-button { margin-left: 0; }
 .link-quick { display: flex; align-items: center; gap: 6px; width: 100%; }
 .link-quick + .drawer-tip { margin-left: 0; margin-top: 4px; }
-.app-checks { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-.app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-soft-bg); }
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .edge-node { font-weight: 600; color: var(--c-heading); background: var(--c-tag-bg); border-radius: 0; padding: 3px 8px; font-size: 13px; }
 .edge-arrow { font-size: 12px; color: var(--c-text-muted); }
 .item-opt-key { float: right; color: var(--c-text-muted); font-size: 12px; margin-left: 8px; }
-.advanced-checks { width: 100%; margin-top: 4px; border-top: none; }
+.item-opt-meta { float: right; display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.opt-problem { color: var(--c-danger); font-size: 12px; }
 .item-links { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .item-link-row { display: flex; align-items: center; gap: 6px; }
 .item-links-tip { margin-left: 0; }

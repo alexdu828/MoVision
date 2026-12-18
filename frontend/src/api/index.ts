@@ -5,7 +5,7 @@ import type {
   ScheduleJob, InspectionTask, HealthScoreData, BizChainListItem, BizChainDetail,
   BizChainSavePayload, BizChainStatusOut, BizHostItem, BizHostTrigger,
   ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, ProblemSummaryItem,
-  ProblemSummaryResponse, PatrolIssue,
+  ProblemSummaryResponse, ProblemSummaryFollowupResponse, PatrolIssue,
   InspectionDetailOut,
 } from './types'
 
@@ -161,6 +161,11 @@ export const reportAPI = {
     http.post<unknown, ZabbixProblemAIResponse>('/reports/zabbix-problems/ai-analyze', payload),
   summarizeProblems: (payload: { problems: ProblemSummaryItem[] }) =>
     http.post<unknown, ProblemSummaryResponse>('/reports/problems/ai-summary', payload),
+  followupSummary: (form: FormData) =>
+    http.post<unknown, ProblemSummaryFollowupResponse>('/reports/problems/ai-summary/followup', form, {
+      timeout: 120000,
+      silent: true,
+    }),
 }
 
 /** Zabbix 当前问题面板：噪音规则（用户可配置，持久化到 SystemSetting） */

@@ -1,6 +1,7 @@
 """报告生成路由"""
 
 import io
+import json
 import logging
 import re
 import time
@@ -12,7 +13,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -23,6 +24,20 @@ from app.routers.auth import (
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
 from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator
+from app.services.ai.followup import (
+    FollowUpGenerator,
+    MAX_ANSWER_CHARS,
+    MAX_FOLLOWUP_FILES,
+    MAX_FOLLOWUP_IMAGES,
+    MAX_QUESTION_CHARS,
+    MAX_UPLOAD_BYTES,
+    build_followup_system_prompt,
+    build_followup_user_message,
+    build_initial_followup_messages,
+    load_followup_session,
+    parse_followup_attachment,
+    save_followup_session,
+)
 from app.services.ai.contract import (
     normalize_suggestion_problem,
     normalize_summary_problem,
@@ -786,3 +801,99 @@ async def summarize_problems(
         "stats": stats,
         "html": report_html,
     }
+
+
+@router.post("/problems/ai-summary/followup")
+async def followup_problem_summary(
+    question: str = Form(""),
+    context: str = Form("{}"),
+    conversation_id: str = Form(""),
+    history: str = Form("[]"),
+    files: Optional[List[UploadFile]] = File(default=None),
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """基于初步深度根因分析结果继续追问，支持图片与文本类附件证据。
+
+    - 图片走 OpenAI 兼容多模态 image_url（需当前模型支持视觉）；
+    - 日志/配置/CSV 等文本附件提取文本后随本次追问发送；
+    - 返回 answer（Markdown）与经白名单转换的 html，前端仍经 DOMPurify 消毒。
+    """
+    cfg = _load_ai_config(db)
+    if cfg is None:
+        raise HTTPException(status_code=400, detail="AI 未启用或未配置，请在「系统设置 → AI 分析」中开启并配置模型后重试")
+
+    q = (question or "").strip()
+    if len(q) > MAX_QUESTION_CHARS:
+        raise HTTPException(status_code=400, detail=f"追问内容不能超过 {MAX_QUESTION_CHARS} 字")
+    uploads = files or []
+    if len(uploads) > MAX_FOLLOWUP_FILES:
+        raise HTTPException(status_code=400, detail=f"一次追问最多上传 {MAX_FOLLOWUP_FILES} 个附件")
+    if not q and not uploads:
+        raise HTTPException(status_code=400, detail="请输入追问内容或上传附件")
+
+    try:
+        context_obj = json.loads(context) if context else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="初步分析上下文格式无效")
+    if not isinstance(context_obj, dict):
+        raise HTTPException(status_code=400, detail="初步分析上下文格式无效")
+    try:
+        history_items = json.loads(history) if history else []
+    except Exception:
+        history_items = []
+    if not isinstance(history_items, list):
+        history_items = []
+
+    attachments: list = []
+    image_count = 0
+    for upload in uploads:
+        name = upload.filename or "附件"
+        try:
+            data = await upload.read(MAX_UPLOAD_BYTES + 1)
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"读取附件「{name}」失败")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail=f"附件「{name}」超过 5MB 限制")
+        try:
+            att = parse_followup_attachment(name, upload.content_type or "", data)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if att["kind"] == "image":
+            image_count += 1
+            if image_count > MAX_FOLLOWUP_IMAGES:
+                raise HTTPException(status_code=400, detail=f"一次追问最多上传 {MAX_FOLLOWUP_IMAGES} 张图片")
+        attachments.append(att)
+
+    owner = getattr(user, "sub", "") or ""
+    system_prompt = build_followup_system_prompt(context_obj)
+    stored_cid = (conversation_id or "").strip()
+    stored_messages = load_followup_session(stored_cid, owner) if stored_cid else None
+    if stored_messages is not None:
+        messages = stored_messages
+        cid = stored_cid
+    else:
+        messages = build_initial_followup_messages(system_prompt, history_items)
+        cid = ""
+    messages.append(build_followup_user_message(q, attachments))
+
+    generator = FollowUpGenerator(
+        cfg["api_url"], cfg["api_key"], cfg["model"],
+        temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
+    )
+    try:
+        answer = await generator.answer(messages)
+    except Exception as exc:
+        logger.warning("深度根因分析追问失败: %s", exc)
+        hint = "；当前模型可能不支持图片输入，请更换支持视觉的模型或改用文本附件" if image_count else ""
+        raise HTTPException(status_code=502, detail=f"追问失败：{exc}{hint}")
+    if not answer:
+        raise HTTPException(status_code=502, detail="AI 未返回有效回答，请检查系统设置中的 AI 模型配置后重试")
+
+    answer = answer[:MAX_ANSWER_CHARS]
+    messages.append({"role": "assistant", "content": answer})
+    cid = save_followup_session(cid, owner, messages)
+    answer_html = AIAnalyzer(
+        cfg["api_url"], cfg["api_key"], cfg["model"],
+    )._markdown_to_html(answer)
+    return {"conversation_id": cid, "answer": answer, "html": answer_html}

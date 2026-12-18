@@ -413,6 +413,12 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
   html?: string
 }
+export interface ProblemSummaryFollowupResponse {
+  conversation_id: string
+  answer: string
+  /** 后端将 Markdown 回答经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
+  html?: string
+}
 export interface PatrolIssue {
   id: number
   severity: string

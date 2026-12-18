@@ -438,6 +438,70 @@
           <AiSuggestionCard v-else :suggestion="summaryResult.suggestion || ''"
             :detail="summaryResult.detail || null" variant="card" />
         </div>
+
+        <div class="summary-followup">
+          <div class="followup-head">
+            <div>
+              <span class="followup-title">继续追问</span>
+              <span class="followup-sub">基于以上初步分析，可补充截图或附件证据</span>
+            </div>
+            <el-button v-if="followupMessages.length" size="small" text :disabled="followupLoading"
+              @click="resetFollowup">清空对话</el-button>
+          </div>
+
+          <div ref="followupScrollRef" class="followup-messages">
+            <div v-if="!followupMessages.length && !followupLoading" class="followup-empty">
+              例如：结合截图判断是否为固件降频？支持 PNG/JPG/WEBP/GIF 图片（需当前模型支持视觉）及日志/配置等文本附件，单个 ≤5MB，最多 4 个。
+            </div>
+            <div v-for="m in followupMessages" :key="m.id" class="followup-msg" :class="'is-' + m.role">
+              <div class="followup-role">{{ m.role === 'user' ? '我' : 'AI' }}</div>
+              <div class="followup-bubble">
+                <template v-if="m.role === 'assistant'">
+                  <div v-if="m.html" class="summary-markdown" v-html="sanitizeHtml(m.html)" />
+                  <div v-else class="followup-text">{{ m.content }}</div>
+                </template>
+                <template v-else>
+                  <div v-if="m.content" class="followup-text">{{ m.content }}</div>
+                  <div v-if="m.attachments?.length" class="followup-msg-atts">
+                    <div v-for="(a, ai) in m.attachments" :key="ai" class="followup-msg-att">
+                      <img v-if="a.isImage && a.previewUrl" :src="a.previewUrl" :alt="a.name" class="followup-thumb" />
+                      <span class="followup-att-name" :title="a.name">{{ a.name }}</span>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+            <div v-if="followupLoading" class="followup-msg is-assistant">
+              <div class="followup-role">AI</div>
+              <div class="followup-bubble followup-pending">正在结合分析报告与证据思考…</div>
+            </div>
+          </div>
+
+          <div v-if="followupError" class="followup-error">{{ followupError }}</div>
+
+          <div class="followup-composer">
+            <div v-if="followupDrafts.length" class="followup-drafts">
+              <div v-for="d in followupDrafts" :key="d.id" class="followup-draft">
+                <img v-if="d.isImage && d.previewUrl" :src="d.previewUrl" :alt="d.name" class="followup-thumb" />
+                <span class="followup-draft-name" :title="d.name">{{ d.name }}</span>
+                <button type="button" class="followup-draft-x" :disabled="followupLoading"
+                  aria-label="移除附件" @click="removeFollowupDraft(d.id)">×</button>
+              </div>
+            </div>
+            <el-input v-model="followupQuestion" type="textarea" :rows="2" resize="none" maxlength="2000"
+              :disabled="followupLoading" placeholder="输入追问内容，Ctrl/⌘ + Enter 发送…"
+              @keydown="onFollowupKeydown" />
+            <div class="followup-actions">
+              <input ref="followupFileInput" class="followup-file-input" type="file" multiple
+                accept="image/png,image/jpeg,image/webp,image/gif,.txt,.log,.md,.csv,.json,.yaml,.yml,.xml,.conf,.ini,.properties,.sql,.sh,.py,.js,.ts,.html,.css"
+                @change="onFollowupFilePicked" />
+              <el-button size="small" plain :disabled="followupLoading" @click="openFollowupFilePicker">添加图片 / 附件</el-button>
+              <span class="followup-hint">图片需模型支持视觉</span>
+              <el-button size="small" type="primary" :loading="followupLoading" :disabled="!canSendFollowup"
+                @click="sendFollowup">发送</el-button>
+            </div>
+          </div>
+        </div>
       </template>
       <div v-else class="summary-state">暂无汇总结果</div>
       <template #footer>
@@ -471,7 +535,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
@@ -823,6 +887,208 @@ const summaryCache = new Map<string, { result: ProblemSummaryResponse; ts: numbe
 let summaryRows: UnifiedRow[] = []
 let summarySeq = 0
 
+interface FollowupDraft {
+  id: number
+  file: File
+  name: string
+  size: number
+  isImage: boolean
+  previewUrl: string
+}
+interface FollowupSentAttachment {
+  name: string
+  isImage: boolean
+  previewUrl: string
+}
+interface FollowupMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  html?: string
+  attachments?: FollowupSentAttachment[]
+}
+const FOLLOWUP_MAX_FILES = 4
+const FOLLOWUP_MAX_IMAGES = 3
+const FOLLOWUP_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const FOLLOWUP_MAX_TEXT_BYTES = 2 * 1024 * 1024
+const FOLLOWUP_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const FOLLOWUP_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
+const FOLLOWUP_TEXT_EXTS = new Set([
+  '.txt', '.log', '.md', '.csv', '.json', '.yaml', '.yml', '.xml',
+  '.conf', '.ini', '.properties', '.sql', '.sh', '.py', '.js', '.ts', '.html', '.css',
+])
+const followupQuestion = ref('')
+const followupDrafts = ref<FollowupDraft[]>([])
+const followupMessages = ref<FollowupMessage[]>([])
+const followupLoading = ref(false)
+const followupError = ref('')
+const followupConversationId = ref('')
+const followupFileInput = ref<HTMLInputElement | null>(null)
+const followupScrollRef = ref<HTMLElement | null>(null)
+const followupPreviewUrls = new Set<string>()
+let followupSeq = 0
+let followupIdSeed = 0
+const canSendFollowup = computed(() =>
+  !followupLoading.value && (!!followupQuestion.value.trim() || followupDrafts.value.length > 0))
+
+function followupFileExt(name: string) {
+  const idx = name.lastIndexOf('.')
+  return idx >= 0 ? name.slice(idx).toLowerCase() : ''
+}
+function followupIsImage(file: File) {
+  return FOLLOWUP_IMAGE_TYPES.has((file.type || '').toLowerCase())
+    || FOLLOWUP_IMAGE_EXTS.has(followupFileExt(file.name))
+}
+function revokeFollowupPreview(url: string) {
+  if (!url) return
+  URL.revokeObjectURL(url)
+  followupPreviewUrls.delete(url)
+}
+function resetFollowup() {
+  followupSeq += 1
+  followupLoading.value = false
+  followupError.value = ''
+  followupConversationId.value = ''
+  followupQuestion.value = ''
+  followupDrafts.value = []
+  followupMessages.value = []
+  for (const url of followupPreviewUrls) URL.revokeObjectURL(url)
+  followupPreviewUrls.clear()
+}
+function scrollFollowupToBottom() {
+  void nextTick(() => {
+    const el = followupScrollRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+function openFollowupFilePicker() {
+  followupFileInput.value?.click()
+}
+function addFollowupFile(file: File) {
+  if (followupDrafts.value.length >= FOLLOWUP_MAX_FILES) {
+    ElMessage.warning(`一次追问最多上传 ${FOLLOWUP_MAX_FILES} 个附件`)
+    return
+  }
+  const ext = followupFileExt(file.name)
+  if (followupIsImage(file)) {
+    if (followupDrafts.value.filter((d) => d.isImage).length >= FOLLOWUP_MAX_IMAGES) {
+      ElMessage.warning(`一次追问最多上传 ${FOLLOWUP_MAX_IMAGES} 张图片`)
+      return
+    }
+    if (file.size > FOLLOWUP_MAX_IMAGE_BYTES) {
+      ElMessage.warning(`图片「${file.name}」超过 5MB 限制`)
+      return
+    }
+    const previewUrl = URL.createObjectURL(file)
+    followupPreviewUrls.add(previewUrl)
+    followupDrafts.value.push({
+      id: ++followupIdSeed, file, name: file.name, size: file.size, isImage: true, previewUrl,
+    })
+    return
+  }
+  if (FOLLOWUP_TEXT_EXTS.has(ext)) {
+    if (file.size > FOLLOWUP_MAX_TEXT_BYTES) {
+      ElMessage.warning(`附件「${file.name}」超过 2MB 文本限制`)
+      return
+    }
+    followupDrafts.value.push({
+      id: ++followupIdSeed, file, name: file.name, size: file.size, isImage: false, previewUrl: '',
+    })
+    return
+  }
+  ElMessage.warning(`「${file.name}」类型不支持：仅支持 PNG/JPG/WEBP/GIF 图片或日志/配置等文本附件`)
+}
+function onFollowupFilePicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  for (const file of files) addFollowupFile(file)
+}
+function removeFollowupDraft(id: number) {
+  const idx = followupDrafts.value.findIndex((d) => d.id === id)
+  if (idx < 0) return
+  const [removed] = followupDrafts.value.splice(idx, 1)
+  if (removed.previewUrl) revokeFollowupPreview(removed.previewUrl)
+}
+function buildFollowupHistory() {
+  return followupMessages.value.slice(-12).map((m) => {
+    let content = m.content || ''
+    if (m.role === 'user' && m.attachments?.length) {
+      const names = m.attachments.map((a) => a.name).join('、')
+      content = content ? `${content}\n[本轮附件：${names}]` : `[本轮附件：${names}]`
+    }
+    return { role: m.role, content }
+  }).filter((m) => m.content)
+}
+function onFollowupKeydown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault()
+    void sendFollowup()
+  }
+}
+async function sendFollowup() {
+  if (!canSendFollowup.value || !summaryResult.value) return
+  const seq = ++followupSeq
+  const question = followupQuestion.value.trim()
+  const drafts = followupDrafts.value.slice()
+  const result = summaryResult.value
+  const context = {
+    scope: summaryScopeText.value,
+    summary: result.detail?.summary || result.suggestion || '',
+    risk_level: result.detail?.risk_level || '',
+    report_markdown: result.detail?.report_markdown || result.suggestion || '',
+    stats: result.stats || null,
+  }
+  const history = buildFollowupHistory()
+  const form = new FormData()
+  form.append('question', question)
+  form.append('context', JSON.stringify(context))
+  form.append('history', JSON.stringify(history))
+  if (followupConversationId.value) form.append('conversation_id', followupConversationId.value)
+  for (const d of drafts) form.append('files', d.file, d.name)
+
+  const userMsg: FollowupMessage = {
+    id: ++followupIdSeed,
+    role: 'user',
+    content: question,
+    attachments: drafts.map((d) => ({ name: d.name, isImage: d.isImage, previewUrl: d.previewUrl })),
+  }
+  followupMessages.value.push(userMsg)
+  followupQuestion.value = ''
+  followupDrafts.value = []
+  followupError.value = ''
+  followupLoading.value = true
+  scrollFollowupToBottom()
+
+  try {
+    const res = await reportAPI.followupSummary(form)
+    if (seq !== followupSeq) return
+    followupConversationId.value = res.conversation_id || followupConversationId.value
+    const answer = (res.answer || '').trim()
+    followupMessages.value.push({
+      id: ++followupIdSeed,
+      role: 'assistant',
+      content: answer,
+      html: res.html || '',
+    })
+    if (!answer) followupError.value = 'AI 未返回有效回答，请重试'
+  } catch (e: unknown) {
+    if (seq !== followupSeq) return
+    followupMessages.value = followupMessages.value.filter((m) => m.id !== userMsg.id)
+    followupQuestion.value = question
+    followupDrafts.value = drafts
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    followupError.value = (typeof detail === 'string' && detail)
+      ? detail
+      : '追问失败，请检查系统设置中的 AI 模型配置或稍后重试'
+  } finally {
+    if (seq === followupSeq) {
+      followupLoading.value = false
+      scrollFollowupToBottom()
+    }
+  }
+}
+
 function toSummaryItem(row: UnifiedRow): ProblemSummaryItem {
   const raw = row.raw
   if (row.source === 'patrol') {
@@ -863,12 +1129,14 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
   const cached = summaryCache.get(sig)
   const ttlMs = Math.max(1, aiCacheConfig.ttlMinutes || 10) * 60_000
   if (!force && cached && Date.now() - cached.ts <= ttlMs) {
+    if (summaryResult.value !== cached.result) resetFollowup()
     summaryScopeText.value = scope
     summaryResult.value = cached.result
     summaryError.value = ''
     summaryLoading.value = false
     return
   }
+  resetFollowup()
   summaryScopeText.value = scope
   summaryLoading.value = true
   summaryError.value = ''
@@ -909,6 +1177,12 @@ function refreshSummary() {
   if (!summaryRows.length) return
   void requestSummary(summaryRows, summaryScopeText.value, true)
 }
+
+onBeforeUnmount(() => {
+  followupSeq += 1
+  for (const url of followupPreviewUrls) URL.revokeObjectURL(url)
+  followupPreviewUrls.clear()
+})
 
 // ─── Zabbix AI 分析（单条/批量） ───
 const aiLoading = ref<Record<string, boolean>>({})
@@ -1174,6 +1448,36 @@ onMounted(loadAll)
 .summary-card :deep(.ai-sub-list li) { margin: 5px 0; line-height: 1.65; overflow-wrap: anywhere; }
 .summary-card :deep(.ai-sub-list li:last-child) { margin-bottom: 0; }
 .summary-card :deep(.ai-plain-note) { margin-top: 10px; }
+.summary-followup { margin-top: 14px; padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); }
+.followup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.followup-title { font-size: 14px; font-weight: 600; color: var(--c-heading); }
+.followup-sub { margin-left: 8px; font-size: 12px; color: var(--c-text-muted); }
+.followup-empty { padding: 12px; background: var(--c-soft-bg); border: 1px dashed var(--c-border); font-size: 12px; line-height: 1.7; color: var(--c-text-muted); }
+.followup-messages { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+.followup-msg { display: flex; align-items: flex-start; gap: 8px; }
+.followup-msg.is-user { flex-direction: row-reverse; }
+.followup-role { flex: 0 0 auto; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--c-text-muted); background: var(--c-soft-bg); border: 1px solid var(--c-border); }
+.followup-msg.is-user .followup-role { color: var(--c-purple); background: var(--c-purple-soft); border-color: var(--c-purple); }
+.followup-bubble { min-width: 0; max-width: calc(100% - 32px); padding: 8px 10px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 13px; line-height: 1.7; color: var(--c-text); overflow-wrap: anywhere; }
+.followup-msg.is-user .followup-bubble { background: var(--c-purple-soft); border-color: var(--c-purple); }
+.followup-text { white-space: pre-wrap; }
+.followup-pending { color: var(--c-text-muted); }
+.followup-bubble .summary-markdown { font-size: 13px; line-height: 1.7; }
+.followup-bubble .summary-markdown :deep(h3) { margin: 10px 0 6px; font-size: 13px; }
+.followup-bubble .summary-markdown :deep(h3:first-child) { margin-top: 0; }
+.followup-msg-atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.followup-msg-att { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 6px; background: var(--c-card); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
+.followup-thumb { display: block; width: 64px; height: 48px; object-fit: cover; border: 1px solid var(--c-border); }
+.followup-att-name, .followup-draft-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.followup-error { margin-top: 8px; padding: 6px 8px; background: var(--c-danger-soft); color: var(--c-danger); font-size: 12px; line-height: 1.6; }
+.followup-composer { margin-top: 10px; }
+.followup-drafts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.followup-draft { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 11px; color: var(--c-text-sub); }
+.followup-draft-x { padding: 0 2px; border: 0; background: transparent; color: var(--c-text-muted); font-size: 14px; line-height: 1; cursor: pointer; }
+.followup-draft-x:hover { color: var(--c-danger); }
+.followup-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.followup-hint { flex: 1; min-width: 0; font-size: 11px; color: var(--c-text-muted); text-align: right; }
+.followup-file-input { display: none; }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }

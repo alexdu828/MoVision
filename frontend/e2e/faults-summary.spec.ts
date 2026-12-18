@@ -29,6 +29,7 @@ const ZABBIX_PROBLEMS = [
 
 interface SeenSummary {
   bodies: any[]
+  followupBodies: string[]
 }
 
 function countBy(items: any[], key: string): Record<string, number> {
@@ -38,7 +39,7 @@ function countBy(items: any[], key: string): Record<string, number> {
 }
 
 async function mockApi(page: Page) {
-  const seen: SeenSummary = { bodies: [] }
+  const seen: SeenSummary = { bodies: [], followupBodies: [] }
   await page.route('**/api/v1/**', (route) => {
     const url = route.request().url()
     const path = new URL(url).pathname
@@ -51,6 +52,21 @@ async function mockApi(page: Page) {
     if (path === '/api/v1/reports/recent-issues') return json(PATROL_ISSUES)
     if (path === '/api/v1/reports/zabbix-problems') return json({ items: ZABBIX_PROBLEMS, total: ZABBIX_PROBLEMS.length })
     if (path === '/api/v1/reports/zabbix-problem-groups') return json({ items: [] })
+    if (path === '/api/v1/reports/problems/ai-summary/followup' && method === 'POST') {
+      seen.followupBodies.push(route.request().postDataBuffer()?.toString('utf8') || '')
+      const turn = seen.followupBodies.length
+      return json(turn === 1
+        ? {
+            conversation_id: 'conv-followup-1',
+            answer: '## 判断\n\n- 倾向 **固件降频**，需结合日志确认。',
+            html: '<h3>判断</h3><ul class="ai-list"><li>倾向 <strong>固件降频</strong>，需结合日志确认。</li></ul>',
+          }
+        : {
+            conversation_id: 'conv-followup-1',
+            answer: '## 处置\n\n1. 先核对事件日志时间线\n2. 再观察 CPU 频率',
+            html: '<h3>处置</h3><ol class="ai-list"><li>先核对事件日志时间线</li><li>再观察 CPU 频率</li></ol>',
+          })
+    }
     if (path === '/api/v1/reports/problems/ai-summary' && method === 'POST') {
       const body = route.request().postDataJSON()
       seen.bodies.push(body)
@@ -154,4 +170,54 @@ test('FS2 未勾选时按当前筛选结果整体汇总，并可按数值/次数
   const hostsHeader = page.locator('.panel-card .el-table__header th').filter({ hasText: '主机 / 对象' })
   await hostsHeader.click({ position: { x: 20, y: 20 } })
   await expect(rows.nth(0)).toContainText('db-master')
+})
+
+test('FS3 深度根因分析可带附件多轮追问并回传上下文', async ({ page }) => {
+  const seen = await mockApi(page)
+  await login(page)
+  await page.goto('/faults')
+  await page.getByRole('button', { name: /汇总分析（4）/ }).click()
+  const drawer = page.locator('.el-drawer')
+  await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
+  await expect(drawer.locator('.summary-followup')).toBeVisible()
+  await expect(drawer.locator('.followup-empty')).toContainText('支持 PNG/JPG/WEBP/GIF 图片')
+
+  await drawer.locator('.followup-file-input').setInputFiles({
+    name: 'event.log', mimeType: 'text/plain', buffer: Buffer.from('CPU throttled at 10:00'),
+  })
+  await expect(drawer.locator('.followup-draft')).toContainText('event.log')
+  await drawer.locator('.summary-followup textarea').fill('请结合日志判断根因')
+  await drawer.getByRole('button', { name: /^发送$/ }).click()
+
+  await expect(drawer.locator('.followup-msg.is-user')).toContainText('请结合日志判断根因')
+  await expect(drawer.locator('.followup-msg.is-user')).toContainText('event.log')
+  await expect(drawer.locator('.followup-msg.is-assistant .summary-markdown h3')).toContainText('判断')
+  await expect(drawer.locator('.followup-msg.is-assistant')).toContainText('固件降频')
+  await expect(drawer.locator('.followup-draft')).toHaveCount(0)
+  await expect(drawer.locator('.summary-followup textarea')).toHaveValue('')
+
+  expect(seen.followupBodies).toHaveLength(1)
+  const first = seen.followupBodies[0]
+  expect(first).toContain('name="question"')
+  expect(first).toContain('请结合日志判断根因')
+  expect(first).toContain('name="context"')
+  expect(first).toContain('"report_markdown"')
+  expect(first).toContain('核心资源瓶颈')
+  expect(first).toContain('name="files"')
+  expect(first).toContain('filename="event.log"')
+  expect(first).toContain('CPU throttled at 10:00')
+  expect(first).not.toContain('name="conversation_id"')
+
+  // 第二轮追问：带上会话 id 与前文（含首轮附件名）
+  await drawer.locator('.summary-followup textarea').fill('下一步如何处置？')
+  await drawer.locator('.summary-followup textarea').press('Control+Enter')
+  await expect(drawer.locator('.followup-msg.is-assistant')).toHaveCount(2)
+  await expect(drawer.locator('.followup-msg.is-assistant').last()).toContainText('先核对事件日志时间线')
+  expect(seen.followupBodies).toHaveLength(2)
+  const second = seen.followupBodies[1]
+  expect(second).toContain('name="conversation_id"')
+  expect(second).toContain('conv-followup-1')
+  expect(second).toContain('请结合日志判断根因')
+  expect(second).toContain('[本轮附件：event.log]')
+  expect(second).toContain('倾向 **固件降频**')
 })

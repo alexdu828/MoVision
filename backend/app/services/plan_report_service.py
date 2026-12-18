@@ -18,6 +18,7 @@ import asyncio
 import logging
 from datetime import datetime, time, timedelta
 from html import escape
+from types import SimpleNamespace
 from typing import List, Optional
 
 from sqlalchemy.orm import Session
@@ -387,7 +388,7 @@ async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
     from app.services.notify_service import NotifyService
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     title = f"📮 投递失败: {plan.name}·任务{label}"
-    content = (f"> **任务**: {plan.name}\n\n> **报告**: id={digest.id}，期次 {digest.date_end:%Y-%m-%d}\n\n"
+    content = (f"> **任务**: {plan.name}\n\n> **报告**: {digest.date_end:%Y-%m-%d} 期次\n\n"
                f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
                f"> **失败**: {'；'.join(failed)[:200]}")
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
@@ -398,6 +399,27 @@ async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
                      f"{plan.name} id={digest.id} {failed}")
 
 
+def _chain_resend_data(plan: ReportPlan, digest: DigestReport) -> dict:
+    """用已落库节点快照重建业务链补发摘要所需的展示数据。"""
+    rows = digest.trend_json if isinstance(digest.trend_json, list) else []
+    rows = [r for r in rows if isinstance(r, dict)]
+    rank = {"healthy": 0, "warning": 1, "error": 2, "critical": 3}
+    known = [r.get("status") for r in rows if r.get("status") in rank]
+    st = max(known, key=rank.get) if known else "unknown"
+    return {
+        "chain": SimpleNamespace(name=digest.plan_name or plan.name),
+        "status": {"status": st, "score": digest.overall_avg_score, "blame_path": []},
+        "totals": {
+            "node_count": len(rows),
+            "total_hosts": digest.total_hosts or 0,
+            "total_issues": digest.total_issues or 0,
+        },
+        "node_rows": rows,
+        "impact": [],
+        "task": None,
+    }
+
+
 async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
     """评审 M3② 方案1：计划下次触发时补发全部历史 send_failed 期。
 
@@ -405,9 +427,10 @@ async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
     只补发通知、不重新生成内容——report_html 已落库，补发保持原期数据。
     使用当前渠道配置（收件人改对后，补发即发到新收件人）；成功回写 snapshot 并
     清除标记；仍失败 → 保持 send_failed 等下次触发，不重复告警（原始失败已按
-    M3① 告警过，防止刷屏）。chain 计划的行也经此补发：邮件正文为原落库 HTML，
-    IM 摘要为计划口径文案（chain 专属摘要字段未持久化，无法逐字重建）。
+    M3① 告警过，防止刷屏）。chain 计划按业务链节点快照重建 IM 摘要，
+    邮件正文仍为原落库 HTML。
     """
+    is_chain = getattr(plan, "target_type", "templates") == "chain"
     failed_rows = (
         db.query(DigestReport)
         .filter(DigestReport.plan_id == plan.id,
@@ -416,19 +439,23 @@ async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
         .all()
     )
     for digest in failed_rows:
-        snap = {
-            "totals": {
-                "avg_score": digest.overall_avg_score,
-                "covered": digest.total_reports or 0,
-                "template_count": len(plan.template_ids or []),
-                "total_hosts": digest.total_hosts or 0,
-                "total_issues": digest.total_issues or 0,
-            },
-            "missing": [],           # 原期缺失清单未持久化，补发摘要不含
-            "task_ids": [],
-            "rows": digest.trend_json or [],
-        }
-        sent, failed = await _send_plan_report(db, plan, digest, snap)
+        if is_chain:
+            sent, failed = await _send_chain_plan_report(
+                db, plan, digest, _chain_resend_data(plan, digest))
+        else:
+            snap = {
+                "totals": {
+                    "avg_score": digest.overall_avg_score,
+                    "covered": digest.total_reports or 0,
+                    "template_count": len(plan.template_ids or []),
+                    "total_hosts": digest.total_hosts or 0,
+                    "total_issues": digest.total_issues or 0,
+                },
+                "missing": [],           # 原期缺失清单未持久化，补发摘要不含
+                "task_ids": [],
+                "rows": digest.trend_json or [],
+            }
+            sent, failed = await _send_plan_report(db, plan, digest, snap)
         if sent:
             digest.notify_snapshot = sent
             digest.status = "success"

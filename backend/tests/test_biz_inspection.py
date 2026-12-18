@@ -219,11 +219,11 @@ def _set_trigger(fake: FakeZabbix, triggerid: str, value: str = "1",
 
 
 def _two_node_chain(db):
-    """支付应用(20) 强依赖 数据库主机(10)；根=应用节点。"""
+    """支付网关(20) 强依赖 数据库主机(10)；根=支付网关节点。"""
     chain = _mk_chain(db)
     dev = _mk_node(db, chain, "数据库主机", host_id=10, host_name="db-01",
                    metrics=[dict(M_DISK)], triggers=[dict(T_DISK)])
-    app = _mk_node(db, chain, "支付应用", host_id=20, host_name="app-01",
+    app = _mk_node(db, chain, "支付网关", host_id=20, host_name="app-01",
                    metrics=[dict(M_SVC)], triggers=[dict(T_SVC)])
     _mk_edge(db, chain, app, dev)
     chain.root_node_ids = [app.id]
@@ -396,8 +396,8 @@ def test_chain_report_manual_executes_and_renders(db, fake_zx):
     html = d.report_html
     assert html.lstrip().startswith("<!DOCTYPE html>")
     assert "链状态：严重" in html
-    assert "节点明细" in html and "数据库主机" in html and "支付应用" in html
-    assert "根因路径" in html and "传导路径：支付应用 → 数据库主机" in html
+    assert "节点明细" in html and "数据库主机" in html and "支付网关" in html
+    assert "根因路径" in html and "传导路径：支付网关 → 数据库主机" in html
     assert "影响面" in html
     assert "AI 分析暂不可用" in d.ai_overview
     assert {r["node_id"] for r in d.trend_json} == {dev.id, app.id}

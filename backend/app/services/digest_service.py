@@ -439,7 +439,7 @@ async def _alert_global_send_failure(digest: DigestReport, to_list: List[str]) -
     from app.services.notify_service import NotifyService
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     title = f"📮 投递失败: 全局综合{label}"
-    content = (f"> **报告**: id={digest.id}，统计周期 {digest.date_start:%m-%d} ~ {digest.date_end:%m-%d}\n\n"
+    content = (f"> **报告**: 统计周期 {digest.date_start:%m-%d} ~ {digest.date_end:%m-%d}\n\n"
                f"> **收件人**: {len(to_list)} 人未收到\n\n"
                f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
                f"> **原因**: SMTP 未配置或投递异常（详见后端日志）")
@@ -615,7 +615,7 @@ def get_children_info(db, digest: DigestReport) -> List[dict]:
             continue
         out.append({
             "id": c.id,
-            "name": f"综合日报 {c.date_end.strftime('%Y-%m-%d')}" if c.date_end else f"综合日报 #{c.id}",
+            "name": f"综合日报 {c.date_end.strftime('%Y-%m-%d')}" if c.date_end else "综合日报（日期未知）",
             "date": c.date_end.strftime("%Y-%m-%d") if c.date_end else "",
             "avg_score": c.overall_avg_score,
             "total_hosts": c.total_hosts or 0,

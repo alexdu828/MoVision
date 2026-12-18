@@ -3,13 +3,13 @@
     <PageHeader title="巡检报告" />
 
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="巡检报告分两类：计划报告按巡检计划汇总模板组数据并附 AI 整体分析；全局综合报告面向管理层，按周/月逐日趋势直聚。" />
+      title="巡检报告分两类：计划报告按巡检计划汇总模板组或业务链节点数据并附 AI 整体分析；全局综合报告面向管理层，按周/月逐日趋势直聚。" />
 
     <!-- ─── 计划报告（v1.5.0 双轨：各团队按计划接收） ─── -->
     <div class="section-head">
       <div class="section-head-main">
         <h2 class="section-title">计划报告</h2>
-        <span class="section-sub">按计划汇总模板组数据 · 精简统计 + AI 整体分析</span>
+        <span class="section-sub">按计划汇总模板组 / 业务链节点数据 · 精简统计 + AI 整体分析</span>
       </div>
       <div class="section-tools">
         <el-radio-group v-model="planView" size="small" @change="onPlanViewChange">
@@ -51,8 +51,8 @@
               <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
                 <template #default="{ row: r }"><span class="mono">{{ formatRange(r) }}</span></template>
               </el-table-column>
-              <el-table-column label="覆盖模板" width="100" align="center" sortable :sort-method="sortByReports">
-                <template #default="{ row: r }"><span class="mono">{{ r.total_reports || 0 }}</span></template>
+              <el-table-column :label="row.target_type === 'chain' ? '覆盖节点' : '覆盖模板'" width="100" align="center" sortable :sort-method="sortByReports">
+                <template #default="{ row: r }"><span class="mono">{{ coverCount(r) }}</span></template>
               </el-table-column>
               <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortByScore">
                 <template #default="{ row: r }"><span :style="{ color: scoreColor(r.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ r.overall_avg_score ?? '—' }}</span></template>
@@ -106,8 +106,8 @@
       <el-table-column label="最近统计周期" min-width="190" sortable :sort-method="sortGroupsByRange">
         <template #default="{ row }"><span class="mono">{{ formatRange(row.latest) }}</span></template>
       </el-table-column>
-      <el-table-column label="覆盖模板" width="100" align="center" sortable :sort-method="sortGroupsByReports">
-        <template #default="{ row }"><span class="mono">{{ row.latest.total_reports || 0 }}</span></template>
+      <el-table-column :label="planCoverLabel" width="100" align="center" sortable :sort-method="sortGroupsByReports">
+        <template #default="{ row }"><span class="mono">{{ coverCount(row.latest) }}</span></template>
       </el-table-column>
       <el-table-column label="得分" width="90" align="center" sortable :sort-method="sortGroupsByScore">
         <template #default="{ row }"><span :style="{ color: scoreColor(row.latest.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.latest.overall_avg_score ?? '—' }}</span></template>
@@ -151,8 +151,8 @@
       <el-table-column label="统计周期" min-width="190" sortable :sort-method="sortByRange">
         <template #default="{ row }"><span class="mono">{{ formatRange(row) }}</span></template>
       </el-table-column>
-      <el-table-column label="覆盖模板" width="104" align="center" sortable :sort-method="sortByReports">
-        <template #default="{ row }"><span class="mono">{{ row.total_reports || 0 }}</span></template>
+      <el-table-column :label="planCoverLabel" width="104" align="center" sortable :sort-method="sortByReports">
+        <template #default="{ row }"><span class="mono">{{ coverCount(row) }}</span></template>
       </el-table-column>
       <el-table-column label="得分" width="96" align="center" sortable :sort-method="sortByScore">
         <template #default="{ row }"><span :style="{ color: scoreColor(row.overall_avg_score), fontWeight: 600, fontFamily: 'IBM Plex Mono, monospace' }">{{ row.overall_avg_score ?? '—' }}</span></template>
@@ -389,7 +389,7 @@
       <el-alert v-if="recMissing.length" type="error" :closable="false" show-icon style="margin-bottom:10px"
         :title="'本期缺失模板（窗口内无成功巡检）：' + recMissing.join('、') + '—— 建议到「巡检计划」页检查执行任务状态或手动补跑'" />
       <el-table :data="recRows" v-loading="recLoading" size="small" stripe style="width:100%">
-        <el-table-column label="模板/任务" min-width="130">
+        <el-table-column :label="recIsChain ? '节点' : '模板/任务'" min-width="130">
           <template #default="{ row }"><span style="font-weight: 400">{{ row.name }}</span></template>
         </el-table-column>
         <el-table-column label="时间" width="100">
@@ -404,7 +404,12 @@
             <el-tag v-else size="small" :type="row.badge === 'completed' || row.badge === 'healthy' ? 'success' : row.badge === 'failed' || row.badge === 'error' || row.badge === 'critical' ? 'danger' : row.badge === 'warning' ? 'warning' : 'info'">{{ ({ completed: '完成', failed: '失败', running: '执行中', healthy: '正常', warning: '告警', error: '错误', critical: '严重', unknown: '未知' } as Record<string, string>)[row.badge] || row.badge }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="主机" width="60" align="center"><template #default="{ row }"><span class="mono">{{ row.hosts }}</span></template></el-table-column>
+        <el-table-column label="主机" :width="recIsChain ? 120 : 60" align="center">
+          <template #default="{ row }">
+            <span v-if="recIsChain" style="font-weight: 400">{{ row.host || '—' }}</span>
+            <span v-else class="mono">{{ row.hosts }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="问题" width="60" align="center">
           <template #default="{ row }"><span :style="{ color: row.issues ? 'var(--c-warning-text)' : 'var(--c-ok)', fontWeight: 600 }">{{ row.issues }}</span></template>
         </el-table-column>
@@ -445,6 +450,8 @@ interface DigestRow {
   date_end?: string
   created_at?: string
   status?: string
+  target_type?: string
+  object_count?: number
   total_reports?: number
   total_issues?: number
   total_hosts?: number
@@ -470,6 +477,7 @@ interface RecRow {
   score?: number
   issues?: number
   hosts?: number
+  host?: string
   badge?: number | string | null
   badgeKind: 'delta' | 'status'
   task_id?: number
@@ -539,6 +547,17 @@ function planNameOf(row: Pick<DigestRow, 'plan_id' | 'plan_name'>) {
   const pid = row.plan_id ?? 0
   return plansList.value.find((p) => p.id === pid)?.name || (pid ? '历史计划' : '—')
 }
+function coverCount(row: Pick<DigestRow, 'target_type' | 'object_count' | 'total_reports'>) {
+  return row.target_type === 'chain' ? (row.object_count ?? 0) : (row.total_reports || 0)
+}
+const planCoverLabel = computed(() => {
+  if (!planFilter.value) return '覆盖对象'
+  const pid = planFilter.value
+  const target = plansList.value.find((p) => p.id === pid)?.target_type
+    || planGroups.value.find((g) => g.plan_id === pid)?.target_type
+    || planRuns.value.find((r) => r.plan_id === pid)?.target_type
+  return target === 'chain' ? '覆盖节点' : '覆盖模板'
+})
 const planFilterOptions = computed(() => {
   const names = new Set<string>()
   for (const r of planRuns.value) {
@@ -567,7 +586,7 @@ function sortByNumber(field: 'total_reports' | 'overall_avg_score' | 'total_issu
     return av === bv ? 0 : av < bv ? -1 : 1
   }
 }
-const sortByReports = sortByNumber('total_reports')
+const sortByReports = (a: DigestRow, b: DigestRow) => coverCount(a) - coverCount(b)
 const sortByScore = sortByNumber('overall_avg_score')
 const sortByIssues = sortByNumber('total_issues')
 const sortByHosts = sortByNumber('total_hosts')
@@ -594,7 +613,8 @@ function sortGroupsByNumber(field: 'total_reports' | 'overall_avg_score' | 'tota
     return av === bv ? 0 : av < bv ? -1 : 1
   }
 }
-const sortGroupsByReports = sortGroupsByNumber('total_reports')
+const sortGroupsByReports = (a: PlanReportGroup, b: PlanReportGroup) =>
+  coverCount(a.latest) - coverCount(b.latest)
 const sortGroupsByScore = sortGroupsByNumber('overall_avg_score')
 const sortGroupsByIssues = sortGroupsByNumber('total_issues')
 const sortGroupsByHosts = sortGroupsByNumber('total_hosts')
@@ -761,7 +781,7 @@ async function openRecords(row: DigestRow, kind: 'plan' | 'global') {
           name: String(r.name ?? ''), time: formatShort(String(d.created_at ?? '')),
           score: num(r.score),
           issues: num(r.issues),
-          hosts: r.host_id != null ? 1 : 0,
+          host: String(r.host_name ?? '') || '—',
           badge: String(r.status ?? ''), badgeKind: 'status',
         }))
       } else {

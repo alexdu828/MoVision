@@ -28,8 +28,8 @@
               <div class="kpi-label">覆盖主机</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-num">{{ digest.total_reports || 0 }}</div>
-              <div class="kpi-label">{{ digest.plan_id ? '覆盖模板' : '统计天数' }}</div>
+              <div class="kpi-num">{{ coverCount }}</div>
+              <div class="kpi-label">{{ coverLabel }}</div>
             </div>
           </div>
 
@@ -129,6 +129,8 @@ interface DigestDetail {
   period_type: string
   plan_id: number
   plan_name?: string
+  target_type?: string
+  object_count?: number
   created_at: string
   date_start?: string
   date_end?: string
@@ -166,6 +168,16 @@ const headDesc = computed(() => {
 
 // v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
 const isGlobalDigest = computed(() => !digest.value?.plan_id)
+const isChainDigest = computed(() => digest.value?.target_type === 'chain')
+const coverCount = computed(() => {
+  const d = digest.value
+  if (!d) return 0
+  return isChainDigest.value ? (d.object_count ?? 0) : (d.total_reports || 0)
+})
+const coverLabel = computed(() => {
+  if (!digest.value?.plan_id) return '统计天数'
+  return isChainDigest.value ? '覆盖节点' : '覆盖模板'
+})
 const trendEntries = computed(() => {
   const t = digest.value?.trend_json
   return Array.isArray(t)

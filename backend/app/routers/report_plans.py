@@ -77,7 +77,7 @@ def _validate_templates(db: Session, template_ids: list[int]) -> None:
              .filter(InspectionTemplate.id.in_(template_ids)).all()}
     missing = [i for i in template_ids if i not in found]
     if missing:
-        raise HTTPException(status_code=400, detail=f"模板不存在: {missing}")
+        raise HTTPException(status_code=400, detail="所选巡检模板不存在或已删除")
 
 
 def _validate_chain(db: Session, chain_id: int | None) -> None:
@@ -85,7 +85,7 @@ def _validate_chain(db: Session, chain_id: int | None) -> None:
     if not chain_id:
         raise HTTPException(status_code=400, detail="target_type=chain 时 chain_id 必填")
     if not db.query(BizChain.id).filter(BizChain.id == chain_id).first():
-        raise HTTPException(status_code=400, detail=f"业务链不存在: {chain_id}")
+        raise HTTPException(status_code=400, detail="所选业务链不存在或已删除")
 
 
 def _validate_notify(db: Session, notify_method: str, notify_target: str) -> None:
@@ -107,7 +107,7 @@ def _validate_group(db: Session, group_id: int | None) -> None:
     if not group_id:
         return
     if not db.query(PlanGroup.id).filter(PlanGroup.id == group_id).first():
-        raise HTTPException(status_code=400, detail=f"任务分组不存在: {group_id}")
+        raise HTTPException(status_code=400, detail="所选任务分组不存在或已删除")
 
 
 def _group_name(db: Session, group_id: int | None) -> str | None:

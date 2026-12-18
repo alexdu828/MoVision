@@ -84,7 +84,7 @@
           <template #default="{ row }">
             <template v-if="row.target_type === 'chain'">
               <el-tag size="small" type="warning" style="margin-right:6px">业务链</el-tag>
-              <span class="object-link">{{ row.chain_name || ('链 #' + row.chain_id) }}</span>
+              <span class="object-link">{{ row.chain_name || '已删除业务链' }}</span>
             </template>
             <template v-else>
               <div class="object-tags">

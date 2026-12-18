@@ -96,8 +96,8 @@ def test_recent_issues_excludes_business_tasks(db):
             checked_at=now - timedelta(hours=1),
         ),
         InspectionResult(
-            task_id=biz.id, host_id=2, host_name="biz-host", check_type="app_item",
-            check_name="订单链路", current_value="down", unit="", severity=Severity.CRITICAL,
+            task_id=biz.id, host_id=2, host_name="biz-host", check_type="zabbix_item",
+            check_name="订单延迟", current_value="down", unit="", severity=Severity.CRITICAL,
             checked_at=now - timedelta(minutes=30),
         ),
     ])

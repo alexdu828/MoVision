@@ -20,12 +20,30 @@ from app.routers.auth import get_current_user, require_role, TokenPayload
 router = APIRouter()
 
 
-def _digest_item(d: DigestReport) -> dict:
+def _digest_is_chain(d: DigestReport, plan: ReportPlan | None = None) -> bool:
+    """计划报告是否为业务链快照：优先看计划类型，计划已删除时看节点快照结构。"""
+    if plan is not None and d.plan_id:
+        return (plan.target_type or "templates") == "chain"
+    rows = d.trend_json if isinstance(d.trend_json, list) else []
+    first = rows[0] if rows else None
+    return isinstance(first, dict) and "node_id" in first and "template_name" not in first
+
+
+def _digest_item(d: DigestReport, plan: ReportPlan | None = None) -> dict:
+    is_chain = _digest_is_chain(d, plan) if d.plan_id else False
+    if is_chain:
+        target_type = "chain"
+        object_count = len(d.trend_json) if isinstance(d.trend_json, list) else 0
+    else:
+        target_type = "templates" if d.plan_id else ""
+        object_count = d.total_reports or 0
     return {
         "id": d.id,
         "period_type": d.period_type,
         "plan_id": d.plan_id or 0,
         "plan_name": d.plan_name or "",
+        "target_type": target_type,
+        "object_count": object_count,
         "date_start": d.date_start.isoformat() if d.date_start else None,
         "date_end": d.date_end.isoformat() if d.date_end else None,
         "total_reports": d.total_reports or 0,
@@ -81,7 +99,11 @@ def list_digests(
         .limit(min(max(1, limit), 200))
         .all()
     )
-    return {"total": total, "items": [_digest_item(d) for d in items]}
+    plan_ids = {d.plan_id for d in items if d.plan_id}
+    plans = {
+        p.id: p for p in db.query(ReportPlan).filter(ReportPlan.id.in_(plan_ids)).all()
+    } if plan_ids else {}
+    return {"total": total, "items": [_digest_item(d, plans.get(d.plan_id)) for d in items]}
 
 
 @router.get("/plan-groups")
@@ -142,14 +164,15 @@ def list_plan_report_groups(
     for pid, ds in sorted(groups.items(), key=lambda kv: kv[1][0].id, reverse=True):
         plan = plans.get(pid)
         latest = ds[0]
+        latest_item = _digest_item(latest, plan)
         items.append({
             "plan_id": pid,
             "plan_name": plan.name if plan else (latest.plan_name or ""),
             "is_deleted": plan is None,
-            "target_type": plan.target_type if plan else "",
+            "target_type": plan.target_type if plan else latest_item["target_type"],
             "total": counts.get(pid, len(ds)),
-            "latest": _digest_item(latest),
-            "recent": [_digest_item(x) for x in ds],
+            "latest": latest_item,
+            "recent": [_digest_item(x, plan) for x in ds],
         })
     return {"total": len(items), "per_plan": per_plan, "items": items}
 
@@ -228,7 +251,8 @@ def get_digest(
     d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
     if not d:
         raise HTTPException(status_code=404, detail="综合报告不存在")
-    item = _digest_item(d)
+    plan = db.query(ReportPlan).filter(ReportPlan.id == d.plan_id).first() if d.plan_id else None
+    item = _digest_item(d, plan)
     item["ai_overview"] = d.ai_overview or ""
     item["report_html"] = d.report_html or ""
     item["trend_json"] = d.trend_json or []

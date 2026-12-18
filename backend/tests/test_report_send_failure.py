@@ -297,6 +297,25 @@ def test_global_digest_no_recipients_not_marked(db, alerts, monkeypatch):
 
 # ─── M3② 方案1：下次触发补发 ─────────────────────────────────────────
 
+def test_resend_chain_report_uses_chain_summary(db, alerts):
+    """业务链报告补发按节点快照重建摘要，而非模板覆盖口径。"""
+    plan = _plan(db, name="支付链路日报", target_type="chain", chain_id=1,
+                 template_ids=[], notify_method="wechat")
+    d = _digest(db, plan)
+    d.status = "send_failed"
+    d.overall_avg_score = 20
+    d.total_hosts = 1
+    d.total_issues = 1
+    d.trend_json = [{"node_id": 1, "name": "支付网关", "host_name": "gw-01",
+                     "status": "critical", "score": 20, "issues": 1}]
+    db.commit()
+    asyncio.run(prs._resend_failed_reports(db, plan))
+    db.refresh(d)
+    assert d.status == "success" and d.notify_snapshot == ["wechat:ok"]
+    assert len(alerts["wechat"]) == 1
+    assert "**节点**: 1 | **主机**: 1 | **问题**: 1" in alerts["wechat"][0][1]
+
+
 def test_resend_previous_send_failed_on_next_trigger(db, alerts, smtp_down, monkeypatch):
     """SMTP 恢复后，下次自动触发补发上期 send_failed 并清标。"""
     from app.services import mailer

@@ -347,7 +347,7 @@ def test_delete_template_reference_rules_and_history(client, db):
     chain = BizChain(name="业务链", root_node_ids=[])
     db.add(chain)
     db.commit()
-    node = BizNode(chain_id=chain.id, name="设备节点", host_id=10, host_name="host10",
+    node = BizNode(chain_id=chain.id, name="业务节点", host_id=10, host_name="host10",
                    metrics=[{"itemid": "1001", "key_": "system.cpu.util",
                              "name": "CPU 使用率", "unit": "%"}],
                    triggers=[{"triggerid": "9001", "description": "CPU 过高",

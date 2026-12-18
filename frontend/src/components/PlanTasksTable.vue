@@ -4,7 +4,7 @@
     <el-table-column label="执行任务" min-width="170">
       <template #default="{ row }">
         <span style="font-weight: 400">{{ row.name }}</span>
-        <div v-if="!row.plan_id" class="mono sub">模板：{{ row.template_name || '#' + row.template_id }}</div>
+        <div v-if="!row.plan_id" class="mono sub">模板：{{ row.template_name || '模板已删除' }}</div>
       </template>
     </el-table-column>
     <el-table-column label="调度" width="150">

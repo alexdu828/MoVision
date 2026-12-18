@@ -186,7 +186,7 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
   })
 }
 
-const LONG_NAME = '核心支付网关设备节点生产集群超长名称'
+const LONG_NAME = '核心支付网关业务节点生产集群超长名称'
 const LONG_HOST = 'prod-core-payment-gateway-01.very-long-domain.example.com'
 const P1_DETAIL = {
   id: 1, name: '核心交易链路', description: '故障传播与交互测试', critical: true, sort_order: 0,
@@ -383,7 +383,7 @@ test('业务画布 P0：缩放/平移/拖拽/防重叠/连线反馈/改接', asy
   // 原边仍保留
   await expect(page.locator('.edge-hit')).toHaveCount(edgeCountBefore + 1)
 
-  // 合法改接 source 到节点2：订单服务 -> 设备节点 3
+  // 合法改接 source 到节点2：订单服务 -> 业务节点 3
   const epS = page.locator('.edge-endpoint').nth(0)
   const epSpos = await center(epS)
   await page.mouse.move(epSpos.x, epSpos.y)

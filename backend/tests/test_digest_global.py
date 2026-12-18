@@ -126,7 +126,7 @@ def test_period_entries_excludes_business_scope(db):
 
 
 def test_category_aggregation_excludes_business_tasks(db):
-    """M11：分类分析同源过滤——业务结果（app_item 未知类型兜底归 service）不得混入。"""
+    """M11：分类分析同源过滤——业务巡检结果不得混入设备分类统计。"""
     from app.services.category_aggregator import aggregate_by_category
 
     t1 = _task(db, 1, "交易", datetime(2026, 9, 8, 10, 0), 90)
@@ -141,7 +141,7 @@ def test_category_aggregation_excludes_business_tasks(db):
     db.refresh(biz)
     db.add(InspectionResult(
         task_id=biz.id, host_id=9, host_name="biz-node-01",
-        check_type="app_item", check_name="订单链路",
+        check_type="zabbix_item", check_name="订单延迟",
         current_value="unavailable", unit="", severity=Severity.CRITICAL,
     ))
     db.commit()
@@ -151,7 +151,7 @@ def test_category_aggregation_excludes_business_tasks(db):
     assert cats["infra"]["error"] == 1
     assert cats["infra"]["score"] == 30.0           # SEV_SCORE[error]，业务分不混入
     svc = cats["service"]
-    assert svc["total_checks"] == 0                 # 业务 app_item 不兜底进 service
+    assert svc["total_checks"] == 0                 # 业务 zabbix_item 不混入 service
     assert svc["host_stats"] == [] and svc["top_issues"] == []
 
 
@@ -286,6 +286,26 @@ def test_list_digests_scope_and_daily_hidden(db):
     assert [x["plan_id"] for x in p3["items"]] == [3]
     a = list_digests(None, None, None, "all", None, 50, 0, db=db, _user=None)
     assert a["total"] == 2                                               # all 也隐藏全局日报行
+
+
+def test_list_digests_marks_chain_node_count(db):
+    """业务链报告返回 chain + 节点数，列表列头/数值不再按模板覆盖数展示。"""
+    from app.routers.periodic_reports import list_digests
+    now = datetime(2026, 9, 8, 18, 0)
+    plan = ReportPlan(name="支付链路日报", target_type="chain", chain_id=1,
+                      template_ids=[], periods=[])
+    db.add(plan)
+    db.commit()
+    db.add(DigestReport(
+        period_type="daily", plan_id=plan.id, plan_name=plan.name,
+        date_start=now, date_end=now, biz_date=now.date(), status="success",
+        total_reports=1, total_hosts=2, total_issues=1,
+        trend_json=[{"node_id": 1, "name": "支付网关", "host_name": "gw-01", "status": "critical"},
+                    {"node_id": 2, "name": "数据库主机", "host_name": "db-01", "status": "healthy"}],
+    ))
+    db.commit()
+    items = list_digests(None, None, None, "plan", plan.id, 50, 0, db=db, _user=None)["items"]
+    assert items[0]["target_type"] == "chain" and items[0]["object_count"] == 2
 
 
 def test_list_plan_report_groups(db):

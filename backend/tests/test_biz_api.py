@@ -128,7 +128,7 @@ def _two_node_chain(db, strength="strong"):
     c = _create_chain(db)
     return _save(db, c["id"], {
         "nodes": [
-            _node(-1, "支付应用", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
             _node(-2, "数据库主机", host_id=7, metrics=[dict(M_DISK)],
                   triggers=[dict(T_DISK)]),
         ],
@@ -217,7 +217,7 @@ def test_save_keep_existing_edge_update_strength(db):
     app_id, dev_id = detail["nodes"][0]["id"], detail["nodes"][1]["id"]
     edge_id = detail["edges"][0]["id"]
     out = _save(db, cid, {
-        "nodes": [_node(app_id, "支付应用", host_id=8, metrics=[dict(M_SVC)],
+        "nodes": [_node(app_id, "支付网关", host_id=8, metrics=[dict(M_SVC)],
                         triggers=[dict(T_SVC)]),
                   _node(dev_id, "数据库主机", host_id=7, metrics=[dict(M_DISK)],
                         triggers=[dict(T_DISK)])],
@@ -486,7 +486,7 @@ def _item_level_chain(db, target_key):
     c = _create_chain(db)
     detail = _save(db, c["id"], {
         "nodes": [
-            _node(-1, "支付应用", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
             _node(-2, "数据库主机", host_id=7, metrics=[dict(M_CPU), dict(M_DISK)],
                   triggers=[dict(T_CPU), dict(T_DISK)]),
         ],
@@ -527,7 +527,7 @@ def test_item_level_weak_degrades(db, monkeypatch):
     c = _create_chain(db)
     detail = _save(db, c["id"], {
         "nodes": [
-            _node(-1, "支付应用", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)], triggers=[dict(T_SVC)]),
             _node(-2, "数据库主机", host_id=7, metrics=[dict(M_CPU), dict(M_DISK)],
                   triggers=[dict(T_CPU), dict(T_DISK)]),
         ],

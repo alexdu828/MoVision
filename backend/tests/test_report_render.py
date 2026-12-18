@@ -301,3 +301,44 @@ def test_digest_report_category_section():
     html = _render_digest_html(d, {"prev_period": None}, [])
     assert "分类分析" in html
     assert "容量风险" in html and "55.0" in html
+
+def test_plan_report_weekly_monthly_empty_trend_explicit():
+    """周/月报无趋势数据时仍保留走势段并给出明确空态，不静默省略。"""
+    snap = _snap()
+    snap["daily_series"] = []
+    snap["weekly_series"] = []
+    weekly_html = _render_plan_html(_plan(), _digest(plan_id=1, period_type="weekly"), snap, [])
+    monthly_html = _render_plan_html(_plan(), _digest(plan_id=1, period_type="monthly"), snap, [])
+    assert "周内走势（逐日）" in weekly_html and "暂无有效巡检数据" in weekly_html
+    assert "月度走势（按周）" in monthly_html and "暂无有效巡检数据" in monthly_html
+
+
+def test_plan_report_abnormal_threshold_and_missing_badge():
+    """异常明细展示阈列；缺失模板行内联标记而非整行红色。"""
+    snap = _snap()
+    snap["missing"] = ["备用模板"]
+    html = _render_plan_html(
+        _plan(), _digest(plan_id=1, period_type="daily"), snap,
+        [{"host": "web-01", "check": "CPU 使用率", "value": "82%",
+          "threshold": "gt 80%", "severity": "warning"}],
+    )
+    assert "当前值" in html and "阈值" in html and "gt 80%" in html
+    assert "备用模板" in html and "缺失</span>" in html
+
+
+def test_plan_report_unknown_changes_verdict_and_category_text():
+    """未知检查项进入分类卡片与总体判定，不混作健康。"""
+    cats = _categories()
+    cats["infra"]["unknown"] = 6
+    d = _digest(plan_id=1, period_type="daily", overall_avg_score=90.0, category_json=cats)
+    html = _render_plan_html(_plan(), d, _snap(), [])
+    assert "6 未知" in html
+    assert "6 项未知（数据陈旧/无法判定）" in html
+    assert "总体判定：告警" in html
+
+
+def test_digest_report_empty_trend_explicit():
+    d = _digest(period_type="monthly", trend_json=[])
+    html = _render_digest_html(d, {"prev_period": None}, [])
+    assert "月度走势（按周）" in html
+    assert "暂无有效巡检数据" in html

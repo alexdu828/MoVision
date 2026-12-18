@@ -602,7 +602,7 @@ body {{
 .report-title {{ font-size: 21px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.3; }}
 .report-tag {{
   font-size: 10px; font-weight: 600; color: #0f62fe; background: #fff;
-  padding: 2px 9px; border-radius: 999px; margin-left: 10px; vertical-align: 3px;
+  padding: 2px 9px; border-radius: 0; margin-left: 10px; vertical-align: 3px;
 }}
 .report-subtitle {{ font-size: 12px; margin-top: 5px; color: rgba(255, 255, 255, 0.88); }}
 .report-subtitle-label {{ opacity: 0.78; margin-right: 2px; }}
@@ -821,7 +821,7 @@ body {{
 .alert-table tbody tr:nth-child(even) td {{ background: transparent; }}
 .alert-table tbody tr:hover td {{ background: #f4f4f4; }}
 .sev-badge {{
-  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  display: inline-block; padding: 2px 9px; border-radius: 0;
   font-size: 10px; font-weight: 600; white-space: nowrap;
 }}
 .sev-healthy {{ background: #defbe6; color: #0e6027; }}

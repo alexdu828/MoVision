@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.models import (
     InspectionTask, InspectionResult, TaskStatus, Severity, ScheduleJob,
 )
+from app.services.thresholds import format_result_threshold
 
 # 分类维度定义（与 health_scorer.CHECK_DIMENSION_MAP 对齐）
 CATEGORY_SPEC: dict[str, dict] = {
@@ -73,14 +74,15 @@ def aggregate_by_category(
             "label": "基础设施",
             "score": 82.5,
             "total_checks": 120,
-            "healthy": 105, "warning": 10, "error": 3, "critical": 2,
+            "healthy": 105, "warning": 10, "error": 3, "critical": 2, "unknown": 0,
             "host_stats": [
               {"host": "server-03", "score": 45, "issues": ["CPU 使用率 92%"]},
               ...
             ],
             "top_issues": [
               {"host": "server-03", "check": "CPU 使用率", "value": "92",
-               "unit": "%", "severity": "error", "has_anomaly": false},
+               "unit": "%", "threshold": "≥ 90%", "severity": "error",
+               "has_anomaly": false},
             ],
           },
           "service": { ... },
@@ -209,6 +211,8 @@ def _aggregate_one(label: str, items: list[InspectionResult]) -> dict:
             "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
             "value": r.current_value or "",
             "unit": r.unit or "",
+            "threshold": format_result_threshold(
+                r.warning_threshold, r.error_threshold, r.unit, _sev_str(r)),
             "severity": _sev_str(r),
             "has_anomaly": r.has_anomaly or False,
             "trend_deviation": r.trend_deviation,
@@ -222,6 +226,7 @@ def _aggregate_one(label: str, items: list[InspectionResult]) -> dict:
         "warning": by_sev.get("warning", 0),
         "error": by_sev.get("error", 0),
         "critical": by_sev.get("critical", 0),
+        "unknown": by_sev.get("unknown", 0),
         "host_stats": host_stats[:15],
         "top_issues": top_issues[:10],
     }
@@ -234,6 +239,6 @@ def _empty_categories() -> dict[str, dict]:
 def _empty_category(label: str) -> dict:
     return {
         "label": label, "score": 0, "total_checks": 0,
-        "healthy": 0, "warning": 0, "error": 0, "critical": 0,
+        "healthy": 0, "warning": 0, "error": 0, "critical": 0, "unknown": 0,
         "host_stats": [], "top_issues": [],
     }

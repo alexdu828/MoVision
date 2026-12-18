@@ -36,6 +36,7 @@ from app.models.models import (
 logger = logging.getLogger(__name__)
 
 from app.services.report_style import PERIOD_LABEL
+from app.services.thresholds import format_result_threshold
 _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
 
 
@@ -322,6 +323,8 @@ def _top_issues(db: Session, task_ids: List[int], limit: int = 15) -> List[dict]
         "host": r.host_name,
         "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
         "value": f"{r.current_value}{r.unit or ''}",
+        "threshold": format_result_threshold(
+            r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
         "severity": r.severity.value if isinstance(r.severity, Severity) else str(r.severity),
     } for r in picked[:limit]]
 
@@ -347,6 +350,7 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
             "total_checks": cat["total_checks"],
             "healthy": cat.get("healthy", 0), "warning": cat.get("warning", 0),
             "error": cat.get("error", 0), "critical": cat.get("critical", 0),
+            "unknown": cat.get("unknown", 0),
             "worst_hosts": [
                 {"host": h["host"], "score": h["score"], "issues": h["issues"]}
                 for h in (cat.get("host_stats") or [])[:5]
@@ -401,8 +405,10 @@ def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
         parts.append("<p><strong>分类概览：</strong></p><ul>")
         for _k, c in cats.items():
             iss = c.get("warning", 0) + c.get("error", 0) + c.get("critical", 0)
+            unk = c.get("unknown", 0)
+            unk_txt = f"，{unk} 项未知（数据陈旧/无法判定）" if unk else ""
             parts.append(f"<li>{c.get('label','')}：{c.get('score')}分，"
-                         f"{c.get('total_checks',0)} 项检查，{iss} 项问题</li>")
+                         f"{c.get('total_checks',0)} 项检查，{iss} 项问题{unk_txt}</li>")
         parts.append("</ul>")
     return "".join(parts)
 
@@ -456,8 +462,14 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         kpis.insert(1, ("执行次数", str(snap.get("run_count", t.get("run_count", 0))), rst.INK))
 
     trend_sec = ""
+    empty_trend_html = (
+        '<div style="padding:12px 14px;border:1px solid #e0e0e0;background:#ffffff;'
+        'font-size:14px;color:#525252;line-height:1.6;">'
+        '本期统计窗口内暂无有效巡检数据，无法计算走势。</div>'
+    )
     if period == "weekly":
         series = snap.get("daily_series") or []
+        trend_body = empty_trend_html
         if series:
             trend_rows = ""
             for e in series:
@@ -474,9 +486,10 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
             trend_body += rst.data_table(
                 ["日期", "均分", "问题数", "覆盖模板", "执行次数"], trend_rows)
-            trend_sec = rst.section("周内走势（逐日）", trend_body)
+        trend_sec = rst.section("周内走势（逐日）", trend_body)
     elif period == "monthly":
         series = snap.get("weekly_series") or []
+        trend_body = empty_trend_html
         if series:
             trend_rows = ""
             for e in series:
@@ -494,7 +507,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
             trend_body += rst.data_table(
                 ["周起始", "均分", "问题数", "有数据天数", "执行次数"], trend_rows)
-            trend_sec = rst.section("月度走势（按周）", trend_body)
+        trend_sec = rst.section("月度走势（按周）", trend_body)
 
     # 模板得分表：周/月增加执行次数列
     show_runs = period in ("weekly", "monthly")
@@ -517,8 +530,22 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         )
         rows_html += "<tr>" + row_html + "</tr>"
     for name in snap["missing"]:
-        rows_html += ("<tr>" + td(escape(name), bold=True, colspan=7 if show_runs else 6,
-                                  color=rst.DANGER) + "</tr>")
+        missing_cells = (
+            td(f'{escape(name)} <span style="display:inline-block;margin-left:6px;'
+               f'padding:1px 8px 2px;border-radius:0;background:#fff1f1;color:#da1e28;'
+               f'font-size:12px;font-weight:600;line-height:16px;white-space:nowrap;">缺失</span>',
+               bold=True)
+            + td("—", color=rst.MUTED)
+            + td("—", align="right", color=rst.MUTED)
+            + td("—", align="right", color=rst.MUTED)
+        )
+        if show_runs:
+            missing_cells += td("0", align="right", color=rst.MUTED)
+        missing_cells += (
+            td("—", align="right", color=rst.MUTED)
+            + td("—", align="right", color=rst.MUTED)
+        )
+        rows_html += "<tr>" + missing_cells + "</tr>"
 
     # 异常明细表
     issues_html = ""
@@ -529,9 +556,10 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             + td(escape(i["host"]))
             + td(escape(i["check"]))
             + td(escape(i["value"]), mono=True, color=rst.MUTED)
+            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED)
         ) + "</tr>"
     if not issues_html:
-        issues_html = ("<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4)
+        issues_html = ("<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=5)
                        + "</tr>")
 
     ai_body = digest.ai_overview or (
@@ -539,10 +567,15 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     )
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
     critical_count = sum(int(r.get("critical") or 0) for r in snap["rows"])
+    unknown_count = sum(
+        int(c.get("unknown") or 0)
+        for c in (digest.category_json or {}).values()
+        if isinstance(c, dict)
+    )
     pieces = rst.brand_header(title, meta)
     pieces += rst.verdict_banner(
         t["avg_score"], issues=t["total_issues"],
-        missing=len(snap["missing"]), critical=critical_count,
+        missing=len(snap["missing"]), critical=critical_count, unknown=unknown_count,
     )
     ai_title = {"daily": "AI 整体分析", "weekly": "AI 周度复盘",
                 "monthly": "AI 月度复盘"}.get(period, "AI 整体分析")
@@ -560,7 +593,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                    "monthly": "模板月度表现"}.get(period, "模板得分")
     pieces += rst.section(table_title, rst.data_table(table_headers, rows_html))
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
-                          rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
+                          rst.data_table(["级别", "主机", "检查项", "当前值", "阈值"], issues_html))
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")
@@ -940,6 +973,8 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
             "host": r.host_name,
             "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
             "value": f"{r.current_value}{r.unit or ''}",
+            "threshold": format_result_threshold(
+                r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
             "severity": _sev_str(r.severity),
         })
     return {
@@ -1059,9 +1094,10 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
             + td(escape(i["host"]))
             + td(escape(i["check"]))
             + td(escape(i["value"]), mono=True, color=rst.MUTED)
+            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED)
         ) + "</tr>"
     if not issues_html:
-        issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=4) + "</tr>"
+        issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=5) + "</tr>"
 
     ai_body = digest.ai_overview or (
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
@@ -1083,7 +1119,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     pieces += rst.section("影响面（共享主机的其他业务链）", rst.data_table(
         ["业务链", "共享主机"], impact_html))
     pieces += rst.section("异常明细（Top" + (f" {len(data['top_issues'])}" if data["top_issues"] else " 无") + "）",
-                          rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
+                          rst.data_table(["级别", "主机", "检查项", "当前值", "阈值"], issues_html))
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")

@@ -411,3 +411,28 @@ def test_digests_overview_no_global_daily(db, monkeypatch):
     assert res["expected_today"][0]["sent"] is True
     assert res["sent_today"] == 1
     assert "global_daily" not in res              # 全局日报已下线，概览不再含该状态
+
+
+def test_category_aggregation_unknown_and_threshold(db):
+    """未知结果保留为独立分类计数；异常 Top 项携带格式化阈值。"""
+    from app.services.category_aggregator import aggregate_by_category
+
+    t = _task(db, 1, "交易", datetime(2026, 9, 8, 10, 0), 60, warn=1)
+    db.add(InspectionResult(
+        task_id=t.id, host_id=1, host_name="h1", check_type="cpu_usage",
+        check_name="CPU 使用率", current_value="82", unit="%",
+        warning_threshold="gt 80", error_threshold="gt 90",
+        severity=Severity.WARNING,
+    ))
+    db.add(InspectionResult(
+        task_id=t.id, host_id=2, host_name="h2", check_type="memory_usage",
+        check_name="内存使用率", current_value="stale", unit="%",
+        severity=Severity.UNKNOWN,
+    ))
+    db.commit()
+
+    cats = aggregate_by_category(db, datetime(2026, 9, 7), datetime(2026, 9, 9))
+    infra = cats["infra"]
+    assert infra["unknown"] == 1 and infra["healthy"] == 0
+    assert infra["score"] == 55.0            # (60 + 50) / 2，未知不按健康计
+    assert infra["top_issues"][0]["threshold"] == "gt 80%"

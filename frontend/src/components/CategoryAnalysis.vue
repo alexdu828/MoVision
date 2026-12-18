@@ -23,17 +23,19 @@
           <span class="cat-status" :class="{ 'st-ok': scoreBand(cat.score) === 'ok', 'st-warn': scoreBand(cat.score) === 'warn', 'st-crit': scoreBand(cat.score) === 'err' }">{{ scoreLevel(cat.score) }}</span>
           <span class="cat-arrow">▸</span>
         </div>
-        <div class="cr-bar" v-if="(cat.healthy + cat.warning + cat.error + cat.critical) > 0">
+        <div class="cr-bar" v-if="(cat.healthy + cat.warning + cat.error + cat.critical + (cat.unknown || 0)) > 0">
           <div class="cr-bar-seg seg-ok" :style="{ flexGrow: cat.healthy || 0 }"></div>
           <div class="cr-bar-seg seg-warn" :style="{ flexGrow: cat.warning || 0 }"></div>
           <div class="cr-bar-seg seg-err" :style="{ flexGrow: cat.error || 0 }"></div>
           <div class="cr-bar-seg seg-crit" :style="{ flexGrow: cat.critical || 0 }"></div>
+          <div class="cr-bar-seg seg-unk" :style="{ flexGrow: cat.unknown || 0 }"></div>
         </div>
         <div class="cr-counts">
           <span class="cr-count"><i class="cr-dot c-ok"></i>{{ cat.healthy }} 健康</span>
           <span class="cr-count"><i class="cr-dot c-warn"></i>{{ cat.warning }} 告警</span>
           <span class="cr-count"><i class="cr-dot c-err"></i>{{ cat.error }} 错误</span>
           <span class="cr-count"><i class="cr-dot c-crit"></i>{{ cat.critical }} 严重</span>
+          <span v-if="cat.unknown" class="cr-count"><i class="cr-dot c-unk"></i>{{ cat.unknown }} 未知</span>
         </div>
       </div>
     </div>
@@ -47,6 +49,7 @@
         <span class="ds-pill p-warn">{{ catDetail.warning }} 告警</span>
         <span class="ds-pill p-err">{{ catDetail.error }} 错误</span>
         <span class="ds-pill p-crit">{{ catDetail.critical }} 严重</span>
+        <span v-if="catDetail.unknown" class="ds-pill p-unk">{{ catDetail.unknown }} 未知</span>
       </div>
       <div v-if="catDetail.host_stats?.length" style="margin-top:14px">
         <h4 style="font-size:13px;font-weight: 600;margin-bottom:8px">关注主机</h4>
@@ -83,6 +86,7 @@ export interface CategoryStat {
   warning: number
   error: number
   critical: number
+  unknown?: number
   host_stats?: { host: string; score: number; issues?: string[] }[]
   top_issues?: { host: string; check: string; severity: string; value: string | number; unit?: string }[]
 }
@@ -176,10 +180,12 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .cr-bar-seg { height:100%; min-width:0; }
 .seg-ok { background:var(--c-ok); } .seg-warn { background:var(--c-warning); }
 .seg-err { background:var(--c-danger); } .seg-crit { background:var(--c-danger); }
+.seg-unk { background:var(--c-text-muted); }
 .cr-counts { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--c-text-sub); font-family:'IBM Plex Mono',monospace; }
 .cr-count { display:inline-flex; align-items:center; gap:5px; }
 .cr-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
 .c-ok{background:var(--c-ok)} .c-warn{background:var(--c-warning)} .c-err{background:var(--c-danger)} .c-crit{background:var(--c-danger)}
+.c-unk{background:var(--c-text-muted)}
 .ds-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:11px 14px; background:var(--c-soft-bg); border:1px solid var(--c-border); border-radius: 0; }
 .ds-score { font-size:24px; font-weight:600; font-family:'IBM Plex Sans','MiSans',sans-serif; line-height:28px; }
 .ds-score em { font-style:normal; font-size:12px; color:var(--c-text-muted); }
@@ -188,6 +194,7 @@ watch(() => props.categoryJson, () => { expandedCatKey.value = null })
 .ds-pill { display:inline-block; height:24px; line-height:24px; font-size:12px; font-weight:400; padding:0 8px; border-radius: 0; white-space:nowrap; font-family:'IBM Plex Mono',Menlo,monospace; }
 .p-ok{color:var(--c-ok-deep);background:var(--c-ok-soft)} .p-warn{color:var(--c-text);background:var(--c-warn-soft)}
 .p-err{color:var(--c-danger);background:var(--c-danger-soft)} .p-crit{color:var(--c-danger);background:var(--c-danger-soft)}
+.p-unk{color:var(--c-text-sub);background:var(--c-tag-bg)}
 /* 明细行：主机行 flex（分数贴右）+ 问题行省略号防挤 */
 .cat-detail .drawer-host-row { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding:9px 0; }
 .cat-detail .drawer-host-row > div { flex-basis:100%; padding-left:0; }

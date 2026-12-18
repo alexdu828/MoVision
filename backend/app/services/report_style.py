@@ -8,12 +8,12 @@
   - 文字层级 Gray 100 #161616 / Gray 70 #525252 / Gray 50 #8d8d8d；警告级文字
     统一 Gray 100（黄字白底不可读），警示语义由指示件承载
   - 评分口径与全站 80/60 一致：≥80 正常绿 / 60-79 正文色 / <60 严重红
-  - 直角 0 圆角（仅 pill 标签 24px），无阴影无渐变，hairline 边框 #e0e0e0
+  - 直角 0 圆角（含标签/胶囊），无阴影无渐变，hairline 边框 #e0e0e0
 
 邮件客户端兼容约束（本模块只产出安全结构）：
   - 布局用 <table>，宽度固定 720px、容器内容用 %；禁用 flex/grid 依赖
   - 关键色直接内联（background/color/border），不使用 CSS 变量
-  - 直角/hairline/pill 坏渲染时均优雅退化（Outlook 忽略 24px 圆角即回直角）
+  - 直角/hairline 不依赖圆角渲染，Outlook 等客户端表现一致
   - 字体栈：IBM Plex Sans 优先 + 中文字体回退，数字/等宽用 IBM Plex Mono 栈
 """
 
@@ -177,7 +177,8 @@ def body_open(width: int = 720) -> str:
     仍按内联 table 样式渲染。
     """
     return (
-        '<body style="margin:0;padding:0;background:#f4f4f4;">'
+        f'<body style="margin:0;padding:0;background:#f4f4f4;font-family:{FONT};'
+        f'font-size:14px;line-height:20px;color:{TEXT};">'
         '<table class="rpt-page" width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="background:#f4f4f4;padding:16px 8px;">'
         '<tr><td align="center">'
@@ -251,12 +252,12 @@ def kpi_row(items) -> str:
 
 
 def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
-    """数据表骨架：Carbon DataTable（Gray 10 表头 + hairline 分隔，直角）。"""
+    """数据表骨架：Carbon DataTable（Gray 20 表头 + hairline 分隔，直角）。"""
     head_cells = ""
     for i, h in enumerate(headers):
         head_cells += (
             '<td style="padding:12px 8px;font-size:14px;font-weight:600;color:#161616;'
-            'letter-spacing:0.16px;background-color:#f4f4f4;'
+            'letter-spacing:0.16px;background-color:#e0e0e0;'
             'border-top:1px solid #e0e0e0;border-bottom:1px solid #e0e0e0;">'
             f'{escape(str(h))}</td>'
         )
@@ -287,7 +288,8 @@ def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left
 
 
 
-def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0) -> str:
+def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0,
+                   unknown: int = 0) -> str:
     """红黄绿总体判定条（结论先行，置于 KPI 之前）。
 
     判定口径与全站阈值一致：正常 / 告警 / 严重；
@@ -308,7 +310,7 @@ def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0) 
             color, label = WARN, "告警"
         else:
             color, label = DANGER, "严重"
-        if label == "正常" and (missing or critical):
+        if label == "正常" and (missing or critical or unknown):
             color, label = WARN, "告警"
         note = f"综合均分 {score}"
     extras = []
@@ -316,6 +318,8 @@ def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0) 
         extras.append(f"{missing} 个模板缺失")
     if critical:
         extras.append(f"{critical} 个严重问题")
+    if unknown:
+        extras.append(f"{unknown} 项未知（数据陈旧/无法判定）")
     if issues:
         extras.append(f"{issues} 个问题待关注")
     extra_txt = (" · " + "，".join(extras)) if extras else ""
@@ -356,15 +360,21 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
         sc = c.get("score") if c.get("total_checks") else None
         clr = score_color(sc)
         issues = (c.get("warning", 0) + c.get("error", 0) + c.get("critical", 0))
+        total_checks = c.get("total_checks", 0)
+        unknown = c.get("unknown")
+        if unknown is None:
+            unknown = max(0, total_checks - c.get("healthy", 0) - issues)
         sep = 'border-right:1px solid #e0e0e0;' if idx < n - 1 else ''
         abn_clr = DANGER if issues else FAINT
+        unk_txt = (f' · <span style="color:{MUTED};">{unknown} 未知</span>'
+                   if unknown else '')
         cards += (
             f'<td width="{unit}%" valign="top" style="{sep}padding:16px 14px;">'
             f'<div style="font-size:12px;color:#525252;letter-spacing:0.32px;">{escape(str(c.get("label", "")))}</div>'
             f'<div style="font-family:{MONO};font-size:32px;font-weight:400;color:{clr};'
             f'margin-top:6px;line-height:1.2;letter-spacing:0;">{sc if sc is not None else "—"}</div>'
             f'<div style="font-size:12px;color:#8d8d8d;margin-top:6px;letter-spacing:0.16px;">'
-            f'{c.get("total_checks", 0)} 项 · <span style="color:{abn_clr};">{issues} 异常</span></div>'
+            f'{total_checks} 项 · <span style="color:{abn_clr};">{issues} 异常</span>{unk_txt}</div>'
             '</td>'
         )
     body = (
@@ -411,12 +421,13 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
                 + cell(escape(str(item.get("host", ""))), bold=True)
                 + cell(escape(str(item.get("check", ""))))
                 + cell(escape(value), mono=True, color=MUTED)
+                + cell(escape(str(item.get("threshold") or "—")), mono=True, color=MUTED)
             ) + "</tr>"
         if issue_rows:
             body += (
                 '<div style="margin-top:12px;font-size:12px;font-weight:600;color:#161616;'
                 'letter-spacing:0.16px;">重点异常（按严重级别排序）</div>'
-                + data_table(["分类", "级别", "主机", "检查项", "当前值"], issue_rows)
+                + data_table(["分类", "级别", "主机", "检查项", "当前值", "阈值"], issue_rows)
             )
     return section("分类分析", body)
 
@@ -526,7 +537,7 @@ def capacity_table(forecasts: list) -> str:
             + cell(f'<b style="color:#161616">{days_txt}</b>', align="right")
             + cell(escape(str(f.get("exhaust_date", "—"))), mono=True, color=MUTED)
             + cell(f'<span style="background:{pbg};color:{pfg};padding:1px 8px 2px;'
-                   f'border-radius:24px;font-size:12px;line-height:16px;'
+                   f'border-radius:0;font-size:12px;line-height:16px;'
                    f'white-space:nowrap;">{lbl}</span>')
         ) + "</tr>"
     note = ('<div style="font-size:12px;color:#525252;margin-top:8px;letter-spacing:0.16px;">'

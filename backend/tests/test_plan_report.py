@@ -301,11 +301,15 @@ def test_top_issues_severity_order(db):
     for sev, host in ((Severity.WARNING, "h1"), (Severity.CRITICAL, "h2"), (Severity.ERROR, "h3")):
         db.add(InspectionResult(task_id=t.id, host_id=1, host_name=host,
                                 check_type="cpu_usage", check_name="CPU 使用率",
-                                current_value="95", unit="%", severity=sev))
+                                current_value="95", unit="%",
+                                warning_threshold="gt 80", error_threshold="gt 90",
+                                severity=sev))
     db.commit()
     tops = prs._top_issues(db, [t.id])
     assert [x["host"] for x in tops] == ["h2", "h3", "h1"]
     assert tops[0]["value"] == "95%"
+    assert tops[0]["threshold"] == "gt 90%"
+    assert next(x for x in tops if x["host"] == "h1")["threshold"] == "gt 80%"
 
 
 # ─── 生成管线（端到端）──────────────────────────────────

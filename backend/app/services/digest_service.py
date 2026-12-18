@@ -258,6 +258,7 @@ def _compact_categories(categories: Optional[dict]) -> dict:
             "total_checks": cat.get("total_checks", 0),
             "healthy": cat.get("healthy", 0), "warning": cat.get("warning", 0),
             "error": cat.get("error", 0), "critical": cat.get("critical", 0),
+            "unknown": cat.get("unknown", 0),
             "worst_hosts": [
                 {"host": h.get("host"), "score": h.get("score"), "issues": h.get("issues")}
                 for h in (cat.get("host_stats") or [])[:5]
@@ -388,6 +389,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
          rst.score_color(digest.overall_avg_score)),
     ]
 
+    trend_rows_present = True
     if digest.period_type == "daily":
         headers = ["巡检模板", "最近执行", "均分", "环比", "主机数", "问题数"]
         rows_html = ""
@@ -409,6 +411,7 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         is_monthly = digest.period_type == "monthly"
         trend = (_weekly_rollup(digest.trend_json or []) if is_monthly
                  else (digest.trend_json or []))
+        trend_rows_present = bool(trend)
         headers = (["周起始", "均分", "问题数", "主机数", "统计天数"]
                    if is_monthly else
                    ["日期", "均分", "问题数", "主机数", "覆盖模板"])
@@ -459,9 +462,15 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         for c in (digest.category_json or {}).values()
         if isinstance(c, dict)
     )
+    unknown = sum(
+        int(c.get("unknown") or 0)
+        for c in (digest.category_json or {}).values()
+        if isinstance(c, dict)
+    )
     pieces = rst.brand_header(title, meta)
     pieces += rst.verdict_banner(
-        digest.overall_avg_score, issues=digest.total_issues or 0, critical=critical)
+        digest.overall_avg_score, issues=digest.total_issues or 0, critical=critical,
+        unknown=unknown)
     ai_title = "AI 月度管理复盘" if digest.period_type == "monthly" else "AI 综合分析"
     pieces += rst.section(ai_title, ai_body)
     pieces += rst.kpi_row(cards)
@@ -470,7 +479,14 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     svg_series = (_weekly_rollup(digest.trend_json or [])
                   if digest.period_type == "monthly" else (digest.trend_json or []))
     svg = rst.trend_svg(svg_series) if digest.period_type != "daily" else ""
-    trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
+    if digest.period_type != "daily" and not trend_rows_present:
+        trend_body = (
+            '<div style="padding:12px 14px;border:1px solid #e0e0e0;background:#ffffff;'
+            'font-size:14px;color:#525252;line-height:1.6;">'
+            '本期统计窗口内暂无有效巡检数据，无法计算走势。</div>'
+        )
+    else:
+        trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
     pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"

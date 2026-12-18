@@ -23,6 +23,21 @@ def score_thresholds() -> Tuple[int, int]:
     return settings.SCORE_OK_THRESHOLD, settings.SCORE_WARN_THRESHOLD
 
 
+def format_result_threshold(warning: str | None, error: str | None,
+                            unit: str | None = "", severity: str = "") -> str:
+    """格式化检查结果的判定阈值（当前值对比口径）；缺失返回 '—'。"""
+    sev = str(severity or "").lower()
+    if sev == "warning":
+        raw = warning or error
+    else:
+        raw = error or warning
+    text = str(raw or "").strip()
+    if not text:
+        return "—"
+    u = str(unit or "").strip()
+    return f"{text}{u}" if u and not text.endswith(u) else text
+
+
 def get_health_score_level(score: Union[int, float, None]) -> str:
     """根据综合健康分返回级别标签。
 

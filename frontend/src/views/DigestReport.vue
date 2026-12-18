@@ -1,8 +1,7 @@
-<!-- 综合报告详情页（Phase 2：分类分析 + AI 结论） -->
+<!-- 综合/计划报告详情页：报告正文（与导出 HTML 同源）+ 投递状态 -->
 <template>
   <div class="page-container" v-loading="loading">
     <template v-if="digest">
-      <!-- ─── 页头：标题 + 元信息 + 操作（与巡检计划页同构） ─── -->
       <PageHeader :title="digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}`" :desc="headDesc">
         <template #actions>
           <el-button size="small" @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
@@ -10,10 +9,23 @@
         </template>
       </PageHeader>
 
-      <!-- ─── 两栏：主内容 + 右侧 AI 结论（大屏 sticky） ─── -->
-      <div class="detail-grid">
+      <el-alert v-if="digest.status === 'send_failed'" class="send-alert" type="error"
+        :closable="false" show-icon title="报告发送失败"
+        description="报告已生成并保存，但通知渠道均未送达；请检查通知配置后在报告列表重试发送。" />
+
+      <!-- 报告正文：结构化详情由后端 HTML 渲染器统一产出，Web 与导出/邮件完全同源 -->
+      <section v-if="reportSrcDoc" class="report-document" aria-label="报告正文">
+        <div class="report-document-bar">
+          <span class="report-document-title">报告正文</span>
+          <span class="report-document-hint">与导出 HTML 一致</span>
+        </div>
+        <iframe ref="reportFrame" class="report-frame" :srcdoc="reportSrcDoc"
+          sandbox="allow-same-origin" title="巡检报告正文" @load="onFrameLoad" />
+      </section>
+
+      <!-- 存量无 report_html 的旧报告：保留原生降级详情 -->
+      <div v-else class="detail-grid">
         <div class="detail-main">
-          <!-- KPI 概览（标签按轨道语义化） -->
           <div class="kpi-row">
             <div class="kpi-card">
               <div class="kpi-num" :style="{ color: scoreColor(digest.overall_avg_score) }">{{ digest.overall_avg_score ?? '—' }}</div>
@@ -33,7 +45,6 @@
             </div>
           </div>
 
-          <!-- 逐日趋势（全局周/月报主视图，紧跟 KPI） -->
           <div v-if="isGlobalDigest && trendEntries.length" class="panel section">
             <div class="panel-title-row">
               <h3 class="panel-title">逐日趋势</h3>
@@ -56,10 +67,8 @@
             </el-table>
           </div>
 
-          <!-- 分类分析（行内展开） -->
           <CategoryAnalysis :category-json="digest.category_json" variant="panel" />
 
-          <!-- 历史子报告（存量周/月报 v1.9.0 前子项） -->
           <el-collapse class="panel section" v-if="digest.children?.length">
             <el-collapse-item title="各巡检计划统计明细（历史子报告）">
               <el-table :data="digest.children" stripe style="width:100%">
@@ -88,7 +97,6 @@
           </div>
         </div>
 
-        <!-- 右侧：AI 整体结论（sticky） -->
         <aside class="detail-side">
           <div class="ai-card">
             <div class="ai-card-head">
@@ -104,7 +112,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
@@ -134,16 +142,19 @@ interface DigestDetail {
   created_at: string
   date_start?: string
   date_end?: string
+  status?: string
+  report_html?: string
+  notify_snapshot?: unknown[] | null
   trend_json?: unknown
   category_json?: Record<string, CategoryStat> | null
   ai_overview?: string
   children?: DigestChild[]
-  overall_avg_score?: number
+  overall_avg_score?: number | null
   total_hosts?: number
   total_reports?: number
   total_issues?: number
 }
-interface TrendEntry { date: string; avg_score?: number }
+interface TrendEntry { date: string; avg_score?: number; total_issues?: number }
 
 const route = useRoute()
 const digestId = Number(route.params.id)
@@ -151,6 +162,22 @@ const { scoreColor } = useScoreColor()
 const { formatFull, formatRange } = useTimeFormat()
 const loading = ref(false)
 const digest = ref<DigestDetail | null>(null)
+const reportFrame = ref<HTMLIFrameElement | null>(null)
+let resizeTimer: number | undefined
+
+// 报告正文独立文档需携带本地 IBM Plex 字体，避免 iframe 回退系统字体破坏 Carbon 字排
+const REPORT_FONTS = `<link rel="stylesheet" href="/fonts/misans/misans.css"><style>
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-sans-400-latin.woff2') format('woff2');}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-sans-500-latin.woff2') format('woff2');}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-sans-600-latin.woff2') format('woff2');}
+@font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-mono-400-latin.woff2') format('woff2');}
+</style>`
+
+const reportSrcDoc = computed(() => {
+  const html = digest.value?.report_html || ''
+  if (!html) return ''
+  return html.includes('</head>') ? html.replace('</head>', `${REPORT_FONTS}</head>`) : REPORT_FONTS + html
+})
 
 const periodLabel = computed(() => ({ daily: '日报', weekly: '周报', monthly: '月报' } as Record<string, string>)[digest.value?.period_type || ''] || '')
 
@@ -187,6 +214,26 @@ const trendEntries = computed(() => {
 
 const fallbackText = '<p style="color:var(--c-text-muted)">AI 分析暂不可用，以下为静态汇总数据。请查看各分类维度了解详情。</p>'
 
+function syncFrameHeight() {
+  const el = reportFrame.value
+  const doc = el?.contentDocument
+  if (!el || !doc) return
+  const height = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0)
+  if (height > 0) el.style.height = `${height}px`
+  doc.fonts?.ready.then(() => {
+    const h = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0)
+    if (h > 0) el.style.height = `${h}px`
+  }).catch(() => {})
+}
+function onFrameLoad() {
+  syncFrameHeight()
+  window.setTimeout(syncFrameHeight, 120)
+}
+function onWindowResize() {
+  if (resizeTimer) window.clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(syncFrameHeight, 80)
+}
+
 // 导出改用 downloadWithAuth：尊重后端 Content-Disposition 文件名（window.open(blob) 会丢文件名）
 function exportHTML() {
   downloadWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.html`)
@@ -195,8 +242,8 @@ function openSubReport(row: DigestChild) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')
 }
 
-
 onMounted(async () => {
+  window.addEventListener('resize', onWindowResize)
   loading.value = true
   try {
     digest.value = await http.get<unknown, DigestDetail>(`/digests/${digestId}`)
@@ -209,51 +256,46 @@ onMounted(async () => {
     }
   } finally { loading.value = false }
 })
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+  if (resizeTimer) window.clearTimeout(resizeTimer)
+})
 </script>
 
 <style scoped>
-.kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
-.kpi-label { font-size:12px;line-height:18px;color:var(--c-text-muted);margin-top:4px;letter-spacing:0.32px }
-.kpi-card { text-align:center;padding:16px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }
-.kpi-num { font-size:28px;font-weight:600;font-family:'IBM Plex Sans','MiSans',sans-serif;line-height:36px }
+.send-alert { margin-bottom: 16px; }
+.report-document { border: 1px solid var(--c-border); border-radius: 0; background: var(--c-bg); overflow: hidden; }
+.report-document-bar { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px; background: var(--c-card); border-bottom: 1px solid var(--c-border); }
+.report-document-title { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--c-heading); }
+.report-document-hint { font-size: 12px; color: var(--c-text-muted); }
+.report-frame { display: block; width: 100%; min-height: 320px; border: 0; background: var(--c-bg); }
 
-.section { margin-top:16px }
-.section-title { font-size:16px;line-height:24px;font-weight: 500;color:var(--c-heading);margin-bottom:12px;display:flex;align-items:center;gap:8px }
-.mono { font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--c-text-sub) }
-.empty-note { font-size:14px;color:var(--c-text-muted);text-align:center;padding:24px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
-
-
-@media (max-width:768px) { .kpi-row { grid-template-columns:repeat(2,1fr) } }
-
-
-
-
-/* v1.9.3 详情页重排：两栏 + 卡片化面板 */
-.detail-grid { display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start }
-.detail-main { min-width:0 }
-.detail-side { position:sticky;top:16px; }
-.panel { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px }
-.panel-title-row { display:flex;align-items:baseline;gap:8px;margin-bottom:12px }
-.panel-title { margin:0;font-size:16px;line-height:24px;font-weight: 500;color:var(--c-heading) }
-.panel-note { font-size:12px;color:var(--c-text-muted) }
-.ai-card { background:var(--c-card);border:1px solid var(--c-border);border-radius: 0;padding:14px 16px } /* Carbon 扁平：阴影仅浮动层（P2 决策） */
-.ai-card-head { display:flex;align-items:center;gap:6px;margin-bottom:10px }
-.ai-card-body { font-size:14px;line-height:22px;color:var(--c-text-sub) }
-.ai-card-body :deep(h1),.ai-card-body :deep(h2),.ai-card-body :deep(h3),.ai-card-body :deep(h4) { font-weight:600;color:var(--c-heading);margin:12px 0 6px;line-height:1.4 }
-.ai-card-body :deep(h1) { font-size:16px } .ai-card-body :deep(h2) { font-size:16px } .ai-card-body :deep(h3),.ai-card-body :deep(h4) { font-size:14px }
-.ai-card-body :deep(p) { margin:0 0 8px } .ai-card-body :deep(ul),.ai-card-body :deep(ol) { margin:0 0 8px; padding-left:20px }
-.kpi-row { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px }
-.kpi-label { font-size:12px;line-height:18px;color:var(--c-text-muted);margin-top:4px;letter-spacing:0.32px }
-.kpi-card { text-align:center;padding:16px 12px 12px;background:var(--c-card);border:1px solid var(--c-border);border-radius: 0 }
-.section { margin-bottom:16px }
-.empty-note { font-size:14px;color:var(--c-text-muted);text-align:center;padding:20px;background:var(--c-soft-bg);border:1px solid var(--c-border);border-radius: 0 }
+/* 存量报告降级视图 */
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+.detail-main { min-width: 0; }
+.detail-side { position: sticky; top: 16px; }
+.kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.kpi-card { text-align: center; padding: 16px 12px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
+.kpi-num { font-size: 28px; font-weight: 600; font-family: 'IBM Plex Sans', 'MiSans', sans-serif; line-height: 36px; }
+.kpi-label { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-top: 4px; letter-spacing: 0.32px; }
+.panel { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; padding: 14px 16px; }
+.section { margin-top: 16px; margin-bottom: 16px; }
+.panel-title-row { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+.panel-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; color: var(--c-heading); }
+.panel-note { font-size: 12px; color: var(--c-text-muted); }
+.mono { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--c-text-sub); }
+.empty-note { font-size: 14px; color: var(--c-text-muted); text-align: center; padding: 20px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0; }
+.ai-card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; padding: 14px 16px; }
+.ai-card-head { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.ai-card-body { font-size: 14px; line-height: 22px; color: var(--c-text-sub); }
+.ai-card-body :deep(h1), .ai-card-body :deep(h2), .ai-card-body :deep(h3), .ai-card-body :deep(h4) { font-weight: 600; color: var(--c-heading); margin: 12px 0 6px; line-height: 1.4; }
+.ai-card-body :deep(h1), .ai-card-body :deep(h2) { font-size: 16px; }
+.ai-card-body :deep(h3), .ai-card-body :deep(h4) { font-size: 14px; }
+.ai-card-body :deep(p) { margin: 0 0 8px; }
+.ai-card-body :deep(ul), .ai-card-body :deep(ol) { margin: 0 0 8px; padding-left: 20px; }
 @media (max-width: 1180px) {
-  .detail-grid { grid-template-columns:1fr; }
-  .detail-side { position:static; order:-1; }   /* 窄屏 AI 结论回到内容上方 */
-  .detail-side .ai-card { margin-bottom:16px; }
+  .detail-grid { grid-template-columns: 1fr; }
+  .detail-side { position: static; order: -1; }
 }
-@media (max-width: 640px) { .kpi-row { grid-template-columns:repeat(2,1fr); } }
-
-
-
+@media (max-width: 768px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
 </style>

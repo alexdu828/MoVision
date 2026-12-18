@@ -69,7 +69,7 @@
               <el-table-column label="投递" width="96" align="center" sortable :sort-method="sortByDelivery"
                 :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
                 <template #default="{ row: r }">
-                  <span v-if="r.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+                  <span v-if="r.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
                   <span v-else class="mono">—</span>
                 </template>
               </el-table-column>
@@ -135,7 +135,7 @@
       <el-table-column label="投递" width="96" align="center" sortable :sort-method="sortGroupsByDelivery"
         :filters="DELIVERY_FILTERS" :filter-method="filterGroupDelivery">
         <template #default="{ row }">
-          <span v-if="row.latest.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-if="row.latest.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
@@ -178,7 +178,7 @@
       <el-table-column label="投递" width="104" align="center" sortable :sort-method="sortByDelivery"
         :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
         <template #default="{ row }">
-          <span v-if="row.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-if="row.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
@@ -279,7 +279,7 @@
       </el-table-column>
       <el-table-column label="投递" width="80" align="center">
         <template #default="{ row }">
-          <span v-if="row.status === 'send_failed'" style="color:#f56c6c;font-weight:600">未送达</span>
+          <span v-if="row.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>

@@ -5,10 +5,10 @@
       <router-link to="/dashboard" class="rail-logo" aria-label="巡检概览">
         <span class="rail-logo-tile">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="1" y="1" width="6" height="6" rx="1.2" fill="#2563EB"/>
-            <rect x="9" y="1" width="6" height="6" rx="1.2" fill="#93C5FD"/>
-            <rect x="1" y="9" width="6" height="6" rx="1.2" fill="#93C5FD"/>
-            <rect x="9" y="9" width="6" height="6" rx="1.2" fill="#2563EB"/>
+            <rect x="1" y="1" width="6" height="6" fill="#0F62FE"/>
+            <rect x="9" y="1" width="6" height="6" fill="#78A9FF"/>
+            <rect x="1" y="9" width="6" height="6" fill="#78A9FF"/>
+            <rect x="9" y="9" width="6" height="6" fill="#0F62FE"/>
           </svg>
         </span>
       </router-link>
@@ -331,14 +331,14 @@ async function handleCommand(command: string) {
   width: 32px; height: 32px;
   display: flex; align-items: center; justify-content: center;
   background: #FFFFFF;
-  border-radius: 7px;
+  border-radius: 0;
 }
 .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }
 .rail-foot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .rail-item {
   width: 38px; height: 38px;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 8px;
+  border-radius: 0;
   color: #8E929C;
   background: transparent;
   border: none;

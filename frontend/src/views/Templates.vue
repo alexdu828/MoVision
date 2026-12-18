@@ -158,7 +158,7 @@ async function toggleEnabled(row: TemplateRow) {
 async function removeTemplate(template: TemplateRow) {
   try {
     await ElMessageBox.confirm(
-      `删除模板「${template.name}」？被巡检计划或业务链引用时需先解除，历史巡检记录保留。`, '删除模板', { type: 'warning' })
+      `删除模板「${template.name}」？被巡检计划或启用中的调度任务引用时需先解除，历史巡检记录保留。`, '删除模板', { type: 'warning' })
   } catch { return /* 取消 */ }
   try {
     const res = await templateAPI.delete(template.id)

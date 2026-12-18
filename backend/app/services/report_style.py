@@ -56,6 +56,50 @@ MONO = "'IBM Plex Mono',Menlo,Consolas,monospace"
 PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
 
 
+def email_head(title: str) -> str:
+    """邮件报告 <head>：基础文档声明 + 渐进增强的窄屏样式。
+
+    邮件客户端兼容约束不变：关键布局与颜色仍全部内联在 table 中；
+    ``<style>`` 只做网页/移动客户端的窄屏增强（KPI 两列、数据表局部横滚），
+    被客户端忽略时自动退化为桌面内联布局，不依赖 flex/grid。
+    """
+    return (
+        '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        f"<title>{escape(title)}</title>\n"
+        '<style>\n'
+        'body{-webkit-text-size-adjust:100%;}\n'
+        '.rpt-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}\n'
+        '.rpt-sec-body .md-table-wrap{max-width:100%;overflow-x:auto;'
+        '-webkit-overflow-scrolling:touch;}\n'
+        '.rpt-sec-body .ai-table{border-collapse:collapse;font-size:12px;min-width:520px;}\n'
+        '.rpt-sec-body .ai-table th,.rpt-sec-body .ai-table td{'
+        'border:1px solid #e0e0e0;padding:6px 8px;text-align:left;}\n'
+        '@media screen and (max-width:680px){\n'
+        '  .rpt-page{padding:8px 4px !important;}\n'
+        '  .rpt-shell{table-layout:fixed !important;}\n'
+        '  .rpt-pad{padding-left:12px !important;padding-right:12px !important;}\n'
+        '  .rpt-kpi,.rpt-kpi tbody,.rpt-kpi tr{display:block !important;width:100% !important;}\n'
+        '  .rpt-kpi td{display:inline-block !important;width:50% !important;'
+        'box-sizing:border-box !important;border-right:0 !important;'
+        'border-bottom:1px solid #e0e0e0 !important;vertical-align:top !important;}\n'
+        '  .rpt-kpi td:nth-child(odd){border-right:1px solid #e0e0e0 !important;}\n'
+        '  .rpt-kpi td:nth-child(odd):last-child{border-right:0 !important;}\n'
+        '  .rpt-table-wrap > table{min-width:600px;}\n'
+        '}\n'
+        '@media screen and (max-width:360px){\n'
+        '  .rpt-cards,.rpt-cards tbody,.rpt-cards tr{display:block !important;width:100% !important;}\n'
+        '  .rpt-cards td{display:inline-block !important;width:50% !important;'
+        'box-sizing:border-box !important;border-right:0 !important;'
+        'border-bottom:1px solid #e0e0e0 !important;vertical-align:top !important;}\n'
+        '  .rpt-cards td:nth-child(odd){border-right:1px solid #e0e0e0 !important;}\n'
+        '  .rpt-cards td:nth-child(odd):last-child{border-right:0 !important;}\n'
+        '}\n'
+        '</style>\n</head>\n'
+    )
+
+
 def score_color(v) -> str:
     """评分 → 语义色（正常绿 / 告警正文色 / 严重红；A3 阈值默认 85/60 可配）"""
     if v is None or v == "" or v == "-":
@@ -98,7 +142,7 @@ def brand_bar(title: str, meta_lines: str) -> str:
     m = escape(meta_lines)
     return (
         '<tr>'
-        '<td style="background-color:#161616;padding:14px 24px;">'
+        '<td class="rpt-pad" style="background-color:#161616;padding:14px 24px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         '<td width="12" valign="middle">'
@@ -127,13 +171,17 @@ def brand_header(title: str, meta_lines: str) -> str:
 
 
 def body_open(width: int = 720) -> str:
-    """邮件正文外壳开头（Gray 10 页面底色 + 居中白色直角容器，宽度可调默认 720）。"""
+    """邮件正文外壳开头（Gray 10 页面底色 + 居中白色直角容器，宽度可调默认 720）。
+
+    ``rpt-page`` / ``rpt-shell`` 是窄屏媒体的渐进增强钩子；桌面与邮件客户端
+    仍按内联 table 样式渲染。
+    """
     return (
         '<body style="margin:0;padding:0;background:#f4f4f4;">'
-        f'<table width="100%" cellpadding="0" cellspacing="0" border="0" '
+        '<table class="rpt-page" width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="background:#f4f4f4;padding:16px 8px;">'
         '<tr><td align="center">'
-        '<table width="100%" cellpadding="0" cellspacing="0" border="0" '
+        '<table class="rpt-shell" width="100%" cellpadding="0" cellspacing="0" border="0" '
         f'style="border-collapse:collapse;max-width:{width}px;width:100%;background:#FFFFFF;'
         'border:1px solid #e0e0e0;">'
     )
@@ -142,7 +190,7 @@ def body_open(width: int = 720) -> str:
 def body_close(footer_note: str = "") -> str:
     """白色主体结束 + 页脚（Gray 10 底 + Gray 70 小字）。"""
     f = (
-        '<tr><td style="padding:14px 24px;background:#f4f4f4;border-top:1px solid #e0e0e0;">'
+        '<tr><td class="rpt-pad" style="padding:14px 24px;background:#f4f4f4;border-top:1px solid #e0e0e0;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         '<td style="font-size:12px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
@@ -162,7 +210,7 @@ def body_close(footer_note: str = "") -> str:
 def section(title: str, body_html: str, top: int = 6) -> str:
     """分区标题 + 内容，Carbon 标题样式（2px Blue 60 左竖条 + 16px/600 标题）。"""
     return (
-        '<tr><td style="padding:0 24px;">'
+        '<tr><td class="rpt-pad" style="padding:0 24px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         f'<td width="2" bgcolor="#0f62fe" style="background:#0f62fe;">&nbsp;</td>'
@@ -170,7 +218,7 @@ def section(title: str, body_html: str, top: int = 6) -> str:
         f'letter-spacing:0;line-height:1.4;padding-top:{top}px;">{title}</td>'
         '</tr>'
         '</table>'
-        '<div style="margin-top:12px;font-size:14px;color:#161616;line-height:1.6;'
+        '<div class="rpt-sec-body" style="margin-top:12px;font-size:14px;color:#161616;line-height:1.6;'
         'letter-spacing:0.16px;">'
         f'{body_html}</div>'
         '</td></tr>'
@@ -194,8 +242,9 @@ def kpi_row(items) -> str:
             '</td>'
         )
     return (
-        '<tr><td style="padding:14px 24px 0;">'
-        '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;'
+        '<tr><td class="rpt-pad" style="padding:14px 24px 0;">'
+        '<table class="rpt-kpi" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'style="border-collapse:collapse;'
         'border:1px solid #e0e0e0;background:#ffffff;">'
         f'<tr>{cells}</tr></table></td></tr>'
     )
@@ -212,11 +261,13 @@ def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
             f'{escape(str(h))}</td>'
         )
     return (
+        '<div class="rpt-table-wrap">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="border-collapse:collapse;margin-top:6px;font-size:14px;color:#161616;'
         'line-height:1.5;letter-spacing:0.16px;">'
         f'<tr>{head_cells}</tr>{rows_html}'
         '</table>'
+        '</div>'
     )
 
 
@@ -236,11 +287,11 @@ def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left
 
 
 
-def verdict_banner(score, issues: int = 0, missing: int = 0) -> str:
+def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0) -> str:
     """红黄绿总体判定条（结论先行，置于 KPI 之前）。
 
-    判定口径与全站 80/60 一致：≥80 正常 / 60-79 告警 / <60 严重；
-    缺失模板或严重问题存在时降级提示。score 为 None（无数据）灰色。
+    判定口径与全站阈值一致：正常 / 告警 / 严重；
+    缺失模板或严重问题存在时由「正常」降级为「告警」。score 为 None（无数据）灰色。
     """
     if score is None or score == "" or score == "-":
         color, label, note = MUTED, "暂无数据", "本周期无可用巡检评分"
@@ -257,15 +308,19 @@ def verdict_banner(score, issues: int = 0, missing: int = 0) -> str:
             color, label = WARN, "告警"
         else:
             color, label = DANGER, "严重"
+        if label == "正常" and (missing or critical):
+            color, label = WARN, "告警"
         note = f"综合均分 {score}"
     extras = []
     if missing:
         extras.append(f"{missing} 个模板缺失")
+    if critical:
+        extras.append(f"{critical} 个严重问题")
     if issues:
         extras.append(f"{issues} 个问题待关注")
     extra_txt = (" · " + "，".join(extras)) if extras else ""
     return (
-        '<tr><td style="padding:14px 24px 0;">'
+        '<tr><td class="rpt-pad" style="padding:14px 24px 0;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         f'<td width="3" bgcolor="{color}" style="background:{color};font-size:0;'
@@ -278,11 +333,13 @@ def verdict_banner(score, issues: int = 0, missing: int = 0) -> str:
     )
 
 
-def category_section(categories: dict) -> str:
+def category_section(categories: dict, include_top_issues: bool = False) -> str:
     """分类分析段：三维度得分卡 + 各维度问题主机/Top 异常（邮件安全 table 布局）。
 
     categories 为 category_aggregator 输出（infra/service/capacity）；
     空 dict / 全零检查数返回空串（聚合降级时不渲染）。
+    include_top_issues=True 时追加跨分类「重点异常」表（全局综合报告无单独
+    异常明细段，用它避免仅展示前 5 台主机导致严重问题被截断）。
     """
     if not categories:
         return ""
@@ -296,7 +353,7 @@ def category_section(categories: dict) -> str:
     unit = 100 // max(1, len(cats))
     n = len(cats)
     for idx, (_key, c) in enumerate(cats):
-        sc = c.get("score")
+        sc = c.get("score") if c.get("total_checks") else None
         clr = score_color(sc)
         issues = (c.get("warning", 0) + c.get("error", 0) + c.get("critical", 0))
         sep = 'border-right:1px solid #e0e0e0;' if idx < n - 1 else ''
@@ -311,7 +368,8 @@ def category_section(categories: dict) -> str:
             '</td>'
         )
     body = (
-        '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;'
+        '<table class="rpt-cards" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'style="border-collapse:collapse;'
         'border:1px solid #e0e0e0;background:#ffffff;">'
         f'<tr>{cards}</tr></table>'
     )
@@ -335,6 +393,30 @@ def category_section(categories: dict) -> str:
                 f'letter-spacing:0.16px;">'
                 f'{escape(str(c.get("label", "")))} · 问题主机</div>'
                 + data_table(["主机", "得分", "异常项"], rows)
+            )
+    if include_top_issues:
+        rank = {"critical": 0, "error": 1, "warning": 2}
+        all_issues = []
+        for _key, c in cats:
+            for item in (c.get("top_issues") or []):
+                all_issues.append((c.get("label", ""), item))
+        all_issues.sort(key=lambda pair: rank.get(str(pair[1].get("severity", "")).lower(), 3))
+        issue_rows = ""
+        for label, item in all_issues[:15]:
+            sev = str(item.get("severity", ""))
+            value = f'{item.get("value", "")}{item.get("unit", "")}'
+            issue_rows += "<tr>" + (
+                cell(escape(str(label)), color=MUTED)
+                + cell(f'<b style="color:{sev_color(sev)}">{escape(sev.upper())}</b>')
+                + cell(escape(str(item.get("host", ""))), bold=True)
+                + cell(escape(str(item.get("check", ""))))
+                + cell(escape(value), mono=True, color=MUTED)
+            ) + "</tr>"
+        if issue_rows:
+            body += (
+                '<div style="margin-top:12px;font-size:12px;font-weight:600;color:#161616;'
+                'letter-spacing:0.16px;">重点异常（按严重级别排序）</div>'
+                + data_table(["分类", "级别", "主机", "检查项", "当前值"], issue_rows)
             )
     return section("分类分析", body)
 
@@ -430,9 +512,10 @@ def capacity_table(forecasts: list) -> str:
     rows = ""
     for f in forecasts:
         lbl, pbg, pfg = level_pill.get(f.get("level", "notice"), level_pill["notice"])
-        name = f.get("check", "")
-        if f.get("instance"):
-            name += f' · {f["instance"]}'
+        name = str(f.get("check", ""))
+        inst = f.get("instance")
+        if inst and name != str(inst) and not name.endswith(f" · {inst}"):
+            name += f' · {inst}'
         days = f.get("days_left")
         days_txt = "已满" if days == 0 else f"{days} 天"
         rows += "<tr>" + (

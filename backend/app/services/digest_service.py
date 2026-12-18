@@ -216,12 +216,79 @@ def _period_entries(db, start: datetime, end: datetime) -> List[dict]:
     return entries
 
 
+def _weekly_rollup(entries: List[dict]) -> List[dict]:
+    """把逐日序列按自然周聚合，供全局月报看月度走势。"""
+    buckets: dict = {}
+    for e in entries or []:
+        raw = str(e.get("date", ""))
+        d = None
+        for fmt in ("%Y-%m-%d", "%m-%d"):
+            try:
+                parsed = datetime.strptime(raw, fmt).date()
+                d = parsed if fmt == "%Y-%m-%d" else parsed.replace(year=2026)
+                break
+            except ValueError:
+                continue
+        week_key = ((d - timedelta(days=d.weekday())).isoformat()
+                    if d is not None else raw)
+        buckets.setdefault(week_key, []).append(e)
+    out: List[dict] = []
+    for week_start in sorted(buckets):
+        items = buckets[week_start]
+        out.append({
+            "week_start": week_start,
+            "date": week_start,
+            "days": len(items),
+            "avg_score": _avg([e.get("avg_score") for e in items]),
+            "total_issues": sum(int(e.get("total_issues") or 0) for e in items),
+            "total_hosts": max([int(e.get("total_hosts") or 0) for e in items], default=0),
+            "total_reports": max([int(e.get("total_reports") or 0) for e in items], default=0),
+        })
+    return out
+
+
+def _compact_categories(categories: Optional[dict]) -> dict:
+    """压缩分类聚合输入，避免 AI 输入塞入完整主机明细。"""
+    out = {}
+    for key, cat in (categories or {}).items():
+        if not cat or cat.get("total_checks", 0) == 0:
+            continue
+        out[key] = {
+            "label": cat.get("label", key), "score": cat.get("score"),
+            "total_checks": cat.get("total_checks", 0),
+            "healthy": cat.get("healthy", 0), "warning": cat.get("warning", 0),
+            "error": cat.get("error", 0), "critical": cat.get("critical", 0),
+            "worst_hosts": [
+                {"host": h.get("host"), "score": h.get("score"), "issues": h.get("issues")}
+                for h in (cat.get("host_stats") or [])[:5]
+            ],
+            "top_issues": (cat.get("top_issues") or [])[:5],
+        }
+    return out
+
+
+def _prev_window(period_type: str, win_start: datetime, win_end: datetime):
+    """上一自然周期窗口：月报取上一自然月，周报取前 7 天，避免跨月长度误差。"""
+    if period_type == "monthly":
+        prev_start = (win_start - timedelta(days=1)).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0)
+        return prev_start, win_start
+    if period_type == "weekly":
+        return win_start - timedelta(days=7), win_start
+    span = win_end - win_start
+    return win_start - span, win_start
+
+
 def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
-                    entries: List[dict], prev_entries: List[dict]) -> Tuple[dict, list]:
+                    entries: List[dict], prev_entries: List[dict],
+                    total_hosts: Optional[int] = None,
+                    categories: Optional[dict] = None,
+                    capacity_forecasts: Optional[List[dict]] = None) -> Tuple[dict, list]:
     """返回 (AI 输入, trend_json 序列)。
 
     v1.9.0：数据源为逐日直聚统计（_period_entries），不再依赖每日日报及其
     ai_brief；逐日序列仅含数值维度，供趋势 prompt 自行分析。
+    周期视角：周报给逐日序列 + 上期对照；月报额外给按周走势和容量预测。
     """
     trend = [dict(e) for e in entries]
     prev_totals = None
@@ -233,6 +300,7 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
         }
     label = PERIOD_LABEL.get(period_type, period_type)
     digest_input = {
+        "scope": "global",
         "period": period_type,
         "period_label": label,
         "window": f"{win_start.strftime('%Y-%m-%d')} ~ {(win_end - timedelta(days=1)).strftime('%Y-%m-%d')}",
@@ -240,11 +308,19 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
             "days": len(entries),
             "avg_score": _avg([e["avg_score"] for e in entries]),
             "total_issues": sum(e["total_issues"] for e in entries),
-            "total_hosts": max([e["total_hosts"] for e in entries], default=0),
+            "total_hosts": (total_hosts if total_hosts is not None
+                            else max([e["total_hosts"] for e in entries], default=0)),
         },
         "prev_period": prev_totals,
         "daily_series": trend,
     }
+    compact_cats = _compact_categories(categories)
+    if compact_cats:
+        digest_input["categories"] = compact_cats
+    if period_type == "monthly":
+        digest_input["weekly_series"] = _weekly_rollup(trend)
+        if capacity_forecasts:
+            digest_input["capacity_forecasts"] = capacity_forecasts[:20]
     return digest_input, trend
 
 
@@ -330,9 +406,13 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         table_title = "各模板统计"
         table_note = "每模板取最近一次巡检结果"
     else:
-        headers = ["日期", "均分", "问题数", "主机数", "覆盖模板"]
+        is_monthly = digest.period_type == "monthly"
+        trend = (_weekly_rollup(digest.trend_json or []) if is_monthly
+                 else (digest.trend_json or []))
+        headers = (["周起始", "均分", "问题数", "主机数", "统计天数"]
+                   if is_monthly else
+                   ["日期", "均分", "问题数", "主机数", "覆盖模板"])
         rows_html = ""
-        trend = digest.trend_json or []
         max_issues = max([t.get("total_issues", 0) for t in trend], default=0) or 1
         for t in trend:
             bar_w = int(round((t.get("total_issues", 0) / max_issues) * 100))
@@ -342,16 +422,19 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
                 f'<div style="background:{rst.DANGER};height:8px;width:{bar_w}%;"></div></div>'
             )
             score = t.get("avg_score")
+            first = (t.get("week_start") or t.get("date", "-")) if is_monthly else t.get("date", "-")
+            last = t.get("days", 0) if is_monthly else t.get("total_reports", 0)
             rows_html += "<tr>" + (
-                td(html_mod.escape(str(t.get("date", "-"))), mono=True, color=rst.MUTED)
+                td(html_mod.escape(str(first)), mono=True, color=rst.MUTED)
                 + td(f'{score if score is not None else "-"}',
                      color=rst.score_color(score), bold=True, align="right")
                 + td(f'{t.get("total_issues", 0)}' + bar)
                 + td(str(t.get("total_hosts", 0)), align="right")
-                + td(str(t.get("total_reports", 0)), align="right")
+                + td(str(last), align="right")
             ) + "</tr>"
-        table_title = "逐日趋势"
-        table_note = "问题数为当日累计；条状为问题规模占比"
+        table_title = "月度走势（按周）" if is_monthly else "逐日趋势"
+        table_note = ("按自然周汇总；问题数为周内累计，条状为问题规模占比"
+                      if is_monthly else "问题数为当日累计；条状为问题规模占比")
 
     ai_html = digest.ai_overview or ""
     ai_body = ""
@@ -371,21 +454,28 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     )
 
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 趋势（SVG 图 + 表）
+    critical = sum(
+        int(c.get("critical") or 0)
+        for c in (digest.category_json or {}).values()
+        if isinstance(c, dict)
+    )
     pieces = rst.brand_header(title, meta)
-    pieces += rst.verdict_banner(digest.overall_avg_score, issues=digest.total_issues or 0)
-    pieces += rst.section("AI 综合分析", ai_body)
+    pieces += rst.verdict_banner(
+        digest.overall_avg_score, issues=digest.total_issues or 0, critical=critical)
+    ai_title = "AI 月度管理复盘" if digest.period_type == "monthly" else "AI 综合分析"
+    pieces += rst.section(ai_title, ai_body)
     pieces += rst.kpi_row(cards)
-    pieces += rst.category_section(digest.category_json or {})
+    pieces += rst.category_section(digest.category_json or {}, include_top_issues=True)
     pieces += rst.capacity_section(capacity_forecasts or [])
-    svg = rst.trend_svg(digest.trend_json or []) if digest.period_type != "daily" else ""
+    svg_series = (_weekly_rollup(digest.trend_json or [])
+                  if digest.period_type == "monthly" else (digest.trend_json or []))
+    svg = rst.trend_svg(svg_series) if digest.period_type != "daily" else ""
     trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
     pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"
                    "各团队计划报告由对应计划另行单独发送。")
-    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
-            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-            f"<title>{title}</title>\n</head>\n")
+    head = rst.email_head(title)
     return head + rst.body_open(720) + pieces + rst.body_close(footer_note)
 
 
@@ -511,23 +601,51 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         db.delete(existing)
         db.commit()
 
-    # 上一周期的逐日统计（环比用）
-    span = win_end - win_start
-    prev_entries = _period_entries(db, win_start - span, win_start)
+    # 上一自然周期的逐日统计（环比用；月报按上一自然月，避免长度误差）
+    prev_start, prev_end = _prev_window(period_type, win_start, win_end)
+    prev_entries = _period_entries(db, prev_start, prev_end)
 
-    ai_input, trend = _trend_ai_input(period_type, win_start, win_end, entries, prev_entries)
-    setattr(db, "_ai_degrade_reason", "")
-    ai_overview = await ai_digest.generate_trend_digest_overview(db, period_type, ai_input)
-    if not ai_overview:
-        ai_overview = _fallback_trend_overview(ai_input, getattr(db, "_ai_degrade_reason", ""))
+    # 主机数按窗口内结果集全局去重，而非各日去重数的最大值
+    host_count = (
+        db.query(sa_func.count(sa_func.distinct(InspectionResult.host_id)))
+        .join(InspectionTask, InspectionTask.id == InspectionResult.task_id)
+        .filter(
+            *device_task_conditions(),
+            InspectionTask.finished_at >= win_start,
+            InspectionTask.finished_at < win_end,
+        )
+        .scalar()
+        or 0
+    )
+    if not host_count:
+        host_count = max([e["total_hosts"] for e in entries], default=0)
 
-    # 分类聚合（与计划报告同口径，供邮件/导出分类分析段；失败降级为空不阻断）
+    # 分类聚合（与计划报告同口径，供 AI 输入、邮件/导出分类分析段；失败降级为空不阻断）
     categories = {}
     try:
         from app.services.category_aggregator import aggregate_by_category
         categories = aggregate_by_category(db, win_start, win_end)
     except Exception as e:
         logger.warning(f"[digest] 分类聚合失败（已降级）: {e}")
+
+    # 容量预测：月报 AI 需要容量视角；提前提取供 AI 与管理复盘使用
+    from app.services.capacity_forecast import forecast_from_results
+    _cap_task_ids = [t.id for t in db.query(InspectionTask.id).filter(
+        *device_task_conditions(),
+        InspectionTask.finished_at >= win_start,
+        InspectionTask.finished_at < win_end).all()]
+    _cap_results = db.query(InspectionResult).filter(
+        InspectionResult.task_id.in_(_cap_task_ids or [-1])).all() if _cap_task_ids else []
+    capacity_forecasts = forecast_from_results(_cap_results)
+
+    ai_input, trend = _trend_ai_input(
+        period_type, win_start, win_end, entries, prev_entries,
+        total_hosts=host_count, categories=categories,
+        capacity_forecasts=capacity_forecasts)
+    setattr(db, "_ai_degrade_reason", "")
+    ai_overview = await ai_digest.generate_trend_digest_overview(db, period_type, ai_input)
+    if not ai_overview:
+        ai_overview = _fallback_trend_overview(ai_input, getattr(db, "_ai_degrade_reason", ""))
 
     digest = DigestReport(
         period_type=period_type,
@@ -537,7 +655,7 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         biz_date=biz_date,
         child_ids=[],                       # v1.9.0：逐日不再落库子报告，直聚生成
         total_reports=len(entries),
-        total_hosts=max([e["total_hosts"] for e in entries], default=0),
+        total_hosts=host_count,
         total_issues=sum(e["total_issues"] for e in entries),
         overall_avg_score=_avg([e["avg_score"] for e in entries]),
         trend_json=trend,
@@ -545,15 +663,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         status="success",
         category_json=categories or None,
     )
-    # 容量预测：窗口内已完成任务的结果（inspector 已落 detail.capacity_forecast）
-    from app.services.capacity_forecast import forecast_from_results
-    _cap_task_ids = [t.id for t in db.query(InspectionTask.id).filter(
-        *device_task_conditions(),
-        InspectionTask.finished_at >= win_start,
-        InspectionTask.finished_at < win_end).all()]
-    _cap_results = db.query(InspectionResult).filter(
-        InspectionResult.task_id.in_(_cap_task_ids or [-1])).all() if _cap_task_ids else []
-    digest.report_html = _render_digest_html(digest, ai_input, [], forecast_from_results(_cap_results))
+    digest.report_html = _render_digest_html(
+        digest, ai_input, [], capacity_forecasts)
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

@@ -267,6 +267,34 @@ def test_collect_latest_missing_delta(db):
     assert snap["totals"]["total_hosts"] == 5
 
 
+def test_collect_weekly_and_monthly_period_series(db):
+    """周/月报采集补充逐日/按周走势、执行次数与自然周期上期对照。"""
+    _tpl(db, 1)
+    _task(db, 1, datetime(2026, 8, 31, 10, 0), score=86)
+    _task(db, 1, datetime(2026, 9, 7, 10, 0), score=80, warn=1)
+    _task(db, 1, datetime(2026, 9, 8, 10, 0), score=90)
+    p = _plan(template_ids=[1])
+
+    weekly = _collect(db, p, datetime(2026, 9, 7), datetime(2026, 9, 14), "weekly")
+    assert weekly["run_count"] == 2
+    assert weekly["rows"][0]["runs"] == 2
+    assert [e["date"] for e in weekly["daily_series"]] == ["2026-09-07", "2026-09-08"]
+    assert weekly["daily_series"][0]["runs"] == 1
+    assert weekly["daily_series"][0]["total_issues"] == 1
+    assert weekly["prev_period"]["avg_score"] == 86.0
+    assert weekly["totals"]["run_count"] == 2
+
+    monthly = _collect(db, p, datetime(2026, 9, 1), datetime(2026, 10, 1), "monthly")
+    assert monthly["weekly_series"] == [{
+        "week_start": "2026-09-07", "date": "2026-09-07", "days": 2,
+        "avg_score": 85.0, "total_issues": 1, "critical": 0,
+        "covered_templates": 1, "runs": 2,
+    }]
+    # 月报上期取上一自然月（8 月），而非等长 30 天窗口
+    assert monthly["prev_period"]["avg_score"] == 86.0
+    assert monthly["prev_period"]["covered"] == 1
+
+
 def test_top_issues_severity_order(db):
     _tpl(db, 1)
     t = _task(db, 1, datetime(2026, 9, 8, 10, 0), warn=2)

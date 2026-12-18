@@ -690,6 +690,7 @@ body {{
   overflow: auto; border: 1px solid var(--line); border-radius: 0;
   max-height: 68vh; background: var(--card);
 }}
+.rpt-table-wrap {{ overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }}
 .matrix-table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.5px; }}
 .matrix-table thead th {{
   background: var(--soft); padding: 9px 10px; text-align: center;
@@ -900,23 +901,39 @@ body {{
   .info-bar {{ flex-wrap: wrap; padding: 0 20px; }}
   .info-item {{ flex: 1 1 33%; padding: 10px 12px; }}
   .info-item:first-child {{ padding-left: 12px; }}
-  .matrix-top-layout {{ flex-direction: column; }}
+  .matrix-top-layout {{ flex-direction: column; align-items: stretch; }}
+  .matrix-panel {{ flex: 0 0 auto; width: 100%; }}
   .matrix-top-layout .top-panel {{ flex: 0 0 auto; width: 100%; max-width: 100%; position: static; max-height: none; }}
   .top-list {{ flex-direction: row; flex-wrap: wrap; gap: 8px; }}
   .top10-card {{ flex: 1 1 45%; min-width: 150px; }}
   .sticky-col.col-host {{ min-width: 104px; max-width: 104px; }}
   .sticky-col.col-score {{ min-width: 42px; max-width: 42px; left: 104px; }}
+  .matrix-wide-layout .sticky-col.col-host {{ min-width: 104px; max-width: 104px; }}
+  .matrix-wide-layout .sticky-col.col-score {{ min-width: 42px; max-width: 42px; left: 104px !important; }}
   .matrix-host {{ font-size: 10px; max-width: 92px; }}
+  .rpt-table-wrap table {{ min-width: 600px; }}
   .footer {{ padding: 12px 20px; flex-direction: column; gap: 4px; }}
   /* 告警表移动端转卡片 */
   .alert-table-wrap {{ border: none; border-radius: 0; }}
   .alert-table, .alert-table tbody, .alert-table tr, .alert-table td {{ display: block; width: 100%; }}
   .alert-table thead {{ display: none; }}
   .alert-table tr {{ margin-bottom: 10px; border: 1px solid var(--line); border-radius: 0; padding: 2px 12px; background: var(--card); }}
-  .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; }}
+  .alert-table td {{ border: none; padding: 6px 0; display: flex; justify-content: space-between; align-items: center; white-space: normal; overflow-wrap: anywhere; }}
   .alert-table td::before {{ content: attr(data-label); font-weight: 600; color: var(--muted); margin-right: 12px; font-size: 10px; flex: 0 0 auto; }}
   .alert-table td.mono {{ font-size: 12px; }}
   .alert-table tbody tr:nth-child(even) td {{ background: transparent; }}
+}}
+@media (max-width: 560px) {{
+  .info-item {{ flex: 1 1 50%; border-bottom: 1px solid var(--line-soft); }}
+  .info-item:first-child {{ flex: 0 0 100%; border-right: none; }}
+  .info-item:nth-child(odd) {{ border-right: none; }}
+  .info-item:nth-last-child(-n+2) {{ border-bottom: none; }}
+}}
+@media (max-width: 520px) {{
+  .matrix-top-layout .top10-card {{ flex: 1 1 100% !important; min-width: 0 !important; }}
+}}
+@media (min-width: 521px) and (max-width: 768px) {{
+  .matrix-wide-layout .top10-card {{ min-width: 220px; }}
 }}
 
 </style>

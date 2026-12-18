@@ -25,29 +25,32 @@ logger = logging.getLogger(__name__)
 
 # ─── 默认 Prompt（可被 SystemSetting 覆盖）────────────────────────────────────
 
-DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个巡检汇总窗口的**分类分析结果**（JSON，
-数据已按领域维度（基础设施/服务可用性/容量风险）分类聚合；窗口与范围见 window 字段，
-可为某个汇总分析计划的一天或一个累计周期；missing_templates 为该窗口内未成功执行的模板）。
-请按以下结构生成巡检汇总分析：
+# ── 计划日报：单日快照 + 当班处置 ─────────────────────────────
+DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个巡检计划/业务链上一自然日的汇总（JSON：
+totals 为当日模板最近一次巡检汇总，categories 为分类聚合（如提供），top_issues 为当班
+异常明细，missing_templates 为当日未成功执行的模板；业务链报告另含 chain 节点与影响面
+快照）。请生成**单日运维快报**，分析视角聚焦“上一周期发生了什么、今天当班要处理什么”，
+不要写成周期总结。
 
 ## 整体结论
-2-3 句话概括窗口内系统整体健康状态，点明最需关注的领域。
+2-3 句话概括当日系统整体健康状态，点明最需立即处理的领域和缺失模板的影响。
+
+## 今日处置重点
+按优先级列出 3-5 项今天应立即处理的动作，逐项写明：主机/模板、具体检查项和当前值、
+为什么紧急、建议动作。若数据中无异常，明确说明无需紧急处置。
 
 ## 分类分析
 对**每个有数据的分类维度**，分别给出：
 1. 该维度的健康状态判定（正常/告警/严重；边界与全站一致：≥85 正常、60~84 告警、<60 严重）及依据
 2. 该维度下最突出的 1-2 个问题（具体主机、具体指标、具体值）
-3. 该维度的处置建议
+3. 该维度今日可执行的处置建议
 
 ## 跨领域关联
-分析是否存在跨维度的关联异常，例如：
-- 同一主机同时在多个维度告警，是否存在因果关系
-- 容量风险 + 基础设施压力是否暗示扩容需求
-- 服务不可用是否由底层资源问题引起
-对每条关联发现给出验证方法和处置建议。
+分析同一主机跨维度告警、容量风险叠加资源压力、服务不可用由底层资源引起等关联；
+对每条关联发现给出验证方法和今日处置建议。
 
-## 趋势预警
-基于窗口内数据特征，预判未来 24-48 小时（或下一周期）可能的风险点。
+## 24-48 小时风险预警
+基于当日数据特征，预判未来 24-48 小时可能恶化的风险点，并给出观察指标。
 
 要求：
 - 不要编造数据中没有的内容
@@ -57,22 +60,149 @@ DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个�
 数据：
 {digest_input}"""
 
-DEFAULT_PROMPT_DIGEST_TREND = """你是资深 IT 运维专家。以下是本{period_label}内**每天**的综合巡检统计（JSON，
-逐日直聚：均分=当日每模板最近一次巡检得分平均，问题数=当日全部问题计数，
-主机数=当日巡检覆盖主机数，覆盖模板=当日有数据的模板数；序列只含当天确实有巡检数据的天），
-另附本期总量与上期（prev_period，可能为 null）对照。请生成一份总体{period_label}，
-并包含详细的趋势分析。
+# ── 计划周报：周度趋势 + 复发治理 ─────────────────────────────
+DEFAULT_PROMPT_PLAN_WEEKLY = """你是资深 IT 运维专家。以下是某个巡检计划上一完整自然周的汇总数据（JSON：
+totals 为本周统计，prev_period 为上周对照，daily_series 为逐日序列
+（date/avg_score/total_issues/covered_templates/runs），template_rows 为各模板最近结果、
+周环比与本周执行次数，categories 为分类聚合，top_issues 为异常明细，missing_templates
+为本周未成功执行的模板）。请生成**团队周度运维复盘**。分析视角必须区别于单日快报：
+重点是周内趋势、反复出现的问题和下周治理，不要只复述最近一次模板快照。
+
+## 本周结论
+概括本周整体健康度、均分周环比和问题规模变化，点明改善最明显和最需警惕的领域；
+说明模板覆盖/缺失对结论可信度的影响。
+
+## 周内走势
+基于 daily_series 分析本周逐日得分、问题数、覆盖模板数和执行次数的变化：
+指出异常日、拐点、持续恶化或恢复的区间，并结合 categories/template_rows 解释可能原因。
+数据缺失的日期不要虚构数值。
+
+## 反复与持续问题
+归纳本周跨日或跨模板反复出现的问题（主机、检查项、分类），区分偶发异常与持续/复发风险；
+对复发问题说明可能根因和需要验证的证据。
+
+## 分类与跨领域关联
+按分类维度给出本周健康状态和最突出的 1-2 个问题（具体主机、指标、数值）；
+分析跨维度关联异常及验证方法。
+
+## 下周行动清单
+按优先级列出下周应完成的治理/巡检改进动作，包含责任方向（模板/主机/分类）、
+预期验证指标和复查时点。
 
 要求：
-1. 总体结论：本{period_label}整体健康度、累计问题规模、综合得分走势；
-2. 详细趋势分析：逐日得分/问题数走势，指出拐点、恶化或改善趋势，并分析可能原因；
-3. 高频问题与反复出现的风险点归纳；
-4. 下一周期的重点关注项与改进建议；
-5. 不要编造数据中没有的内容；
-6. 返回 Markdown 格式。
+- 只使用数据中出现的字段和数值，不编造
+- 用具体数值支撑结论
+- 返回 Markdown 格式
 
 数据：
 {digest_input}"""
+
+# ── 计划月报：月度稳定性 + 容量与长期改进 ───────────────────────
+DEFAULT_PROMPT_PLAN_MONTHLY = """你是资深 IT 运维专家。以下是某个巡检计划上一完整自然月的汇总数据（JSON：
+totals 为月度统计，prev_period 为上月对照，weekly_series 为按自然周汇总的走势
+（week_start/avg_score/total_issues/runs/days），template_rows 为各模板最近结果、
+月环比与本月执行次数，categories 为分类聚合，capacity_forecasts 为容量耗尽预测，
+missing_templates 为整月未成功执行的模板）。请生成**团队月度运维复盘**。
+分析视角面向月度稳定性和下月规划：重点看长期趋势、慢性问题、容量与管理改进，
+不要逐日播报，也不要重复周报式清单。
+
+## 月度结论
+概括本月整体稳定性、均分月环比、问题规模和模板覆盖情况；点明本月最重要的结构性变化。
+
+## 月度走势（按周）
+基于 weekly_series 分析各周得分、问题数与执行次数的变化，识别持续低位、月末恶化
+或恢复的区间；说明数据覆盖是否足以支撑结论，缺失周不要虚构。
+
+## 慢性问题与结构性风险
+归纳本月反复出现或长期未收敛的问题（模板、主机、检查项），区分单次波动与慢性风险；
+说明其可能根因、影响范围和需要持续跟踪的指标。
+
+## 容量与资源风险
+结合 capacity_forecasts（若无则为空）和容量分类数据，评估未来需关注的资源耗尽风险；
+按紧迫程度给出扩容/清理/优化建议。没有预测数据时明确说明，不推测具体天数。
+
+## 分类健康与跨领域关联
+按分类维度给出月度健康状态和最突出的问题；分析跨维度关联异常和验证方法。
+
+## 下月改进目标
+给出 3-5 项可衡量的下月改进目标或治理动作，写清预期指标和验证方式。
+
+要求：
+- 只使用数据中出现的字段和数值，不编造
+- 用具体数值支撑结论
+- 返回 Markdown 格式
+
+数据：
+{digest_input}"""
+
+# ── 全局周报：跨团队态势与协调 ────────────────────────────────
+DEFAULT_PROMPT_GLOBAL_WEEKLY = """你是资深 IT 运维专家。以下是本{period_label}全站巡检的逐日直聚统计（JSON：
+totals 为全站汇总，prev_period 为上期对照，daily_series 为逐日序列，categories 为分类聚合
+（含各类最差主机和 top_issues））。数据覆盖全部团队/模板的已完成巡检。请生成**全站周度
+运行态势**，面向运维负责人和跨团队协调，分析视角聚焦本周整体走势、热点集中领域和
+需要跨团队配合的动作，不要只罗列单日快照。
+
+## 本周全站态势
+概括全站健康度、周环比、累计问题规模和主要风险；说明有数据天数对判断的影响。
+
+## 走势与异常日
+基于 daily_series 指出本周得分和问题数的走势、拐点、异常日，并分析可能原因。
+
+## 分类与热点
+按分类维度比较健康度差异，列出问题最集中的分类、主机和检查项；指出哪些团队/模板
+可能贡献了主要问题（仅在数据能支持时说明）。
+
+## 复发信号与覆盖缺口
+归纳反复出现的问题信号，说明本周数据能否识别持续性问题；若存在统计天数不足或
+模板覆盖不完整，说明对结论的影响。
+
+## 下周跨团队协调动作
+按优先级给出下周需要跨团队协调的处理、验证或治理动作，并给出可观察的完成标准。
+
+要求：
+- 只使用数据中出现的字段和数值，不编造
+- 用具体数值支撑结论
+- 返回 Markdown 格式
+
+数据：
+{digest_input}"""
+
+# ── 全局月报：管理复盘 + 容量与结构性问题 ──────────────────────
+DEFAULT_PROMPT_GLOBAL_MONTHLY = """你是资深 IT 运维专家。以下是本{period_label}全站巡检数据（JSON：
+totals 为全站月度汇总，prev_period 为上月对照，weekly_series 为按自然周汇总的走势，
+daily_series 为逐日明细，categories 为分类聚合（含各类最差主机和 top_issues），
+capacity_forecasts 为容量耗尽预测（可能为空））。请生成**全站月度管理复盘**，
+面向管理层做决策支持：重点是月度稳定性变化、长期/慢性问题、容量规划和下月治理目标，
+不要写成周报的放大版或逐日播报。
+
+## 月度结论
+概括本月全站健康度、月环比、问题规模及覆盖情况，指出最重要的趋势性变化。
+
+## 月度走势（按周）
+基于 weekly_series 分析各周走势和拐点，区分短期波动与持续恶化/恢复；
+必要时引用 daily_series 作为证据，但不要把逐日数据全部复述。
+
+## 分类长期变化与结构性短板
+按分类比较月度健康度和问题分布，识别长期偏弱或退化的领域，分析其结构性原因
+（仅在数据支持时说明），并给出验证方法。
+
+## 慢性风险与容量预警
+结合反复出现的问题和 capacity_forecasts，评估中长期容量风险；按紧迫程度给出
+容量规划或资源治理建议。没有容量预测数据时明确说明，不推测具体耗尽日期。
+
+## 下月管理目标与建议
+给出 3-5 项可衡量的下月目标/治理建议，明确优先级、预期指标和验证方式。
+
+要求：
+- 只使用数据中出现的字段和数值，不编造
+- 用具体数值支撑结论
+- 返回 Markdown 格式
+
+数据：
+{digest_input}"""
+
+# 兼容旧配置键（全局周/月报旧版通用趋势 prompt 的常量引用）
+DEFAULT_PROMPT_DIGEST_TREND = DEFAULT_PROMPT_GLOBAL_WEEKLY
 
 
 # ─── 内部工具 ────────────────────────────────────────────────────────────────
@@ -167,8 +297,22 @@ def _build_prompt(db, setting_key: str, default_prompt: str, digest_input: dict,
 
 # ─── 对外接口 ────────────────────────────────────────────────────────────────
 
-async def generate_daily_digest_overview(db, digest_input: dict) -> Optional[str]:
-    """计划报告的整体 AI 分析（全局日报已于 v1.9.0 下线），返回 HTML 片段；
+_PLAN_PROMPTS = {
+    "daily": ("ai_prompt_digest_daily", DEFAULT_PROMPT_DIGEST_DAILY),
+    "weekly": ("ai_prompt_digest_plan_weekly", DEFAULT_PROMPT_PLAN_WEEKLY),
+    "monthly": ("ai_prompt_digest_plan_monthly", DEFAULT_PROMPT_PLAN_MONTHLY),
+}
+_GLOBAL_PROMPTS = {
+    "weekly": ("ai_prompt_digest_global_weekly", DEFAULT_PROMPT_GLOBAL_WEEKLY),
+    "monthly": ("ai_prompt_digest_global_monthly", DEFAULT_PROMPT_GLOBAL_MONTHLY),
+}
+_PERIOD_LABELS = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+
+
+async def generate_daily_digest_overview(
+    db, digest_input: dict, period_type: str = "daily"
+) -> Optional[str]:
+    """计划报告的周期化 AI 分析（日报/周报/月报各自视角），返回 HTML 片段；
     AI 不可用/失败返回 None，降级原因写入 db._ai_degrade_reason。"""
     if not _ai_ready(db):
         reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
@@ -177,17 +321,20 @@ async def generate_daily_digest_overview(db, digest_input: dict) -> Optional[str
         from app.services.ai_usage_service import mark_degraded
         mark_degraded(db, "digest", reason, model=_setting(db, "ai_model"))
         return None
+    pt = period_type if period_type in _PLAN_PROMPTS else "daily"
+    setting_key, default_prompt = _PLAN_PROMPTS[pt]
+    label = _PERIOD_LABELS.get(pt, "")
     try:
-        prompt = _build_prompt(db, "ai_prompt_digest_daily", DEFAULT_PROMPT_DIGEST_DAILY, digest_input)
+        prompt = _build_prompt(db, setting_key, default_prompt, digest_input, period_label=label)
         return await _call_llm(db, prompt, scene="digest")
     except Exception as e:
-        logger.warning("AI 巡检汇总分析失败: %s", e)
+        logger.warning("AI 巡检%s分析失败: %s", label, e)
         setattr(db, "_ai_degrade_reason", str(e)[:500])
         return None
 
 
 async def generate_trend_digest_overview(db, period_type: str, digest_input: dict) -> Optional[str]:
-    """周报/月报 AI 总体分析 + 详细趋势分析，返回 HTML 片段；AI 不可用/失败返回 None。"""
+    """全局周报/月报各自视角的 AI 分析，返回 HTML 片段；AI 不可用/失败返回 None。"""
     if not _ai_ready(db):
         reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
                   else "AI 配置不完整（api_key 缺失）")
@@ -195,12 +342,14 @@ async def generate_trend_digest_overview(db, period_type: str, digest_input: dic
         from app.services.ai_usage_service import mark_degraded
         mark_degraded(db, "trend", reason, model=_setting(db, "ai_model"))
         return None
-    period_label = "周报" if period_type == "weekly" else "月报"
+    pt = period_type if period_type in _GLOBAL_PROMPTS else "weekly"
+    setting_key, default_prompt = _GLOBAL_PROMPTS[pt]
+    period_label = _PERIOD_LABELS.get(pt, "周报")
     try:
-        prompt = _build_prompt(db, "ai_prompt_digest_trend", DEFAULT_PROMPT_DIGEST_TREND,
+        prompt = _build_prompt(db, setting_key, default_prompt,
                                digest_input, period_label=period_label)
         return await _call_llm(db, prompt, scene="trend")
     except Exception as e:
-        logger.warning("AI %s趋势分析失败: %s", period_label, e)
+        logger.warning("AI %s分析失败: %s", period_label, e)
         setattr(db, "_ai_degrade_reason", str(e)[:500])
         return None

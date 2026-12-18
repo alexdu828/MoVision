@@ -111,6 +111,26 @@ def test_forecast_from_results_extraction_and_sort():
     assert out[0]["instance"] == "/data"
 
 
+def test_forecast_from_results_keeps_latest_per_item():
+    """周/月窗口内同一主机+检查项+实例只保留最近一次结果，避免重复行。"""
+    from datetime import datetime
+    old = SimpleNamespace(
+        id=1, checked_at=datetime(2026, 9, 8, 9, 0), check_type="disk_usage",
+        host_name="db-01", check_name="磁盘使用率", instance="/data",
+        detail={"capacity_forecast": {
+            "current": 88.0, "days_left": 12, "exhaust_date": "2026-09-20",
+            "slope_per_day": 1.0, "level": "warning"}})
+    new = SimpleNamespace(
+        id=2, checked_at=datetime(2026, 9, 14, 9, 0), check_type="disk_usage",
+        host_name="db-01", check_name="磁盘使用率", instance="/data",
+        detail={"capacity_forecast": {
+            "current": 91.0, "days_left": 5, "exhaust_date": "2026-09-19",
+            "slope_per_day": 1.8, "level": "critical"}})
+    out = forecast_from_results([new, old])
+    assert len(out) == 1
+    assert out[0]["current"] == 91.0 and out[0]["days_left"] == 5
+
+
 def test_capacity_section_renders():
     forecasts = [{
         "host": "db-01", "check": "磁盘使用率", "instance": "/data",
@@ -127,6 +147,17 @@ def test_capacity_section_renders():
 
 def test_capacity_section_empty():
     assert rst.capacity_section([]) == ""
+
+
+def test_capacity_section_does_not_repeat_instance_suffix():
+    forecasts = [{
+        "host": "db-01", "check": "磁盘使用率 · /data", "instance": "/data",
+        "current": 91, "days_left": 5, "exhaust_date": "2026-09-13",
+        "slope": 1.6, "level": "critical",
+    }]
+    html = rst.capacity_section(forecasts)
+    assert "磁盘使用率 · /data</td>" in html
+    assert "磁盘使用率 · /data · /data" not in html
 
 
 def test_capacity_section_full_shows_zero():

@@ -73,13 +73,22 @@
                   <span v-else class="mono">—</span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="200">
+              <el-table-column label="操作" width="124">
                 <template #default="{ row: r }">
-                  <div class="cell-ops">
-                    <el-button link type="primary" @click.stop="router.push('/reports/digest/' + r.id)">详情</el-button>
-                    <el-button link @click.stop="openRecords(r, 'plan')">记录</el-button>
-                    <el-button link @click.stop="exportDigest(r)">导出</el-button>
-                    <el-button link type="danger" @click.stop="removeOne(r)">删除</el-button>
+                  <div class="cell-ops" @click.stop>
+                    <el-button size="small" link type="primary" @click="router.push('/reports/digest/' + r.id)">
+                      <el-icon><Document /></el-icon>详情
+                    </el-button>
+                    <el-dropdown trigger="click" @command="(cmd: string) => onPlanReportMore(cmd, r)">
+                      <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="records">记录</el-dropdown-item>
+                          <el-dropdown-item command="export">导出</el-dropdown-item>
+                          <el-dropdown-item command="remove" divided>删除报告</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
                   </div>
                 </template>
               </el-table-column>
@@ -173,13 +182,22 @@
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column label="操作" width="124" fixed="right">
         <template #default="{ row }">
-          <div class="cell-ops">
-            <el-button link type="primary" @click.stop="router.push('/reports/digest/' + row.id)">详情</el-button>
-            <el-button link @click.stop="openRecords(row, 'plan')">记录</el-button>
-            <el-button link @click.stop="exportDigest(row)">导出</el-button>
-            <el-button link type="danger" @click.stop="removeOne(row)">删除</el-button>
+          <div class="cell-ops" @click.stop>
+            <el-button size="small" link type="primary" @click="router.push('/reports/digest/' + row.id)">
+              <el-icon><Document /></el-icon>详情
+            </el-button>
+            <el-dropdown trigger="click" @command="(cmd: string) => onPlanReportMore(cmd, row)">
+              <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="records">记录</el-dropdown-item>
+                  <el-dropdown-item command="export">导出</el-dropdown-item>
+                  <el-dropdown-item command="remove" divided>删除报告</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -265,13 +283,22 @@
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="124" fixed="right">
         <template #default="{ row }">
-          <div class="cell-ops">
-            <el-button link type="primary" @click.stop="openDrawer(row)">展开</el-button>
-            <el-button link @click.stop="viewFullDetail(row)">详情</el-button>
-            <el-button link @click.stop="openRecords(row, 'global')">记录</el-button>
-            <el-button link @click.stop="exportDigest(row)">导出</el-button>
+          <div class="cell-ops" @click.stop>
+            <el-button size="small" link type="primary" @click="openDrawer(row)">
+              <el-icon><View /></el-icon>展开
+            </el-button>
+            <el-dropdown trigger="click" @command="(cmd: string) => onGlobalReportMore(cmd, row)">
+              <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="detail">详情</el-dropdown-item>
+                  <el-dropdown-item command="records">记录</el-dropdown-item>
+                  <el-dropdown-item command="export">导出</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -423,7 +450,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Loading } from '@element-plus/icons-vue'
+import { Search, Refresh, Loading, Document, View, MoreFilled } from '@element-plus/icons-vue'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { sanitizeHtml } from '@/utils/sanitize'
@@ -900,6 +927,18 @@ function openChildReport(child: DigestChild) {
 
 function viewFullDetail(row: DigestRow) { router.push(`/reports/digest/${row.id}`) }
 
+function onPlanReportMore(cmd: string, row: DigestRow) {
+  if (cmd === 'records') openRecords(row, 'plan')
+  else if (cmd === 'export') exportDigest(row)
+  else if (cmd === 'remove') removeOne(row)
+}
+
+function onGlobalReportMore(cmd: string, row: DigestRow) {
+  if (cmd === 'detail') viewFullDetail(row)
+  else if (cmd === 'records') openRecords(row, 'global')
+  else if (cmd === 'export') exportDigest(row)
+}
+
 function exportDigest(row: DigestRow) {
   // 尊重后端 Content-Disposition 文件名；window.open(blob) 会丢文件名，改走 downloadWithAuth
   downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
@@ -927,6 +966,14 @@ onMounted(() => {
 .type-monthly { background:var(--c-purple-soft);color:var(--c-purple) }
 .score-cell { display:flex;align-items:center;gap:8px }
 .cell-ops { display:flex;align-items:center;gap:4px;flex-wrap:nowrap }
+.cell-ops .el-button.is-link { padding:0 2px;height:26px;font-size:13px;gap:4px }
+.cell-ops .el-button.is-link .el-icon { margin-right:2px }
+.more-btn {
+  width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;
+  border:none;border-radius:0;background:transparent;
+  color:var(--c-text-muted);cursor:pointer;transition:all .15s ease;
+}
+.more-btn:hover { color:var(--c-blue-deep);background:var(--c-blue-soft) }
 .score-bar-bg { flex:1;height:4px;background:var(--c-tag-bg,var(--c-border));border-radius: 0;overflow:hidden }
 .score-bar-fill { height:100%;border-radius: 0;transition:width 0.3s }
 .score-num { font-weight: 600;font-size:12px;font-family:'IBM Plex Mono',monospace;min-width:28px;text-align:right }

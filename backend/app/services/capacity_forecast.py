@@ -124,8 +124,11 @@ def forecast_from_results(results: list) -> list[dict]:
 
     返回 [{host, check, instance, current, days_left, exhaust_date, slope, level}]，
     按 days_left 升序（最紧迫在前）；无预测项返回空。
+
+    同一监控项（主机 + 检查项 + 实例）在周/月窗口内会有多条历史结果，
+    只保留最近一次结果的预测，避免同一容量风险在报告和 AI 输入中重复出现。
     """
-    out = []
+    latest: dict[tuple, tuple[tuple, dict]] = {}
     for r in results:
         ctype = getattr(r, "check_type", "")
         if ctype not in CAPACITY_TYPES:
@@ -134,15 +137,33 @@ def forecast_from_results(results: list) -> list[dict]:
         fc = detail.get("capacity_forecast") if isinstance(detail, dict) else None
         if not fc or fc.get("days_left") is None:
             continue
-        out.append({
-            "host": getattr(r, "host_name", ""),
-            "check": getattr(r, "check_name", ""),
-            "instance": getattr(r, "instance", None) or "",
+        host = getattr(r, "host_name", "") or ""
+        check = getattr(r, "check_name", "") or ""
+        instance = getattr(r, "instance", None) or ""
+        checked_at = getattr(r, "checked_at", None)
+        try:
+            ts = checked_at.timestamp() if isinstance(checked_at, datetime) else -1.0
+        except (TypeError, ValueError, OSError):
+            ts = -1.0
+        try:
+            rid = int(getattr(r, "id", None) or 0)
+        except (TypeError, ValueError):
+            rid = 0
+        rank = (ts, rid)
+        key = (host, check, instance)
+        prev = latest.get(key)
+        if prev is not None and prev[0] > rank:
+            continue
+        latest[key] = (rank, {
+            "host": host,
+            "check": check,
+            "instance": instance,
             "current": fc.get("current"),
             "days_left": fc.get("days_left"),
             "exhaust_date": fc.get("exhaust_date"),
             "slope": fc.get("slope_per_day"),
             "level": fc.get("level", "notice"),
         })
+    out = [item for _rank, item in latest.values()]
     out.sort(key=lambda x: (x["days_left"], x["host"]))
     return out

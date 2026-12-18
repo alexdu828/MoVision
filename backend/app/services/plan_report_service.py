@@ -16,6 +16,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from datetime import datetime, time, timedelta
 from html import escape
 from types import SimpleNamespace
@@ -90,7 +91,7 @@ def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):
             InspectionTask.template_id.in_(tids),
             *device_task_conditions(),               # 仅设备任务，排除业务链与测试
             InspectionTask.finished_at >= start,
-            InspectionTask.finished_at <= end,
+            InspectionTask.finished_at < end,
         )
         .order_by(InspectionTask.finished_at.desc())
         .all()
@@ -102,8 +103,97 @@ def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):
     return latest
 
 
-def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> dict:
-    """统计快照：模板行 + 缺失清单 + 合计 + 上周期环比。"""
+def _period_series(db: Session, tids: List[int], start: datetime, end: datetime):
+    """按日/按自然周汇总计划范围任务，供周报/月报趋势视角使用。
+
+    - daily：每个有完成任务的日期取各模板最近一次，计算日快照；
+    - weekly：把日快照按自然周（周一起）聚合，供月报看长期走势；
+    - run_counts：窗口内各模板全部完成次数，用于表达执行频次与覆盖。
+    """
+    if not tids:
+        return [], [], {}
+    from app.services.report_scope import device_task_conditions
+    tasks = (
+        db.query(InspectionTask)
+        .filter(
+            InspectionTask.template_id.in_(tids),
+            *device_task_conditions(),
+            InspectionTask.finished_at >= start,
+            InspectionTask.finished_at < end,
+        )
+        .order_by(InspectionTask.finished_at.asc(), InspectionTask.id.asc())
+        .all()
+    )
+    run_counts = Counter(t.template_id for t in tasks)
+    day_latest: dict = {}
+    day_runs = Counter()
+    for t in tasks:
+        if t.finished_at is None:
+            continue
+        day = t.finished_at.date()
+        day_runs[day] += 1
+        # 已按 finished_at 升序，后写入覆盖即为当日最近一次
+        day_latest.setdefault(day, {})[t.template_id] = t
+
+    daily: List[dict] = []
+    for day in sorted(day_latest):
+        latest = list(day_latest[day].values())
+        scores = [float(t.overall_score) for t in latest if t.overall_score is not None]
+        issues = sum(
+            (t.warning_count or 0) + (t.error_count or 0) + (t.critical_count or 0)
+            for t in latest
+        )
+        daily.append({
+            "date": day.strftime("%Y-%m-%d"),
+            "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
+            "total_issues": issues,
+            "critical": sum(int(t.critical_count or 0) for t in latest),
+            "covered_templates": len(latest),
+            "runs": day_runs[day],
+        })
+
+    buckets: dict = {}
+    for e in daily:
+        d = datetime.strptime(e["date"], "%Y-%m-%d").date()
+        week_start = (d - timedelta(days=d.weekday())).isoformat()
+        buckets.setdefault(week_start, []).append(e)
+    weekly: List[dict] = []
+    for week_start in sorted(buckets):
+        items = buckets[week_start]
+        scores = [e["avg_score"] for e in items if e["avg_score"] is not None]
+        weekly.append({
+            "week_start": week_start,
+            "date": week_start,
+            "days": len(items),
+            "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
+            "total_issues": sum(e["total_issues"] for e in items),
+            "critical": sum(e["critical"] for e in items),
+            "covered_templates": max(e["covered_templates"] for e in items),
+            "runs": sum(e["runs"] for e in items),
+        })
+    return daily, weekly, dict(run_counts)
+
+
+def _prev_window(period_type: str, start: datetime, end: datetime):
+    """上一自然周期窗口：周报取前 7 天、月报取上一自然月，其余保持同长度前置。"""
+    if period_type == "weekly":
+        return start - timedelta(days=7), start
+    if period_type == "monthly":
+        first_prev = (start - timedelta(days=1)).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0)
+        return first_prev, start
+    span = end - start
+    return start - span, start
+
+
+def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
+             period_type: Optional[str] = None) -> dict:
+    """统计快照：模板行 + 缺失清单 + 合计 + 上周期环比 + 周/月趋势。
+
+    period_type 为空时按旧调用语义视为日报（同长度前置窗口）；生成管线传入真实
+    周期，以便周报/月报使用自然周期环比与趋势序列。
+    """
+    pt = period_type or "daily"
     tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
     names = {
         t.id: t.name for t in db.query(InspectionTemplate)
@@ -111,9 +201,12 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> d
     }
     cur = _latest_tasks(db, tids, start, end)
 
-    # 上周期（同长度窗口前置一次）用于环比
-    span = end - start
-    prev = _latest_tasks(db, tids, start - span, start)
+    prev_start, prev_end = _prev_window(pt, start, end)
+    prev = _latest_tasks(db, tids, prev_start, prev_end)
+
+    daily_series, weekly_series, run_counts = (
+        _period_series(db, tids, start, end) if pt in ("weekly", "monthly") else ([], [], {})
+    )
 
     rows, missing = [], []
     for tid in tids:
@@ -138,10 +231,48 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> d
             "warning": t.warning_count or 0,
             "error": t.error_count or 0,
             "critical": t.critical_count or 0,
+            "runs": run_counts.get(tid, 1) if pt != "daily" else 1,
         })
 
     scores = [r["score"] for r in rows if r["score"] is not None]
     task_ids = [r["task_id"] for r in rows]
+    # 同一主机可能被多个模板覆盖：优先按结果中的 host_id 去重；无结果行时
+    # 回退任务快照的 total_hosts（兼容仅写任务计数、未落结果的场景）。
+    host_ids: set = set()
+    by_task: dict[int, set] = {}
+    if task_ids:
+        host_rows = (
+            db.query(InspectionResult.task_id, InspectionResult.host_id)
+            .filter(
+                InspectionResult.task_id.in_(task_ids),
+                InspectionResult.host_id.isnot(None),
+            )
+            .distinct()
+            .all()
+        )
+        for tid, hid in host_rows:
+            by_task.setdefault(tid, set()).add(hid)
+    no_result_hosts = 0
+    for r in rows:
+        task_host_ids = by_task.get(r["task_id"])
+        if task_host_ids:
+            host_ids.update(task_host_ids)
+        else:
+            no_result_hosts += r["hosts"]
+
+    prev_scores = [float(p.overall_score) for p in prev.values()
+                   if p.overall_score is not None]
+    prev_issues = sum(
+        (p.warning_count or 0) + (p.error_count or 0) + (p.critical_count or 0)
+        for p in prev.values()
+    )
+    prev_period = {
+        "covered": len(prev),
+        "template_count": len(tids),
+        "avg_score": round(sum(prev_scores) / len(prev_scores), 1) if prev_scores else None,
+        "total_issues": prev_issues,
+    } if prev else None
+
     return {
         "rows": rows,
         "missing": missing,
@@ -149,10 +280,15 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime) -> d
         "totals": {
             "template_count": len(tids),
             "covered": len(rows),
-            "total_hosts": sum(r["hosts"] for r in rows),
+            "total_hosts": len(host_ids) + no_result_hosts,
             "total_issues": sum(r["issues"] for r in rows),
             "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
+            "run_count": sum(run_counts.values()) if run_counts else len(rows),
         },
+        "prev_period": prev_period,
+        "daily_series": daily_series,
+        "weekly_series": weekly_series,
+        "run_count": sum(run_counts.values()) if run_counts else sum(r["runs"] for r in rows),
     }
 
 
@@ -167,20 +303,41 @@ def _top_issues(db: Session, task_ids: List[int], limit: int = 15) -> List[dict]
         )
         .all()
     )
-    rs.sort(key=lambda r: _SEV_ORDER.get(r.severity, 9))
+    # 多模板覆盖同一主机时去重，保留最严重级别；同级别取最近一次
+    best: dict[tuple[str, str, str], InspectionResult] = {}
+    for r in rs:
+        key = (r.host_name, r.check_name, r.instance or "")
+        rank_ts = (-_SEV_ORDER.get(r.severity, 9), r.checked_at or datetime.min, r.id or 0)
+        cur = best.get(key)
+        if cur is None:
+            best[key] = r
+            continue
+        cur_rank_ts = (-_SEV_ORDER.get(cur.severity, 9), cur.checked_at or datetime.min, cur.id or 0)
+        if rank_ts > cur_rank_ts:
+            best[key] = r
+    picked = list(best.values())
+    picked.sort(key=lambda r: (r.checked_at or datetime.min, r.id or 0), reverse=True)
+    picked.sort(key=lambda r: _SEV_ORDER.get(r.severity, 9))
     return [{
         "host": r.host_name,
         "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
         "value": f"{r.current_value}{r.unit or ''}",
         "severity": r.severity.value if isinstance(r.severity, Severity) else str(r.severity),
-    } for r in rs[:limit]]
+    } for r in picked[:limit]]
 
 
 # ─── AI 与降级 ──────────────────────────────────────────
 
 def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
-                   start: datetime, end: datetime) -> dict:
-    """构造与既有报告统计同口径的分类分析输入（复用 ai_digest 提示词模板）。"""
+                   start: datetime, end: datetime,
+                   period_type: str = "daily",
+                   top_issues: Optional[List[dict]] = None,
+                   capacity_forecasts: Optional[List[dict]] = None) -> dict:
+    """构造周期化的计划报告 AI 输入。
+
+    日报聚焦单日快照/当班异常；周报补充逐日序列与上周对照；月报补充按周走势、
+    上月对照与容量预测，供不同视角的 prompt 使用。
+    """
     cats = {}
     for key, cat in (categories or {}).items():
         if not cat or cat.get("total_checks", 0) == 0:
@@ -198,12 +355,31 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
         }
     totals = dict(snap["totals"])
     totals["report_count"] = snap["totals"]["covered"]
+    template_rows = [{
+        "template": r["template_name"],
+        "score": r["score"],
+        "delta": r["delta"],
+        "runs": r.get("runs", 1),
+        "hosts": r["hosts"],
+        "issues": r["issues"],
+        "critical": r["critical"],
+    } for r in snap["rows"]]
     return {
+        "scope": "plan",
+        "plan_name": plan.name,
+        "period": period_type,
+        "period_label": PERIOD_LABEL.get(period_type, period_type),
         "date": end.strftime("%Y-%m-%d"),
         "window": (f"任务「{plan.name}」 {start.strftime('%m-%d %H:%M')} ~ "
                    f"{end.strftime('%m-%d %H:%M')}"),
-        "categories": cats,
         "totals": totals,
+        "prev_period": snap.get("prev_period"),
+        "template_rows": template_rows,
+        "daily_series": snap.get("daily_series", []) if period_type == "weekly" else [],
+        "weekly_series": snap.get("weekly_series", []) if period_type == "monthly" else [],
+        "categories": cats,
+        "top_issues": (top_issues or [])[:20],
+        "capacity_forecasts": (capacity_forecasts or [])[:20] if period_type == "monthly" else [],
         "missing_templates": snap["missing"],
     }
 
@@ -235,11 +411,14 @@ def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
 
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                       top_issues: List[dict], capacity_forecasts: List[dict] | None = None) -> str:
-    """渲染统一风格计划报告 HTML（邮件正文）。
+    """渲染计划报告 HTML（邮件正文），按周期呈现不同视角。
 
-    结构与配色与「全局综合报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
+    - 日报：当班结论 + 分类 + 模板快照 + 异常明细；
+    - 周报：增加逐日走势，模板表带执行次数，AI 段为周度复盘；
+    - 月报：增加按周走势，AI 段为月度复盘，容量段强调容量规划。
     """
-    label = PERIOD_LABEL.get(digest.period_type, "")
+    period = digest.period_type or "daily"
+    label = PERIOD_LABEL.get(period, "")
     t = snap["totals"]
     win = (f"{digest.date_start.strftime('%Y-%m-%d %H:%M')} ~ "
            f"{digest.date_end.strftime('%Y-%m-%d %H:%M')}")
@@ -273,24 +452,73 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         ("缺失模板", str(len(snap["missing"])),
          rst.DANGER if snap["missing"] else rst.OK),
     ]
+    if period in ("weekly", "monthly"):
+        kpis.insert(1, ("执行次数", str(snap.get("run_count", t.get("run_count", 0))), rst.INK))
 
-    # 模板得分表
+    trend_sec = ""
+    if period == "weekly":
+        series = snap.get("daily_series") or []
+        if series:
+            trend_rows = ""
+            for e in series:
+                score = e.get("avg_score")
+                trend_rows += "<tr>" + (
+                    td(escape(str(e.get("date", "—"))), mono=True, color=rst.MUTED)
+                    + td("—" if score is None else str(score),
+                         color=rst.score_color(score), bold=True, align="right")
+                    + td(str(e.get("total_issues", 0)), align="right")
+                    + td(str(e.get("covered_templates", 0)), align="right")
+                    + td(str(e.get("runs", 0)), align="right")
+                ) + "</tr>"
+            svg = rst.trend_svg(series)
+            trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
+            trend_body += rst.data_table(
+                ["日期", "均分", "问题数", "覆盖模板", "执行次数"], trend_rows)
+            trend_sec = rst.section("周内走势（逐日）", trend_body)
+    elif period == "monthly":
+        series = snap.get("weekly_series") or []
+        if series:
+            trend_rows = ""
+            for e in series:
+                score = e.get("avg_score")
+                trend_rows += "<tr>" + (
+                    td(escape(str(e.get("week_start", e.get("date", "—")))), mono=True,
+                       color=rst.MUTED)
+                    + td("—" if score is None else str(score),
+                         color=rst.score_color(score), bold=True, align="right")
+                    + td(str(e.get("total_issues", 0)), align="right")
+                    + td(str(e.get("days", 0)), align="right")
+                    + td(str(e.get("runs", 0)), align="right")
+                ) + "</tr>"
+            svg = rst.trend_svg(series)
+            trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
+            trend_body += rst.data_table(
+                ["周起始", "均分", "问题数", "有数据天数", "执行次数"], trend_rows)
+            trend_sec = rst.section("月度走势（按周）", trend_body)
+
+    # 模板得分表：周/月增加执行次数列
+    show_runs = period in ("weekly", "monthly")
     rows_html = ""
     for r in snap["rows"]:
         d = r["delta"]
         d_s = "—" if d is None else rst.delta_html(d)
-        rows_html += "<tr>" + (
+        row_html = (
             td(escape(r["template_name"]), bold=True)
             + td(escape(r["run_at"]), mono=True, color=rst.MUTED)
             + td(f'{r["score"] if r["score"] is not None else "—"}',
                  color=rst.score_color(r["score"]), bold=True, align="right")
             + td(d_s, align="right")
-            + td(str(r["hosts"]), align="right")
+        )
+        if show_runs:
+            row_html += td(str(r.get("runs", 1)), align="right")
+        row_html += (
+            td(str(r["hosts"]), align="right")
             + td(f'{r["warning"]} / {r["error"]} / {r["critical"]}', align="right")
-        ) + "</tr>"
+        )
+        rows_html += "<tr>" + row_html + "</tr>"
     for name in snap["missing"]:
-        rows_html += ("<tr>" + td(escape(name), bold=True, colspan=6, color=rst.DANGER)
-                      + "</tr>")
+        rows_html += ("<tr>" + td(escape(name), bold=True, colspan=7 if show_runs else 6,
+                                  color=rst.DANGER) + "</tr>")
 
     # 异常明细表
     issues_html = ""
@@ -310,23 +538,33 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
     # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
+    critical_count = sum(int(r.get("critical") or 0) for r in snap["rows"])
     pieces = rst.brand_header(title, meta)
-    pieces += rst.verdict_banner(t["avg_score"], issues=t["total_issues"], missing=len(snap["missing"]))
+    pieces += rst.verdict_banner(
+        t["avg_score"], issues=t["total_issues"],
+        missing=len(snap["missing"]), critical=critical_count,
+    )
+    ai_title = {"daily": "AI 整体分析", "weekly": "AI 周度复盘",
+                "monthly": "AI 月度复盘"}.get(period, "AI 整体分析")
     pieces += miss_tr
-    pieces += rst.section("AI 整体分析", ai_body)
+    pieces += rst.section(ai_title, ai_body)
     pieces += rst.kpi_row(kpis)
+    pieces += trend_sec
     pieces += rst.category_section(digest.category_json or {})
     pieces += rst.capacity_section(capacity_forecasts or [])
-    pieces += rst.section("模板得分", rst.data_table(
-        ["模板", "最近执行", "得分", "环比", "主机数", "告警/错误/严重"], rows_html))
+    table_headers = ["模板", "最近执行", "得分", "环比"]
+    if show_runs:
+        table_headers.append("执行次数")
+    table_headers += ["主机数", "告警/错误/严重"]
+    table_title = {"daily": "模板得分", "weekly": "模板周度表现",
+                   "monthly": "模板月度表现"}.get(period, "模板得分")
+    pieces += rst.section(table_title, rst.data_table(table_headers, rows_html))
     pieces += rst.section("异常明细（Top" + (f" {len(top_issues)}" if top_issues else " 无") + "）",
                           rst.data_table(["级别", "主机", "检查项", "当前值"], issues_html))
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")
-    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
-            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-            f"<title>{escape(title)}</title>\n</head>\n")
+    head = rst.email_head(title)
     return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
 
 
@@ -552,7 +790,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         return await _generate_chain_plan_report(db, plan, now, start, end, biz, manual,
                                                  period_type, existing)
 
-    snap = _collect(db, plan, start, end)
+    snap = _collect(db, plan, start, end, period_type)
     task_ids = snap["task_ids"]
     if not task_ids:
         # 全缺失：仍生成并发送（决策：不静默），AI 跳过（无数据）
@@ -567,11 +805,19 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
             categories = {}
         top_issues = _top_issues(db, task_ids)
 
+    # 容量预测：月报 AI 需要容量视角，提前从窗口内结果提取（inspector 已落 detail.capacity_forecast）
+    from app.services.capacity_forecast import forecast_from_results
+    _cap_results = db.query(InspectionResult).filter(
+        InspectionResult.task_id.in_(snap["task_ids"] or [-1])).all() if snap["task_ids"] else []
+    capacity_forecasts = forecast_from_results(_cap_results)
+
     from app.services.ai import digest as ai_digest
-    ai_input = _plan_ai_input(plan, snap, categories, start, end)
+    ai_input = _plan_ai_input(plan, snap, categories, start, end,
+                              period_type=period_type, top_issues=top_issues,
+                              capacity_forecasts=capacity_forecasts)
     setattr(db, "_ai_degrade_reason", "")
-    ai_overview = await ai_digest.generate_daily_digest_overview(db, ai_input) \
-        if (categories or task_ids) else None
+    ai_overview = await ai_digest.generate_daily_digest_overview(
+        db, ai_input, period_type=period_type) if (categories or task_ids) else None
     if not ai_overview:
         ai_overview = _fallback_plan_overview(ai_input, getattr(db, "_ai_degrade_reason", ""))
 
@@ -590,12 +836,8 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         status="success",
         category_json=categories or None,
     )
-    # 容量预测：从窗口内任务的结果提取（inspector 已落 detail.capacity_forecast）
-    from app.services.capacity_forecast import forecast_from_results
-    _cap_results = db.query(InspectionResult).filter(
-        InspectionResult.task_id.in_(snap["task_ids"] or [-1])).all() if snap["task_ids"] else []
     digest.report_html = _render_plan_html(plan, digest, snap, top_issues,
-                                           forecast_from_results(_cap_results))
+                                           capacity_forecasts)
     # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
     from sqlalchemy.exc import IntegrityError
     db.add(digest)
@@ -845,9 +1087,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
-    head = ("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
-            '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
-            f"<title>{escape(title)}</title>\n</head>\n")
+    head = rst.email_head(title)
     return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
 
 
@@ -916,6 +1156,9 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
 
     from app.services.ai import digest as ai_digest
     ai_input = {
+        "scope": "chain",
+        "period": period_type,
+        "period_label": PERIOD_LABEL.get(period_type, period_type),
         "date": end.strftime("%Y-%m-%d"),
         "window": (f"业务链「{chain.name}」 {start.strftime('%m-%d %H:%M')} ~ "
                    f"{end.strftime('%m-%d %H:%M')}"),

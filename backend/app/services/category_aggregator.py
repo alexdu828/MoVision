@@ -94,7 +94,7 @@ def aggregate_by_category(
     q = db.query(InspectionTask).filter(
         *device_task_conditions(),
         InspectionTask.finished_at >= date_start,
-        InspectionTask.finished_at <= date_end,
+        InspectionTask.finished_at < date_end,
     )
     if task_ids:
         q = q.filter(InspectionTask.id.in_(task_ids))
@@ -135,6 +135,20 @@ def aggregate_by_category(
     return categories
 
 
+def _issue_key(r: InspectionResult) -> tuple[str, str]:
+    """同一主机同一检查项的实例维度（磁盘/网卡等靠 instance 区分）。"""
+    return (r.check_name, r.instance or "")
+
+
+def _issue_text(r: InspectionResult) -> str:
+    inst = f"[{r.instance}]" if r.instance else ""
+    return f"{r.check_name}{inst} {r.current_value}{r.unit or ''}"
+
+
+def _issue_ts(r: InspectionResult) -> tuple[datetime, int]:
+    return (r.checked_at or datetime.min, r.id or 0)
+
+
 def _aggregate_one(label: str, items: list[InspectionResult]) -> dict:
     """对单个分类的所有结果做纵深分析。"""
     total = len(items)
@@ -145,6 +159,8 @@ def _aggregate_one(label: str, items: list[InspectionResult]) -> dict:
     score = round(
         sum(SEV_SCORE.get(_sev_str(r), 50) for r in items) / total, 1
     ) if total else 0
+
+    sev_rank = {"critical": 0, "error": 1, "warning": 2}
 
     # 按主机聚合
     host_items: dict[str, list[InspectionResult]] = defaultdict(list)
@@ -159,33 +175,38 @@ def _aggregate_one(label: str, items: list[InspectionResult]) -> dict:
         h_score = round(
             sum(SEV_SCORE.get(_sev_str(r), 50) for r in h_items) / len(h_items), 1
         )
-        issues = [
-            f"{r.check_name} {r.current_value}{r.unit}"
-            for r in h_items
-            if _sev_str(r) in ("warning", "error", "critical")
-        ]
+        # 同一主机同一检查项只保留最新一次异常，避免跨模板/重跑重复刷屏
+        latest: dict[tuple[str, str], InspectionResult] = {}
+        for r in sorted(
+            (x for x in h_items if _sev_str(x) in ("warning", "error", "critical")),
+            key=_issue_ts,
+        ):
+            latest[_issue_key(r)] = r
+        ordered = list(latest.values())
+        ordered.sort(key=_issue_ts, reverse=True)
+        ordered.sort(key=lambda x: sev_rank.get(_sev_str(x), 3))
+        issues = [_issue_text(r) for r in ordered[:5]]
         host_stats.append({
             "host": host,
             "score": h_score,
-            "issues": issues[:5],
+            "issues": issues,
         })
 
-    # Top 问题（跨主机最突出的异常项）
+    # Top 问题（跨主机最突出的异常项；同一实例保留最新状态）
     unhealthy = [r for r in items if _sev_str(r) in ("warning", "error", "critical")]
-    seen: dict[tuple[str, str], InspectionResult] = {}
-    for r in sorted(unhealthy, key=lambda x: x.checked_at or datetime.min):
-        key = (r.host_name, r.check_name)
-        if key not in seen:
-            seen[key] = r
+    seen: dict[tuple[str, str, str], InspectionResult] = {}
+    for r in sorted(unhealthy, key=_issue_ts):
+        key = (r.host_name, r.check_name, r.instance or "")
+        seen[key] = r
 
-    sev_rank = {"critical": 0, "error": 1, "warning": 2}
+    ordered_issues = list(seen.values())
+    ordered_issues.sort(key=_issue_ts, reverse=True)
+    ordered_issues.sort(key=lambda x: sev_rank.get(_sev_str(x), 3))
     top_issues = []
-    for (_host, _check), r in sorted(
-        seen.items(), key=lambda x: sev_rank.get(_sev_str(x[1]), 3)
-    ):
+    for r in ordered_issues:
         top_issues.append({
             "host": r.host_name,
-            "check": r.check_name,
+            "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
             "value": r.current_value or "",
             "unit": r.unit or "",
             "severity": _sev_str(r),

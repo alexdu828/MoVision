@@ -15,7 +15,14 @@ from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.models.models import MCPServer
 from app.schemas.schemas import MCPServerIn, MCPServerTestIn
 from app.config import settings
-from app.services.ai.digest import DEFAULT_PROMPT_DIGEST_DAILY, DEFAULT_PROMPT_DIGEST_TREND
+from app.services.ai.digest import (
+    DEFAULT_PROMPT_DIGEST_DAILY,
+    DEFAULT_PROMPT_DIGEST_TREND,
+    DEFAULT_PROMPT_PLAN_WEEKLY,
+    DEFAULT_PROMPT_PLAN_MONTHLY,
+    DEFAULT_PROMPT_GLOBAL_WEEKLY,
+    DEFAULT_PROMPT_GLOBAL_MONTHLY,
+)
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -51,6 +58,11 @@ DEFAULT_SETTINGS = {
     "ai_use_suggestions": "false",
     # -- 报告层 AI prompt（计划报告整体分析 / 全局周报月报趋势；全局日报 v1.9.0 下线）--
     "ai_prompt_digest_daily": DEFAULT_PROMPT_DIGEST_DAILY,
+    "ai_prompt_digest_plan_weekly": DEFAULT_PROMPT_PLAN_WEEKLY,
+    "ai_prompt_digest_plan_monthly": DEFAULT_PROMPT_PLAN_MONTHLY,
+    "ai_prompt_digest_global_weekly": DEFAULT_PROMPT_GLOBAL_WEEKLY,
+    "ai_prompt_digest_global_monthly": DEFAULT_PROMPT_GLOBAL_MONTHLY,
+    # 兼容旧键：保留配置读取/默认值，避免已有部署引用报错
     "ai_prompt_digest_trend": DEFAULT_PROMPT_DIGEST_TREND,
     # -- 通知配置（前端 Settings 通知页写入，DB 持久化）--
     "smtp_host": "",

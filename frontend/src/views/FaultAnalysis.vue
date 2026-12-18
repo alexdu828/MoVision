@@ -1,76 +1,77 @@
 <template>
   <div class="page-container faults-page">
-    <PageHeader title="故障分析" desc="集中归集巡检报告发现的异常问题与 Zabbix 当前活跃告警，并可切换查看近 7 天已处理故障：统一来源、级别与主机视图，支持筛选、勾选、排序、批量 AI 分析与整体汇总分析。">
+    <PageHeader title="故障分析" desc="统一归集巡检报告问题与 Zabbix 活跃告警，支持筛选、AI 分析与处置跟踪。">
       <template #actions>
+        <span v-if="updatedAtText" class="updated-at">更新于 {{ updatedAtText }}</span>
         <el-button size="small" :loading="loading" @click="loadAll"><el-icon><Refresh /></el-icon>刷新</el-button>
       </template>
     </PageHeader>
 
     <div class="stat-strip">
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ totalProblemCount }}</div>
-        <div class="stat-strip-label">问题合计</div>
+      <div class="stat-strip-group">
+        <div class="stat-strip-item" title="巡检问题 + Zabbix 按问题名聚合后的组数">
+          <div class="stat-strip-value">{{ unifiedAll.length }}</div>
+          <div class="stat-strip-label">问题项</div>
+        </div>
+        <div class="stat-strip-item">
+          <div class="stat-strip-value">{{ patrolRows.length }}</div>
+          <div class="stat-strip-label">巡检报告问题</div>
+        </div>
+        <div class="stat-strip-item" title="Zabbix 原始活跃问题条数；表格按问题名聚合展示">
+          <div class="stat-strip-value">{{ zabbixActiveCount }}</div>
+          <div class="stat-strip-label">Zabbix 活跃告警</div>
+        </div>
+        <div class="stat-strip-item">
+          <div class="stat-strip-value" :class="{ 'is-danger': highRiskCount > 0 }">{{ highRiskCount }}</div>
+          <div class="stat-strip-label">严重 / 高风险</div>
+        </div>
       </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ patrolRows.length }}</div>
-        <div class="stat-strip-label">巡检报告问题</div>
-      </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ zabbixActiveCount }}</div>
-        <div class="stat-strip-label">Zabbix 活跃问题</div>
-      </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value" :class="{ 'is-danger': highRiskCount > 0 }">{{ highRiskCount }}</div>
-        <div class="stat-strip-label">严重 / 高风险</div>
-      </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ resolvedProblems.length }}</div>
-        <div class="stat-strip-label">已处理故障</div>
-      </div>
-      <div class="stat-strip-item">
-        <div class="stat-strip-value">{{ averageMttrText }}</div>
-        <div class="stat-strip-label">平均 MTTR</div>
+      <div class="stat-strip-group is-resolved">
+        <div class="stat-strip-item">
+          <div class="stat-strip-value">{{ resolvedProblems.length }}</div>
+          <div class="stat-strip-label">已处理故障</div>
+        </div>
+        <div class="stat-strip-item">
+          <div class="stat-strip-value">{{ averageMttrText }}</div>
+          <div class="stat-strip-label">平均 MTTR</div>
+        </div>
       </div>
       <div class="stat-strip-aside">
-        <span class="strip-note">巡检问题统计近 7 天 · Zabbix 为实时活跃问题条数（同 Zabbix 问题页口径）</span>
+        <el-tooltip content="问题项按 Zabbix 问题名聚合；Zabbix 活跃告警为原始条数；已处理故障与平均 MTTR 统计近 7 天已恢复的 Zabbix 事件。" placement="top">
+          <button type="button" class="stat-info-btn" aria-label="统计口径说明"><el-icon><QuestionFilled /></el-icon></button>
+        </el-tooltip>
       </div>
     </div>
 
     <el-alert v-if="loadErrors.length" type="warning" :closable="false" show-icon class="source-warn"
       :title="loadErrors.join('；')" />
 
-    <!-- AI 缓存策略配置条 -->
-    <div class="ai-config-bar">
-      <span class="ai-config-title">缓存策略</span>
-      <label class="ai-config-item">
-        <el-switch v-model="aiCacheConfig.autoTrigger" size="small" /><span>自动分析</span>
-      </label>
-      <label class="ai-config-item">
-        <span>有效期</span>
-        <el-select v-model.number="aiCacheConfig.ttlMinutes" size="small" style="width:92px">
-          <el-option :value="5" label="5 分钟" /><el-option :value="10" label="10 分钟" />
-          <el-option :value="30" label="30 分钟" /><el-option :value="60" label="60 分钟" />
-        </el-select>
-      </label>
-      <label class="ai-config-item">
-        <el-switch v-model="aiCacheConfig.persist" size="small" /><span>跨刷新保留</span>
-      </label>
-      <span class="ai-config-hint">AI 分析结果与过期时间可被配置</span>
-    </div>
-
     <div class="panel-card">
-      <div class="panel-card-head">
+      <div class="problem-tabbar">
+        <el-tabs v-model="activeTab">
+          <el-tab-pane name="active">
+            <template #label><span>现有问题 <small>{{ unifiedAll.length }}</small></span></template>
+          </el-tab-pane>
+          <el-tab-pane name="resolved">
+            <template #label><span>已处理故障 <small>{{ resolvedRows.length }}</small></span></template>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+
+      <div class="panel-card-head fault-panel-head">
         <div class="panel-card-title">
           <h2>问题清单</h2>
-          <span v-if="activeTab === 'active'">{{ filteredRows.length }} 项</span>
-          <span v-else>{{ filteredResolvedRows.length }} 项</span>
-          <template v-if="activeTab === 'active'">
-            <span v-if="selectedRows.length" class="sel-info">已选 {{ selectedRows.length }} 条</span>
-            <el-button v-if="selectedRows.length" size="small" link type="primary" @click="clearSelection">清空选择</el-button>
+          <span v-if="activeTab === 'active'">显示 {{ filteredRows.length }} / 共 {{ unifiedAll.length }} 项</span>
+          <span v-else>显示 {{ filteredResolvedRows.length }} / 共 {{ resolvedRows.length }} 项</span>
+          <template v-if="activeTab === 'active' && selectedRows.length">
+            <span class="sel-info">已选 {{ selectedRows.length }} 条</span>
           </template>
         </div>
-        <div v-if="activeTab === 'active'" class="panel-card-tools">
-          <el-input v-model="keyword" size="small" clearable placeholder="搜索问题、主机或指标" style="width:220px">
+      </div>
+
+      <div v-if="activeTab === 'active'" class="fault-toolbar">
+        <div class="toolbar-filters">
+          <el-input v-model="keyword" size="small" clearable placeholder="搜索问题、主机或指标" class="toolbar-search">
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
           <el-select v-model="levelFilter" size="small" style="width:132px">
@@ -81,33 +82,58 @@
             <el-option label="信息" value="info" />
           </el-select>
           <div class="seg-group">
-            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'all' }" @click="sourceFilter = 'all'">全部 <small>{{ totalProblemCount }}</small></button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'all' }" @click="sourceFilter = 'all'">全部 <small>{{ unifiedAll.length }}</small></button>
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'patrol' }" @click="sourceFilter = 'patrol'">巡检报告 <small>{{ patrolRows.length }}</small></button>
             <button type="button" class="seg-btn" :class="{ 'is-active': sourceFilter === 'zabbix' }" @click="sourceFilter = 'zabbix'">Zabbix <small>{{ zabbixActiveCount }}</small></button>
           </div>
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
-            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="onGroupChange">
+            filterable clearable placeholder="选择主机组(空=全局)" style="width:168px" @change="onGroupChange">
             <el-option v-for="g in problemGroups" :key="g.groupid"
               :label="`${g.name} (${g.problem_count})`" :value="g.groupid" />
           </el-select>
-          <el-switch v-model="showNoise" size="small" inline-prompt active-text="显示噪音" inactive-text="折叠噪音" />
-          <el-button size="small" @click="openNoiseConfig">
-            <el-icon><Setting /></el-icon> 规则
-          </el-button>
+          <el-checkbox v-model="showNoise" size="small" class="noise-toggle">显示噪音（{{ noisyGroups.length }}）</el-checkbox>
+        </div>
+        <div class="toolbar-actions">
+          <el-popover v-model:visible="settingsOpen" placement="bottom-end" :width="300" trigger="click">
+            <template #reference>
+              <el-button size="small"><el-icon><Setting /></el-icon> 设置</el-button>
+            </template>
+            <div class="settings-popover">
+              <div class="settings-title">AI 分析缓存</div>
+              <label class="ai-config-item">
+                <el-switch v-model="aiCacheConfig.autoTrigger" size="small" /><span>自动分析</span>
+              </label>
+              <label class="ai-config-item">
+                <span>有效期</span>
+                <el-select v-model.number="aiCacheConfig.ttlMinutes" size="small" style="width:92px">
+                  <el-option :value="5" label="5 分钟" /><el-option :value="10" label="10 分钟" />
+                  <el-option :value="30" label="30 分钟" /><el-option :value="60" label="60 分钟" />
+                </el-select>
+              </label>
+              <label class="ai-config-item">
+                <el-switch v-model="aiCacheConfig.persist" size="small" /><span>跨刷新保留</span>
+              </label>
+              <div class="settings-divider" />
+              <el-button size="small" @click="openNoiseConfig"><el-icon><Setting /></el-icon> 噪音规则配置</el-button>
+              <div class="settings-hint">自动分析会处理加载到的 Zabbix 真实告警并跳过噪音；缓存结果在有效期内复用。</div>
+            </div>
+          </el-popover>
           <el-button size="small" type="primary" plain :loading="aiAllLoading"
-            :disabled="aiAllLoading || !nonNoiseGroups.length"
-            title="仅对未被识别为噪音的真实告警做 AI 分析" @click="runAiAll()">
-            <el-icon><MagicStick /></el-icon> 全部分析（真实告警）
+            :disabled="aiAllLoading || !aiAllTargets.length"
+            :title="`仅分析当前筛选结果中未被识别为噪音的 ${aiAllTargets.length} 组 Zabbix 告警`"
+            @click="runAiAll()">
+            <el-icon><MagicStick /></el-icon> 批量分析 Zabbix
           </el-button>
           <el-button size="small" plain type="primary" :disabled="!summaryTargetRows.length"
             :title="selectedRows.length ? `对已选的 ${selectedRows.length} 条问题进行整体分析` : `对当前筛选的 ${filteredRows.length} 条问题进行整体分析`"
             @click="openSummary">
-            <el-icon><MagicStick /></el-icon> 深度分析（{{ summaryTargetRows.length }}）
+            <el-icon><MagicStick /></el-icon> 汇总分析（{{ summaryTargetRows.length }}）
           </el-button>
-          <span v-if="aiAllLoading" class="ai-progress">分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
         </div>
-        <div v-else class="panel-card-tools">
-          <el-input v-model="resolvedKeyword" size="small" clearable placeholder="搜索已处理故障或主机" style="width:220px">
+      </div>
+      <div v-else class="fault-toolbar">
+        <div class="toolbar-filters">
+          <el-input v-model="resolvedKeyword" size="small" clearable placeholder="搜索已处理故障或主机" class="toolbar-search">
             <template #prefix><el-icon><Search /></el-icon></template>
           </el-input>
           <el-select v-model="resolvedLevelFilter" size="small" style="width:132px">
@@ -118,30 +144,45 @@
             <el-option label="信息" value="info" />
           </el-select>
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
-            filterable clearable placeholder="选择主机组(空=全局)" style="width:180px" @change="onGroupChange">
+            filterable clearable placeholder="选择主机组(空=全局)" style="width:168px" @change="onGroupChange">
             <el-option v-for="g in problemGroups" :key="g.groupid"
               :label="`${g.name} (${g.problem_count})`" :value="g.groupid" />
           </el-select>
+        </div>
+        <div class="toolbar-actions">
           <span class="resolved-window-note">近 {{ resolvedDays }} 天已恢复</span>
         </div>
       </div>
 
-      <div class="problem-tabbar">
-        <el-tabs v-model="activeTab">
-          <el-tab-pane name="active">
-            <template #label><span>现有问题 <small>{{ totalProblemCount }}</small></span></template>
-          </el-tab-pane>
-          <el-tab-pane name="resolved">
-            <template #label><span>已处理故障 <small>{{ resolvedProblems.length }}</small></span></template>
-          </el-tab-pane>
-        </el-tabs>
+      <div v-if="aiAllLoading" class="ai-progress-bar">
+        <span>AI 分析中 {{ aiAllDone }}/{{ aiAllTotal }}</span>
+        <el-progress :percentage="aiProgressPercent" :stroke-width="4" :show-text="false" />
+        <el-button size="small" link type="danger" @click="cancelAiAll">停止分析</el-button>
       </div>
 
-      <template v-if="activeTab === 'active'">
-        <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key" empty-text="当前没有问题，系统运行良好"
-          :default-sort="{ prop: 'timeValue', order: 'descending' }" @selection-change="onSelectionChange">
-        <el-table-column type="selection" width="44" />
-        <el-table-column type="expand" width="44">
+      <div v-if="activeTab === 'active' && selectedRows.length" class="selection-bar">
+        <span class="selection-hint">后续汇总仅分析已选问题</span>
+        <el-button size="small" link type="primary" @click="clearSelection">清空选择</el-button>
+      </div>
+
+      <div v-if="activeTab === 'active'" class="fault-table-wrap">
+        <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key"
+          :default-sort="{ prop: 'timeValue', order: 'descending' }" @selection-change="onSelectionChange"
+          @row-click="onActiveRowClick" row-class-name="fault-row-clickable">
+        <template #empty>
+          <div class="fault-empty">
+            <template v-if="!unifiedAll.length">当前没有问题，系统运行良好</template>
+            <template v-else>
+              <div>没有符合当前筛选条件的问题<template v-if="!showNoise && noisyGroups.length">，另有 {{ noisyGroups.length }} 组噪音已折叠</template></div>
+              <div class="fault-empty-actions">
+                <el-button v-if="!showNoise && noisyGroups.length" link type="primary" size="small" @click="showNoise = true">显示噪音</el-button>
+                <el-button link type="primary" size="small" @click="resetActiveFilters">清空筛选</el-button>
+              </div>
+            </template>
+          </div>
+        </template>
+        <el-table-column type="selection" width="40" />
+        <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div class="issue-detail">
               <template v-if="row.source === 'patrol'">
@@ -157,6 +198,9 @@
                   <span v-if="row.raw.suggestion_source === 'ai'" class="ai-badge">AI</span>
                   <span class="detail-label">处理建议</span>
                   <span>{{ row.raw.ai_suggestion || row.raw.suggestion || '暂无建议' }}</span>
+                </div>
+                <div class="detail-actions">
+                  <el-button size="small" @click="router.push('/reports')">查看巡检报告</el-button>
                 </div>
               </template>
 
@@ -196,8 +240,9 @@
                   <div class="detail-block detail-block-ai">
                     <div class="block-head">
                       <span class="block-title">AI 结论</span>
-                      <el-button size="small" type="primary" plain :loading="aiLoading[row.raw.name]" @click="runZabbixAi(row.raw)">
-                        <el-icon><MagicStick /></el-icon>{{ zabbixAiCache[row.raw.name] ? '重新分析' : 'AI 分析' }}
+                      <el-button v-if="zabbixAiCache[row.raw.name]" size="small" type="primary" plain
+                        :loading="aiLoading[row.raw.name]" @click="runZabbixAi(row.raw)">
+                        <el-icon><MagicStick /></el-icon>重新分析
                       </el-button>
                     </div>
                     <div class="ai-panel">
@@ -209,7 +254,7 @@
                       </template>
                       <div v-else class="ai-empty">
                         <div>尚未进行 AI 分析</div>
-                        <div class="ai-empty-sub">点击右上角「AI 分析」生成结论与处置建议</div>
+                        <div class="ai-empty-sub">点击该行右侧「AI 分析」生成结论与处置建议</div>
                       </div>
                     </div>
                   </div>
@@ -218,15 +263,15 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="106" sortable :sort-method="sortBySource">
+        <el-table-column label="来源" width="90" sortable :sort-method="sortBySource">
           <template #default="{ row }">
             <el-tag size="small" :type="row.source === 'patrol' ? 'primary' : 'warning'">{{ row.source === 'patrol' ? '巡检报告' : 'Zabbix' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="级别" width="100" sortable :sort-method="sortByLevel">
+        <el-table-column label="级别" width="88" sortable :sort-method="sortByLevel">
           <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
         </el-table-column>
-        <el-table-column label="问题描述" min-width="320" sortable :sort-method="sortByTitle">
+        <el-table-column label="问题描述" min-width="280" sortable :sort-method="sortByTitle">
           <template #default="{ row }">
             <div class="issue-title">
               {{ row.title }}
@@ -236,7 +281,7 @@
             <div class="issue-sub">{{ row.subtitle }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="主机 / 对象" min-width="190" sortable :sort-method="sortByHosts">
+        <el-table-column label="主机 / 对象" min-width="160" sortable :sort-method="sortByHosts">
           <template #default="{ row }">
             <template v-if="row.source === 'patrol'">{{ row.raw.host_name || '—' }}</template>
             <template v-else>
@@ -248,7 +293,10 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="数值 / 次数" width="146" sortable :sort-method="sortByValue">
+        <el-table-column prop="metric" width="132" sortable :sort-method="sortByValue">
+          <template #header>
+            <span title="巡检按近 7 天出现次数排序，Zabbix 按重复次数排序">当前值 / 次数</span>
+          </template>
           <template #default="{ row }">
             <template v-if="row.source === 'patrol'">
               <div class="cell-strong">{{ row.raw.current_value }}</div>
@@ -260,11 +308,11 @@
             </template>
           </template>
         </el-table-column>
-        <el-table-column label="发生时间" prop="timeValue" width="150" sortable :sort-method="sortByTime"
+        <el-table-column label="发生时间" prop="timeValue" width="140" sortable :sort-method="sortByTime"
           :sort-orders="['descending', 'ascending']">
           <template #default="{ row }"><span class="mono muted">{{ row.timeText }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="116">
+        <el-table-column label="操作" width="96">
           <template #default="{ row }">
             <el-button v-if="row.source !== 'patrol'" size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">
               <el-icon><MagicStick /></el-icon> AI 分析
@@ -279,38 +327,77 @@
         <span>已折叠 {{ noisyGroups.length }} 组疑似噪音</span>
         <span class="zbx-noise-toggle">展开<el-icon><ArrowDown /></el-icon></span>
       </div>
-      </template>
+      </div>
 
-      <el-table v-else :data="filteredResolvedRows" v-loading="resolvedTableLoading" style="width:100%" row-key="key"
-        :empty-text="`近 ${resolvedDays} 天无已处理故障`">
-        <el-table-column label="级别" width="100">
-          <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
-        </el-table-column>
-        <el-table-column label="问题描述" min-width="320">
-          <template #default="{ row }">
-            <div class="issue-title">{{ row.title }}</div>
-            <div class="issue-sub">{{ row.subtitle }}</div>
+      <div v-else class="fault-table-wrap">
+        <el-table ref="resolvedTableRef" :data="filteredResolvedRows" v-loading="resolvedTableLoading" style="width:100%" row-key="key"
+          :default-sort="{ prop: 'r_clock', order: 'descending' }" @row-click="onResolvedRowClick" row-class-name="fault-row-clickable">
+          <template #empty>
+            <div class="fault-empty">
+              <template v-if="!resolvedRows.length">近 {{ resolvedDays }} 天无已处理故障</template>
+              <template v-else>
+                <div>没有符合当前筛选条件的已处理故障</div>
+                <div class="fault-empty-actions">
+                  <el-button link type="primary" size="small" @click="resetResolvedFilters">清空筛选</el-button>
+                </div>
+              </template>
+            </div>
           </template>
-        </el-table-column>
-        <el-table-column label="主机 / 对象" min-width="190">
-          <template #default="{ row }">
-            <span v-for="(h, i) in row.hosts.slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
-            <el-tooltip v-if="row.hosts.length > 2" :content="row.hosts.slice(2).map((h: ZabbixProblemHost) => h.name).join('、')" placement="top">
-              <span class="host-pill more">+{{ row.hosts.length - 2 }}</span>
-            </el-tooltip>
-            <span v-if="!row.hosts.length" class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="发生时间" width="150">
-          <template #default="{ row }"><span class="mono muted">{{ formatTs(row.clock) }}</span></template>
-        </el-table-column>
-        <el-table-column label="恢复时间" width="150">
-          <template #default="{ row }"><span class="mono muted">{{ formatTs(row.r_clock) }}</span></template>
-        </el-table-column>
-        <el-table-column label="持续时长" width="120">
-          <template #default="{ row }"><span class="cell-strong">{{ row.durationText }}</span></template>
-        </el-table-column>
-      </el-table>
+          <el-table-column type="expand" width="40">
+            <template #default="{ row }">
+              <div class="issue-detail">
+                <div class="detail-grid">
+                  <div><span class="detail-label">问题名称</span><span>{{ row.title }}</span></div>
+                  <div><span class="detail-label">级别</span><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></div>
+                  <div><span class="detail-label">发生时间</span><span class="mono">{{ formatTs(row.clock) }}</span></div>
+                  <div><span class="detail-label">恢复时间</span><span class="mono">{{ formatTs(row.r_clock) }}</span></div>
+                  <div><span class="detail-label">持续时长</span><span>{{ row.durationText }}</span></div>
+                  <div><span class="detail-label">确认情况</span><span>{{ row.raw.acknowledged ? '已确认' : '未确认' }}</span></div>
+                  <div><span class="detail-label">事件 ID</span><span class="mono">{{ row.raw.eventid }}</span></div>
+                  <div><span class="detail-label">恢复事件 ID</span><span class="mono">{{ row.raw.recovery_eventid ?? '—' }}</span></div>
+                </div>
+                <div class="detail-block">
+                  <div class="block-head">
+                    <span class="block-title">影响主机</span>
+                    <span class="block-count">{{ row.hosts.length }} 台</span>
+                  </div>
+                  <div class="detail-hosts">
+                    <span v-for="(h, i) in row.hosts" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
+                    <span v-if="!row.hosts.length" class="muted">—</span>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="级别" width="88">
+            <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
+          </el-table-column>
+          <el-table-column label="问题描述" min-width="280">
+            <template #default="{ row }">
+              <div class="issue-title">{{ row.title }}</div>
+              <div class="issue-sub">{{ row.subtitle }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="主机 / 对象" min-width="160">
+            <template #default="{ row }">
+              <span v-for="(h, i) in row.hosts.slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
+              <el-tooltip v-if="row.hosts.length > 2" :content="row.hosts.slice(2).map((h: ZabbixProblemHost) => h.name).join('、')" placement="top">
+                <span class="host-pill more">+{{ row.hosts.length - 2 }}</span>
+              </el-tooltip>
+              <span v-if="!row.hosts.length" class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="发生时间" prop="clock" width="140" sortable :sort-orders="['descending', 'ascending']">
+            <template #default="{ row }"><span class="mono muted">{{ formatTs(row.clock) }}</span></template>
+          </el-table-column>
+          <el-table-column label="恢复时间" prop="r_clock" width="140" sortable :sort-orders="['descending', 'ascending']">
+            <template #default="{ row }"><span class="mono muted">{{ formatTs(row.r_clock) }}</span></template>
+          </el-table-column>
+          <el-table-column label="持续时长" prop="durationSeconds" width="112" sortable :sort-orders="['descending', 'ascending']">
+            <template #default="{ row }"><span class="cell-strong">{{ row.durationText }}</span></template>
+          </el-table-column>
+        </el-table>
+      </div>
     </div>
 
     <!-- 深度根因分析抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
@@ -385,8 +472,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
+import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
 import { reportAPI, noiseRuleAPI } from '@/api'
 import type { PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
   ProblemSummaryItem, ProblemSummaryResponse } from '@/api/types'
@@ -396,8 +484,13 @@ import { sanitizeHtml } from '@/utils/sanitize'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const { formatTs } = useTimeFormat()
+const router = useRouter()
 
 const loading = ref(false)
+const updatedAt = ref<Date | null>(null)
+const updatedAtText = computed(() => updatedAt.value
+  ? updatedAt.value.toLocaleTimeString('zh-CN', { hour12: false })
+  : '')
 const zabbixLoading = ref(false)
 const tableLoading = computed(() => loading.value || zabbixLoading.value)
 const patrolError = ref('')
@@ -460,7 +553,9 @@ const noiseCfgVisible = ref(false)
 const noiseInput = ref('')
 const noiseRulesDraft = ref<string[]>([])
 const noiseSaving = ref(false)
+const settingsOpen = ref(false)
 function openNoiseConfig() {
+  settingsOpen.value = false
   noiseRulesDraft.value = [...noiseRules.value]
   noiseInput.value = ''
   noiseCfgVisible.value = true
@@ -508,7 +603,7 @@ const zabbixGroups = computed<ZabbixGroup[]>(() => {
   return Object.values(groups).map((g) => ({
     name: g.name, severity: g.severity, severity_label: g.severity_label, count: g.count,
     hosts: Array.from(g.hosts.values()),
-    events: g.events.sort((a, b) => a.clock - b.clock),
+    events: g.events.sort((a, b) => b.clock - a.clock),
     firstClock: g.firstClock, lastClock: g.lastClock, acknowledgedCount: g.acknowledgedCount,
     noise: isNoise(g.name),
   })).sort((a, b) => b.count - a.count)
@@ -562,6 +657,7 @@ interface ResolvedRow {
   durationSeconds: number
   durationText: string
   searchText: string
+  raw: ZabbixResolvedProblem
 }
 function formatDuration(seconds?: number) {
   const s = Math.max(0, Math.round(Number(seconds) || 0))
@@ -591,6 +687,7 @@ const resolvedRows = computed<ResolvedRow[]>(() => resolvedProblems.value.map((p
     durationSeconds,
     durationText: formatDuration(durationSeconds),
     searchText: [p.name, p.severity_label, hostsText].filter(Boolean).join(' ').toLowerCase(),
+    raw: p,
   }
 }))
 const averageMttrText = computed(() => {
@@ -656,8 +753,7 @@ const patrolRows = computed(() => unifiedAll.value.filter((r) => r.source === 'p
 const zabbixActiveCount = computed(() => zabbixProblems.value.length)
 const totalProblemCount = computed(() => patrolRows.value.length + zabbixActiveCount.value)
 const highRiskCount = computed(() =>
-  patrolRows.value.filter((r) => r.level === 'crit' || r.level === 'high').length
-  + zabbixProblems.value.filter((p) => Number(p.severity) >= 3).length)
+  unifiedAll.value.filter((r) => r.level === 'crit' || r.level === 'high').length)
 
 // ─── 筛选 ───
 const keyword = ref('')
@@ -693,10 +789,28 @@ const sortByTitle = (a: UnifiedRow, b: UnifiedRow) => a.title.localeCompare(b.ti
 const sortByHosts = (a: UnifiedRow, b: UnifiedRow) => a.hostsText.localeCompare(b.hostsText, 'zh-Hans-CN')
 const rowMetric = (r: UnifiedRow) => Number(r.source === 'patrol' ? (r.raw.alert_count ?? 0) : (r.raw.count ?? 0)) || 0
 const sortByValue = (a: UnifiedRow, b: UnifiedRow) => rowMetric(a) - rowMetric(b) || sortByTitle(a, b)
+const aiAllTargets = computed<ZabbixGroup[]>(() => {
+  const visibleNames = new Set(filteredRows.value
+    .filter((r) => r.source === 'zabbix' && !r.raw.noise)
+    .map((r) => r.title))
+  return nonNoiseGroups.value.filter((g) => visibleNames.has(g.name))
+})
+function resetActiveFilters() {
+  keyword.value = ''
+  levelFilter.value = 'all'
+  sourceFilter.value = 'all'
+}
+function resetResolvedFilters() {
+  resolvedKeyword.value = ''
+  resolvedLevelFilter.value = 'all'
+}
 watch(filteredRows, (rows) => {
   if (!selectedRows.value.length) return
   const visible = new Set(rows.map((r) => r.key))
-  if (selectedRows.value.some((r) => !visible.has(r.key))) clearSelection()
+  if (selectedRows.value.some((r) => !visible.has(r.key))) {
+    clearSelection()
+    ElMessage.info('筛选条件变化导致已选问题被隐藏，已清空选择')
+  }
 })
 
 // ─── 深度分析：分析已选问题，未选时分析当前筛选结果 ───
@@ -801,6 +915,10 @@ const aiLoading = ref<Record<string, boolean>>({})
 const aiAllLoading = ref(false)
 const aiAllDone = ref(0)
 const aiAllTotal = ref(0)
+const aiAllCancelled = ref(false)
+const aiProgressPercent = computed(() =>
+  aiAllTotal.value ? Math.round((aiAllDone.value / aiAllTotal.value) * 100) : 0)
+function cancelAiAll() { aiAllCancelled.value = true }
 
 function cacheAiSuccess(id: string, r: ZabbixProblemAIResponse) {
   zabbixAiCache[id] = { suggestion: r.suggestion || 'AI 未返回有效建议', detail: r.detail || null, ts: Date.now() }
@@ -824,19 +942,22 @@ async function runZabbixAi(g: ZabbixGroup) {
 
 async function runAiAll(opts?: { staleOnly?: boolean }) {
   const skippedNoise = noisyGroups.value.length
-  const todo = nonNoiseGroups.value.filter((g) => {
+  const todo = aiAllTargets.value.filter((g) => {
     const id = g.name
     if (opts?.staleOnly) return isStale(id)
     return !zabbixAiCache[id] || !!zabbixAiCache[id].error
   })
   if (!todo.length) {
-    if (opts?.staleOnly) ElMessage.info('真实告警中无过期的分析结果')
-    else ElMessage.info(skippedNoise ? `所有真实告警均已分析（已跳过 ${skippedNoise} 组噪音）` : '所有问题均已分析')
+    if (opts?.staleOnly) ElMessage.info('当前筛选结果中无过期的分析结果')
+    else ElMessage.info('当前筛选结果中的 Zabbix 真实告警均已分析')
     return
   }
+  aiAllCancelled.value = false
   aiAllLoading.value = true; aiAllTotal.value = todo.length; aiAllDone.value = 0
   let failedCount = 0
+  let stopped = false
   for (const g of todo) {
+    if (aiAllCancelled.value) { stopped = true; break }
     const id = g.name; aiLoading.value[id] = true
     try {
       const r = await reportAPI.analyzeZabbixProblem({
@@ -847,7 +968,12 @@ async function runAiAll(opts?: { staleOnly?: boolean }) {
     finally { aiLoading.value[id] = false; aiAllDone.value++ }
   }
   aiAllLoading.value = false
+  aiAllCancelled.value = false
   const noiseSuffix = skippedNoise ? `（已跳过 ${skippedNoise} 组噪音）` : ''
+  if (stopped) {
+    ElMessage.info(`已停止分析：完成 ${aiAllDone.value}/${aiAllTotal.value} 组${noiseSuffix}`)
+    return
+  }
   if (failedCount) {
     ElMessage.warning(`AI 分析完成：成功 ${aiAllTotal.value - failedCount} 组，失败 ${failedCount} 组${noiseSuffix}`)
   } else {
@@ -865,7 +991,21 @@ function maybeAutoTrigger() {
 }
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
 
-const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded: boolean): void; clearSelection(): void } | null>(null)
+const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded?: boolean): void; clearSelection(): void } | null>(null)
+const resolvedTableRef = ref<{ toggleRowExpansion(row: ResolvedRow, expanded?: boolean): void } | null>(null)
+function shouldIgnoreRowClick(column: { type?: string } | undefined, event: Event) {
+  if (column?.type === 'selection' || column?.type === 'expand') return true
+  const target = event.target as HTMLElement | null
+  return !!target?.closest('button, a, input, .el-checkbox, .el-switch, .el-table__expand-icon')
+}
+function onActiveRowClick(row: UnifiedRow, column: { type?: string } | undefined, event: Event) {
+  if (shouldIgnoreRowClick(column, event)) return
+  tableRef.value?.toggleRowExpansion(row)
+}
+function onResolvedRowClick(row: ResolvedRow, column: { type?: string } | undefined, event: Event) {
+  if (shouldIgnoreRowClick(column, event)) return
+  resolvedTableRef.value?.toggleRowExpansion(row)
+}
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
   if (row.source === 'zabbix') runZabbixAi(row.raw as ZabbixGroup)
@@ -905,8 +1045,9 @@ async function loadResolvedZabbix() {
   }
 }
 
-function onGroupChange() {
-  void Promise.all([loadZabbix(), loadResolvedZabbix()])
+async function onGroupChange() {
+  await Promise.all([loadZabbix(), loadResolvedZabbix()])
+  updatedAt.value = new Date()
 }
 
 async function loadAll() {
@@ -935,6 +1076,7 @@ async function loadAll() {
     if (Array.isArray(r?.items)) problemGroups.value = r.items
   }
   await Promise.all([loadZabbix(), loadResolvedZabbix()])
+  updatedAt.value = new Date()
   loading.value = false
 }
 
@@ -952,21 +1094,44 @@ onMounted(loadAll)
 
 <style scoped>
 .faults-page { max-width: none; }
+.updated-at { font-size: 12px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
+.stat-strip { row-gap: 8px; }
+.stat-strip-group { display: flex; align-items: center; flex-wrap: wrap; }
+.stat-strip-group .stat-strip-item { padding: 0 18px; }
+.stat-strip-group .stat-strip-item:first-child { padding-left: 0; border-left: none; }
+.stat-strip-group.is-resolved { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--c-border); }
+.stat-strip-group.is-resolved .stat-strip-item:first-child { padding-left: 18px; border-left: none; }
+.stat-strip-value.is-danger { color: var(--c-danger); }
+.stat-strip-aside { margin-left: auto; }
+.stat-info-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--c-border); border-radius: 50%; background: transparent; color: var(--c-text-muted); cursor: help; }
+.stat-info-btn:hover { color: var(--c-purple); border-color: var(--c-purple); }
 .problem-tabbar { padding: 0 20px; border-bottom: 1px solid var(--c-border); }
 .problem-tabbar :deep(.el-tabs__header) { margin: 0; }
 .problem-tabbar :deep(.el-tabs__nav-wrap::after) { display: none; }
 .problem-tabbar :deep(.el-tabs__content) { display: none; }
 .problem-tabbar :deep(.el-tabs__item) { height: 42px; line-height: 42px; font-size: 13px; }
 .problem-tabbar small { margin-left: 4px; font-size: 11px; color: var(--c-text-muted); }
-.resolved-window-note { font-size: 12px; color: var(--c-text-muted); }
-.stat-strip-value.is-danger { color: var(--c-danger); }
-.strip-note { font-size: 12px; color: var(--c-text-muted); }
+.fault-panel-head { padding: 10px 20px 8px; border-bottom: none; }
+.fault-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 0 20px 12px; }
+.toolbar-filters, .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.toolbar-search { width: 190px; }
+.resolved-window-note { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; }
 .source-warn { margin-bottom: 14px; }
-.ai-config-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; background: var(--c-purple-soft); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); border-radius: 0; font-size: 12px; color: var(--c-text-sub); }
-.ai-config-title { font-weight: 600; color: var(--c-purple); font-size: 12px; }
-.ai-config-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.ai-config-hint { margin-left: auto; font-size: 12px; color: var(--c-text-muted); }
-.ai-progress { font-size: 12px; color: var(--c-purple); }
+.ai-config-item { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin: 6px 0; cursor: pointer; font-size: 12px; color: var(--c-text-sub); }
+.settings-popover { font-size: 12px; }
+.settings-title { margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--c-heading); }
+.settings-divider { height: 1px; margin: 10px 0; background: var(--c-border); }
+.settings-hint { margin-top: 8px; font-size: 11px; line-height: 1.6; color: var(--c-text-muted); }
+.ai-progress-bar { display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-top: 1px solid var(--c-border); background: var(--c-soft-bg); font-size: 12px; color: var(--c-purple); }
+.ai-progress-bar :deep(.el-progress) { flex: 1; min-width: 80px; }
+.selection-bar { display: flex; align-items: center; gap: 10px; padding: 7px 20px; border-top: 1px solid var(--c-border); background: var(--c-purple-soft); font-size: 12px; color: var(--c-purple); }
+.selection-hint { font-weight: 500; }
+.fault-table-wrap { max-height: max(360px, calc(100vh - 400px)); overflow-y: auto; overflow-x: hidden; }
+.fault-table-wrap :deep(.el-table) { overflow: visible; }
+.fault-table-wrap :deep(.el-table__header-wrapper) { position: sticky; top: 0; z-index: 3; background: var(--c-card); }
+.panel-card :deep(.fault-row-clickable) { cursor: pointer; }
+.fault-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0; color: var(--c-text-muted); font-size: 13px; }
+.fault-empty-actions { display: flex; align-items: center; gap: 10px; }
 .sel-info { font-size: 12px; color: var(--c-purple); font-weight: 500; }
 .summary-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .summary-title { font-weight: 600; font-size: 16px; color: var(--c-heading); }
@@ -1089,6 +1254,20 @@ onMounted(loadAll)
 .ai-empty-sub { font-size: 12px; color: var(--c-text-muted); }
 @media (max-width: 1100px) {
   .detail-cols { grid-template-columns: minmax(0, 1fr); }
+  .toolbar-search { width: 180px; }
+  .fault-table-wrap { max-height: max(320px, 60vh); }
+}
+@media (max-width: 760px) {
+  .stat-strip-group .stat-strip-item { padding: 0 12px; }
+  .stat-strip-group .stat-strip-item:first-child { padding-left: 0; }
+  .stat-strip-group.is-resolved { margin-left: 0; padding-left: 0; border-left: none; }
+  .stat-strip-group.is-resolved .stat-strip-item:first-child { padding-left: 0; }
+  .toolbar-filters, .toolbar-actions { width: 100%; }
+  .toolbar-search { flex: 1; min-width: 150px; width: auto; }
+  .fault-toolbar { padding: 0 14px 10px; }
+  .problem-tabbar { padding: 0 14px; }
+  .fault-panel-head { padding: 10px 14px 8px; }
+  .selection-bar, .ai-progress-bar { padding-left: 14px; padding-right: 14px; }
 }
 .zbx-noise-fold { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 8px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0; font-size: 12px; color: var(--c-text-sub); cursor: pointer; }
 .zbx-noise-fold:hover { background: var(--c-hover-bg); }

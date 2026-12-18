@@ -99,8 +99,9 @@ test('FS1 勾选问题后整体汇总仅分析勾选项并展示归并结论', a
   await patrolRow.locator('.el-checkbox').click()
   await zabbixRow.locator('.el-checkbox').click()
   await expect(page.locator('.panel-card-title')).toContainText('已选 2 条')
+  await expect(page.locator('.selection-bar')).toContainText('后续汇总仅分析已选问题')
 
-  await page.getByRole('button', { name: /深度分析（2）/ }).click()
+  await page.getByRole('button', { name: /汇总分析（2）/ }).click()
   const drawer = page.locator('.el-drawer')
   await expect(drawer.locator('.summary-title')).toHaveText('深度根因分析')
   await expect(drawer.locator('.summary-card')).toContainText('整体结论：核心资源瓶颈')
@@ -128,7 +129,7 @@ test('FS2 未勾选时按当前筛选结果整体汇总，并可按数值/次数
   // 来源筛选：仅巡检报告 2 条
   await page.getByRole('button', { name: /巡检报告/ }).click()
   await expect(rows).toHaveCount(2)
-  await page.getByRole('button', { name: /深度分析（2）/ }).click()
+  await page.getByRole('button', { name: /汇总分析（2）/ }).click()
   const drawer = page.locator('.el-drawer')
   await expect(drawer.locator('.summary-meta')).toContainText('当前筛选结果 2 条')
   await expect(drawer.locator('.summary-meta')).toContainText('巡检 2 · Zabbix 0')
@@ -136,10 +137,10 @@ test('FS2 未勾选时按当前筛选结果整体汇总，并可按数值/次数
   expect(seen.bodies[0].problems.every((p: any) => p.source === 'patrol')).toBe(true)
   await page.keyboard.press('Escape')
 
-  // 清掉来源筛选，按「数值 / 次数」升序：磁盘空间不足(1 次) 应排第一
+  // 清掉来源筛选，按「当前值 / 次数」升序：磁盘空间不足(1 次) 应排第一
   await page.locator('.seg-btn').filter({ hasText: /^全部/ }).click()
   await expect(rows).toHaveCount(4)
-  const valueHeader = page.locator('.panel-card .el-table__header th').filter({ hasText: '数值 / 次数' })
+  const valueHeader = page.locator('.panel-card .el-table__header th').filter({ hasText: '当前值 / 次数' })
   await valueHeader.click({ position: { x: 20, y: 20 } })
   await expect(rows.first()).toContainText('磁盘空间不足')
   await valueHeader.click({ position: { x: 20, y: 20 } })

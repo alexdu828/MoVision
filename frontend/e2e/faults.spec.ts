@@ -97,8 +97,8 @@ test('FA1 故障分析：菜单入口 + 巡检/Zabbix 问题统一归集与折�
   await expect(rows).toHaveCount(2)
   await page.getByPlaceholder('搜索问题、主机或指标').fill('')
 
-  // 展开巡检问题：处理建议 + AI 徽标 + 查看报告跳转入口
-  await patrolRow.locator('.el-table__expand-icon').click()
+  // 整行点击展开巡检问题：处理建议 + AI 徽标 + 查看报告跳转入口
+  await patrolRow.locator('.issue-title').click()
   const detail = page.locator('.el-table__expanded-cell').filter({ hasText: 'db-master · 磁盘使用率' })
   await expect(detail).toContainText('清理日志和临时文件')
   await expect(detail).toContainText('核心交易系统巡检')
@@ -137,6 +137,11 @@ test('FA3 故障分析：已处理故障独立 tab 展示恢复列表并支持�
   const rows = page.locator('.panel-card .el-table__body .el-table__row')
   await expect(rows).toHaveCount(2)
   await expect(page.locator('.panel-card .el-table__header-wrapper')).not.toContainText('确认状态')
+  await expect(rows.nth(0)).toContainText('CPU 使用率过高')
+  await rows.nth(0).locator('.issue-title').click()
+  const resolvedDetail = page.locator('.el-table__expanded-cell').filter({ hasText: '恢复事件 ID' })
+  await expect(resolvedDetail).toContainText('4002')
+  await expect(resolvedDetail).toContainText('erp-app-01')
   const diskRow = rows.filter({ hasText: '磁盘空间不足' })
   await expect(diskRow).toContainText('db-master')
   await expect(diskRow).toContainText('1.0 小时')
@@ -150,6 +155,30 @@ test('FA3 故障分析：已处理故障独立 tab 展示恢复列表并支持�
   await page.getByPlaceholder('搜索已处理故障或主机').fill('')
 
   await page.getByRole('tab', { name: /现有问题/ }).click()
+  await expect(rows).toHaveCount(4)
+})
+
+test('FA5 故障分析：筛选无结果空态、显示噪音与清空筛选', async ({ page }) => {
+  await mockApi(page, {})
+  await login(page)
+  await page.goto('/faults')
+  const rows = page.locator('.panel-card .el-table__body .el-table__row')
+  const search = page.getByPlaceholder('搜索问题、主机或指标')
+  await expect(rows).toHaveCount(4)
+
+  await search.fill('不存在的关键词')
+  await expect(page.locator('.fault-empty')).toContainText('没有符合当前筛选条件的问题')
+  await page.locator('.fault-empty').getByRole('button', { name: '清空筛选' }).click()
+  await expect(search).toHaveValue('')
+  await expect(rows).toHaveCount(4)
+
+  await search.fill('虚拟机未运行')
+  await expect(page.locator('.fault-empty')).toContainText('1 组噪音已折叠')
+  await page.locator('.fault-empty').getByRole('button', { name: '显示噪音' }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('虚拟机未运行')
+  await search.fill('')
+  await page.locator('.el-checkbox').filter({ hasText: '显示噪音' }).click()
   await expect(rows).toHaveCount(4)
 })
 

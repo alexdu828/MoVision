@@ -82,6 +82,40 @@ def test_quote_block(analyzer):
     assert "<blockquote>这是引用</blockquote>" in html
 
 
+def test_lists_close_before_following_sections(analyzer):
+    """列表遇到空行后必须闭合，否则后续章节会被浏览器嵌套进上一节列表产生缩进。"""
+    md = (
+        "## 二、故障链分析\n\n"
+        "1. 链一\n2. 链二\n\n"
+        "## 三、影响范围与风险\n\n"
+        "- 风险一\n- 风险二\n\n"
+        "## 四、处置建议\n\n"
+        "1. 动作一\n2. 动作二"
+    )
+    html = analyzer._markdown_to_html(md)
+    assert (
+        '<ol class="ai-list">\n<li>链一</li>\n<li>链二</li>\n</ol>\n'
+        '<h3>三、影响范围与风险</h3>'
+    ) in html
+    assert (
+        '<ul class="ai-list">\n<li>风险一</li>\n<li>风险二</li>\n</ul>\n'
+        '<h3>四、处置建议</h3>'
+    ) in html
+    assert html.count('<ol class="ai-list">') == 2
+    assert html.count("</ol>") == 2
+    assert html.count('<ul class="ai-list">') == 1
+    assert html.count("</ul>") == 1
+
+
+def test_list_closed_before_paragraph_and_code_block(analyzer):
+    html = analyzer._markdown_to_html("- 项一\n紧接着的段落\n\n- 项二\n```\ncode\n```")
+    assert "</ul>\n<p>紧接着的段落</p>" in html
+    assert (
+        '<ul class="ai-list">\n<li>项二</li>\n</ul>\n'
+        "<pre><code>code</code></pre>"
+    ) in html
+
+
 def test_code_block_escaped(analyzer):
     html = analyzer._markdown_to_html("```\nrm -rf <dir>\n```")
     assert "<pre><code>" in html

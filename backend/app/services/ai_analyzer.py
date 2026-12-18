@@ -192,6 +192,8 @@ class AIAnalyzer:
             stripped = raw.strip()
             # 代码块
             if stripped.startswith("```"):
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
                 buf = []
                 i += 1
                 while i < n and not lines[i].strip().startswith("```"):
@@ -200,7 +202,6 @@ class AIAnalyzer:
                 i += 1  # 跳过结束 ```
                 code_html = html.escape("\n".join(buf), quote=False)
                 out.append(f'<pre><code>{code_html}</code></pre>')
-                list_type = None
                 continue
             # 标题 # ~ #### -> h3
             hm = re.match(r'^(#{1,4})\s+(.*)$', raw)
@@ -239,12 +240,15 @@ class AIAnalyzer:
                 out.append(f"<li>{self._render_inline(om.group(1))}</li>")
                 i += 1
                 continue
-            # 空行
+            # 空行：列表在空行处结束，否则后续标题/段落会被浏览器嵌套进上一个列表
             if stripped == "":
-                list_type = None
+                if list_type:
+                    out.append(f"</{list_type}>"); list_type = None
                 i += 1
                 continue
             # 普通段落（合并连续非空、非块级行）
+            if list_type:
+                out.append(f"</{list_type}>"); list_type = None
             para = [raw]
             i += 1
             while (i < n and lines[i].strip() != ""
@@ -253,7 +257,6 @@ class AIAnalyzer:
                 para.append(lines[i].rstrip())
                 i += 1
             out.append(f"<p>{self._render_inline(' '.join(para))}</p>")
-            list_type = None
         if list_type:
             out.append(f"</{list_type}>")
         return "\n".join(out)

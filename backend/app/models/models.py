@@ -433,6 +433,8 @@ class BizChain(Base):
     critical = Column(Boolean, default=False, comment="核心业务标记（报告红标/排序优先）")
     root_node_ids = Column(JSON, default=list, comment="根节点 id 列表（服务状态取根）")
     sort_order = Column(Integer, default=0, comment="展示顺序")
+    version = Column(Integer, nullable=False, default=1, server_default="1",
+                     comment="乐观锁版本（每次整体保存 +1）")
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 

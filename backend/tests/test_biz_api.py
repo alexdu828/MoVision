@@ -480,7 +480,7 @@ def test_item_links_and_app_items_save_roundtrip(db):
     assert detail["nodes"][0]["app_items"] == items
     # 更新既有节点/边：新值覆盖回读
     nid, did, eid = detail["nodes"][0]["id"], detail["nodes"][1]["id"], detail["edges"][0]["id"]
-    links2 = [{"source_key": "svc.port", "target_key": "system.cpu.util"}]
+    links2 = [{"source_key": "svc.http", "target_key": "system.cpu.util"}]
     items2 = [{"itemid": "2", "key_": "svc.http", "name": "HTTP"}]
     out = _save(db, c["id"], {
         "nodes": [_node(nid, "应用", "application", host_id=8, app_items=items2),
@@ -694,3 +694,132 @@ def test_live_and_inspection_take_worst(db, monkeypatch):
     live = {104: {"svc.key": "critical"}}
     signals = biz._build_signals([n], host_results, [], live)
     assert signals[n.id]["severity"] == "critical"  # max(warning, critical)
+
+
+# ─── P3：乐观锁版本与写校验 ──────────────────────────────
+
+def test_save_version_increments_and_stale_version_409(db):
+    c = _create_chain(db)
+    assert c["version"] == 1
+    out = _save(db, c["id"], {
+        "version": 1, "nodes": [_node(-1, "A")], "edges": [], "root_node_ids": [-1],
+    })
+    assert out["version"] == 2
+    assert _call(biz.get_chain, c["id"], db=db, user=VIEWER)["version"] == 2
+
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "version": 1, "name": "陈旧提交",
+            "nodes": [_node(-1, "B")], "edges": [], "root_node_ids": [-1],
+        })
+    assert ei.value.status_code == 409 and "已被其他用户修改" in ei.value.detail
+    chain = db.query(BizChain).filter(BizChain.id == c["id"]).first()
+    assert chain.name == "支付服务" and chain.version == 2
+    assert [n.name for n in db.query(BizNode).all()] == ["A"]
+
+
+def test_save_duplicate_edge_400_and_rollback(db):
+    c = _create_chain(db)
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "A"), _node(-2, "B")],
+            "edges": [_edge(-1, -2), _edge(-1, -2, "weak")],
+        })
+    assert ei.value.status_code == 400 and "依赖关系重复" in ei.value.detail
+    assert db.query(BizNode).count() == 0 and db.query(BizEdge).count() == 0
+
+
+def test_save_duplicate_root_node_400_and_rollback(db):
+    c = _create_chain(db)
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "A")], "edges": [], "root_node_ids": [-1, -1],
+        })
+    assert ei.value.status_code == 400 and "根节点列表存在重复" in ei.value.detail
+    assert db.query(BizNode).count() == 0
+
+
+def test_save_unknown_template_400(db):
+    c = _create_chain(db)
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "设备", host_id=7, template_ids=[999])],
+            "edges": [],
+        })
+    assert ei.value.status_code == 400 and "模板不存在" in ei.value.detail
+    assert db.query(BizNode).count() == 0
+
+
+def test_save_blank_names_rejected_by_schema():
+    with pytest.raises(ValidationError):
+        BizChainSave(name="   ", nodes=[], edges=[])
+    with pytest.raises(ValidationError):
+        BizChainSave(nodes=[_node(-1, "   ")], edges=[])
+    assert BizChainSave(nodes=[_node(-1, "  合法名称  ")], edges=[]).nodes[0].name == "合法名称"
+
+
+def test_save_item_links_reject_foreign_app_key_and_rollback(db):
+    c = _create_chain(db)
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [
+                _node(-1, "应用", "application", host_id=8,
+                      app_items=[{"itemid": "1", "key_": "svc.port", "name": "端口"}]),
+                _node(-2, "主机", host_id=7),
+            ],
+            "edges": [dict(_edge(-1, -2), item_links=[
+                {"source_key": "svc.missing", "target_key": "vfs.fs.size"}])],
+        })
+    assert ei.value.status_code == 400 and "source_key" in ei.value.detail
+    assert db.query(BizNode).count() == 0 and db.query(BizEdge).count() == 0
+
+
+def test_save_item_links_validate_bound_template_keys(db):
+    tpl = InspectionTemplate(
+        name="Web 模板", host_group_ids=[],
+        checks=[{"type": "cpu_usage", "name": "CPU", "item_key": "system.cpu.util"}],
+    )
+    db.add(tpl)
+    db.commit()
+    c = _create_chain(db)
+    base_nodes = [
+        _node(-1, "应用", "application", host_id=8,
+              app_items=[{"itemid": "1", "key_": "system.cpu.util", "name": "CPU"}]),
+        _node(-2, "主机", host_id=7, template_ids=[tpl.id]),
+    ]
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": base_nodes,
+            "edges": [dict(_edge(-1, -2), item_links=[
+                {"source_key": "system.cpu.util", "target_key": "vfs.fs.size"}])],
+        })
+    assert ei.value.status_code == 400 and "target_key" in ei.value.detail
+
+    out = _save(db, c["id"], {
+        "nodes": base_nodes,
+        "edges": [dict(_edge(-1, -2), item_links=[
+            {"source_key": "system.cpu.util", "target_key": "system.cpu.util"}])],
+    })
+    assert out["edges"][0]["item_links"] == [
+        {"source_key": "system.cpu.util", "target_key": "system.cpu.util"}]
+
+
+def test_save_item_links_blank_or_duplicate_rejected(db):
+    c = _create_chain(db)
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "A"), _node(-2, "B")],
+            "edges": [dict(_edge(-1, -2), item_links=[
+                {"source_key": "a", "target_key": ""}])],
+        })
+    assert ei.value.status_code == 400 and "缺少监控项 Key" in ei.value.detail
+
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "A"), _node(-2, "B")],
+            "edges": [dict(_edge(-1, -2), item_links=[
+                {"source_key": "a", "target_key": "b"},
+                {"source_key": "a", "target_key": "b"}])],
+        })
+    assert ei.value.status_code == 400 and "监控项级关联重复" in ei.value.detail
+    assert db.query(BizNode).count() == 0 and db.query(BizEdge).count() == 0

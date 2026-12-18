@@ -8,6 +8,13 @@ import { ElMessage } from 'element-plus'
 import router from '@/router'
 import { useAuthStore } from '@/store/auth'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /** 静默请求：失败时不弹全局错误提示，由调用方展示局部状态 */
+    silent?: boolean
+  }
+}
+
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
   timeout: 30000,
@@ -47,12 +54,14 @@ http.interceptors.response.use(
       useAuthStore().clearSession()
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')
-    } else if (status === 403) {
-      ElMessage.error(error.response?.data?.detail || '无权限执行此操作')
-    } else if (status >= 500) {
-      ElMessage.error('服务器错误，请稍后重试')
-    } else {
-      ElMessage.error(detail)
+    } else if (!error.config?.silent) {
+      if (status === 403) {
+        ElMessage.error(error.response?.data?.detail || '无权限执行此操作')
+      } else if (status >= 500) {
+        ElMessage.error('服务器错误，请稍后重试')
+      } else {
+        ElMessage.error(detail)
+      }
     }
     return Promise.reject(error)
   },

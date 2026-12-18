@@ -1,4 +1,4 @@
-<!-- 业务视图（P1）：业务链列表 + SVG 依赖画布 + Dify 式侧弹配置面板
+<!-- 业务视图（P2）：业务链列表 + SVG 依赖画布 + Dify 式侧弹配置面板
   链 = 节点（设备/应用）+ 有向依赖边；状态由后端传播引擎现算，画布按 state.final 着色。
   保存为整体 PUT：新建节点用负数临时 id，边引用同批负 id，后端映射真实 id。 -->
 <template>
@@ -69,23 +69,48 @@
             {{ sevText(chainStatus.status) }}
             <template v-if="chainStatus.score != null"> · {{ Math.round(chainStatus.score) }} 分</template>
             <template v-if="blameNodeName"> · 短板：{{ blameNodeName }}</template>
+            <button v-if="chainStatus.blame_path.length > 1" type="button" class="status-locate"
+              title="定位故障传播路径（短板）" @click="focusBlamePath">定位</button>
           </span>
+          <button v-if="statusError" type="button" class="status-locate status-retry"
+            title="重新刷新业务链状态" @click="refreshStatus()">状态刷新失败，重试</button>
           <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
           <el-button size="small" @click="addNode('device')">+ 设备节点</el-button>
           <el-button size="small" @click="addNode('application')">+ 应用节点</el-button>
-          <el-button size="small" @click="selection = { kind: 'chain', id: chainId! }">链设置</el-button>
+          <el-button size="small" @click="selectChain()">链设置</el-button>
           <el-button size="small" :loading="statusLoading" @click="refreshStatus">刷新状态</el-button>
           <el-button size="small" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</el-button>
           <el-button size="small" @click="backToList">返回</el-button>
         </template>
       </PageHeader>
 
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-        title="拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型（直线/自然曲线）与线条样式；点节点/边在右侧配置，点空白收起面板。" />
+      <div v-if="saveConflict" class="canvas-banner conflict" role="alert">
+        <span>保存冲突：{{ saveError || '该业务链已被其他用户修改，本地修改尚未保存。' }}</span>
+        <div class="canvas-banner-actions">
+          <el-button size="small" type="primary" @click="reloadAfterConflict">丢弃本地并刷新</el-button>
+          <el-button size="small" @click="saveConflict = false; saveError = ''">继续编辑</el-button>
+        </div>
+      </div>
+      <div v-else-if="saveError" class="canvas-banner error" role="alert">
+        <span>{{ saveError }}</span>
+        <div class="canvas-banner-actions">
+          <el-button size="small" type="primary" @click="save">重试保存</el-button>
+          <el-button size="small" @click="saveError = ''">关闭</el-button>
+        </div>
+      </div>
 
-      <div v-loading="canvasLoading" class="canvas-wrap">
-        <svg v-if="detail" ref="svgEl" :width="canvasW" :height="canvasH" class="biz-canvas">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+        title="拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型与样式；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
+
+      <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }">
+        <svg v-if="detail" ref="svgEl" :width="viewW" :height="viewH" class="biz-canvas"
+          role="group" aria-label="业务依赖关系画布"
+          :class="{ 'space-pan': spaceDown || panning }" @wheel.prevent="onWheel" @pointerdown="onCanvasPointerDown">
           <defs>
+            <pattern id="biz-grid" width="20" height="20" patternUnits="userSpaceOnUse"
+              :patternTransform="`translate(${view.tx} ${view.ty}) scale(${view.scale})`">
+              <circle cx="1" cy="1" r="1" class="grid-dot" />
+            </pattern>
             <marker id="biz-arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-head" />
             </marker>
@@ -95,61 +120,175 @@
             <marker id="biz-arrow-active" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-active" />
             </marker>
+            <marker id="biz-arrow-fault" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="arrow-fault" />
+            </marker>
+            <marker id="biz-arrow-invalid" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="arrow-invalid" />
+            </marker>
             <!-- 自定义色箭头：按去重颜色动态生成，与 edgeArrow 的 biz-arrow-c{i} 对应 -->
             <marker v-for="(c, ci) in customArrowColors" :id="`biz-arrow-c${ci}`"
               markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
               <path d="M0,0 L9,4.5 L0,9 z" :style="{ fill: c }" />
             </marker>
           </defs>
-          <!-- 空白背景：点击收起面板 -->
-          <rect :width="canvasW" :height="canvasH" fill="transparent" @click="selection = null" />
+          <!-- 空白背景：点空白收起面板，拖空白平移画布；Shift+拖空白框选 -->
+          <rect :width="viewW" :height="viewH" class="canvas-bg" :fill="showGrid ? 'url(#biz-grid)' : 'none'" />
 
-          <!-- 依赖边：path 渲染（直线/自然曲线），内联样式优先于 class -->
-          <g v-for="e in edges" :key="'e' + e.id">
-            <template v-if="edgePath(e)">
-              <path :d="edgePath(e)!.d" fill="none"
-                class="biz-edge" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
-                :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
-              <path :d="edgePath(e)!.d" fill="none"
-                class="edge-flow" :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e) }"
-                :style="edgeFlowStyle(e)" />
-              <path :d="edgePath(e)!.d" fill="none"
-                stroke="transparent" stroke-width="14" class="edge-hit"
-                @click.stop="selectEdge(e)" />
-            </template>
-          </g>
+          <g class="canvas-world" :transform="`translate(${view.tx} ${view.ty}) scale(${view.scale})`">
+            <!-- 依赖边：path 渲染（直线/自然曲线），内联样式优先于 class -->
+            <g v-for="e in edges" :key="'e' + e.id" class="biz-edge-group"
+              :class="{ active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
+              tabindex="0" role="button" :aria-label="edgeTitle(e)" :aria-pressed="isEdgeSelected(e)"
+              @keydown.enter.prevent.stop="selectEdge(e)" @keydown.space.prevent.stop="selectEdge(e)">
+              <template v-if="edgePath(e)">
+                <title>{{ edgeTitle(e) }}</title>
+                <path :d="edgePath(e)!.d" fill="none"
+                  class="biz-edge"
+                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
+                  :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
+                <path v-if="showEdgeFlow(e)" :d="edgePath(e)!.d" fill="none"
+                  class="edge-flow"
+                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
+                  :style="edgeFlowStyle(e)" />
+                <path :d="edgePath(e)!.d" fill="none" class="edge-hover" />
+                <path :d="edgePath(e)!.d" fill="none"
+                  stroke="transparent" stroke-width="14" class="edge-hit"
+                  @click.stop="selectEdge(e)" />
+              </template>
+            </g>
 
-          <!-- 连线中的临时线 -->
-          <line v-if="linking" :x1="linking.x1" :y1="linking.y1" :x2="linking.x2" :y2="linking.y2"
-            class="biz-edge linking" marker-end="url(#biz-arrow-active)" />
+            <!-- 连线中的临时线（建边/改接端点共用） -->
+            <line v-if="linking" :x1="linking.x1" :y1="linking.y1" :x2="linking.x2" :y2="linking.y2"
+              class="biz-edge linking" :class="{ invalid: linkTarget && !linkTarget.valid }"
+              :marker-end="linkTarget && !linkTarget.valid ? 'url(#biz-arrow-invalid)' : 'url(#biz-arrow-active)'" />
+            <text v-if="linking && linkTarget && !linkTarget.valid" :x="linking.x2 + 12" :y="linking.y2 - 10"
+              class="link-reason">{{ linkTarget.reason }}</text>
 
-          <!-- 节点 -->
-          <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
-            class="biz-node" :class="{ selected: isNodeSelected(n) }"
-            @pointerdown="onNodePointerDown(n, $event)">
-            <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
-              :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
-            <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
-            <text x="28" y="25" class="node-name">{{ trunc(n.name, 9) }}</text>
-            <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
-              :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
-            <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
-            <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
-            <!-- 连线手柄：四边各一个 -->
-            <circle v-for="sd in SIDES" :key="sd" :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="5" class="link-handle"
-              @pointerdown.stop="startLink(n, sd, $event)">
-              <title>拖到另一节点建立依赖</title>
-            </circle>
+            <!-- 节点 -->
+            <g v-for="n in nodes" :key="'n' + n.id" :transform="`translate(${n.pos_x}, ${n.pos_y})`"
+              class="biz-node" :class="{ selected: isNodeSelected(n) }"
+              tabindex="0" role="button" :aria-label="nodeTooltip(n)" :aria-pressed="isNodeSelected(n)"
+              @pointerdown.stop="onNodePointerDown(n, $event)"
+              @keydown.enter.prevent.stop="selectSingleNode(n.id)" @keydown.space.prevent.stop="selectSingleNode(n.id)">
+              <title>{{ nodeTooltip(n) }}</title>
+              <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
+                :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
+              <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
+              <text x="28" y="25" class="node-name">{{ nodeNameText(n) }}</text>
+              <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
+                :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
+              <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
+              <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
+              <!-- 连线目标反馈：合法蓝框 / 非法红框 -->
+              <rect v-if="isLinkTarget(n)" :width="NODE_W" :height="NODE_H" rx="0"
+                class="node-link-ring" :class="{ invalid: linkTarget && !linkTarget.valid }" />
+              <!-- 连线手柄：四边各一个（12px 命中区 + 5px 可视圆点） -->
+              <g v-for="sd in SIDES" :key="sd" class="link-handle-g"
+                @pointerdown.stop="startLink(n, sd, $event)">
+                <circle :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="12" class="link-handle-hit" />
+                <circle :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="5" class="link-handle" />
+                <title>拖到另一节点建立依赖</title>
+              </g>
+            </g>
+
+            <!-- 框选矩形（Shift+拖空白） -->
+            <rect v-if="marquee" :x="marquee.x" :y="marquee.y" :width="marquee.w" :height="marquee.h"
+              class="canvas-marquee" />
+
+            <!-- 选中边的端点手柄：拖动改接依赖端点/边侧 -->
+            <g v-if="selectedEdge && selectedEdgeEndpoints" class="edge-endpoints">
+              <circle :cx="selectedEdgeEndpoints.sx" :cy="selectedEdgeEndpoints.sy" r="6" class="edge-endpoint"
+                @pointerdown.stop="startRewire(selectedEdge, 'source', $event)">
+                <title>拖动改接依赖方起点（source）</title>
+              </circle>
+              <circle :cx="selectedEdgeEndpoints.tx" :cy="selectedEdgeEndpoints.ty" r="6" class="edge-endpoint"
+                @pointerdown.stop="startRewire(selectedEdge, 'target', $event)">
+                <title>拖动改接被依赖方终点（target）</title>
+              </circle>
+            </g>
           </g>
         </svg>
+        <div v-if="detail" class="canvas-toolbar" role="toolbar" aria-label="画布工具栏" @pointerdown.stop>
+          <button type="button" title="按依赖方向分层整理布局" @click="autoLayout">整理布局</button>
+          <button type="button" title="显示/隐藏网格" :aria-pressed="showGrid" :class="{ active: showGrid }" @click="toggleGrid">网格</button>
+          <button type="button" title="拖拽时吸附到网格" :aria-pressed="snapGrid" :class="{ active: snapGrid }" @click="toggleSnap">吸附</button>
+          <button type="button" title="显示/隐藏小地图" :aria-pressed="showMinimap" :class="{ active: showMinimap }" @click="toggleMinimap">小地图</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" title="撤销 (Ctrl+Z)" :disabled="!canUndo" @click="undo">撤销</button>
+          <button type="button" title="重做 (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo">重做</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" title="缩小" aria-label="缩小" @click="zoomBy(0.8)">−</button>
+          <span class="zoom-label">{{ Math.round(view.scale * 100) }}%</span>
+          <button type="button" title="放大" aria-label="放大" @click="zoomBy(1.25)">+</button>
+          <button type="button" title="重置为 100%" @click="resetZoom">100%</button>
+          <button type="button" title="适应画布" @click="fitView">适应</button>
+        </div>
+        <div v-if="detail && nodes.length && showMinimap" class="canvas-minimap" aria-label="画布小地图"
+          title="点击跳转到对应区域" @pointerdown.stop="onMinimapPointerDown">
+          <svg :viewBox="minimapViewBox" preserveAspectRatio="none" aria-hidden="true">
+            <rect v-for="n in nodes" :key="'mm' + n.id" :x="n.pos_x" :y="n.pos_y" :width="NODE_W" :height="NODE_H"
+              class="minimap-node" :style="{ fill: sevColor(n.state.final) }" />
+            <rect :x="minimapViewport.x" :y="minimapViewport.y" :width="minimapViewport.w" :height="minimapViewport.h"
+              class="minimap-viewport" />
+          </svg>
+        </div>
+        <div v-if="detail" class="canvas-legend" aria-label="图例">
+          <span class="lg-item"><i class="lg-dot" :style="{ background: 'var(--c-ok)' }"></i>健康</span>
+          <span class="lg-item"><i class="lg-dot" :style="{ background: 'var(--c-warning)' }"></i>告警</span>
+          <span class="lg-item"><i class="lg-dot" :style="{ background: 'var(--c-danger)' }"></i>错误/严重</span>
+          <span class="lg-item"><i class="lg-dot" :style="{ background: 'var(--c-text-muted)' }"></i>未知</span>
+          <span class="lg-sep"></span>
+          <span class="lg-item"><i class="lg-root">根</i>根节点</span>
+          <span class="lg-item"><i class="lg-line strong"></i>强依赖</span>
+          <span class="lg-item"><i class="lg-line weak"></i>弱依赖</span>
+          <span class="lg-item"><i class="lg-line fault"></i>故障传播路径</span>
+        </div>
         <el-empty v-if="detail && !nodes.length" :image-size="60" description="空画布：点上方「+ 设备节点 / + 应用节点」添加节点" class="canvas-empty" />
+        <div v-if="canvasError && !detail" class="canvas-error-panel" role="alert">
+          <el-empty :image-size="60" :description="`加载业务链失败：${canvasError}`">
+            <el-button type="primary" @click="retryLoadCanvas">重试</el-button>
+            <el-button @click="backToList">返回列表</el-button>
+          </el-empty>
+        </div>
       </div>
     </template>
 
     <!-- ========== Dify 式侧弹配置面板（画布保留可见，点选即切换内容） ========== -->
-    <el-drawer v-model="drawerOpen" :title="drawerTitle" direction="rtl" :size="'min(420px, 94vw)'" :modal="false" class="biz-drawer">
+    <el-drawer v-model="drawerOpen" :title="drawerTitle" direction="rtl" :size="'min(420px, 94vw)'" :modal="false"
+      :trap-focus="false" class="biz-drawer" :style="drawerStyle">
+      <!-- 多选面板：批量对齐/复制/删除 -->
+      <template v-if="selection?.kind === 'multi'">
+        <div class="multi-summary">
+          <div class="multi-count">
+            已选择 {{ selectedNodes.length }} 个节点<template v-if="selectedEdges.length">、{{ selectedEdges.length }} 条依赖边</template>
+          </div>
+          <p class="drawer-tip">Shift 点击加选；Shift 拖空白框选；拖任一选中节点可整体移动。</p>
+        </div>
+        <el-form label-width="90px" label-position="left">
+          <el-form-item v-if="selectedNodes.length >= 2" label="对齐">
+            <div class="align-actions">
+              <el-button size="small" @click="alignNodes('left')">左对齐</el-button>
+              <el-button size="small" @click="alignNodes('top')">顶对齐</el-button>
+              <el-button size="small" :disabled="selectedNodes.length < 3" @click="alignNodes('hspace')">水平等距</el-button>
+              <el-button size="small" :disabled="selectedNodes.length < 3" @click="alignNodes('vspace')">垂直等距</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="操作">
+            <div class="align-actions">
+              <el-button size="small" @click="copySelection()">复制</el-button>
+              <el-button size="small" :disabled="!clipboard" @click="pasteClipboard()">粘贴</el-button>
+              <el-button size="small" type="danger" plain @click="deleteSelection()">删除所选</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="快捷">
+            <span class="drawer-tip">Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销、Shift+Ctrl+Z 重做</span>
+          </el-form-item>
+        </el-form>
+      </template>
+
       <!-- 节点配置 -->
-      <template v-if="selectedNode">
+      <template v-else-if="selectedNode">
         <el-form label-width="90px" label-position="left">
           <el-form-item label="节点类型">
             <el-tag size="small" :type="selectedNode.node_type === 'device' ? 'primary' : 'success'">
@@ -234,6 +373,15 @@
             </el-collapse>
           </template>
 
+          <el-form-item v-if="nodes.length > 1" label="建立依赖">
+            <div class="link-quick">
+              <el-select v-model="linkTargetPick" filterable placeholder="选择被依赖节点" style="flex:1">
+                <el-option v-for="n in otherNodes(selectedNode)" :key="n.id" :label="n.name" :value="n.id" />
+              </el-select>
+              <el-button size="small" :disabled="linkTargetPick == null" @click="addDependencyFromDrawer(selectedNode!)">添加依赖</el-button>
+            </div>
+            <div class="drawer-tip">手柄拖线的键盘替代入口：source（当前节点）依赖所选目标</div>
+          </el-form-item>
           <el-form-item label="根节点">
             <el-switch :model-value="rootIds.includes(selectedNode.id)"
               @change="(v: boolean) => toggleRoot(selectedNode!.id, v)" />
@@ -314,7 +462,7 @@
                 @click="selectedEdge!.item_links.push({ source_key: '', target_key: '' }); dirty = true">
                 + 添加关联
               </el-button>
-              <div class="drawer-tip item-links-tip">{{ selectedEdge.item_links.length ? '仅关联的监控项之间传播故障；两端 key 需与节点监控项匹配' : '未配置：按节点级整体关联，任一监控项故障即沿边传播' }}</div>
+              <div class="drawer-tip item-links-tip">{{ selectedEdge.item_links.length ? '仅关联的监控项之间传播故障；两端 key 需与节点监控项匹配，不匹配时保存将被拒绝' : '未配置：按节点级整体关联，任一监控项故障即沿边传播' }}</div>
             </div>
           </el-form-item>
           <el-form-item>
@@ -373,7 +521,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI, templateAPI } from '@/api'
@@ -384,6 +533,17 @@ import type {
 
 const NODE_W = 160
 const NODE_H = 64
+const GRID = 20
+const MIN_SCALE = 0.25
+const MAX_SCALE = 2.5
+const DRAWER_MAX_W = 420
+const EDGE_ANIMATION_LIMIT = 200
+const HISTORY_LIMIT = 50
+const MINIMAP_W = 180
+const MINIMAP_H = 110
+
+const route = useRoute()
+const router = useRouter()
 
 /** 四边连接点：手柄位置（节点局部坐标）与外法线（曲线控制点/箭头朝向用） */
 const SIDES = ['top', 'right', 'bottom', 'left'] as const
@@ -436,7 +596,31 @@ function sevTextColor(s: BizSeverity) {
   return 'var(--c-text-muted)'
 }
 function typeLabel(t: string) { return CHECK_TYPES[t] || t }
-function trunc(s: string, n: number) { return s.length > n ? s.slice(0, n) + '…' : s }
+
+/** 文本显示宽度：ASCII 按 1、中文/全角按 2，用于按实际宽度截断节点文本 */
+function charUnits(ch: string) {
+  const cp = ch.codePointAt(0) || 0
+  return cp > 0xff ? 2 : 1
+}
+function textUnits(s: string) {
+  let n = 0
+  for (const ch of s) n += charUnits(ch)
+  return n
+}
+function fitWidth(s: string, maxUnits: number) {
+  if (maxUnits <= 0) return ''
+  if (textUnits(s) <= maxUnits) return s
+  let units = 0
+  let out = ''
+  const limit = maxUnits - charUnits('…')
+  for (const ch of s) {
+    const w = charUnits(ch)
+    if (units + w > limit) break
+    units += w
+    out += ch
+  }
+  return out + '…'
+}
 
 // ==================== 链列表 ====================
 const mode = ref<'list' | 'canvas'>('list')
@@ -451,6 +635,13 @@ async function loadChains() {
 
 function blameName(c: BizChainListItem) {
   return c.blame_node_name || `#${c.status.blame_node_id}`
+}
+
+function confirmDiscard(message = '有未保存的修改，离开将丢弃。确定离开？') {
+  if (!dirty.value || mode.value !== 'canvas') return Promise.resolve(true)
+  return ElMessageBox.confirm(message, '未保存', { type: 'warning' })
+    .then(() => true)
+    .catch(() => false)
 }
 
 const createVisible = ref(false)
@@ -496,6 +687,10 @@ const canvasLoading = ref(false)
 const statusLoading = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
+const canvasError = ref('')
+const statusError = ref('')
+const saveError = ref('')
+const saveConflict = ref(false)
 let tempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -513,20 +708,47 @@ async function loadRefData() {
   } catch { /* 拦截器已提示 */ }
 }
 
+function cloneNode(n: BizNode): BizNode {
+  return {
+    ...n,
+    template_ids: [...(n.template_ids || [])],
+    checks: (n.checks || []).map(c => ({ ...c })),
+    app_items: (n.app_items || []).map(i => ({ ...i })),
+    state: { ...n.state, blame_path: [...(n.state.blame_path || [])] },
+  }
+}
+
+function cloneEdge(e: BizEdge): BizEdge {
+  return {
+    ...e,
+    item_links: (e.item_links || []).map(l => ({ ...l })),
+    style: e.style ? { ...e.style } : (e.style ?? null),
+  }
+}
+
 function cloneCanvas(d: BizChainDetail) {
   detail.value = d
-  nodes.value = d.nodes.map(n => ({ ...n, template_ids: [...(n.template_ids || [])], checks: (n.checks || []).map(c => ({ ...c })), app_items: (n.app_items || []).map(i => ({ ...i })), state: { ...n.state, blame_path: [...(n.state.blame_path || [])] } }))
-  edges.value = d.edges.map(e => ({ ...e, item_links: (e.item_links || []).map(l => ({ ...l })) }))
+  nodes.value = d.nodes.map(cloneNode)
+  edges.value = d.edges.map(cloneEdge)
   rootIds.value = [...(d.root_node_ids || [])]
   chainStatus.value = d.status
   tempId = -1
   dirty.value = false
-  selection.value = null
+  canvasError.value = ''
+  statusError.value = ''
+  saveError.value = ''
+  saveConflict.value = false
+  clearSelection()
+  resetHistory()
 }
 
 let openSeq = 0
 
 function resetCanvas() {
+  cancelDrag()
+  cancelLink()
+  cancelPan()
+  spaceDown.value = false
   detail.value = null
   nodes.value = []
   edges.value = []
@@ -534,31 +756,41 @@ function resetCanvas() {
   chainStatus.value = { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
   tempId = -1
   dirty.value = false
-  selection.value = null
+  canvasError.value = ''
+  statusError.value = ''
+  saveError.value = ''
+  saveConflict.value = false
+  clearSelection()
+  resetHistoryEmpty()
   statusLoading.value = false
+  view.tx = 0
+  view.ty = 0
+  view.scale = 1
 }
 
-async function openCanvas(id: number) {
+async function openCanvas(id: number, opts: { fromRoute?: boolean } = {}) {
   const seq = ++openSeq
   stopPoll()
   chainId.value = id
   mode.value = 'canvas'
   canvasLoading.value = true
   resetCanvas()
+  if (!opts.fromRoute && String(route.params.id ?? '') !== String(id)) {
+    void router.push({ name: 'Business', params: { id: String(id) } })
+  }
   try {
     const [, d] = await Promise.all([loadRefData(), bizAPI.get(id)])
     if (seq !== openSeq) return
     cloneCanvas(d)
+    await nextTick()
+    if (seq !== openSeq) return
+    measureCanvas()
+    fitView()
     pollTimer = setInterval(() => {
-      if (mode.value === 'canvas' && !saving.value && !dirty.value) refreshStatus(true)
+      if (mode.value === 'canvas' && !saving.value && !dirty.value && !document.hidden) refreshStatus(true)
     }, 30000)
-  } catch { /* 拦截器已提示 */
-    if (seq === openSeq) {
-      mode.value = 'list'
-      chainId.value = null
-      detail.value = null
-      loadChains()
-    }
+  } catch (err) {
+    if (seq === openSeq) canvasError.value = apiErrorInfo(err).detail || '加载业务链失败'
   } finally {
     if (seq === openSeq) canvasLoading.value = false
   }
@@ -569,11 +801,7 @@ function stopPoll() {
 }
 
 async function backToList() {
-  if (dirty.value) {
-    try {
-      await ElMessageBox.confirm('有未保存的修改，离开将丢弃。确定返回？', '未保存', { type: 'warning' })
-    } catch { return }
-  }
+  if (!(await confirmDiscard('有未保存的修改，离开将丢弃。确定返回？'))) return
   openSeq++
   stopPoll()
   mode.value = 'list'
@@ -581,20 +809,321 @@ async function backToList() {
   detail.value = null
   resetCanvas()
   loadChains()
+  if (route.params.id != null && route.params.id !== '') void router.replace({ name: 'Business' })
 }
 
-const canvasW = computed(() => Math.max(1000, ...nodes.value.map(n => n.pos_x + NODE_W + 120)))
-const canvasH = computed(() => Math.max(520, ...nodes.value.map(n => n.pos_y + NODE_H + 120)))
+// ==================== 视口（缩放/平移/适应画布） ====================
+const wrapEl = ref<HTMLDivElement | null>(null)
+const viewW = ref(1000)
+const viewH = ref(600)
+const view = reactive({ tx: 0, ty: 0, scale: 1 })
+const canvasTop = ref(0)
+let resizeObs: ResizeObserver | null = null
+
+/** 侧抽屉从画布顶部开始，避免遮住页面标题栏操作按钮与提示条 */
+const drawerStyle = computed(() => {
+  const top = Math.max(0, canvasTop.value)
+  return { top: `${top}px`, bottom: 'auto', height: `calc(100% - ${top}px)` }
+})
+
+function measureCanvas() {
+  const el = wrapEl.value
+  if (!el) return
+  viewW.value = Math.max(320, el.clientWidth)
+  viewH.value = Math.max(240, el.clientHeight)
+  canvasTop.value = Math.max(0, Math.round(el.getBoundingClientRect().top))
+}
+
+watch(wrapEl, el => {
+  resizeObs?.disconnect()
+  resizeObs = null
+  if (!el) return
+  measureCanvas()
+  resizeObs = new ResizeObserver(measureCanvas)
+  resizeObs.observe(el)
+})
+
+function clampScale(s: number) {
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, s))
+}
+
+function zoomAt(sx: number, sy: number, factor: number) {
+  const next = clampScale(view.scale * factor)
+  if (next === view.scale) return
+  const wx = (sx - view.tx) / view.scale
+  const wy = (sy - view.ty) / view.scale
+  view.tx = sx - wx * next
+  view.ty = sy - wy * next
+  view.scale = next
+}
+
+function onWheel(ev: WheelEvent) {
+  if (!detail.value) return
+  measureCanvas()
+  const rect = svgEl.value?.getBoundingClientRect()
+  if (!rect) return
+  const sx = ev.clientX - rect.left
+  const sy = ev.clientY - rect.top
+  zoomAt(sx, sy, Math.exp(-ev.deltaY * 0.0015))
+}
+
+function zoomBy(factor: number) {
+  zoomAt(viewW.value / 2, viewH.value / 2, factor)
+}
+
+function resetZoom() {
+  zoomAt(viewW.value / 2, viewH.value / 2, 1 / view.scale)
+}
+
+function drawerReserveWidth() {
+  if (!selection.value || mode.value !== 'canvas' || !detail.value) return 0
+  return Math.min(DRAWER_MAX_W, viewW.value * 0.94)
+}
+
+function fitNodes(list: BizNode[], maxScale = 1) {
+  measureCanvas()
+  if (!list.length) {
+    view.tx = 0
+    view.ty = 0
+    view.scale = 1
+    return
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const n of list) {
+    minX = Math.min(minX, n.pos_x)
+    minY = Math.min(minY, n.pos_y)
+    maxX = Math.max(maxX, n.pos_x + NODE_W)
+    maxY = Math.max(maxY, n.pos_y + NODE_H)
+  }
+  const pad = 60
+  const reserve = drawerReserveWidth()
+  const availW = Math.max(pad * 2 + 1, viewW.value - reserve)
+  const availH = viewH.value
+  const bw = Math.max(1, maxX - minX)
+  const bh = Math.max(1, maxY - minY)
+  const scale = clampScale(Math.min((availW - pad * 2) / bw, (availH - pad * 2) / bh, maxScale))
+  view.scale = scale
+  view.tx = pad + (availW - pad * 2 - bw * scale) / 2 - minX * scale
+  view.ty = (availH - bh * scale) / 2 - minY * scale
+}
+
+function fitView() {
+  fitNodes(nodes.value)
+}
+
+function ensureBoundsVisible(minX: number, minY: number, maxX: number, maxY: number, reserveRight = drawerReserveWidth()) {
+  const pad = 48
+  const maxRight = Math.max(pad + NODE_W * view.scale, viewW.value - pad - reserveRight)
+  const x1 = minX * view.scale + view.tx
+  const y1 = minY * view.scale + view.ty
+  const x2 = maxX * view.scale + view.tx
+  const y2 = maxY * view.scale + view.ty
+  if (x1 < pad) view.tx += pad - x1
+  else if (x2 > maxRight) view.tx -= x2 - maxRight
+  if (y1 < pad) view.ty += pad - y1
+  else if (y2 > viewH.value - pad) view.ty -= y2 - (viewH.value - pad)
+}
+
+function ensureNodeVisible(n: BizNode, reserveRight = drawerReserveWidth()) {
+  ensureBoundsVisible(n.pos_x, n.pos_y, n.pos_x + NODE_W, n.pos_y + NODE_H, reserveRight)
+}
+
+function ensureSelectionVisible() {
+  if (!selection.value || !detail.value || mode.value !== 'canvas') return
+  const picked = nodes.value.filter(n => selectedNodes.value.includes(n.id))
+  if (picked.length === 1) {
+    ensureNodeVisible(picked[0])
+    return
+  }
+  if (picked.length > 1) {
+    ensureBoundsVisible(
+      Math.min(...picked.map(n => n.pos_x)), Math.min(...picked.map(n => n.pos_y)),
+      Math.max(...picked.map(n => n.pos_x)) + NODE_W, Math.max(...picked.map(n => n.pos_y)) + NODE_H,
+    )
+    return
+  }
+  const e = selectedEdge.value
+  if (e) {
+    const s = nodes.value.find(n => n.id === e.source_id)
+    const t = nodes.value.find(n => n.id === e.target_id)
+    if (!s || !t) return
+    ensureBoundsVisible(
+      Math.min(s.pos_x, t.pos_x), Math.min(s.pos_y, t.pos_y),
+      Math.max(s.pos_x, t.pos_x) + NODE_W, Math.max(s.pos_y, t.pos_y) + NODE_H,
+    )
+  }
+}
+
+function focusBlamePath() {
+  const path = chainStatus.value.blame_path || []
+  if (!path.length) return
+  const wanted = new Set(path)
+  const list = nodes.value.filter(n => wanted.has(n.id))
+  if (!list.length) return
+  fitNodes(list, 1.2)
+}
+
+// ==================== 键盘（空格平移 / Esc / Delete / 方向键） ====================
+function isTypingTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+function isDrawerControlTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false
+  if (!target.closest('.biz-drawer')) return false
+  return !!target.closest('button, a, input, textarea, select, .el-select, .el-color-picker, .el-input-number, .el-radio-group, .el-switch')
+}
+
+async function deleteSelection() {
+  if (!detail.value) return
+  const pickedNodes = nodes.value.filter(n => selectedNodes.value.includes(n.id))
+  const pickedEdges = edges.value.filter(e => selectedEdges.value.includes(e.id))
+  if (!pickedNodes.length && !pickedEdges.length) return
+  if (pickedNodes.length === 1 && !pickedEdges.length && !selectedEdges.value.length) {
+    const n = pickedNodes[0]
+    try {
+      await ElMessageBox.confirm(`删除节点「${n.name}」？与其相连的依赖边将一并删除。`, '删除节点', { type: 'warning' })
+    } catch { return }
+    removeNode(n)
+    return
+  }
+  if (!pickedNodes.length && pickedEdges.length === 1) {
+    const e = pickedEdges[0]
+    try {
+      await ElMessageBox.confirm(`删除依赖边「${nodeName(e.source_id)} → ${nodeName(e.target_id)}」？`, '删除边', { type: 'warning' })
+    } catch { return }
+    removeEdge(e)
+    return
+  }
+  const nodeIds = new Set(pickedNodes.map(n => n.id))
+  const affectedEdges = new Set(pickedEdges.map(e => e.id))
+  for (const e of edges.value) {
+    if (nodeIds.has(e.source_id) || nodeIds.has(e.target_id)) affectedEdges.add(e.id)
+  }
+  const parts: string[] = []
+  if (pickedNodes.length) parts.push(`${pickedNodes.length} 个节点`)
+  if (affectedEdges.size) parts.push(`${affectedEdges.size} 条依赖边`)
+  try {
+    await ElMessageBox.confirm(`删除选中的 ${parts.join('、')}？与所选节点相连的依赖边将一并删除。`, '批量删除', { type: 'warning' })
+  } catch { return }
+  nodes.value = nodes.value.filter(n => !nodeIds.has(n.id))
+  edges.value = edges.value.filter(e => !affectedEdges.has(e.id))
+  rootIds.value = rootIds.value.filter(id => !nodeIds.has(id))
+  clearSelection()
+  dirty.value = true
+  commitHistory()
+}
+
+function nudgeSelection(dx: number, dy: number) {
+  const picked = nodes.value.filter(n => selectedNodes.value.includes(n.id))
+  if (!picked.length) return false
+  const minX = Math.min(...picked.map(n => n.pos_x))
+  const minY = Math.min(...picked.map(n => n.pos_y))
+  const ax = Math.max(dx, -minX)
+  const ay = Math.max(dy, -minY)
+  for (const n of picked) {
+    n.pos_x = Math.round(n.pos_x + ax)
+    n.pos_y = Math.round(n.pos_y + ay)
+  }
+  dirty.value = true
+  commitHistory('nudge')
+  ensureSelectionVisible()
+  return true
+}
+
+function onKeyDown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && mode.value === 'canvas') {
+    if (marquee.value) cancelMarquee()
+    else if (dragging.value) cancelDrag()
+    else if (linking.value) cancelLink()
+    else if (panning.value) cancelPan()
+    else if (selection.value) clearSelection()
+    return
+  }
+  if (isTypingTarget(ev.target) || isDrawerControlTarget(ev.target)) return
+  const mod = ev.metaKey || ev.ctrlKey
+  if (mod && mode.value === 'canvas' && detail.value) {
+    const key = ev.key.toLowerCase()
+    if (key === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return }
+    if (key === 'y') { ev.preventDefault(); redo(); return }
+    if (key === 'c') { if (selectedNodes.value.length || selectedEdges.value.length) { ev.preventDefault(); copySelection() } return }
+    if (key === 'v') { if (clipboard.value) { ev.preventDefault(); pasteClipboard() } return }
+    if (key === 'a') { ev.preventDefault(); selectAllNodes(); return }
+  }
+  if ((ev.code === 'Space' || ev.key === ' ') && mode.value === 'canvas' && detail.value) {
+    spaceDown.value = true
+    ev.preventDefault()
+    return
+  }
+  if (mode.value !== 'canvas' || !detail.value || dragging.value || linking.value || panning.value || marquee.value) return
+  if (ev.key === 'Delete' || ev.key === 'Backspace') {
+    if (selection.value) {
+      ev.preventDefault()
+      void deleteSelection()
+    }
+    return
+  }
+  if (selectedNodes.value.length) {
+    const step = ev.shiftKey ? (snapGrid.value ? GRID / 4 : 1) : (snapGrid.value ? GRID : 5)
+    let dx = 0, dy = 0
+    if (ev.key === 'ArrowLeft') dx = -step
+    else if (ev.key === 'ArrowRight') dx = step
+    else if (ev.key === 'ArrowUp') dy = -step
+    else if (ev.key === 'ArrowDown') dy = step
+    if (dx || dy) {
+      if (nudgeSelection(dx, dy)) ev.preventDefault()
+    }
+  }
+}
+
+function onKeyUp(ev: KeyboardEvent) {
+  if (ev.code === 'Space' || ev.key === ' ') spaceDown.value = false
+}
+
+function onWindowBlur() {
+  spaceDown.value = false
+  if (marquee.value) cancelMarquee()
+  if (dragging.value) cancelDrag()
+  if (linking.value) cancelLink()
+  if (panning.value) cancelPan()
+}
 
 const blameNodeName = computed(() => {
   if (chainStatus.value.blame_node_id == null) return ''
   return nodes.value.find(n => n.id === chainStatus.value.blame_node_id)?.name || ''
 })
 
-function nodeSub(n: BizNode) {
-  if (n.node_type === 'device') return trunc(n.host_name || (n.host_id != null ? `主机 #${n.host_id}` : '未绑定主机'), 11)
+function nodeSubFull(n: BizNode) {
+  if (n.node_type === 'device') {
+    return `主机：${n.host_name || (n.host_id != null ? `主机 #${n.host_id}` : '未绑定主机')}`
+  }
   const items = (n.app_items || []).length
-  return items ? `${items} 项监控` : `${(n.checks || []).length} 项检查`
+  const checks = (n.checks || []).length
+  if (items) return `监控项：${items} 项`
+  return checks ? `检查项：${checks} 项` : '监控项：0 项'
+}
+
+function nodeSub(n: BizNode) {
+  const reserve = rootIds.value.includes(n.id) ? 26 : 0
+  const px = NODE_W - 28 - 12 - reserve
+  return fitWidth(nodeSubFull(n).replace(/^(主机|监控项|检查项)：/, ''), Math.max(4, Math.floor(px / 6.2)))
+}
+
+function nodeNameText(n: BizNode) {
+  const reserve = n.state.score != null ? 38 : 0
+  const px = NODE_W - 28 - 12 - reserve
+  return fitWidth(n.name, Math.max(4, Math.floor(px / 6.5)))
+}
+
+function nodeStateLabel(n: BizNode) {
+  const score = n.state.score != null ? `（${Math.round(n.state.score)} 分）` : ''
+  return `${sevText(n.state.final)}${score}`
+}
+
+function nodeTooltip(n: BizNode) {
+  return `${n.name}\n状态：${nodeStateLabel(n)}\n${nodeSubFull(n)}`
 }
 
 function nodeName(id: number) {
@@ -602,21 +1131,272 @@ function nodeName(id: number) {
 }
 
 // ==================== 选择与抽屉 ====================
-const selection = ref<{ kind: 'node' | 'edge' | 'chain'; id: number } | null>(null)
+type CanvasSelection = { kind: 'node' | 'edge' | 'chain'; id: number } | { kind: 'multi' }
+
+const selectedNodes = ref<number[]>([])
+const selectedEdges = ref<number[]>([])
+const chainSelected = ref(false)
+
+const selection = computed<CanvasSelection | null>(() => {
+  if (chainSelected.value) return { kind: 'chain', id: chainId.value ?? 0 }
+  if (!selectedNodes.value.length && !selectedEdges.value.length) return null
+  if (selectedNodes.value.length === 1 && !selectedEdges.value.length) return { kind: 'node', id: selectedNodes.value[0] }
+  if (selectedEdges.value.length === 1 && !selectedNodes.value.length) return { kind: 'edge', id: selectedEdges.value[0] }
+  return { kind: 'multi' }
+})
 const drawerOpen = computed({
   get: () => selection.value !== null,
-  set: (v: boolean) => { if (!v) selection.value = null },
+  set: (v: boolean) => { if (!v) clearSelection() },
 })
-const selectedNode = computed(() => selection.value?.kind === 'node' ? nodes.value.find(n => n.id === selection.value!.id) || null : null)
-const selectedEdge = computed(() => selection.value?.kind === 'edge' ? edges.value.find(e => e.id === selection.value!.id) || null : null)
+const selectedNode = computed(() => {
+  if (selectedNodes.value.length !== 1 || selectedEdges.value.length || chainSelected.value) return null
+  return nodes.value.find(n => n.id === selectedNodes.value[0]) || null
+})
+const selectedEdge = computed(() => {
+  if (selectedEdges.value.length !== 1 || selectedNodes.value.length || chainSelected.value) return null
+  return edges.value.find(e => e.id === selectedEdges.value[0]) || null
+})
 const drawerTitle = computed(() => {
+  if (selection.value?.kind === 'multi') return `多选（${selectedNodes.value.length + selectedEdges.value.length} 项）`
   if (selection.value?.kind === 'node') return selectedNode.value?.node_type === 'device' ? '设备节点配置' : '应用节点配置'
   if (selection.value?.kind === 'edge') return '依赖边配置'
   return '链设置'
 })
-function isNodeSelected(n: BizNode) { return selection.value?.kind === 'node' && selection.value.id === n.id }
-function isEdgeSelected(e: BizEdge) { return selection.value?.kind === 'edge' && selection.value.id === e.id }
-function selectEdge(e: BizEdge) { selection.value = { kind: 'edge', id: e.id } }
+function isNodeSelected(n: BizNode) { return selectedNodes.value.includes(n.id) }
+function isEdgeSelected(e: BizEdge) { return selectedEdges.value.includes(e.id) }
+
+function clearSelection() {
+  selectedNodes.value = []
+  selectedEdges.value = []
+  chainSelected.value = false
+}
+
+function selectSingleNode(id: number) {
+  selectedEdges.value = []
+  chainSelected.value = false
+  selectedNodes.value = [id]
+}
+
+function selectChain() {
+  selectedNodes.value = []
+  selectedEdges.value = []
+  chainSelected.value = true
+}
+
+function selectEdge(e: BizEdge) {
+  if (selectedEdges.value.includes(e.id) && selectedEdges.value.length === 1 && !selectedNodes.value.length) return
+  selectedNodes.value = []
+  chainSelected.value = false
+  selectedEdges.value = [e.id]
+}
+
+function toggleNodeSelection(id: number) {
+  chainSelected.value = false
+  selectedEdges.value = []
+  if (selectedNodes.value.includes(id)) {
+    selectedNodes.value = selectedNodes.value.filter(x => x !== id)
+  } else {
+    selectedNodes.value = [...selectedNodes.value, id]
+  }
+}
+
+function selectAllNodes() {
+  chainSelected.value = false
+  selectedEdges.value = []
+  selectedNodes.value = nodes.value.map(n => n.id)
+}
+
+const linkTargetPick = ref<number | null>(null)
+watch(() => selectedNode.value?.id, () => { linkTargetPick.value = null })
+
+function otherNodes(n: BizNode) {
+  return nodes.value.filter(x => x.id !== n.id)
+}
+
+function addDependencyFromDrawer(n: BizNode) {
+  const target = nodes.value.find(x => x.id === linkTargetPick.value)
+  if (!target) return
+  const [ss, ts] = autoSides(n, target)
+  if (tryAddEdge(n.id, target.id, ss, ts)) linkTargetPick.value = null
+}
+
+// ==================== 撤销 / 重做（画布快照） ====================
+interface CanvasSnapshot {
+  nodes: BizNode[]
+  edges: BizEdge[]
+  rootIds: number[]
+  name: string
+  description: string
+  critical: boolean
+  sort_order: number
+}
+
+const history = ref<CanvasSnapshot[]>([])
+const historyIndex = ref(0)
+const canUndo = computed(() => historyIndex.value > 0)
+const canRedo = computed(() => historyIndex.value < history.value.length - 1)
+let historyTimer: ReturnType<typeof setTimeout> | null = null
+let lastHistoryKey = ''
+let lastHistoryAt = 0
+
+function takeSnapshot(): CanvasSnapshot {
+  return {
+    nodes: nodes.value.map(cloneNode),
+    edges: edges.value.map(cloneEdge),
+    rootIds: [...rootIds.value],
+    name: detail.value?.name ?? '',
+    description: detail.value?.description ?? '',
+    critical: detail.value?.critical ?? false,
+    sort_order: detail.value?.sort_order ?? 0,
+  }
+}
+
+function resetHistoryEmpty() {
+  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
+  history.value = []
+  historyIndex.value = 0
+  lastHistoryKey = ''
+  lastHistoryAt = 0
+}
+
+function resetHistory() {
+  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
+  history.value = [takeSnapshot()]
+  historyIndex.value = 0
+  lastHistoryKey = ''
+  lastHistoryAt = 0
+}
+
+function commitHistory(key = '') {
+  if (mode.value !== 'canvas' || !detail.value) return
+  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
+  const snap = takeSnapshot()
+  const serialized = JSON.stringify(snap)
+  const top = history.value[historyIndex.value]
+  if (top && JSON.stringify(top) === serialized) return
+  const now = Date.now()
+  if (key && key === lastHistoryKey && now - lastHistoryAt < 800 && historyIndex.value === history.value.length - 1) {
+    history.value[historyIndex.value] = snap
+    lastHistoryAt = now
+    return
+  }
+  const next = history.value.slice(0, historyIndex.value + 1)
+  next.push(snap)
+  if (next.length > HISTORY_LIMIT) next.shift()
+  history.value = next
+  historyIndex.value = next.length - 1
+  lastHistoryKey = key
+  lastHistoryAt = now
+}
+
+function scheduleHistoryCommit(key = 'edit') {
+  if (mode.value !== 'canvas' || !detail.value) return
+  if (historyTimer) clearTimeout(historyTimer)
+  historyTimer = setTimeout(() => {
+    historyTimer = null
+    commitHistory(key)
+  }, 350)
+}
+
+function applySnapshot(snap: CanvasSnapshot) {
+  nodes.value = snap.nodes.map(cloneNode)
+  edges.value = snap.edges.map(cloneEdge)
+  rootIds.value = [...snap.rootIds]
+  if (detail.value) {
+    detail.value.name = snap.name
+    detail.value.description = snap.description
+    detail.value.critical = snap.critical
+    detail.value.sort_order = snap.sort_order
+  }
+  selectedNodes.value = selectedNodes.value.filter(id => nodes.value.some(n => n.id === id))
+  selectedEdges.value = selectedEdges.value.filter(id => edges.value.some(e => e.id === id))
+  chainSelected.value = chainSelected.value && !!detail.value
+  dirty.value = true
+}
+
+function undo() {
+  if (mode.value !== 'canvas' || !detail.value) return
+  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null; commitHistory() }
+  if (!canUndo.value) return
+  historyIndex.value--
+  lastHistoryKey = ''
+  applySnapshot(history.value[historyIndex.value])
+}
+
+function redo() {
+  if (mode.value !== 'canvas' || !detail.value) return
+  if (!canRedo.value) return
+  historyIndex.value++
+  lastHistoryKey = ''
+  applySnapshot(history.value[historyIndex.value])
+}
+
+/** 抽屉内属性编辑与零散变更：防抖记录，连续输入合并为一步撤销 */
+watch(
+  [nodes, edges, rootIds, () => detail.value?.name, () => detail.value?.description, () => detail.value?.critical, () => detail.value?.sort_order],
+  () => {
+    if (mode.value !== 'canvas' || !detail.value) return
+    if (dragging.value || linking.value || panning.value || marquee.value) return
+    scheduleHistoryCommit('edit')
+  },
+  { deep: true },
+)
+
+// ==================== 复制 / 粘贴 ====================
+const clipboard = ref<{ nodes: BizNode[]; edges: BizEdge[] } | null>(null)
+
+function copySelection() {
+  const ids = new Set(selectedNodes.value)
+  const copiedNodes = nodes.value.filter(n => ids.has(n.id)).map(cloneNode)
+  const copiedEdges = copiedNodes.length
+    ? edges.value.filter(e => ids.has(e.source_id) && ids.has(e.target_id)).map(cloneEdge)
+    : edges.value.filter(e => selectedEdges.value.includes(e.id)).map(cloneEdge)
+  if (!copiedNodes.length && !copiedEdges.length) return
+  clipboard.value = { nodes: copiedNodes, edges: copiedEdges }
+  ElMessage.success(`已复制 ${copiedNodes.length} 个节点${copiedEdges.length ? `、${copiedEdges.length} 条依赖边` : ''}`)
+}
+
+function pasteClipboard(offset = 60) {
+  const clip = clipboard.value
+  if (!clip || !detail.value || chainId.value == null) return
+  const idMap = new Map<number, number>()
+  const newNodes: BizNode[] = clip.nodes.map(src => {
+    const id = tempId--
+    idMap.set(src.id, id)
+    const n = cloneNode(src)
+    n.id = id
+    n.chain_id = chainId.value!
+    n.pos_x = src.pos_x + offset
+    n.pos_y = src.pos_y + offset
+    return n
+  })
+  const newEdges: BizEdge[] = []
+  const endpointsKnown = (id: number) => idMap.has(id) || nodes.value.some(n => n.id === id) || newNodes.some(n => n.id === id)
+  for (const src of clip.edges) {
+    const sid = idMap.get(src.source_id) ?? src.source_id
+    const tid = idMap.get(src.target_id) ?? src.target_id
+    if (sid === tid || !endpointsKnown(sid) || !endpointsKnown(tid)) continue
+    if (edges.value.some(e => e.source_id === sid && e.target_id === tid)) continue
+    if (newEdges.some(e => e.source_id === sid && e.target_id === tid)) continue
+    // 仅复制边（未复制节点）时避免粘出环
+    if (!newNodes.length && hasCycle({ source_id: sid, target_id: tid })) continue
+    const e = cloneEdge(src)
+    e.id = tempId--
+    e.chain_id = chainId.value!
+    e.source_id = sid
+    e.target_id = tid
+    newEdges.push(e)
+  }
+  if (!newNodes.length && !newEdges.length) return
+  nodes.value.push(...newNodes)
+  edges.value.push(...newEdges)
+  chainSelected.value = false
+  selectedNodes.value = newNodes.map(n => n.id)
+  selectedEdges.value = newNodes.length ? [] : newEdges.map(e => e.id)
+  dirty.value = true
+  commitHistory()
+  ensureSelectionVisible()
+}
 
 const boundTemplates = computed(() => {
   const n = selectedNode.value
@@ -689,9 +1469,9 @@ function nodeItemKeys(id: number): { key: string; label: string }[] {
   return out
 }
 
-/** 打开抽屉时按需拉取监控项清单：应用节点自身主机 + 边两端设备节点主机 */
+/** 打开抽屉时按需拉取监控项清单；选中切换后确保目标不被右侧抽屉遮挡 */
 watch(() => selection.value, sel => {
-  if (!sel) return
+  if (!sel || sel.kind === 'chain' || sel.kind === 'multi') return
   if (sel.kind === 'node') {
     const n = nodes.value.find(x => x.id === sel.id)
     if (n?.node_type === 'application') loadHostItems(n.host_id)
@@ -703,6 +1483,10 @@ watch(() => selection.value, sel => {
       if (n?.node_type === 'device') loadHostItems(n.host_id)
     }
   }
+  nextTick(() => {
+    if (mode.value !== 'canvas' || dragging.value || linking.value || panning.value || marquee.value) return
+    ensureSelectionVisible()
+  })
 }, { immediate: true })
 
 function toggleRoot(id: number, on: boolean) {
@@ -712,31 +1496,70 @@ function toggleRoot(id: number, on: boolean) {
 }
 
 // ==================== 节点/边增删 ====================
+/** 节点占位检测（含 24px 间距）与最近空闲网格位查找 */
+function spotOccupied(x: number, y: number) {
+  const pad = 24
+  return nodes.value.some(n =>
+    x < n.pos_x + NODE_W + pad && x + NODE_W + pad > n.pos_x &&
+    y < n.pos_y + NODE_H + pad && y + NODE_H + pad > n.pos_y)
+}
+
+function findFreeSpot() {
+  measureCanvas()
+  const cx = (viewW.value / 2 - view.tx) / view.scale - NODE_W / 2
+  const cy = (viewH.value / 2 - view.ty) / view.scale - NODE_H / 2
+  const baseX = Math.max(0, Math.round(cx / GRID) * GRID)
+  const baseY = Math.max(0, Math.round(cy / GRID) * GRID)
+  if (!spotOccupied(baseX, baseY)) return { x: baseX, y: baseY }
+  const stepX = NODE_W + 40
+  const stepY = NODE_H + 40
+  for (let r = 1; r <= 12; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue
+        const x = Math.max(0, Math.round((baseX + dx * stepX) / GRID) * GRID)
+        const y = Math.max(0, Math.round((baseY + dy * stepY) / GRID) * GRID)
+        if (!spotOccupied(x, y)) return { x, y }
+      }
+    }
+  }
+  const maxX = nodes.value.reduce((m, n) => Math.max(m, n.pos_x + NODE_W + 40), 60)
+  return { x: Math.round(maxX / GRID) * GRID, y: 60 }
+}
+
 function addNode(type: 'device' | 'application') {
   const idx = nodes.value.length
   const id = tempId--
+  const spot = findFreeSpot()
   nodes.value.push({
     id, chain_id: chainId.value!, name: type === 'device' ? `设备节点 ${idx + 1}` : `应用节点 ${idx + 1}`,
     node_type: type, host_id: null, host_name: '', template_ids: [], checks: [], app_items: [],
-    pos_x: 60 + (idx % 5) * 200, pos_y: 60 + Math.floor(idx / 5) * 120,
+    pos_x: spot.x, pos_y: spot.y,
     state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
   })
   dirty.value = true
-  selection.value = { kind: 'node', id }
+  selectSingleNode(id)
+  commitHistory()
+  ensureNodeVisible(nodes.value[nodes.value.length - 1])
 }
 
 function removeNode(n: BizNode) {
   nodes.value = nodes.value.filter(x => x.id !== n.id)
   edges.value = edges.value.filter(e => e.source_id !== n.id && e.target_id !== n.id)
   rootIds.value = rootIds.value.filter(x => x !== n.id)
-  selection.value = null
+  selectedNodes.value = selectedNodes.value.filter(id => id !== n.id)
+  selectedEdges.value = selectedEdges.value.filter(id => edges.value.some(e => e.id === id))
+  if (!selectedNodes.value.length && !selectedEdges.value.length) clearSelection()
   dirty.value = true
+  commitHistory()
 }
 
 function removeEdge(e: BizEdge) {
   edges.value = edges.value.filter(x => x.id !== e.id)
-  selection.value = null
+  selectedEdges.value = selectedEdges.value.filter(id => id !== e.id)
+  if (!selectedNodes.value.length && !selectedEdges.value.length) clearSelection()
   dirty.value = true
+  commitHistory()
 }
 
 /** 写入边线条样式：null/undefined/空串/'default' = 删除该项（回退语义默认） */
@@ -748,14 +1571,17 @@ function setEdgeStyle(key: keyof BizEdgeStyle, val: unknown) {
   else st[key] = val
   e.style = Object.keys(st).length ? (st as BizEdgeStyle) : null
   dirty.value = true
+  scheduleHistoryCommit('edge-style')
 }
 
 /** Kahn 拓扑环检测（与后端 detect_cycle 同口径）：返回是否有环 */
-function hasCycle(extra?: { source_id: number; target_id: number }): boolean {
+function hasCycle(extra?: { source_id: number; target_id: number }, excludeEdgeId?: number): boolean {
   const ids = nodes.value.map(n => n.id)
   const indeg = new Map<number, number>(ids.map(i => [i, 0]))
   const adj = new Map<number, number[]>(ids.map(i => [i, []]))
-  const all = extra ? [...edges.value, extra] : edges.value
+  const all: Array<{ source_id: number; target_id: number }> =
+    edges.value.filter(e => excludeEdgeId == null || e.id !== excludeEdgeId)
+  if (extra) all.push(extra)
   for (const e of all) {
     if (!indeg.has(e.source_id) || !indeg.has(e.target_id)) continue
     adj.get(e.target_id)!.push(e.source_id)
@@ -774,15 +1600,21 @@ function hasCycle(extra?: { source_id: number; target_id: number }): boolean {
   return seen !== ids.length
 }
 
-function tryAddEdge(sourceId: number, targetId: number, sourceSide: Side, targetSide: Side) {
-  if (sourceId === targetId) return
-  if (edges.value.some(e => e.source_id === sourceId && e.target_id === targetId)) {
-    ElMessage.info('该依赖边已存在')
-    return
+function validateLinkEndpoints(sourceId: number, targetId: number, excludeEdgeId?: number): string | null {
+  if (sourceId === targetId) return '节点不能依赖自身'
+  if (edges.value.some(e => e.id !== excludeEdgeId && e.source_id === sourceId && e.target_id === targetId)) {
+    return '该依赖边已存在'
   }
-  if (hasCycle({ source_id: sourceId, target_id: targetId })) {
-    ElMessage.warning('该连线会形成循环依赖，已阻止')
-    return
+  if (hasCycle({ source_id: sourceId, target_id: targetId }, excludeEdgeId)) return '该连线会形成循环依赖'
+  return null
+}
+
+function tryAddEdge(sourceId: number, targetId: number, sourceSide: Side, targetSide: Side): boolean {
+  const reason = validateLinkEndpoints(sourceId, targetId)
+  if (reason) {
+    if (reason.includes('循环')) ElMessage.warning(`${reason}，已阻止`)
+    else ElMessage.info(reason)
+    return false
   }
   const e: BizEdge = {
     id: tempId--, chain_id: chainId.value!, source_id: sourceId, target_id: targetId,
@@ -791,105 +1623,611 @@ function tryAddEdge(sourceId: number, targetId: number, sourceSide: Side, target
   edges.value.push(e)
   dirty.value = true
   selectEdge(e)
+  commitHistory()
+  return true
 }
 
-// ==================== 画布交互：拖拽 / 连线 ====================
+// ==================== 画布交互：视口平移 / 节点拖拽 / 连线 / 改接 ====================
 const svgEl = ref<SVGSVGElement | null>(null)
-const dragging = ref<{ id: number; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null)
-const linking = ref<{ sourceId: number; sourceSide: Side; x1: number; y1: number; x2: number; y2: number } | null>(null)
+const spaceDown = ref(false)
+const panning = ref<{
+  pointerId: number; startX: number; startY: number; origTx: number; origTy: number
+  moved: boolean; clearOnClick: boolean
+} | null>(null)
+const dragging = ref<{
+  id: number; pointerId: number; startX: number; startY: number; origX: number; origY: number
+  origins: Array<{ id: number; x: number; y: number }>
+  moved: boolean; dirtyBefore: boolean
+} | null>(null)
+
+type LinkMode = 'create' | 'rewire-source' | 'rewire-target'
+interface LinkTarget { nodeId: number; side: Side; valid: boolean; reason?: string }
+const linking = ref<{
+  pointerId: number; mode: LinkMode; edgeId?: number; sourceId?: number; sourceSide?: Side
+  fixedNodeId?: number; x1: number; y1: number; x2: number; y2: number
+} | null>(null)
+const linkTarget = ref<LinkTarget | null>(null)
 
 function svgPoint(ev: PointerEvent) {
   const el = svgEl.value
   if (!el) return { x: 0, y: 0 }
   const r = el.getBoundingClientRect()
-  return { x: ev.clientX - r.left, y: ev.clientY - r.top }
+  return {
+    x: (ev.clientX - r.left - view.tx) / view.scale,
+    y: (ev.clientY - r.top - view.ty) / view.scale,
+  }
+}
+
+// ─── 视口平移 ───
+function attachPanListeners() {
+  window.addEventListener('pointermove', onPanMove)
+  window.addEventListener('pointerup', onPanUp)
+  window.addEventListener('pointercancel', onPanCancel)
+  window.addEventListener('blur', onPanBlur)
+}
+
+function removePanListeners() {
+  window.removeEventListener('pointermove', onPanMove)
+  window.removeEventListener('pointerup', onPanUp)
+  window.removeEventListener('pointercancel', onPanCancel)
+  window.removeEventListener('blur', onPanBlur)
+}
+
+function beginPan(ev: PointerEvent, clearOnClick: boolean) {
+  if (panning.value || dragging.value || linking.value) return
+  ev.preventDefault()
+  measureCanvas()
+  panning.value = {
+    pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY,
+    origTx: view.tx, origTy: view.ty, moved: false, clearOnClick,
+  }
+  attachPanListeners()
+}
+
+function onCanvasPointerDown(ev: PointerEvent) {
+  if (!detail.value) return
+  const target = ev.target as Element | null
+  const onBg = !!target && (target === svgEl.value || target.classList.contains('canvas-bg'))
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || !onBg) return
+  if (ev.shiftKey && !ev.altKey) {
+    beginMarquee(ev)
+    return
+  }
+  beginPan(ev, true)
+}
+
+function onPanMove(ev: PointerEvent) {
+  const p = panning.value
+  if (!p || ev.pointerId !== p.pointerId) return
+  const dx = ev.clientX - p.startX
+  const dy = ev.clientY - p.startY
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) p.moved = true
+  if (!p.moved) return
+  view.tx = p.origTx + dx
+  view.ty = p.origTy + dy
+}
+
+function onPanUp(ev: PointerEvent) {
+  const p = panning.value
+  if (!p || ev.pointerId !== p.pointerId) return
+  removePanListeners()
+  panning.value = null
+  if (!p.moved && p.clearOnClick) clearSelection()
+}
+
+function onPanCancel(ev: PointerEvent) {
+  const p = panning.value
+  if (!p || ev.pointerId !== p.pointerId) return
+  cancelPan()
+}
+
+function onPanBlur() { cancelPan() }
+
+function cancelPan() {
+  const p = panning.value
+  removePanListeners()
+  if (p) {
+    view.tx = p.origTx
+    view.ty = p.origTy
+  }
+  panning.value = null
+}
+
+// ─── 节点拖拽 ───
+function attachDragListeners() {
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', onDragUp)
+  window.addEventListener('pointercancel', onDragCancel)
+  window.addEventListener('blur', onDragBlur)
+}
+
+function removeDragListeners() {
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragUp)
+  window.removeEventListener('pointercancel', onDragCancel)
+  window.removeEventListener('blur', onDragBlur)
 }
 
 function onNodePointerDown(n: BizNode, ev: PointerEvent) {
-  if (ev.button !== 0) return
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || panning.value || linking.value) return
   ev.preventDefault()
-  dragging.value = { id: n.id, startX: ev.clientX, startY: ev.clientY, origX: n.pos_x, origY: n.pos_y, moved: false }
-  window.addEventListener('pointermove', onDragMove)
-  window.addEventListener('pointerup', onDragUp)
+  if (ev.shiftKey) {
+    toggleNodeSelection(n.id)
+    return
+  }
+  // pointerdown 即切换选中，抽屉内容与正在拖拽的节点保持一致；阻止拖拽中自动避让视口造成跳动
+  if (!isNodeSelected(n)) selectSingleNode(n.id)
+  const origins = nodes.value
+    .filter(x => selectedNodes.value.includes(x.id))
+    .map(x => ({ id: x.id, x: x.pos_x, y: x.pos_y }))
+  if (!origins.some(o => o.id === n.id)) origins.push({ id: n.id, x: n.pos_x, y: n.pos_y })
+  dragging.value = {
+    id: n.id, pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY,
+    origX: n.pos_x, origY: n.pos_y, origins, moved: false, dirtyBefore: dirty.value,
+  }
+  attachDragListeners()
 }
 
 function onDragMove(ev: PointerEvent) {
   const d = dragging.value
-  if (!d) return
-  const dx = ev.clientX - d.startX
-  const dy = ev.clientY - d.startY
-  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) d.moved = true
+  if (!d || ev.pointerId !== d.pointerId) return
+  const screenDx = ev.clientX - d.startX
+  const screenDy = ev.clientY - d.startY
+  if (Math.abs(screenDx) > 3 || Math.abs(screenDy) > 3) d.moved = true
   if (!d.moved) return
-  const n = nodes.value.find(x => x.id === d.id)
-  if (!n) return
-  n.pos_x = Math.max(0, Math.round(d.origX + dx))
-  n.pos_y = Math.max(0, Math.round(d.origY + dy))
-  dirty.value = true
+  let dx = screenDx / view.scale
+  let dy = screenDy / view.scale
+  if (snapGrid.value && !ev.altKey) {
+    dx = Math.round((d.origX + dx) / GRID) * GRID - d.origX
+    dy = Math.round((d.origY + dy) / GRID) * GRID - d.origY
+  }
+  const minX = Math.min(...d.origins.map(o => o.x))
+  const minY = Math.min(...d.origins.map(o => o.y))
+  dx = Math.max(dx, -minX)
+  dy = Math.max(dy, -minY)
+  for (const o of d.origins) {
+    const node = nodes.value.find(x => x.id === o.id)
+    if (!node) continue
+    node.pos_x = Math.max(0, Math.round(o.x + dx))
+    node.pos_y = Math.max(0, Math.round(o.y + dy))
+  }
+  if (!dirty.value) dirty.value = true
 }
 
-function onDragUp() {
+function onDragUp(ev: PointerEvent) {
   const d = dragging.value
-  window.removeEventListener('pointermove', onDragMove)
-  window.removeEventListener('pointerup', onDragUp)
+  if (!d || ev.pointerId !== d.pointerId) return
+  removeDragListeners()
   dragging.value = null
-  if (d && !d.moved) selection.value = { kind: 'node', id: d.id }
+  if (!d.moved) {
+    selectSingleNode(d.id)
+  } else {
+    commitHistory('drag')
+  }
+  ensureSelectionVisible()
+}
+
+function onDragCancel(ev: PointerEvent) {
+  const d = dragging.value
+  if (!d || ev.pointerId !== d.pointerId) return
+  cancelDrag()
+}
+
+function onDragBlur() { cancelDrag() }
+
+function cancelDrag() {
+  const d = dragging.value
+  removeDragListeners()
+  if (d && d.moved) {
+    for (const o of d.origins) {
+      const n = nodes.value.find(x => x.id === o.id)
+      if (n) { n.pos_x = o.x; n.pos_y = o.y }
+    }
+    dirty.value = d.dirtyBefore
+  }
+  dragging.value = null
+  if (d && selectedNodes.value.includes(d.id)) ensureSelectionVisible()
+}
+
+// ─── 框选（Shift + 拖空白） ───
+const marquee = ref<{
+  pointerId: number; startX: number; startY: number; x: number; y: number; w: number; h: number; moved: boolean
+} | null>(null)
+
+function attachMarqueeListeners() {
+  window.addEventListener('pointermove', onMarqueeMove)
+  window.addEventListener('pointerup', onMarqueeUp)
+  window.addEventListener('pointercancel', onMarqueeCancel)
+  window.addEventListener('blur', onMarqueeBlur)
+}
+
+function removeMarqueeListeners() {
+  window.removeEventListener('pointermove', onMarqueeMove)
+  window.removeEventListener('pointerup', onMarqueeUp)
+  window.removeEventListener('pointercancel', onMarqueeCancel)
+  window.removeEventListener('blur', onMarqueeBlur)
+}
+
+function beginMarquee(ev: PointerEvent) {
+  if (marquee.value || panning.value || dragging.value || linking.value) return
+  ev.preventDefault()
+  measureCanvas()
+  const p = svgPoint(ev)
+  marquee.value = {
+    pointerId: ev.pointerId, startX: p.x, startY: p.y,
+    x: p.x, y: p.y, w: 0, h: 0, moved: false,
+  }
+  attachMarqueeListeners()
+}
+
+function onMarqueeMove(ev: PointerEvent) {
+  const m = marquee.value
+  if (!m || ev.pointerId !== m.pointerId) return
+  const p = svgPoint(ev)
+  const dx = p.x - m.startX
+  const dy = p.y - m.startY
+  if (Math.hypot(dx, dy) > 3 / view.scale) m.moved = true
+  if (!m.moved) return
+  m.x = Math.min(m.startX, p.x)
+  m.y = Math.min(m.startY, p.y)
+  m.w = Math.abs(dx)
+  m.h = Math.abs(dy)
+}
+
+function onMarqueeUp(ev: PointerEvent) {
+  const m = marquee.value
+  if (!m || ev.pointerId !== m.pointerId) return
+  removeMarqueeListeners()
+  marquee.value = null
+  if (!m.moved) return
+  const x2 = m.x + m.w
+  const y2 = m.y + m.h
+  const hitNodes = nodes.value.filter(n =>
+    n.pos_x < x2 && n.pos_x + NODE_W > m.x && n.pos_y < y2 && n.pos_y + NODE_H > m.y)
+  if (!hitNodes.length) { clearSelection(); return }
+  const hitIds = new Set(hitNodes.map(n => n.id))
+  const hitEdges = edges.value.filter(e => hitIds.has(e.source_id) && hitIds.has(e.target_id))
+  chainSelected.value = false
+  selectedNodes.value = hitNodes.map(n => n.id)
+  selectedEdges.value = hitEdges.map(e => e.id)
+}
+
+function onMarqueeCancel(ev: PointerEvent) {
+  const m = marquee.value
+  if (!m || ev.pointerId !== m.pointerId) return
+  cancelMarquee()
+}
+
+function onMarqueeBlur() { cancelMarquee() }
+
+function cancelMarquee() {
+  removeMarqueeListeners()
+  marquee.value = null
+}
+
+// ─── 网格 / 吸附 / 小地图 ───
+const showGrid = ref(true)
+const snapGrid = ref(true)
+const showMinimap = ref(true)
+
+function toggleGrid() { showGrid.value = !showGrid.value }
+function toggleSnap() { snapGrid.value = !snapGrid.value }
+function toggleMinimap() { showMinimap.value = !showMinimap.value }
+
+const minimapBounds = computed(() => {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  const add = (x: number, y: number, w: number, h: number) => {
+    minX = Math.min(minX, x); minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h)
+  }
+  for (const n of nodes.value) add(n.pos_x, n.pos_y, NODE_W, NODE_H)
+  add(-view.tx / view.scale, -view.ty / view.scale, viewW.value / view.scale, viewH.value / view.scale)
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 800, maxY: 500, w: 800, h: 500 }
+  const pad = 60
+  minX -= pad; minY -= pad; maxX += pad; maxY += pad
+  return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY }
+})
+const minimapViewBox = computed(() => {
+  const b = minimapBounds.value
+  return `${b.minX} ${b.minY} ${b.w} ${b.h}`
+})
+const minimapViewport = computed(() => ({
+  x: -view.tx / view.scale,
+  y: -view.ty / view.scale,
+  w: viewW.value / view.scale,
+  h: viewH.value / view.scale,
+}))
+
+function onMinimapPointerDown(ev: PointerEvent) {
+  ev.preventDefault()
+  const r = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  if (!r.width || !r.height) return
+  const b = minimapBounds.value
+  const fx = (ev.clientX - r.left) / r.width
+  const fy = (ev.clientY - r.top) / r.height
+  const wx = b.minX + fx * b.w
+  const wy = b.minY + fy * b.h
+  const availW = Math.max(200, viewW.value - drawerReserveWidth())
+  view.tx = availW / 2 - wx * view.scale
+  view.ty = viewH.value / 2 - wy * view.scale
+}
+
+// ─── 自动分层布局 / 对齐分布 ───
+function autoLayout() {
+  if (!detail.value || !nodes.value.length) return
+  if (hasCycle()) {
+    ElMessage.warning('依赖关系存在环，请先调整连线再整理布局')
+    return
+  }
+  const ids = nodes.value.map(n => n.id)
+  const indeg = new Map<number, number>(ids.map(id => [id, 0]))
+  const out = new Map<number, number[]>(ids.map(id => [id, []]))
+  for (const e of edges.value) {
+    if (!indeg.has(e.source_id) || !indeg.has(e.target_id)) continue
+    out.get(e.source_id)!.push(e.target_id)
+    indeg.set(e.target_id, (indeg.get(e.target_id) || 0) + 1)
+  }
+  const layer = new Map<number, number>(ids.map(id => [id, 0]))
+  const queue = ids.filter(id => indeg.get(id) === 0)
+  while (queue.length) {
+    const cur = queue.shift()!
+    for (const nxt of out.get(cur) || []) {
+      layer.set(nxt, Math.max(layer.get(nxt) || 0, (layer.get(cur) || 0) + 1))
+      indeg.set(nxt, (indeg.get(nxt) || 0) - 1)
+      if (indeg.get(nxt) === 0) queue.push(nxt)
+    }
+  }
+  const rows = new Map<number, number>()
+  const colGap = NODE_W + 80
+  const rowGap = NODE_H + 56
+  const sorted = [...nodes.value].sort((a, b) => a.pos_y - b.pos_y || a.pos_x - b.pos_x || a.id - b.id)
+  for (const n of sorted) {
+    const l = layer.get(n.id) || 0
+    const row = rows.get(l) || 0
+    rows.set(l, row + 1)
+    n.pos_x = 80 + l * colGap
+    n.pos_y = 80 + row * rowGap
+  }
+  dirty.value = true
+  commitHistory()
+  nextTick(() => fitView())
+}
+
+function alignNodes(action: 'left' | 'top' | 'hspace' | 'vspace') {
+  const picked = nodes.value.filter(n => selectedNodes.value.includes(n.id))
+  if (picked.length < 2) return
+  if (action === 'left') {
+    const minX = Math.min(...picked.map(n => n.pos_x))
+    for (const n of picked) n.pos_x = Math.max(0, minX)
+  } else if (action === 'top') {
+    const minY = Math.min(...picked.map(n => n.pos_y))
+    for (const n of picked) n.pos_y = Math.max(0, minY)
+  } else if (picked.length >= 3) {
+    if (action === 'hspace') {
+      picked.sort((a, b) => a.pos_x - b.pos_x || a.id - b.id)
+      const first = picked[0].pos_x
+      const last = picked[picked.length - 1].pos_x
+      const step = (last - first) / (picked.length - 1)
+      picked.forEach((n, i) => { n.pos_x = Math.max(0, Math.round((first + step * i) / GRID) * GRID) })
+    } else {
+      picked.sort((a, b) => a.pos_y - b.pos_y || a.id - b.id)
+      const first = picked[0].pos_y
+      const last = picked[picked.length - 1].pos_y
+      const step = (last - first) / (picked.length - 1)
+      picked.forEach((n, i) => { n.pos_y = Math.max(0, Math.round((first + step * i) / GRID) * GRID) })
+    }
+  } else {
+    return
+  }
+  dirty.value = true
+  commitHistory()
+  nextTick(() => ensureSelectionVisible())
+}
+
+// ─── 连线 / 改接端点 ───
+function isLinkTarget(n: BizNode) {
+  return linkTarget.value?.nodeId === n.id && linking.value !== null
+}
+
+function nodeAtPoint(p: { x: number; y: number }, radius: number) {
+  let best: BizNode | null = null
+  let bestD = radius
+  for (const n of nodes.value) {
+    const cx = Math.max(n.pos_x, Math.min(p.x, n.pos_x + NODE_W))
+    const cy = Math.max(n.pos_y, Math.min(p.y, n.pos_y + NODE_H))
+    const d = Math.hypot(p.x - cx, p.y - cy)
+    if (d <= bestD) { bestD = d; best = n }
+  }
+  return best
+}
+
+function nearestSide(n: BizNode, p: { x: number; y: number }): Side {
+  let best: Side = 'left'
+  let bestD = Infinity
+  for (const sd of SIDES) {
+    const pp = portPoint(n, sd)
+    const d2 = (pp.x - p.x) ** 2 + (pp.y - p.y) ** 2
+    if (d2 < bestD) { bestD = d2; best = sd }
+  }
+  return best
+}
+
+function updateLinkTarget(p: { x: number; y: number }) {
+  const l = linking.value
+  if (!l) { linkTarget.value = null; return }
+  const cand = nodeAtPoint(p, 18 / view.scale)
+  if (!cand) {
+    linkTarget.value = null
+    if (l.mode === 'rewire-source') { l.x1 = p.x; l.y1 = p.y }
+    else { l.x2 = p.x; l.y2 = p.y }
+    return
+  }
+  const side = nearestSide(cand, p)
+  let sourceId: number
+  let targetId: number
+  if (l.mode === 'create') {
+    sourceId = l.sourceId!
+    targetId = cand.id
+  } else if (l.mode === 'rewire-target') {
+    sourceId = l.fixedNodeId!
+    targetId = cand.id
+  } else {
+    sourceId = cand.id
+    targetId = l.fixedNodeId!
+  }
+  const reason = validateLinkEndpoints(sourceId, targetId, l.edgeId)
+  linkTarget.value = { nodeId: cand.id, side, valid: !reason, reason: reason || undefined }
+  const valid = !reason
+  if (l.mode === 'rewire-source') {
+    const pt = valid ? portPoint(cand, side) : p
+    l.x1 = pt.x
+    l.y1 = pt.y
+  } else {
+    const pt = valid ? portPoint(cand, side) : p
+    l.x2 = pt.x
+    l.y2 = pt.y
+  }
+}
+
+function attachLinkListeners() {
+  window.addEventListener('pointermove', onLinkMove)
+  window.addEventListener('pointerup', onLinkUp)
+  window.addEventListener('pointercancel', onLinkCancel)
+  window.addEventListener('blur', onLinkBlur)
+}
+
+function removeLinkListeners() {
+  window.removeEventListener('pointermove', onLinkMove)
+  window.removeEventListener('pointerup', onLinkUp)
+  window.removeEventListener('pointercancel', onLinkCancel)
+  window.removeEventListener('blur', onLinkBlur)
 }
 
 function startLink(n: BizNode, sd: Side, ev: PointerEvent) {
-  if (ev.button !== 0) return
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || panning.value || dragging.value) return
   ev.preventDefault()
   const p = svgPoint(ev)
   const port = portPoint(n, sd)
-  linking.value = { sourceId: n.id, sourceSide: sd, x1: port.x, y1: port.y, x2: p.x, y2: p.y }
-  window.addEventListener('pointermove', onLinkMove)
-  window.addEventListener('pointerup', onLinkUp)
+  linking.value = {
+    pointerId: ev.pointerId, mode: 'create', sourceId: n.id, sourceSide: sd,
+    x1: port.x, y1: port.y, x2: p.x, y2: p.y,
+  }
+  linkTarget.value = null
+  updateLinkTarget(p)
+  attachLinkListeners()
+}
+
+function startRewire(e: BizEdge, end: 'source' | 'target', ev: PointerEvent) {
+  if (ev.button !== 0 || spaceDown.value || panning.value || dragging.value || linking.value) return
+  ev.preventDefault()
+  const ep = edgeEndpoints(e)
+  if (!ep) return
+  const p = svgPoint(ev)
+  if (end === 'source') {
+    linking.value = {
+      pointerId: ev.pointerId, mode: 'rewire-source', edgeId: e.id, fixedNodeId: e.target_id,
+      x1: p.x, y1: p.y, x2: ep.tx, y2: ep.ty,
+    }
+  } else {
+    linking.value = {
+      pointerId: ev.pointerId, mode: 'rewire-target', edgeId: e.id, fixedNodeId: e.source_id,
+      x1: ep.sx, y1: ep.sy, x2: p.x, y2: p.y,
+    }
+  }
+  linkTarget.value = null
+  updateLinkTarget(p)
+  attachLinkListeners()
 }
 
 function onLinkMove(ev: PointerEvent) {
-  if (!linking.value) return
-  const p = svgPoint(ev)
-  linking.value.x2 = p.x
-  linking.value.y2 = p.y
+  const l = linking.value
+  if (!l || ev.pointerId !== l.pointerId) return
+  updateLinkTarget(svgPoint(ev))
 }
 
 function onLinkUp(ev: PointerEvent) {
-  window.removeEventListener('pointermove', onLinkMove)
-  window.removeEventListener('pointerup', onLinkUp)
   const l = linking.value
+  if (!l || ev.pointerId !== l.pointerId) return
+  updateLinkTarget(svgPoint(ev))
+  const target = linkTarget.value
+  removeLinkListeners()
   linking.value = null
-  if (!l) return
-  const p = svgPoint(ev)
-  const target = nodes.value.find(n => n.id !== l.sourceId
-    && p.x >= n.pos_x && p.x <= n.pos_x + NODE_W && p.y >= n.pos_y && p.y <= n.pos_y + NODE_H)
-  if (!target) return
-  // 目标边 = 落点距目标节点最近的连接点
-  let ts: Side = 'left'
-  let best = Infinity
-  for (const sd of SIDES) {
-    const pp = portPoint(target, sd)
-    const d2 = (pp.x - p.x) ** 2 + (pp.y - p.y) ** 2
-    if (d2 < best) { best = d2; ts = sd }
+  linkTarget.value = null
+  if (!target?.valid) return
+  if (l.mode === 'create') {
+    tryAddEdge(l.sourceId!, target.nodeId, l.sourceSide!, target.side)
+    return
   }
-  tryAddEdge(l.sourceId, target.id, l.sourceSide, ts)
+  const edge = edges.value.find(e => e.id === l.edgeId)
+  if (!edge) return
+  if (l.mode === 'rewire-source') {
+    edge.source_id = target.nodeId
+    edge.source_side = target.side
+  } else {
+    edge.target_id = target.nodeId
+    edge.target_side = target.side
+  }
+  dirty.value = true
+  commitHistory()
 }
 
-/** 边端点：两侧连接点相连（显式保存的边优先，否则按相对位置自动选）；
+function onLinkCancel(ev: PointerEvent) {
+  const l = linking.value
+  if (!l || ev.pointerId !== l.pointerId) return
+  cancelLink()
+}
+
+function onLinkBlur() { cancelLink() }
+
+function cancelLink() {
+  removeLinkListeners()
+  linking.value = null
+  linkTarget.value = null
+}
+
+/** 边端点边侧：显式边侧仍朝目标方向时保留，否则按相对位置自动选边（节点移动后自动纠偏）；
  * 目标端点沿法线外偏 2px，箭头尖恰好落在节点边框上 */
+function effectiveSides(e: BizEdge, s: BizNode, t: BizNode): [Side, Side] {
+  const dx = t.pos_x - s.pos_x
+  const dy = t.pos_y - s.pos_y
+  const [aS, aT] = autoSides(s, t)
+  const pick = (stored: string | null | undefined, auto: Side, sign: 1 | -1): Side => {
+    if (!isSide(stored)) return auto
+    const [nx, ny] = SIDE_N[stored]
+    return (nx * dx + ny * dy) * sign > 0 ? stored : auto
+  }
+  return [pick(e.source_side, aS, 1), pick(e.target_side, aT, -1)]
+}
+
 function edgeEndpoints(e: BizEdge) {
   const s = nodes.value.find(n => n.id === e.source_id)
   const t = nodes.value.find(n => n.id === e.target_id)
   if (!s || !t) return null
-  const [aS, aT] = autoSides(s, t)
-  const ss = isSide(e.source_side) ? e.source_side : aS
-  const ts = isSide(e.target_side) ? e.target_side : aT
+  const [ss, ts] = effectiveSides(e, s, t)
   const p1 = portPoint(s, ss)
   const p2 = portPoint(t, ts)
   const [tnx, tny] = SIDE_N[ts]
   return {
+    sx: p1.x, sy: p1.y, tx: p2.x, ty: p2.y,
     x1: p1.x, y1: p1.y, nx1: SIDE_N[ss][0], ny1: SIDE_N[ss][1],
     x2: p2.x + tnx * 2, y2: p2.y + tny * 2, nx2: tnx, ny2: tny,
   }
 }
+
+const selectedEdgeEndpoints = computed(() =>
+  selectedEdge.value ? edgeEndpoints(selectedEdge.value) : null)
 
 /** 渲染路径：直线 M..L..，或自然曲线 = 控制点沿两侧外法线外伸的三次贝塞尔 */
 function edgePath(e: BizEdge) {
@@ -905,32 +2243,77 @@ function edgePath(e: BizEdge) {
   return { d: `M ${ep.x1} ${ep.y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ep.x2} ${ep.y2}` }
 }
 
-/** 边内联视觉：选中恒蓝（覆盖自定义色保证可辨）；其余自定义色优先，回退语义默认 */
+/** 故障传播路径：chainStatus.blame_path = [短板根节点, ..., 根因节点]，连续节点对对应 source -> target 边 */
+const faultPathEdgeIds = computed(() => {
+  const path = chainStatus.value.blame_path || []
+  const ids = new Set<number>()
+  if (path.length < 2) return ids
+  for (const e of edges.value) {
+    for (let i = 0; i + 1 < path.length; i++) {
+      if (e.source_id === path[i] && e.target_id === path[i + 1]) { ids.add(e.id); break }
+    }
+  }
+  return ids
+})
+
+function isFaultPathEdge(e: BizEdge) {
+  return faultPathEdgeIds.value.has(e.id)
+}
+
+function edgeTitle(e: BizEdge) {
+  const strength = e.strength === 'weak' ? '弱依赖' : '强依赖'
+  const fault = isFaultPathEdge(e) ? ' · 故障传播路径' : ''
+  return `${nodeName(e.source_id)} → 依赖 → ${nodeName(e.target_id)} · ${strength}${fault}`
+}
+
+/** 边内联视觉优先级：选中态 > 故障传播路径 > 自定义样式 > 语义默认 */
 function edgeVisual(e: BizEdge): Record<string, string> {
   const st = e.style || {}
   const sel = isEdgeSelected(e)
+  const fault = isFaultPathEdge(e)
   const weak = e.strength === 'weak'
-  const out: Record<string, string> = {
-    stroke: sel ? 'var(--c-blue)' : (st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)')),
-    strokeWidth: String(st.width ?? (sel ? 2.2 : 1.6)),
-  }
+  let stroke: string
+  let width: number
   let dash: string | null
-  if (st.dash === 'solid') dash = null
-  else if (st.dash === 'dashed') dash = '6 4'
-  else if (st.dash === 'dotted') dash = '0.1 5'
-  else dash = weak ? '5 4' : null
-  // 内联显式写 none：覆盖 .weak class 的 dasharray，保证「实线」选项对弱依赖也生效
-  out.strokeDasharray = dash ?? 'none'
-  if (st.dash === 'dotted') out.strokeLinecap = 'round'
+  if (sel) {
+    stroke = 'var(--c-blue)'
+    width = 2.4
+    dash = null
+  } else if (fault) {
+    stroke = 'var(--c-danger)'
+    width = 2.4
+    dash = null
+  } else {
+    stroke = st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)')
+    width = st.width ?? 1.6
+    if (st.dash === 'solid') dash = null
+    else if (st.dash === 'dashed') dash = '6 4'
+    else if (st.dash === 'dotted') dash = '0.1 5'
+    else dash = weak ? '5 4' : null
+  }
+  const out: Record<string, string> = {
+    stroke,
+    strokeWidth: String(width),
+    // 内联显式写 none：覆盖 .weak class 的 dasharray，保证「实线」与高优先级路径生效
+    strokeDasharray: dash ?? 'none',
+  }
+  if (st.dash === 'dotted' && !sel && !fault) out.strokeLinecap = 'round'
   return out
 }
 
-/** 边流动动效：沿依赖方向流动的光点，颜色跟随自定义色或主色 */
+const edgeAnimationEnabled = computed(() => edges.value.length <= EDGE_ANIMATION_LIMIT)
+
+/** 仅传播路径/选中边出现流动光点；边数过多时关闭动画避免性能误导 */
+function showEdgeFlow(e: BizEdge) {
+  return edgeAnimationEnabled.value && (isEdgeSelected(e) || isFaultPathEdge(e))
+}
+
+/** 边流动动效：故障路径红、选中蓝；保留弱依赖更慢语义 */
 function edgeFlowStyle(e: BizEdge): Record<string, string> {
-  const st = e.style || {}
+  const fault = isFaultPathEdge(e) && !isEdgeSelected(e)
   return {
-    stroke: st.color || 'var(--c-blue)',
-    animationDuration: e.strength === 'weak' ? '2.2s' : '1.4s',
+    stroke: fault ? 'var(--c-danger)' : 'var(--c-blue)',
+    animationDuration: fault ? '1.1s' : (e.strength === 'weak' ? '2.2s' : '1.4s'),
   }
 }
 
@@ -940,6 +2323,7 @@ const customArrowColors = computed(() =>
 
 function edgeArrow(e: BizEdge) {
   if (isEdgeSelected(e)) return 'url(#biz-arrow-active)'
+  if (isFaultPathEdge(e)) return 'url(#biz-arrow-fault)'
   const c = e.style?.color
   if (c) {
     const i = customArrowColors.value.indexOf(c)
@@ -949,18 +2333,97 @@ function edgeArrow(e: BizEdge) {
 }
 
 // ==================== 保存与状态刷新 ====================
+function apiErrorInfo(err: unknown): { status?: number; detail: string } {
+  const e = err as {
+    response?: { status?: number; data?: { detail?: unknown } }
+    message?: string
+  }
+  const raw = e?.response?.data?.detail
+  let detail = ''
+  if (typeof raw === 'string') detail = raw
+  else if (Array.isArray(raw)) {
+    detail = raw
+      .map((item: { loc?: unknown[]; msg?: string }) =>
+        `${(item?.loc || []).slice(1).join('.')}: ${item?.msg || ''}`)
+      .filter(Boolean)
+      .join('；')
+  } else if (e?.message) detail = e.message
+  return { status: e?.response?.status, detail }
+}
+
+/** 节点可作为 item_links 端点的监控项 key 集合；null 表示无从校验（旧设备节点无模板 / 模板未加载） */
+function nodeLinkKeys(id: number): Set<string> | null {
+  const n = nodes.value.find(x => x.id === id)
+  if (!n) return new Set()
+  if (n.node_type === 'application') {
+    if ((n.app_items || []).length) {
+      return new Set(n.app_items.map(i => (i.key_ || '').trim()).filter(Boolean))
+    }
+    return new Set((n.checks || []).map(c => (c.item_key || '').trim()).filter(Boolean))
+  }
+  const ids = n.template_ids || []
+  if (!ids.length) return null
+  const bound = templates.value.filter(t => ids.includes(t.id))
+  if (bound.length !== ids.length) return null
+  return new Set(nodeItemKeys(id).map(k => (k.key || '').trim()).filter(Boolean))
+}
+
+async function retryLoadCanvas() {
+  if (chainId.value == null) return
+  await openCanvas(chainId.value)
+}
+
+async function reloadAfterConflict() {
+  if (chainId.value == null) return
+  await openCanvas(chainId.value)
+}
+
 async function save() {
   if (!detail.value || chainId.value == null) return
+  saveError.value = ''
+  saveConflict.value = false
   if (!detail.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
   if (hasCycle()) { ElMessage.error('依赖关系存在环，请调整连线后再保存'); return }
   for (const n of nodes.value) {
+    if (!n.name.trim()) { ElMessage.warning('节点名称不能为空'); return }
+    if (n.node_type === 'device' && refDataLoaded
+      && (n.template_ids || []).some(id => !templates.value.some(t => t.id === id))) {
+      ElMessage.warning(`设备节点「${n.name}」关联的巡检模板不存在，请重新选择`); return
+    }
     if (n.node_type === 'application' && n.host_id == null) {
       ElMessage.warning(`应用节点「${n.name}」未选择主机`); return
     }
   }
+  const seenEdgePairs = new Set<string>()
   for (const e of edges.value) {
-    if ((e.item_links || []).some(l => !l.source_key || !l.target_key)) {
+    const edgePair = `${e.source_id}->${e.target_id}`
+    if (seenEdgePairs.has(edgePair)) {
+      ElMessage.error('依赖关系重复：同一对节点之间只能有一条依赖边'); return
+    }
+    seenEdgePairs.add(edgePair)
+    const links = e.item_links || []
+    if (links.some(l => !(l.source_key || '').trim() || !(l.target_key || '').trim())) {
       ElMessage.warning('监控项级关联存在未填写的行，请补全或删除'); return
+    }
+    const srcKeys = nodeLinkKeys(e.source_id)
+    const tgtKeys = nodeLinkKeys(e.target_id)
+    const srcNode = nodes.value.find(n => n.id === e.source_id)
+    const tgtNode = nodes.value.find(n => n.id === e.target_id)
+    const seenLinks = new Set<string>()
+    for (const l of links) {
+      const sk = (l.source_key || '').trim()
+      const tk = (l.target_key || '').trim()
+      if (srcKeys && !srcKeys.has(sk)) {
+        ElMessage.warning(`监控项级关联 source 监控项「${sk}」不属于节点「${srcNode?.name || e.source_id}」`); return
+      }
+      if (tgtKeys && !tgtKeys.has(tk)) {
+        ElMessage.warning(`监控项级关联 target 监控项「${tk}」不属于节点「${tgtNode?.name || e.target_id}」`); return
+      }
+      const pairKey = `${sk}->${tk}`
+      if (seenLinks.has(pairKey)) {
+        ElMessage.warning('监控项级关联存在重复项，请删除重复行'); return
+      }
+      seenLinks.add(pairKey)
     }
   }
   const payload: BizChainSavePayload = {
@@ -969,6 +2432,7 @@ async function save() {
     critical: detail.value.critical,
     sort_order: detail.value.sort_order,
     root_node_ids: rootIds.value,
+    version: detail.value.version,
     nodes: nodes.value.map(n => ({
       id: n.id,
       name: n.name,
@@ -983,7 +2447,10 @@ async function save() {
     })),
     edges: edges.value.map(e => ({
       id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength,
-      item_links: e.item_links || [],
+      item_links: (e.item_links || []).map(l => ({
+        source_key: (l.source_key || '').trim(),
+        target_key: (l.target_key || '').trim(),
+      })),
       source_side: e.source_side ?? null, target_side: e.target_side ?? null, style: e.style ?? null,
     })),
   }
@@ -994,7 +2461,12 @@ async function save() {
     if (chainId.value !== cid) return
     cloneCanvas(res)
     ElMessage.success('已保存')
-  } catch { /* 400 环错误等由拦截器展示 detail */ }
+  } catch (err) {
+    if (chainId.value !== cid) return
+    const info = apiErrorInfo(err)
+    saveConflict.value = info.status === 409
+    saveError.value = info.detail || '保存失败，请重试'
+  }
   finally { saving.value = false }
 }
 
@@ -1003,25 +2475,90 @@ async function refreshStatus(silent = false) {
   if (cid == null) return
   if (!silent) statusLoading.value = true
   try {
-    const res = await bizAPI.status(cid)
+    const res = await bizAPI.status(cid, silent)
     if (chainId.value !== cid || mode.value !== 'canvas') return
     chainStatus.value = { status: res.status, score: res.score, blame_node_id: res.blame_node_id, blame_path: res.blame_path }
     for (const n of nodes.value) {
-      const st = res.nodes[n.id]
+      const st = res.nodes?.[n.id]
       if (st) n.state = { ...st, blame_path: [...(st.blame_path || [])] }
     }
-  } catch { /* 拦截器已提示 */ }
+    statusError.value = ''
+  } catch (err) {
+    if (chainId.value !== cid || mode.value !== 'canvas') return
+    statusError.value = apiErrorInfo(err).detail || '状态刷新失败'
+  }
   finally { if (!silent && chainId.value === cid) statusLoading.value = false }
 }
 
-onMounted(loadChains)
+// ==================== 深链与编辑态保护 ====================
+watch(() => route.params.id, async val => {
+  const raw = Array.isArray(val) ? val[0] : val
+  const next = raw == null || raw === '' ? '' : String(raw)
+  if (mode.value === 'list') {
+    if (!next) return
+    const nid = Number(next)
+    if (!Number.isFinite(nid) || nid <= 0) {
+      void router.replace({ name: 'Business' })
+      return
+    }
+    await openCanvas(nid, { fromRoute: true })
+    return
+  }
+  const cur = chainId.value == null ? '' : String(chainId.value)
+  if (next === cur) return
+  if (!(await confirmDiscard())) {
+    if (cur) void router.replace({ name: 'Business', params: { id: cur } })
+    return
+  }
+  if (!next) {
+    openSeq++
+    stopPoll()
+    mode.value = 'list'
+    chainId.value = null
+    detail.value = null
+    resetCanvas()
+    loadChains()
+    return
+  }
+  const nid = Number(next)
+  if (!Number.isFinite(nid) || nid <= 0) {
+    void router.replace({ name: 'Business' })
+    return
+  }
+  await openCanvas(nid, { fromRoute: true })
+}, { immediate: true })
+
+onBeforeRouteLeave(async () => {
+  if (mode.value !== 'canvas') return true
+  return confirmDiscard()
+})
+
+function onBeforeUnload(ev: BeforeUnloadEvent) {
+  if (mode.value === 'canvas' && dirty.value) {
+    ev.preventDefault()
+    ev.returnValue = ''
+  }
+}
+
+onMounted(() => {
+  loadChains()
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
 onBeforeUnmount(() => {
   openSeq++
   stopPoll()
-  window.removeEventListener('pointermove', onDragMove)
-  window.removeEventListener('pointerup', onDragUp)
-  window.removeEventListener('pointermove', onLinkMove)
-  window.removeEventListener('pointerup', onLinkUp)
+  resizeObs?.disconnect()
+  resizeObs = null
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', onWindowBlur)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  cancelDrag()
+  cancelLink()
+  cancelPan()
 })
 </script>
 
@@ -1041,6 +2578,20 @@ onBeforeUnmount(() => {
 .status-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .canvas-status { margin-right: 4px; }
+.status-locate {
+  height: 20px; padding: 0 6px; margin-left: 2px;
+  border: 1px solid var(--c-border); border-radius: 0;
+  background: var(--c-card); color: var(--c-blue); font-size: 12px; cursor: pointer;
+}
+.status-locate:hover { background: var(--c-soft-bg); border-color: var(--c-blue); }
+.status-retry { color: var(--c-danger); border-color: var(--c-danger); }
+.canvas-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 12px; border: 1px solid var(--c-border); font-size: 13px;
+}
+.canvas-banner.conflict { background: var(--c-warn-soft); color: var(--c-warning-text); border-color: var(--c-warning); }
+.canvas-banner.error { background: var(--c-danger-soft); color: var(--c-danger); border-color: var(--c-danger); }
+.canvas-banner-actions { display: flex; gap: 6px; flex: none; }
 
 /* ===== 画布 ===== */
 :deep(.clickable-row) { cursor: pointer; }
@@ -1048,44 +2599,109 @@ onBeforeUnmount(() => {
   position: relative;
   border: 1px solid var(--c-border);
   border-radius: 0;
-  overflow: auto;
+  overflow: hidden;
   height: calc(100dvh - 250px);
   min-height: 420px;
-  background-color: #F8FAFC;
-  background-image:
-    radial-gradient(circle at 1px 1px, rgba(100, 116, 139, 0.28) 1px, transparent 1.2px),
-    radial-gradient(ellipse 70% 55% at 0% 0%, rgba(37, 99, 235, 0.07), transparent 70%),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(124, 58, 237, 0.05), transparent 70%),
-    linear-gradient(180deg, #FCFDFF 0%, #F4F7FB 100%);
-  background-size: 20px 20px, 100% 100%, 100% 100%, 100% 100%;
-  background-attachment: local;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), var(--shadow-card);
+  background-color: var(--c-canvas-bg);
+  background-image: var(--c-canvas-gradient);
+  box-shadow: var(--c-canvas-inset-shadow);
 }
-[data-theme="dark"] .canvas-wrap {
-  background-color: #12151A;
-  background-image:
-    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.22) 1px, transparent 1.2px),
-    radial-gradient(ellipse 70% 55% at 0% 0%, rgba(59, 130, 246, 0.10), transparent 70%),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(139, 92, 246, 0.08), transparent 70%),
-    linear-gradient(180deg, #151920 0%, #101318 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+.biz-canvas { display: block; touch-action: none; user-select: none; }
+.biz-canvas.space-pan { cursor: grab; }
+.biz-canvas.space-pan:active { cursor: grabbing; }
+.grid-dot { fill: var(--c-text-muted); opacity: 0.38; }
+.canvas-toolbar {
+  position: absolute; top: 10px; right: 10px; z-index: 5;
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 6px;
+  background: var(--c-card);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-card);
 }
-.biz-canvas { display: block; }
+.canvas-toolbar button {
+  height: 24px; min-width: 26px; padding: 0 6px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--c-text); font-size: 12px; cursor: pointer;
+}
+.canvas-toolbar button:hover { background: var(--c-soft-bg); border-color: var(--c-border); }
+.canvas-toolbar button.active { color: var(--c-blue); background: var(--c-blue-soft); border-color: var(--c-border); }
+.canvas-toolbar button:disabled { opacity: .42; cursor: not-allowed; }
+.canvas-toolbar button:disabled:hover { background: transparent; border-color: transparent; }
+.toolbar-sep { width: 1px; height: 16px; background: var(--c-border); margin: 0 2px; flex: none; }
+.canvas-wrap.has-drawer .canvas-toolbar { right: auto; left: 10px; max-width: calc(100% - 440px); }
+.canvas-wrap.has-drawer .canvas-minimap { right: auto; left: 10px; bottom: 64px; }
+.zoom-label { min-width: 40px; text-align: center; font-size: 12px; color: var(--c-text-sub); font-variant-numeric: tabular-nums; }
+.canvas-minimap {
+  position: absolute; right: 10px; bottom: 10px; z-index: 4;
+  width: 180px; height: 110px;
+  background: var(--c-card); border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-card); cursor: pointer; opacity: .92;
+}
+.canvas-minimap svg { display: block; width: 100%; height: 100%; }
+.minimap-node { opacity: .55; }
+.minimap-viewport { fill: var(--c-canvas-viewport-fill); stroke: var(--c-blue); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.canvas-marquee {
+  fill: var(--c-canvas-marquee-fill); stroke: var(--c-blue); stroke-width: 1.2;
+  stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.canvas-legend {
+  position: absolute; left: 10px; bottom: 10px; z-index: 4;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px;
+  max-width: calc(100% - 210px); padding: 5px 8px;
+  background: var(--c-card); border: 1px solid var(--c-border);
+  font-size: 11px; line-height: 16px; color: var(--c-text-sub);
+  pointer-events: none;
+}
+.lg-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.lg-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.lg-root { font-style: normal; font-size: 10px; font-weight: 600; color: var(--c-blue-deep); }
+.lg-sep { width: 1px; height: 12px; background: var(--c-border); }
+.lg-line { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--c-text-sub); }
+.lg-line.weak { border-top-style: dashed; border-top-color: var(--c-text-muted); }
+.lg-line.fault { border-top-color: var(--c-danger); box-shadow: 0 0 0 1px var(--c-canvas-fault-glow); }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
-.biz-node { cursor: grab; }
+.canvas-error-panel {
+  position: absolute; inset: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--c-canvas-bg);
+}
+.biz-node { cursor: grab; touch-action: none; }
 .biz-node:active { cursor: grabbing; }
-.node-box { fill: var(--c-card); stroke-width: 1.6; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08)); }
+.node-box { fill: var(--c-card); stroke-width: 1.6; filter: var(--c-canvas-node-shadow); transition: stroke-width .12s, filter .12s; }
+.biz-node:hover .node-box { stroke-width: 2.1; filter: var(--c-canvas-node-hover-shadow); }
+.biz-node:hover .node-name { fill: var(--c-blue-deep); }
+.biz-node:hover .link-handle { fill: var(--c-blue-mid); }
 .biz-node.selected .node-box { stroke-width: 2.4; }
+.biz-node:focus { outline: none; }
+.biz-node:focus-visible .node-box { stroke: var(--c-blue); stroke-width: 2.8; filter: var(--c-canvas-node-focus-shadow); }
+.biz-edge-group:focus { outline: none; }
+.biz-edge-group:focus-visible .edge-hover { opacity: 0.35; }
+.biz-edge-group:focus-visible .biz-edge { stroke-width: 2.4; }
 .node-name { font-size: 13px; font-weight: 600; fill: var(--c-text); }
 .node-sub { font-size: 12px; fill: var(--c-text-muted); }
 .node-score { font-size: 12px; font-weight: 600; }
 .node-root { font-size: 12px; font-weight: 600; fill: var(--c-blue-deep); }
-.link-handle { fill: var(--c-blue-soft); stroke: var(--c-blue); stroke-width: 1.4; cursor: crosshair; }
-.link-handle:hover { fill: var(--c-blue-mid); }
+.node-link-ring { fill: none; stroke: var(--c-blue); stroke-width: 2.6; pointer-events: none; }
+.node-link-ring.invalid { stroke: var(--c-danger); stroke-dasharray: 4 3; }
+.link-reason { font-size: 12px; font-weight: 600; fill: var(--c-danger); pointer-events: none; paint-order: stroke; stroke: var(--c-card); stroke-width: 3px; }
+.link-handle-g { cursor: crosshair; touch-action: none; }
+.link-handle-hit { fill: transparent; }
+.link-handle { fill: var(--c-blue-soft); stroke: var(--c-blue); stroke-width: 1.4; pointer-events: none; }
+.link-handle-g:hover .link-handle { fill: var(--c-blue-mid); }
+.edge-endpoint { fill: var(--c-card); stroke: var(--c-blue); stroke-width: 2; cursor: move; touch-action: none; }
+.edge-endpoint:hover { fill: var(--c-blue-soft); }
 .biz-edge { stroke: var(--c-text-sub); stroke-width: 1.6; }
 .biz-edge.weak { stroke: var(--c-text-muted); stroke-dasharray: 5 4; }
-.biz-edge.active { stroke: var(--c-blue); stroke-width: 2.2; }
+.biz-edge.active { stroke: var(--c-blue); stroke-width: 2.4; }
+.biz-edge.fault { stroke: var(--c-danger); stroke-width: 2.4; }
+.biz-edge.active.fault { stroke: var(--c-blue); }
 .biz-edge.linking { stroke: var(--c-blue); stroke-dasharray: 4 3; pointer-events: none; }
+.biz-edge.linking.invalid { stroke: var(--c-danger); }
+.edge-hover {
+  fill: none; stroke: var(--c-blue); stroke-width: 6;
+  opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.biz-edge-group:hover .edge-hover { opacity: 0.14; }
 .edge-hit { cursor: pointer; }
 .edge-flow {
   stroke-width: 3.2;
@@ -1097,16 +2713,21 @@ onBeforeUnmount(() => {
 }
 .edge-flow.weak { stroke-width: 2.6; opacity: 0.6; }
 .edge-flow.active { stroke-width: 3.8; opacity: 1; }
+.edge-flow.fault { stroke-width: 3.8; opacity: 1; }
+.edge-flow.active.fault { stroke: var(--c-blue); }
 @keyframes edge-flow {
   from { stroke-dashoffset: 14.1; }
   to { stroke-dashoffset: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .edge-flow { animation: none; display: none; }
+  .node-box, .edge-hover { transition: none; }
 }
 .arrow-head { fill: var(--c-text-sub); }
 .arrow-weak { fill: var(--c-text-muted); }
 .arrow-active { fill: var(--c-blue); }
+.arrow-fault { fill: var(--c-danger); }
+.arrow-invalid { fill: var(--c-danger); }
 
 /* ===== 抽屉面板 ===== */
 .drawer-tip { font-size: 12px; color: var(--c-text-muted); margin-left: 8px; }
@@ -1118,6 +2739,13 @@ onBeforeUnmount(() => {
 .pv-key { color: var(--c-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-empty { font-size: 12px; color: var(--c-text-muted); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
+.multi-summary { margin-bottom: 14px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); }
+.multi-count { font-size: 13px; font-weight: 600; color: var(--c-heading); }
+.multi-summary .drawer-tip { margin: 6px 0 0; line-height: 1.5; }
+.align-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.align-actions .el-button + .el-button { margin-left: 0; }
+.link-quick { display: flex; align-items: center; gap: 6px; width: 100%; }
+.link-quick + .drawer-tip { margin-left: 0; margin-top: 4px; }
 .app-checks { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .app-check-row { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 8px; border: 1px solid var(--c-border); border-radius: 0; background: var(--c-soft-bg); }
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1131,5 +2759,8 @@ onBeforeUnmount(() => {
 .edge-style { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .edge-style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .edge-style-label { width: 30px; flex: none; font-size: 12px; color: var(--c-text-sub); }
-/* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互 */
+/* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互：
+   Element Plus 的根容器固定铺满全屏，这里透传画布区域事件，仅抽屉面板本身可交互 */
+:global(.el-modal-drawer:has(> .biz-drawer)) { pointer-events: none; }
+:global(.el-modal-drawer > .biz-drawer) { pointer-events: auto; }
 </style>

@@ -209,6 +209,7 @@ export interface BizChainListItem {
   sort_order: number
   root_node_ids: number[]
   node_count: number
+  version: number
   status: BizChainStatus
   blame_node_name: string
 }
@@ -325,6 +326,8 @@ export interface BizChainSavePayload {
   root_node_ids?: number[]
   nodes: BizNodeSave[]
   edges: BizEdgeSave[]
+  /** 加载时的乐观锁版本；服务端不一致返回 409，防止覆盖他人修改 */
+  version: number
 }
 
 /** GET /business/chains/{id}/status 轻量刷新（画布轮询用） */

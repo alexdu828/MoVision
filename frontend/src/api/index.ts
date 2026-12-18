@@ -188,8 +188,8 @@ export const bizAPI = {
   delete: (id: number) =>
     http.delete<unknown, { ok: boolean }>(`/business/chains/${id}`),
 
-  status: (id: number) =>
-    http.get<unknown, BizChainStatusOut>(`/business/chains/${id}/status`),
+  status: (id: number, silent = false) =>
+    http.get<unknown, BizChainStatusOut>(`/business/chains/${id}/status`, { silent }),
 
   hostItems: (hostId: number) =>
     http.get<unknown, BizHostItem[]>('/business/host-items', { params: { host_id: hostId } }),

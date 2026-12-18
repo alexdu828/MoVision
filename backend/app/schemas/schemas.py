@@ -632,6 +632,14 @@ class BizChainCreate(BaseModel):
     critical: bool = False
     sort_order: int = 0
 
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("业务链名称不能为空")
+        return v
+
 
 class BizNodeIn(BaseModel):
     """整体保存的节点入参：id 缺省/负数 = 新建（负数为前端临时 id，后端映射真实 id）"""
@@ -645,6 +653,14 @@ class BizNodeIn(BaseModel):
     app_items: list[dict] = Field(default_factory=list)  # [{itemid,key_,name}]（0019 监控项选择）
     pos_x: float = 0.0
     pos_y: float = 0.0
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("节点名称不能为空")
+        return v
 
 
 class BizEdgeIn(BaseModel):
@@ -668,6 +684,17 @@ class BizChainSave(BaseModel):
     root_node_ids: list[int] | None = None
     nodes: list[BizNodeIn] = Field(default_factory=list)
     edges: list[BizEdgeIn] = Field(default_factory=list)
+    version: int | None = Field(default=None, ge=1, description="客户端加载时的乐观锁版本；不一致返回 409")
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("业务链名称不能为空")
+        return v
 
 
 class BizNodeStateOut(BaseModel):
@@ -724,6 +751,7 @@ class BizChainOut(BaseModel):
     sort_order: int = 0
     root_node_ids: list[int] = Field(default_factory=list)
     node_count: int = 0
+    version: int = 1
     status: BizChainStatusOut = Field(default_factory=BizChainStatusOut)
     blame_node_name: str = ""
 

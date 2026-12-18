@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import (
-    BizChain, BizNode, BizEdge, InspectionResult,
+    BizChain, BizNode, BizEdge, InspectionResult, InspectionTemplate,
 )
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
 from app.schemas.schemas import BizChainCreate, BizChainOut, BizChainSave, BizChainDetail
@@ -40,8 +40,11 @@ def _need_legacy_app_results(nodes: list[BizNode]) -> bool:
     return cs.need_legacy_app_results(nodes)
 
 
-def _get_chain_or_404(db: Session, chain_id: int) -> BizChain:
-    chain = db.query(BizChain).filter(BizChain.id == chain_id).first()
+def _get_chain_or_404(db: Session, chain_id: int, lock: bool = False) -> BizChain:
+    query = db.query(BizChain).filter(BizChain.id == chain_id)
+    if lock:
+        query = query.with_for_update()
+    chain = query.first()
     if not chain:
         raise HTTPException(status_code=404, detail="业务链不存在")
     return chain
@@ -127,6 +130,7 @@ def _chain_out(chain: BizChain, node_count: int, status: dict,
         "id": chain.id, "name": chain.name, "description": chain.description or "",
         "critical": bool(chain.critical), "sort_order": chain.sort_order or 0,
         "root_node_ids": chain.root_node_ids or [], "node_count": node_count,
+        "version": int(chain.version or 1),
         "status": status, "blame_node_name": blame_name,
     }
 
@@ -141,6 +145,70 @@ def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
                      "item_links": e.item_links or [],
                      "source_side": e.source_side, "target_side": e.target_side,
                      "style": e.style} for e in edges]
+    return out
+
+
+def _node_item_keys(node: BizNode,
+                    template_item_keys: dict[int, set[str]]) -> set[str] | None:
+    """节点可被 item_links 引用的监控项 key 集合。
+
+    应用节点：app_items 优先，空时回退旧 checks（与前端 nodeItemKeys 口径一致）。
+    设备节点：绑定模板 checks 的 item_key 并集；未绑定模板的旧设备节点返回 None，
+    表示无从校验（保留历史数据兼容，不阻断保存）。
+    """
+    if node.node_type == "application":
+        if node.app_items:
+            return {
+                str(it.get("key_") or "").strip()
+                for it in node.app_items
+                if isinstance(it, dict) and str(it.get("key_") or "").strip()
+            }
+        return {
+            str(c.get("item_key") or "").strip()
+            for c in (node.checks or [])
+            if isinstance(c, dict) and str(c.get("item_key") or "").strip()
+        }
+    if not node.template_ids:
+        return None
+    keys: set[str] = set()
+    for tid in node.template_ids:
+        keys |= template_item_keys.get(tid, set())
+    return keys
+
+
+def _validate_item_links(links: list[dict], src_node: BizNode, tgt_node: BizNode,
+                         template_item_keys: dict[int, set[str]]) -> list[dict]:
+    """校验并规整监控项级关联，拒绝空 key、重复项与不属于节点可选监控项的 key。"""
+    if not links:
+        return []
+    src_keys = _node_item_keys(src_node, template_item_keys)
+    tgt_keys = _node_item_keys(tgt_node, template_item_keys)
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in links:
+        link = raw if isinstance(raw, dict) else {}
+        source_key = str(link.get("source_key") or "").strip()
+        target_key = str(link.get("target_key") or "").strip()
+        if not source_key or not target_key:
+            raise HTTPException(status_code=400, detail="监控项级关联缺少监控项 Key")
+        if src_keys is not None and source_key not in src_keys:
+            raise HTTPException(
+                status_code=400,
+                detail=f"监控项级关联 source_key「{source_key}」不属于节点「{src_node.name}」的监控项",
+            )
+        if tgt_keys is not None and target_key not in tgt_keys:
+            raise HTTPException(
+                status_code=400,
+                detail=f"监控项级关联 target_key「{target_key}」不属于节点「{tgt_node.name}」的监控项",
+            )
+        pair = (source_key, target_key)
+        if pair in seen:
+            raise HTTPException(
+                status_code=400,
+                detail=f"监控项级关联重复: {source_key} → {target_key}",
+            )
+        seen.add(pair)
+        out.append({"source_key": source_key, "target_key": target_key})
     return out
 
 
@@ -226,8 +294,38 @@ async def save_chain(
 
     负数临时 id（前端新建节点）先落库得真实 id，建映射表；边引用与 root_node_ids
     同过映射。本次未出现的旧节点/边删除。DAG 校验成环 400。
+    乐观锁：请求携带 version 时必须与库内版本一致，否则 409 且不落任何修改。
     """
-    chain = _get_chain_or_404(db, chain_id)
+    # 行锁串行化并发保存：后到事务等前一事务提交后读到新版本，从而返回 409
+    chain = _get_chain_or_404(db, chain_id, lock=True)
+    if data.version is not None and data.version != (chain.version or 1):
+        raise HTTPException(
+            status_code=409,
+            detail=f"业务链已被其他用户修改（当前版本 {chain.version or 1}，提交版本 {data.version}），请刷新后重试",
+        )
+
+    # 绑定模板必须真实存在；同时缓存各模板可用监控项 key 供 item_links 校验
+    template_ids = {
+        tid for nd in data.nodes if nd.node_type == "device"
+        for tid in (nd.template_ids or [])
+    }
+    template_item_keys: dict[int, set[str]] = {}
+    if template_ids:
+        tpl_rows = db.query(InspectionTemplate).filter(
+            InspectionTemplate.id.in_(template_ids)).all()
+        found_tpl_ids = {t.id for t in tpl_rows}
+        missing_tpl_ids = sorted(template_ids - found_tpl_ids)
+        if missing_tpl_ids:
+            raise HTTPException(
+                status_code=400,
+                detail=f"关联的巡检模板不存在: {', '.join(str(i) for i in missing_tpl_ids)}",
+            )
+        for tpl in tpl_rows:
+            template_item_keys[tpl.id] = {
+                str(c.get("item_key") or "").strip()
+                for c in (tpl.checks or [])
+                if isinstance(c, dict) and str(c.get("item_key") or "").strip()
+            }
 
     # 链级字段（未提供则保留）
     if data.name is not None:
@@ -244,10 +342,12 @@ async def save_chain(
 
     id_map: dict[int, int] = {}
     keep_nodes: set[int] = set()
+    nodes_by_id: dict[int, BizNode] = {}
     for nd in data.nodes:
         if nd.id is not None and nd.id > 0:
             node = old_nodes.get(nd.id)
             if node is None:
+                db.rollback()
                 raise HTTPException(status_code=400, detail=f"节点不存在: {nd.id}")
             node.name = nd.name
             node.node_type = nd.node_type
@@ -259,6 +359,7 @@ async def save_chain(
             node.pos_x = nd.pos_x
             node.pos_y = nd.pos_y
             id_map[nd.id] = nd.id
+            nodes_by_id[node.id] = node
         else:
             node = BizNode(chain_id=chain_id, name=nd.name, node_type=nd.node_type,
                            host_id=nd.host_id, host_name=nd.host_name,
@@ -270,6 +371,7 @@ async def save_chain(
             if nd.id is not None:
                 id_map[nd.id] = node.id
         keep_nodes.add(node.id)
+        nodes_by_id[node.id] = node
 
     for nid in old_nodes.keys() - keep_nodes:
         db.delete(old_nodes[nid])
@@ -282,21 +384,42 @@ async def save_chain(
 
     keep_edges: set[int] = set()
     edge_dicts = []
+    seen_pairs: set[tuple[int, int]] = set()
     for ed in data.edges:
-        src, tgt = _map(ed.source_id), _map(ed.target_id)
+        try:
+            src, tgt = _map(ed.source_id), _map(ed.target_id)
+        except HTTPException:
+            db.rollback()
+            raise
         if src == tgt:
+            db.rollback()
             raise HTTPException(status_code=400, detail="依赖关系存在环: 节点不能依赖自身")
+        pair = (src, tgt)
+        if pair in seen_pairs:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail="依赖关系重复: 同一对节点之间只能有一条依赖边",
+            )
+        seen_pairs.add(pair)
+        try:
+            item_links = _validate_item_links(
+                ed.item_links, nodes_by_id[src], nodes_by_id[tgt], template_item_keys)
+        except HTTPException:
+            db.rollback()
+            raise
         if ed.id is not None and ed.id > 0:
             edge = old_edges.get(ed.id)
             if edge is None:
+                db.rollback()
                 raise HTTPException(status_code=400, detail=f"依赖边不存在: {ed.id}")
             edge.source_id, edge.target_id, edge.strength = src, tgt, ed.strength
-            edge.item_links = ed.item_links
+            edge.item_links = item_links
             edge.source_side, edge.target_side = ed.source_side, ed.target_side
             edge.style = ed.style
         else:
             edge = BizEdge(chain_id=chain_id, source_id=src, target_id=tgt, strength=ed.strength,
-                           item_links=ed.item_links, source_side=ed.source_side,
+                           item_links=item_links, source_side=ed.source_side,
                            target_side=ed.target_side, style=ed.style)
             db.add(edge)
             db.flush()
@@ -307,7 +430,15 @@ async def save_chain(
         db.delete(old_edges[eid])
 
     if data.root_node_ids is not None:
-        chain.root_node_ids = [_map(i) for i in data.root_node_ids]
+        try:
+            mapped_roots = [_map(i) for i in data.root_node_ids]
+        except HTTPException:
+            db.rollback()
+            raise
+        if len(set(mapped_roots)) != len(mapped_roots):
+            db.rollback()
+            raise HTTPException(status_code=400, detail="根节点列表存在重复节点")
+        chain.root_node_ids = mapped_roots
 
     # DAG 校验（基于映射后的真实 id；成环回滚整个事务）
     cycle = detect_cycle([{"id": i} for i in keep_nodes], edge_dicts)
@@ -315,6 +446,7 @@ async def save_chain(
         db.rollback()
         raise HTTPException(status_code=400, detail=f"依赖关系存在环: {cycle}")
 
+    chain.version = int(chain.version or 1) + 1
     db.commit()
     db.refresh(chain)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()

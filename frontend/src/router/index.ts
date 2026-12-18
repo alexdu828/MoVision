@@ -75,9 +75,9 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/Plans.vue'),
         meta: { title: '巡检计划', icon: 'Timer', roles: ['admin','operator'] },
       },
-      {
-        path: 'business',
-        name: 'Business',
+    {
+      path: 'business/:id?',
+      name: 'Business',
         component: () => import('@/views/Business.vue'),
         meta: { title: '业务视图', roles: ['admin','operator'] },
       },

@@ -172,9 +172,9 @@ def test_validate_plan_schedule_rejects_unschedulable():
 
 def test_window_for_periods():
     now = datetime(2026, 9, 8, 18, 30)          # 周二
-    # v1.10.1 M2：daily=前一自然日（需求语义“日报出前一天”），biz_date 仍=发送日
+    # daily=当前自然日（日报使用当天数据），biz_date 仍=发送日
     s, e, b = window_for(_plan(periods=[_p("daily")]), now)
-    assert (s, e, b) == (datetime(2026, 9, 7, 0, 0), datetime(2026, 9, 8, 0, 0), date(2026, 9, 8))
+    assert (s, e, b) == (datetime(2026, 9, 8, 0, 0), datetime(2026, 9, 9, 0, 0), date(2026, 9, 8))
     # M1：计划周/月报与全局轨统一为“上一完整自然周期”，biz_date 仍=发送日
     s, e, b = window_for(_plan(periods=[_p("weekly")]), now)
     assert (s, e, b) == (datetime(2026, 8, 31, 0, 0), datetime(2026, 9, 7, 0, 0), date(2026, 9, 8))
@@ -190,9 +190,9 @@ def test_window_for_cross_midnight():
     # monthly：1 号 00:30 发送 → 锚点上月末 → 完整上月
     s, e, b = window_for(_plan(periods=[_p("monthly")]), datetime(2026, 10, 1, 0, 30))
     assert (s, e, b) == (datetime(2026, 9, 1, 0, 0), datetime(2026, 10, 1, 0, 0), date(2026, 10, 1))
-    # daily：前一自然日恒正确（23:30 执行天然落入窗口）
+    # daily：取执行时刻所属自然日（当天 00:00 ~ 次日 00:00）
     s, e, b = window_for(_plan(periods=[_p("daily")]), datetime(2026, 9, 15, 0, 30))
-    assert (s, e) == (datetime(2026, 9, 14, 0, 0), datetime(2026, 9, 15, 0, 0))
+    assert (s, e) == (datetime(2026, 9, 15, 0, 0), datetime(2026, 9, 16, 0, 0))
 
 
 def test_exec_cron_multi_send_days():
@@ -320,8 +320,8 @@ def _gen(db, p, now=None, manual=False):
 
 def test_generate_skip_duplicate_and_manual_override(db):
     _tpl(db, 1)
-    # v1.10.1 M2：daily 窗口=前一自然日 → 任务种在 9/7（now=9/8 18:30 发送）
-    _task(db, 1, datetime(2026, 9, 7, 10, 0), score=88, warn=1, crit=1)
+    # daily 窗口=当天 → 任务种在 9/8（now=9/8 18:30 发送）
+    _task(db, 1, datetime(2026, 9, 8, 10, 0), score=88, warn=1, crit=1)
     p = _plan()
     db.add(p); db.commit(); db.refresh(p)
     now = datetime(2026, 9, 8, 18, 30)
@@ -340,7 +340,7 @@ def test_generate_skip_duplicate_and_manual_override(db):
 
 def test_generate_fallback_ai_and_no_channel(db):
     _tpl(db, 1)
-    _task(db, 1, datetime(2026, 9, 7, 10, 0))
+    _task(db, 1, datetime(2026, 9, 8, 10, 0))
     p = _plan()
     db.add(p); db.commit()
     d = _gen(db, p, datetime(2026, 9, 8, 18, 30))
@@ -365,7 +365,7 @@ def test_generate_all_missing_still_produces(db):
 
 def test_generate_send_email_failure_not_blocking(db, monkeypatch):
     _tpl(db, 1)
-    _task(db, 1, datetime(2026, 9, 7, 10, 0))
+    _task(db, 1, datetime(2026, 9, 8, 10, 0))
     p = _plan(notify_method="email", notify_target="ops@a.com")
     db.add(p); db.commit()
     # SMTP 未配置（SystemSetting 空）→ 发送失败不阻断落库；M3：标记 send_failed
@@ -480,7 +480,7 @@ def test_multi_period_reports_coexist_and_dedupe(db):
     """多周期同 biz_date 并存不冲突（判重键含 period_type）；重跑同周期轨判重跳过。"""
     _tpl(db, 1)
     now = datetime(2026, 9, 8, 18, 30)
-    _task(db, 1, datetime(2026, 9, 7, 10, 0), score=88)
+    _task(db, 1, datetime(2026, 9, 8, 10, 0), score=88)
     p = _plan(periods=[{"type": "weekly", "send_time": "18:30", "days": [1]},
                        {"type": "monthly", "send_time": "18:30", "days": [8]},
                        {"type": "daily", "send_time": "18:30", "days": []}])

@@ -1,7 +1,7 @@
 """计划报告管线（v1.5.0 P2）。
 
 到点（或手动）为某个「汇总分析计划」生成一份计划报告：
-1. 统计窗口：daily=当天 00:00~发送时刻；weekly/monthly=自然周期起点~发送时刻。
+1. 统计窗口：daily=当天 00:00~24:00；weekly/monthly=上一完整自然周期。
 2. 每模板取窗口内**最近一次 completed** 巡检任务；没有 → 计入缺失（missing），
    不参与均值、报告红色标注（决策④）。
 3. 分类聚合复用 category_aggregator（限定到所选任务集），AI 整体分析复用
@@ -48,7 +48,7 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     v1.11.0 period_type：本次生成针对的周期轨（None = 最高频已选周期，
     见 plan_service.effective_period）；各窗口语义与单选时代一致。
 
-    daily  : 前一自然日 00:00 ~ 24:00，biz_date=发送日（v1.10.1 M2：需求语义“日报出前一天”）
+    daily  : 当前自然日 00:00 ~ 24:00，biz_date=发送日（日报使用当天数据）
     weekly : 上一完整自然周（上周一 00:00 ~ 本周一 00:00），biz_date=发送日（M1 与全局轨统一）
     monthly: 上一完整自然月（上月 1 日 00:00 ~ 本月 1 日 00:00），biz_date=发送日（M1）
 
@@ -59,7 +59,7 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     v1.10.1 M2 跨零点：执行时刻 = 发送时刻 - lead 可能落在前一日（如 00:30 发送 /
     lead 60 → 前一日 23:30 执行）。weekly/monthly 以**执行时刻所属周期**为窗口锚点：
     锚点与发送时刻不在同一周期时，窗口 = 该完整周期（周期起点 ~ 周期终点），避免
-    “周期之初发送”拿到空窗口；daily 恒取前一自然日，跨零点执行天然落入窗口。
+    “周期之初发送”拿到空窗口；daily 取执行时刻所属自然日（当天）。
     """
     from app.services.plan_service import effective_period
     pt = period_type or effective_period(plan)["type"]
@@ -76,9 +76,10 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
         start = (first_this - timedelta(days=1)).replace(
             day=1, hour=0, minute=0, second=0, microsecond=0)
         return start, first_this, now.date()
-    # daily：前一自然日（biz_date 仍取发送日，“每计划每天至多一份”判重不变式不变）
-    start = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    # daily：当前自然日（实际只包含已执行任务；biz_date 仍取发送日，判重不变式不变）
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return start, start + timedelta(days=1), now.date()
+
 
 
 def _latest_tasks(db: Session, tids: List[int], start: datetime, end: datetime):

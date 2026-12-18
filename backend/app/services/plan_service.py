@@ -101,7 +101,7 @@ def exec_cron_for(plan: ReportPlan, index: int) -> str:
     v1.10.1 M2 跨零点（raw < 0，即发送时刻 - 提前量 + 错峰 < 00:00）：执行落在
     前一日——weekly 星期几前移一天（周一发送 → 周日执行）、monthly 日期前移一天
     （1 号无法前移，由 validate_plan_schedule 在保存时拦截）；daily 无星期概念，
-    仅取时刻（窗口语义已按“前一自然日”覆盖前一日执行）。
+    仅取时刻（窗口语义按执行日当天覆盖）。
     错峰偏移封顶为提前量 - 1 分钟：模板数较多/提前量较小时，最后一个模板仍保证
     在发送前至少 1 分钟执行，不会排到发送之后导致报告漏掉该模板。
     """
@@ -125,7 +125,8 @@ def validate_plan_schedule(periods, target_type: str,
     """保存时调度配置预校验（评审 M2）。返回错误消息，通过返回 None。
 
     periods：周期列表（原始 JSON / PeriodConfig dump 均可，只读 type/send_time/days）。
-    跨零点执行（发送时刻 - 提前量 < 00:00）对 daily（窗口=前一自然日）/
+    跨零点执行（发送时刻 - 提前量 < 00:00）对 daily（窗口=执行日当天）/
+
     weekly（cron 星期前移一天）/ monthly 日期≥2（cron 日期前移一天）均已正确处理；
     唯一例外是 monthly 1 号 + 跨零点：执行应落在上月最后一天，cron 无法表达 →
     明确拒绝（v1.11.0：对每个已选 monthly 周期逐一检查）。

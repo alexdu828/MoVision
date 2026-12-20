@@ -4,8 +4,9 @@ import asyncio
 import logging
 from datetime import datetime, date, time
 from typing import Literal, Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -215,6 +216,41 @@ async def get_task_detail(
     return InspectionDetailOut(
         task=InspectionTaskOut.model_validate(task),
         results=[InspectionResultOut.model_validate(r) for r in results],
+    )
+
+
+@router.get("/tasks/{task_id}/export")
+async def export_task_detail(
+    task_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """导出巡检明细 Excel：设备行 × 检查项两级表头（多实例展开为二级列）。"""
+    task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    results = db.query(InspectionResult).filter(
+        InspectionResult.task_id == task_id
+    ).all()
+    template_checks = None
+    if task.template_id is not None:
+        template = db.query(InspectionTemplate).filter(
+            InspectionTemplate.id == task.template_id
+        ).first()
+        if template:
+            template_checks = template.checks
+
+    from app.services.inspection_export_service import (
+        build_inspection_workbook,
+        inspection_export_filename,
+    )
+    content = build_inspection_workbook(task, results, template_checks)
+    filename = inspection_export_filename(task)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
 
 

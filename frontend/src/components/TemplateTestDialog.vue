@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    width="min(1040px, 96vw)"
+    width="min(1180px, 96vw)"
     top="6vh"
     append-to-body
     class="test-dialog"
@@ -80,66 +80,105 @@
           <span v-if="sendResult" class="send-result" :class="sendResult.ok ? 'ok' : 'fail'">{{ sendResult.msg }}</span>
         </div>
 
-        <!-- 设备巡检明细 -->
+        <!-- 设备巡检明细：设备 × 检查项矩阵 -->
         <div class="section-head" style="margin-top:16px">
           <div class="section-head-main">
             <h2 class="section-title">设备巡检明细</h2>
-            <span class="section-sub">共 {{ filteredHosts.length }} 台设备</span>
+            <span class="section-sub">
+              {{ hasActiveFilter
+                ? `筛选后 ${filteredHosts.length} / ${matrix.hosts.length} 台设备`
+                : `共 ${matrix.hosts.length} 台设备` }}
+            </span>
           </div>
           <div class="section-tools">
-            <el-input v-model="searchHost" placeholder="搜索设备名..." prefix-icon="Search" clearable size="small" style="width:180px" />
-            <el-select v-model="severityFilter" placeholder="筛选异常" clearable size="small" style="width:120px">
-              <el-option label="全部" value="" />
-              <el-option label="健康" value="healthy" />
-              <el-option label="告警" value="warning" />
-              <el-option label="错误" value="error" />
-              <el-option label="严重" value="critical" />
-              <el-option label="未知" value="unknown" />
+            <el-input v-model="searchHost" placeholder="搜索设备名 / IP..." :prefix-icon="Search" clearable size="small" style="width:180px" />
+            <el-select v-model="severityFilter" placeholder="筛选设备状态" clearable size="small" style="width:132px">
+              <el-option label="全部设备" value="" />
+              <el-option label="仅看异常" value="abnormal" />
+              <el-option label="含健康" value="healthy" />
+              <el-option label="含告警" value="warning" />
+              <el-option label="含错误" value="error" />
+              <el-option label="含严重" value="critical" />
+              <el-option label="含未知" value="unknown" />
             </el-select>
+            <el-button size="small" :loading="exporting"
+              :disabled="task.status !== 'completed' || !matrix.hosts.length" @click="exportDetail">
+              导出 Excel
+            </el-button>
           </div>
         </div>
 
-        <div v-if="!filteredHosts.length" class="test-empty">无匹配的巡检结果</div>
-        <div v-else class="device-list">
-          <div v-for="host in filteredHosts" :key="host.key" class="device-card">
-            <div class="device-header">
-              <div class="device-title">
-                <el-icon><Monitor /></el-icon>
-                <span class="device-name">{{ host.name }}</span>
-                <span v-if="host.ip" class="device-ip">{{ host.ip }}</span>
-              </div>
-              <div class="device-counts">
-                <span style="color:var(--c-ok);font-weight:600">{{ host.healthy }} 健康</span>
-                <span style="color:var(--c-warning);font-weight:600">{{ host.warning }} 告警</span>
-                <span style="color:var(--c-danger);font-weight:600">{{ host.error }} 错误</span>
-                <span style="color:var(--c-danger);font-weight:600">{{ host.critical }} 严重</span>
-                <span style="color:var(--c-text-muted);font-weight:600">{{ host.unknown }} 未知</span>
-                <span class="device-score" :style="{ background: scoreColor(host.score) }">{{ host.score }}</span>
-              </div>
-            </div>
-            <el-table :data="host.metrics" stripe size="small" style="width:100%">
-              <el-table-column label="指标" min-width="130">
-                <template #default="{ row }">{{ metricDisplayName(row) }}</template>
-              </el-table-column>
-              <el-table-column label="当前值" min-width="220">
-                <template #default="{ row }">{{ row.current_value }} <span style="color:var(--c-text-muted)">{{ row.unit }}</span></template>
-              </el-table-column>
-              <el-table-column prop="warning_threshold" label="告警阈值" width="76" />
-              <el-table-column prop="error_threshold" label="严重阈值" width="76" />
-              <el-table-column label="状态" width="76">
-                <template #default="{ row }">
-                  <el-tag :type="severityTag(row.severity)" size="small" effect="dark">{{ severityLabel(row.severity) }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="趋势" width="70" align="center">
-                <template #default="{ row }">
-                  <el-tag v-if="row.has_anomaly" type="danger" size="small" effect="plain">异常</el-tag>
-                  <span v-else style="color:var(--c-text-muted)">—</span>
-                </template>
-              </el-table-column>
-            </el-table>
+        <div v-if="!matrix.hosts.length" class="test-empty">暂无设备检查结果</div>
+        <div v-else-if="!filteredHosts.length" class="test-empty">无匹配的巡检结果</div>
+        <template v-else>
+          <div class="matrix-hint">每行一台设备；同一检查项的多实例展开为二级列，缺失实例显示 —；悬停单元格查看阈值与异常详情</div>
+          <div class="matrix-scroll" tabindex="0" role="region" aria-label="设备巡检明细矩阵">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th class="matrix-th fixed col-host" rowspan="2" scope="col">设备名称</th>
+                  <th class="matrix-th fixed col-ip" rowspan="2" scope="col">IP</th>
+                  <th class="matrix-th fixed col-score" rowspan="2" scope="col">评分</th>
+                  <template v-for="group in matrix.groups" :key="group.name">
+                    <th v-if="group.multi" class="matrix-th group-th" :colspan="group.metrics.length" scope="colgroup">
+                      {{ group.name }}
+                    </th>
+                    <th v-else class="matrix-th single-th" rowspan="2" scope="col">
+                      <div>{{ group.name }}</div>
+                      <div v-if="group.metrics[0]?.label" class="th-instance">{{ group.metrics[0].label }}</div>
+                    </th>
+                  </template>
+                </tr>
+                <tr>
+                  <template v-for="group in matrix.groups" :key="`${group.name}-sub`">
+                    <template v-if="group.multi">
+                      <th v-for="metric in group.metrics" :key="`${group.name}-${metric.key}`" class="matrix-th sub-th" scope="col">
+                        {{ metric.label }}
+                      </th>
+                    </template>
+                  </template>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="host in filteredHosts" :key="host.key">
+                  <td class="matrix-td fixed col-host host-cell">
+                    <div class="host-name" :title="host.name">{{ host.name }}</div>
+                    <div class="host-badges">
+                      <template v-if="host.counts.warning || host.counts.error || host.counts.critical || host.counts.unknown">
+                        <span v-if="host.counts.warning" class="hb hb-warn">告警 {{ host.counts.warning }}</span>
+                        <span v-if="host.counts.error" class="hb hb-err">错误 {{ host.counts.error }}</span>
+                        <span v-if="host.counts.critical" class="hb hb-err">严重 {{ host.counts.critical }}</span>
+                        <span v-if="host.counts.unknown" class="hb hb-unknown">未知 {{ host.counts.unknown }}</span>
+                      </template>
+                      <span v-else class="hb hb-ok">全部健康</span>
+                    </div>
+                  </td>
+                  <td class="matrix-td fixed col-ip ip-cell" :title="host.ip">{{ host.ip || '—' }}</td>
+                  <td class="matrix-td fixed col-score score-cell">
+                    <span class="score-badge" :style="{ background: scoreColor(host.score) }">{{ host.score }}</span>
+                  </td>
+                  <template v-for="group in matrix.groups" :key="`${host.key}-${group.name}`">
+                    <td
+                      v-for="metric in group.metrics"
+                      :key="`${host.key}-${group.name}-${metric.key}`"
+                      class="matrix-td value-td"
+                      :class="cellClass(host, group, metric.key)"
+                      :title="cellTitle(host, group, metric)"
+                    >
+                      <template v-if="getCell(host, group.name, metric.key).length">
+                        <div v-for="(r, i) in getCell(host, group.name, metric.key)" :key="i" class="cell-value-line">
+                          <span>{{ formatResultValue(r) }}</span>
+                          <span v-if="r.has_anomaly" class="trend-flag">趋势异常</span>
+                        </div>
+                      </template>
+                      <span v-else class="value-empty">—</span>
+                    </td>
+                  </template>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </div>
+        </template>
       </template>
     </div>
 
@@ -154,31 +193,22 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { Loading, Monitor } from '@element-plus/icons-vue'
+import { Loading, Search } from '@element-plus/icons-vue'
 import { inspectionAPI } from '@/api'
 import type { CheckItem, InspectionResult, InspectionTask } from '@/api/types'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
+import { downloadWithAuth } from '@/utils/download'
+import {
+  buildInspectionMatrix,
+  formatResultValue,
+  normalizeSeverity,
+  worstSeverity,
+  type MatrixGroup,
+  type MatrixHost,
+  type SeverityKey,
+} from '@/utils/inspectionMatrix'
 
-interface HostMetricGroup {
-  key: string
-  name: string
-  ip?: string
-  metrics: InspectionResult[]
-  healthy: number
-  warning: number
-  error: number
-  critical: number
-  unknown: number
-  score: number
-}
-const SEVERITY_SCORE: Record<string, number> = {
-  healthy: 100,
-  warning: 60,
-  error: 30,
-  critical: 0,
-  unknown: 50,
-}
 function errorText(e: unknown): string {
   const err = e as { response?: { data?: { detail?: string } }; message?: string }
   return err?.response?.data?.detail || err?.message || ''
@@ -202,94 +232,78 @@ const severityFilter = ref('')
 const channel = ref<'email' | 'wechat' | 'dingtalk'>('email')
 const toAddr = ref('')
 const sending = ref(false)
+const exporting = ref(false)
 const sendResult = ref<{ ok: boolean; msg: string } | null>(null)
 
 const dialogTitle = computed(() => `模板测试 · ${props.template?.name || ''}`)
-const taskScoreColor = computed(() => (task.value?.overall_score ? scoreColor(task.value.overall_score) : 'var(--c-text-muted)'))
-const unknownCount = computed(() => results.value.filter((r) => r.severity === 'unknown').length)
-
-function templateCheckIndex(r: InspectionResult): number {
-  const checks = props.template?.checks || []
-  // 优先按模板显示名称匹配（结果 check_name 可能形如 "显示名称 · 实例/类型"）
-  for (let i = 0; i < checks.length; i++) {
-    const name = (checks[i].name || '').trim()
-    if (name && (r.check_name === name || r.check_name.startsWith(`${name} · `))) return i
-  }
-  // 无显示名称时回退到 type + item_key / type 匹配
-  const exact = checks.findIndex((c) => c.type === r.check_type && c.item_key && c.item_key === r.item_key)
-  if (exact >= 0) return exact
-  const byType = checks.findIndex((c) => c.type === r.check_type)
-  return byType >= 0 ? byType : checks.length
-}
-
-function metricDisplayName(r: InspectionResult): string {
-  const checks = props.template?.checks || []
-  for (const c of checks) {
-    const name = (c.name || '').trim()
-    if (name && (r.check_name === name || r.check_name.startsWith(`${name} · `))) return name
-  }
-  // 兜底：去掉后端附带在显示名称后的 " · 实例/类型" 后缀
-  return (r.check_name || '').split(' · ')[0] || r.check_name || '—'
-}
-
-function compareHostName(a: HostMetricGroup, b: HostMetricGroup): number {
-  // 主排序忽略大小写（zh-CN base 排序仍会把小写字母排在后面），同值再按原大小写/ID 稳定排序
-  return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), 'zh-CN', { numeric: true, sensitivity: 'base' })
-    || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-    || a.key.localeCompare(b.key, 'zh-CN', { numeric: true })
-}
-const hostGroups = computed(() => {
-  const map = new Map<string, HostMetricGroup>()
-  for (const r of results.value) {
-    // 与后端一致按 host_id 聚合（同名主机不合并），缺失时回退 host_name
-    const key = r.host_id != null ? String(r.host_id) : (r.host_name || '未知设备')
-    if (!map.has(key)) {
-      map.set(key, {
-        key, name: r.host_name || '未知设备', ip: r.host_ip,
-        metrics: [], healthy: 0, warning: 0, error: 0, critical: 0, unknown: 0, score: 0,
-      })
-    }
-    const host = map.get(key)!
-    host.metrics.push(r)
-    if (r.severity === 'healthy') host.healthy++
-    else if (r.severity === 'warning') host.warning++
-    else if (r.severity === 'error') host.error++
-    else if (r.severity === 'critical') host.critical++
-    else if (r.severity === 'unknown') host.unknown++
-  }
-  const hosts = Array.from(map.values())
-  for (const host of hosts) {
-    host.metrics.sort((a, b) => {
-      const ai = templateCheckIndex(a)
-      const bi = templateCheckIndex(b)
-      if (ai !== bi) return ai - bi
-      return (a.check_name || '').localeCompare(b.check_name || '', 'zh-CN', { numeric: true })
-    })
-    const total = host.metrics.length
-    const sum = host.metrics.reduce((acc, m) => acc + (SEVERITY_SCORE[m.severity] ?? 50), 0)
-    host.score = total ? Math.round((sum / total) * 10) / 10 : 0
-  }
-  // 设备固定按名称自然升序（如 RDS-RD-001、RDS-RD-002…），避免结果按严重度排序导致首台设备漂移
-  return hosts.sort(compareHostName)
+const taskScoreColor = computed(() => {
+  const score = task.value?.overall_score
+  return score != null ? scoreColor(score) : 'var(--c-text-muted)'
 })
+const unknownCount = computed(() => results.value.filter((r) => normalizeSeverity(r.severity) === 'unknown').length)
+
+const matrix = computed(() => buildInspectionMatrix(results.value, props.template?.checks || []))
+
+const hasActiveFilter = computed(() => !!searchHost.value.trim() || !!severityFilter.value)
 
 const filteredHosts = computed(() => {
-  let hosts = hostGroups.value
-  const q = searchHost.value.trim().toLowerCase()
-  if (q) hosts = hosts.filter((h) => h.name.toLowerCase().includes(q))
-  if (severityFilter.value) {
-    hosts = hosts
-      .map((h) => ({ ...h, metrics: h.metrics.filter((m) => m.severity === severityFilter.value) }))
-      .filter((h) => h.metrics.length > 0)
-  }
-  return hosts
+  const query = searchHost.value.trim().toLowerCase()
+  const filter = severityFilter.value
+  return matrix.value.hosts.filter((host) => {
+    if (query && !host.name.toLowerCase().includes(query) && !host.ip.toLowerCase().includes(query)) return false
+    if (filter === 'abnormal') {
+      return host.counts.warning + host.counts.error + host.counts.critical + host.counts.unknown > 0
+    }
+    if (filter) return host.counts[filter as SeverityKey] > 0
+    return true
+  })
 })
 
-function severityTag(s: string) {
-  return ({ healthy: 'success', warning: 'warning', error: 'danger', critical: 'danger', unknown: 'info' } as Record<string, string>)[s] || 'info'
+const SEVERITY_LABELS: Record<SeverityKey, string> = {
+  healthy: '健康',
+  warning: '告警',
+  error: '错误',
+  critical: '严重',
+  unknown: '未知',
 }
-function severityLabel(s: string) {
-  return ({ healthy: '健康', warning: '告警', error: '错误', critical: '严重', unknown: '未知' } as Record<string, string>)[s] || s
+
+function severityLabel(s: string | null | undefined): string {
+  return SEVERITY_LABELS[normalizeSeverity(s)]
+}
+
+function getCell(host: MatrixHost, groupName: string, metricKey: string): InspectionResult[] {
+  return host.cells[groupName]?.[metricKey] || []
+}
+
+function cellClass(host: MatrixHost, group: MatrixGroup, metricKey: string): string {
+  const cellResults = getCell(host, group.name, metricKey)
+  if (!cellResults.length) return 'sev-empty'
+  return `sev-${worstSeverity(cellResults)}`
+}
+
+function cellTitle(host: MatrixHost, group: MatrixGroup, metric: { key: string; label: string }): string {
+  const fullName = metric.label ? `${group.name} · ${metric.label}` : group.name
+  const cellResults = getCell(host, group.name, metric.key)
+  if (!cellResults.length) return `${fullName}：无检查结果`
+  const lines: string[] = []
+  for (const r of cellResults) {
+    lines.push(fullName)
+    lines.push(`当前值：${formatResultValue(r)}`)
+    lines.push(`状态：${severityLabel(r.severity)}`)
+    if (r.warning_threshold) lines.push(`告警阈值：${r.warning_threshold}`)
+    if (r.error_threshold) lines.push(`严重阈值：${r.error_threshold}`)
+    if (r.has_anomaly) lines.push('趋势异常：是')
+    if (r.anomaly_detail != null) {
+      let detail = ''
+      try {
+        detail = typeof r.anomaly_detail === 'string' ? r.anomaly_detail : JSON.stringify(r.anomaly_detail)
+      } catch {
+        detail = String(r.anomaly_detail)
+      }
+      if (detail) lines.push(`异常详情：${detail.slice(0, 300)}`)
+    }
+  }
+  return lines.join('\n')
 }
 
 function resetState() {
@@ -348,8 +362,24 @@ async function sendTest() {
   }
 }
 
+async function exportDetail() {
+  if (!task.value?.id || task.value.status !== 'completed' || exporting.value) return
+  exporting.value = true
+  const templateName = props.template?.name || task.value.template_name || '巡检任务'
+  try {
+    await downloadWithAuth(
+      `/inspections/tasks/${task.value.id}/export`,
+      localStorage.getItem('patrol_token') || '',
+      `巡检测试明细_${templateName}.xlsx`,
+    )
+  } finally {
+    exporting.value = false
+  }
+}
+
 function onClosed() {
   running.value = false
+  exporting.value = false
   resetState()
 }
 
@@ -379,19 +409,94 @@ watch(
 .send-result.ok { color: var(--c-ok-deep); }
 .send-result.fail { color: var(--c-danger); }
 
-.device-list { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
-.device-card { flex-shrink: 0; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; overflow: hidden; }
-.device-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--c-soft-bg); border-bottom: 1px solid var(--c-border); }
-.device-title { display: flex; align-items: center; gap: 6px; }
-.device-name { font-size: 13px; font-weight: 600; color: var(--c-text); }
-.device-ip { font-size: 12px; color: var(--c-text-muted); }
-.device-counts { display: flex; align-items: center; gap: 10px; font-size: 12px; }
-.device-score { display: inline-block; min-width: 30px; height: 20px; line-height: 20px; text-align: center; border-radius: 0; color: #fff; font-weight: 600; font-family: 'IBM Plex Mono', Menlo, monospace; font-size: 12px; padding: 0 6px; }
+.matrix-hint { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-bottom: 6px; }
+.matrix-scroll { max-height: 48vh; overflow: auto; border: 1px solid var(--c-border); background: var(--c-card); outline: none; }
+.matrix-scroll:focus-visible { box-shadow: 0 0 0 2px var(--c-blue); }
+.matrix-table {
+  --col-host: 170px;
+  --col-ip: 112px;
+  --col-score: 72px;
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.matrix-th {
+  position: sticky;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  background: var(--c-table-head-bg);
+  color: var(--c-heading);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  vertical-align: middle;
+  white-space: normal;
+  border-right: 1px solid var(--c-border);
+  border-bottom: 1px solid var(--c-table-head-border);
+}
+.matrix-table thead tr:first-child { height: 34px; }
+.matrix-table thead tr:nth-child(2) { height: 32px; }
+.matrix-table thead tr:first-child .matrix-th { top: 0; }
+.matrix-table thead tr:nth-child(2) .matrix-th { top: 34px; }
+.matrix-th.group-th { border-bottom: 1px solid var(--c-border); }
+.matrix-th.sub-th { font-weight: 500; color: var(--c-text-sub); }
+.matrix-th.single-th { min-width: 112px; }
+.th-instance { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--c-text-sub); }
+.matrix-th.fixed { z-index: 4; }
+
+.matrix-td {
+  padding: 6px 8px;
+  background-color: inherit;
+  color: var(--c-text);
+  vertical-align: middle;
+  border-right: 1px solid var(--c-border);
+  border-bottom: 1px solid var(--c-border);
+}
+.matrix-table tbody tr { background: var(--c-card); }
+.matrix-table tbody tr:nth-child(even) { background: var(--c-stripe-bg); }
+.matrix-td.fixed { position: sticky; z-index: 1; }
+.matrix-th.col-host, .matrix-td.col-host { left: 0; width: var(--col-host); min-width: var(--col-host); max-width: var(--col-host); }
+.matrix-th.col-ip, .matrix-td.col-ip { left: var(--col-host); width: var(--col-ip); min-width: var(--col-ip); max-width: var(--col-ip); }
+.matrix-th.col-score, .matrix-td.col-score { left: calc(var(--col-host) + var(--col-ip)); width: var(--col-score); min-width: var(--col-score); max-width: var(--col-score); }
+.matrix-td.col-score { box-shadow: 2px 0 4px rgba(0, 0, 0, 0.06); }
+
+.host-cell { text-align: left; }
+.host-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-badges { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 3px; font-size: 11px; line-height: 15px; }
+.hb { font-weight: 600; white-space: nowrap; }
+.hb-ok { color: var(--c-ok-deep); }
+.hb-warn { color: var(--c-warning-text); }
+.hb-err { color: var(--c-danger); }
+.hb-unknown { color: var(--c-text-muted); }
+.ip-cell { color: var(--c-text-muted); font-family: 'IBM Plex Mono', Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.score-cell { text-align: center; }
+.score-badge { display: inline-block; min-width: 32px; padding: 1px 6px; font-family: 'IBM Plex Mono', Menlo, monospace; font-size: 12px; font-weight: 600; line-height: 18px; color: #fff; }
+.value-td { min-width: 96px; max-width: 160px; text-align: center; }
+.value-td.sev-warning { background-color: var(--c-warn-soft); color: var(--c-warning-text); }
+.value-td.sev-error, .value-td.sev-critical { background-color: var(--c-danger-soft); color: var(--c-danger); }
+.value-td.sev-unknown { background-color: var(--c-soft-bg); color: var(--c-text-muted); }
+.value-td.sev-empty { color: var(--c-text-muted); }
+.cell-value-line { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; line-height: 18px; }
+.cell-value-line + .cell-value-line { margin-top: 2px; padding-top: 2px; border-top: 1px dashed var(--c-border); }
+.trend-flag { padding: 0 4px; font-size: 10px; font-weight: 600; line-height: 16px; color: var(--c-danger); background: var(--c-danger-soft); }
+.value-empty { color: var(--c-text-muted); }
+
 .test-empty { text-align: center; padding: 28px 12px; color: var(--c-text-muted); font-size: 13px; }
 .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 720px) {
   .test-kpi { grid-template-columns: repeat(2, 1fr); }
-  .device-list { max-height: 40vh; }
+  .matrix-scroll { max-height: 42vh; }
+  .matrix-table { --col-host: 136px; --col-ip: 92px; --col-score: 62px; }
+  .section-tools { width: 100%; }
+}
+
+@media (max-width: 560px) {
+  .matrix-table { --col-host: 126px; --col-score: 60px; }
+  .col-ip { display: none; }
+  .matrix-th.col-score, .matrix-td.col-score { left: var(--col-host); }
 }
 </style>

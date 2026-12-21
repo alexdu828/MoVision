@@ -317,7 +317,6 @@ async function handleSubmit() {
 }
 
 onMounted(async () => {
-  document.title = '登录 · Zabbix 智能巡检系统'
   try {
     const res = await http.get<unknown, { available?: boolean; username?: string; password?: string }>('/auth/default-credentials')
     if (res?.available && res.username && res.password) defaultCred.value = { username: res.username, password: res.password }
@@ -334,7 +333,6 @@ onBeforeUnmount(() => {
   clearTimers()
   film?.destroy()
   film = null
-  document.title = 'Zabbix 智能巡检系统'
 })
 </script>
 
@@ -424,7 +422,7 @@ onBeforeUnmount(() => {
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--lv-ink); text-decoration: none; }
 .brand:hover { text-decoration: none; }
 .brand-logo { width: 28px; height: 28px; flex-shrink: 0; }
-.brand-logo-tile { width: 32px; height: 32px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 2px; box-sizing: border-box; background: #fff; border: 1px solid var(--lv-line); }
+.brand-logo-tile { width: 32px; height: 32px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 0; box-sizing: border-box; background: transparent; border: 0; }
 .brand-logo-tile.is-dark-backdrop { background: #161616; }
 .brand-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }

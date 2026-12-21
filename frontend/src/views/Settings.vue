@@ -852,10 +852,7 @@ onMounted(() => {
   height: 32px;
   border-radius: 0;
   object-fit: contain;
-  background: #ffffff;
-  border: 1px solid var(--c-border);
-  padding: 2px;
-  box-sizing: border-box;
+  background: transparent;
   display: block;
 }
 .logo-preview-img.is-dark-backdrop { background: #161616; }

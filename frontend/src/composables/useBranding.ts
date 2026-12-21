@@ -10,7 +10,10 @@ interface BrandingResponse {
   logo_url?: string
 }
 
+const DEFAULT_SYSTEM_TITLE = 'Zabbix 智能巡检系统'
+
 export const branding = reactive({
+  system_title: '',
   logo_url: '',
   /** Logo 需要浅色还是深色底衬（由图片亮度自动判断） */
   logo_backdrop: 'light' as LogoBackdrop,
@@ -19,6 +22,14 @@ export const branding = reactive({
 let loaded = false
 let requestSeq = 0
 let faviconSeq = 0
+
+/** 浏览器标签页名称与系统显示名称保持一致。 */
+export function applyBrandingTitle() {
+  if (typeof document === 'undefined') return
+  const name = branding.system_title.trim() || DEFAULT_SYSTEM_TITLE
+  const path = typeof window === 'undefined' ? '' : window.location.pathname
+  document.title = /\/login\/?$/.test(path) ? `登录 · ${name}` : name
+}
 
 function setFavicon(href: string, type?: string) {
   if (typeof document === 'undefined') return
@@ -57,6 +68,8 @@ export function loadBranding(force = false): Promise<void> {
     .then(async (res) => {
       if (seq !== requestSeq) return
       loaded = true
+      branding.system_title = (res?.system_title || '').trim()
+      applyBrandingTitle()
       await applyLogo(res?.logo_url || '')
     })
     .catch(() => { /* 保留当前 Logo；接口不可用时不影响登录/布局 */ })

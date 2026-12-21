@@ -367,7 +367,7 @@ async function handleCommand(command: string) {
   background: #FFFFFF;
   border-radius: 0;
 }
-.rail-logo-tile.has-logo { padding: 2px; box-sizing: border-box; }
+.rail-logo-tile.has-logo { padding: 0; box-sizing: border-box; background: transparent; }
 .rail-logo-tile.is-dark-backdrop { background: #161616; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
 .rail-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }

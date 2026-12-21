@@ -55,8 +55,11 @@ export async function analyzeLogo(src: string): Promise<LogoAnalysis> {
     fav.height = size
     const fctx = fav.getContext('2d')
     if (!fctx) return { backdrop, favicon: src }
-    fctx.fillStyle = backdrop === 'dark' ? '#161616' : '#ffffff'
-    fctx.fillRect(0, 0, size, size)
+    // 保留透明底；仅近白色 Logo 需要深色底衬才能在标签页可见
+    if (backdrop === 'dark') {
+      fctx.fillStyle = '#161616'
+      fctx.fillRect(0, 0, size, size)
+    }
     const pad = 6
     const scale = Math.min((size - pad * 2) / sw, (size - pad * 2) / sh)
     const w = Math.max(1, Math.round(sw * scale))

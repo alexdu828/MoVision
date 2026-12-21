@@ -34,7 +34,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
-import { userAPI } from '@/api'
+import { userAPI } from '@/api/auth'
 import { errorMessage } from '@/utils/error'
 
 const router = useRouter()

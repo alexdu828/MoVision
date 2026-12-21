@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { authAPI } from '@/api'
+import { authAPI } from '@/api/auth'
 import type { LoginRequest } from '@/api/types'
 
 export const useAuthStore = defineStore('auth', () => {

@@ -93,7 +93,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
-import { templateAPI } from '@/api'
+import { templateAPI } from '@/api/templates'
 import type { CheckItem, InspectionTemplate } from '@/api/types'
 import TemplatePreviewDialog from '@/components/TemplatePreviewDialog.vue'
 

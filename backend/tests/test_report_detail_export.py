@@ -20,7 +20,7 @@ from app.models.models import (
     ReportPlan, Severity, SystemSetting, TaskStatus,
 )
 from app.routers.auth import get_current_user
-from app.schemas.schemas import TokenPayload
+from app.schemas.auth import TokenPayload
 from app.services.plan_report_service import _send_plan_email
 from app.services.report_detail_export_service import (
     SHEET_ANOMALY, SHEET_COVERAGE, SHEET_DETAIL, SHEET_SUMMARY,

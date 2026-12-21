@@ -311,7 +311,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance } from 'element-plus'
 import { Search, Plus, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, FolderOpened, View } from '@element-plus/icons-vue'
-import { templateAPI, hostAPI } from '@/api'
+import { templateAPI } from '@/api/templates'
+import { hostAPI } from '@/api/hosts'
 import type { Host, HostGroup, CheckItem, WeightConfig } from '@/api/types'
 
 interface PreviewRow {

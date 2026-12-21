@@ -182,7 +182,7 @@ import { LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
-import { reportAPI } from '@/api'
+import { reportAPI } from '@/api/reports'
 import PageHeader from '@/components/PageHeader.vue'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'

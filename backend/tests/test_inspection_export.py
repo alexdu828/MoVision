@@ -19,7 +19,7 @@ from app.models.models import (
     InspectionResult, InspectionTask, InspectionTemplate, Severity, TaskStatus,
 )
 from app.routers.auth import get_current_user
-from app.schemas.schemas import TokenPayload
+from app.schemas.auth import TokenPayload
 from app.services.inspection_export_service import (
     build_inspection_workbook, inspection_export_filename,
 )

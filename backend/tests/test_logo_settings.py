@@ -14,7 +14,7 @@ from starlette.datastructures import Headers
 
 from app.database import Base
 from app.models.models import AuditLog, SystemSetting
-from app.routers import settings as settings_router
+from app.routers.settings import core as settings_router
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 

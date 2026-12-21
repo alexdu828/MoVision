@@ -200,7 +200,7 @@ def test_plan_email_without_smtp_user(db, monkeypatch):
 
 def test_test_smtp_explicit_tls_overrides_saved_off(db, monkeypatch):
     """页面切换 TLS 未保存时点测试：显式 required 必须优先于库里的 off。"""
-    from app.routers import settings as settings_router
+    from app.routers.settings import diagnostics as settings_router
     from app.services import mailer
 
     db.add(SystemSetting(key="smtp_tls_mode", value="off"))
@@ -218,7 +218,7 @@ def test_test_smtp_explicit_tls_overrides_saved_off(db, monkeypatch):
 
 def test_settings_persist_smtp_test_email(db):
     """smtp_test_email 必须在白名单中：保存可落库、GET 可读回（试发通知/巡检预览默认收件人依赖它）。"""
-    from app.routers import settings as settings_router
+    from app.routers.settings import core as settings_router
 
     user = SimpleNamespace(sub="admin")
     asyncio.run(settings_router.update_settings(
@@ -232,7 +232,7 @@ def test_settings_persist_smtp_test_email(db):
 def test_test_zabbix_timeout_prefers_request_then_db(db, monkeypatch):
     """测试连接的表单超时必须生效，未传时才回查库值。"""
     import httpx
-    from app.routers import settings as settings_router
+    from app.routers.settings import diagnostics as settings_router
 
     captured = []
 
@@ -266,7 +266,7 @@ def test_test_ai_empty_or_masked_key_falls_back_to_stored(db, monkeypatch):
     """向导清空/设置页脱敏后的空 Key 必须回查库中真实值，不能直接报「API Key 为空」。"""
     import app.services.ai.provider as provider_mod
     import app.services.ai_analyzer as analyzer_mod
-    from app.routers import settings as settings_router
+    from app.routers.settings import diagnostics as settings_router
     from app.services.secret_box import encrypt_setting
 
     db.add(SystemSetting(key="ai_api_key",
@@ -301,7 +301,7 @@ def test_test_ai_empty_or_masked_key_falls_back_to_stored(db, monkeypatch):
 
 def test_test_smtp_from_falls_back_to_user(db, monkeypatch):
     """发件人留空时与真实发送一致回退 SMTP 用户名。"""
-    from app.routers import settings as settings_router
+    from app.routers.settings import diagnostics as settings_router
     from app.services import mailer
 
     seen = []

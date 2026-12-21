@@ -58,16 +58,34 @@ const SAVE_DETAIL = {
   nodes: DETAIL.nodes.map(n => ({ ...n })),
 }
 
+const UNKNOWN_STATUS = { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
+
+/** 模拟 with_status=false：仅返回定义，节点/链路状态为 unknown */
+function definitionOnly(detail: Record<string, any>) {
+  return {
+    ...detail,
+    status: { ...UNKNOWN_STATUS },
+    nodes: (detail.nodes || []).map((n: any) => ({
+      ...n,
+      state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
+    })),
+  }
+}
+
 function mockApi(page: Page) {
   return page.route('**/api/v1/**', (route) => {
-    const url = route.request().url()
-    const path = new URL(url).pathname
+    const parsed = new URL(route.request().url())
+    const path = parsed.pathname
     const method = route.request().method()
+    const withStatus = parsed.searchParams.get('with_status') !== 'false'
     const json = (obj: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(obj) })
     if (method === 'POST' && path === '/api/v1/auth/login')
       return json({ access_token: 't', username: 'admin', role: 'admin' })
     if (path === '/api/v1/business/chains' && method === 'GET') return json([ITEM])
-    if (path === '/api/v1/business/chains/1' && method === 'GET') return json(DETAIL)
+    if (path === '/api/v1/business/chains/1' && method === 'GET')
+      return json(withStatus ? DETAIL : definitionOnly(DETAIL))
+    if (path === '/api/v1/business/chains/1/status' && method === 'GET')
+      return json({ ...DETAIL.status, nodes: Object.fromEntries(DETAIL.nodes.map(n => [n.id, n.state])) })
     if (path === '/api/v1/business/host-items') return json(HOST_ITEMS)
     if (path === '/api/v1/business/host-triggers') return json(HOST_TRIGGERS)
     if (path === '/api/v1/business/icons') return json([])
@@ -115,26 +133,39 @@ async function edgeMidpoint(page: Page, loc: Locator) {
   return pt
 }
 
-type MockOpts = { saveConflict?: boolean; failStatusOnce?: boolean; failLoadOnce?: boolean }
+type MockOpts = {
+  saveConflict?: boolean
+  failStatusOnce?: boolean
+  failLoadOnce?: boolean
+  /** 第 from 次（1 开始）及之后的 PUT 请求挂起，直至 promise resolve */
+  saveWait?: { from: number; promise: Promise<void> }
+  /** 第 from 次（1 开始）及之后的 /status 请求挂起，直至 promise resolve */
+  statusWait?: { from: number; promise: Promise<void> }
+}
 
 function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts = {}) {
   let stored: Record<string, any> = {
     ...detail,
     nodes: (detail.nodes || []).map((n: any) => ({ ...n })),
     edges: (detail.edges || []).map((e: any) => ({ ...e })),
+    annotations: (detail.annotations || []).map((a: any) => ({ ...a })),
   }
   let statusFailsLeft = opts.failStatusOnce ? 1 : 0
   let loadFailsLeft = opts.failLoadOnce ? 1 : 0
   let conflictFailsLeft = opts.saveConflict ? 1 : 0
+  let statusCalls = 0
+  let saveCalls = 0
   const conflict = (body: Record<string, any>) => route => route.fulfill({
     status: 409, contentType: 'application/json',
     body: JSON.stringify({
       detail: `业务链已被其他用户修改（当前版本 ${stored.version}，提交版本 ${body.version}），请刷新后重试`,
     }),
   })
-  return page.route('**/api/v1/**', (route) => {
-    const path = new URL(route.request().url()).pathname
+  return page.route('**/api/v1/**', async (route) => {
+    const parsed = new URL(route.request().url())
+    const path = parsed.pathname
     const method = route.request().method()
+    const withStatus = parsed.searchParams.get('with_status') !== 'false'
     const json = (obj: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(obj) })
     if (method === 'POST' && path === '/api/v1/auth/login')
       return json({ access_token: 't', username: 'admin', role: 'admin' })
@@ -147,16 +178,34 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
         loadFailsLeft -= 1
         return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: '业务链加载暂时失败' }) })
       }
-      return json(stored)
+      return json(withStatus ? stored : definitionOnly(stored))
     }
     if (path === `/api/v1/business/chains/${detail.id}` && method === 'PUT') {
       const body = route.request().postDataJSON() as Record<string, any>
+      saveCalls += 1
+      if (opts.saveWait && saveCalls >= opts.saveWait.from) await opts.saveWait.promise
       if (conflictFailsLeft > 0) {
         conflictFailsLeft -= 1
         stored = { ...stored, version: (stored.version || 1) + 1, name: `${stored.name}（他人更新）` }
         return conflict(body)(route)
       }
       if (body.version !== stored.version) return conflict(body)(route)
+      for (const n of body.nodes || []) {
+        if (n.id > 0 && !stored.nodes.some((x: any) => x.id === n.id)) {
+          return route.fulfill({
+            status: 400, contentType: 'application/json',
+            body: JSON.stringify({ detail: '节点不存在或已失效，请刷新后重试' }),
+          })
+        }
+      }
+      for (const e of body.edges || []) {
+        if (e.id > 0 && !stored.edges.some((x: any) => x.id === e.id)) {
+          return route.fulfill({
+            status: 400, contentType: 'application/json',
+            body: JSON.stringify({ detail: '依赖边不存在或已失效，请刷新后重试' }),
+          })
+        }
+      }
       let nextId = Math.max(0, ...stored.nodes.map((n: any) => n.id), ...stored.edges.map((e: any) => e.id)) + 1
       const idMap = new Map<number, number>()
       for (const n of body.nodes || []) if (n.id <= 0) idMap.set(n.id, nextId++)
@@ -173,16 +222,34 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
         ...e, id: e.id > 0 ? e.id : nextId++, chain_id: detail.id,
         source_id: mapId(e.source_id), target_id: mapId(e.target_id),
       }))
+      const rawAnns = (body.annotations || []) as Record<string, any>[]
+      const usedAnnIds = new Set<number>(rawAnns.map(a => Number(a.id)).filter(id => id > 0))
+      let nextAnnId = Math.max(0, ...usedAnnIds) + 1
+      const seenAnnIds = new Set<number>()
+      const updatedAnnotations = rawAnns.map(a => {
+        let aid = Number(a.id)
+        if (!Number.isFinite(aid) || aid <= 0 || seenAnnIds.has(aid)) {
+          while (usedAnnIds.has(nextAnnId)) nextAnnId++
+          aid = nextAnnId
+          usedAnnIds.add(aid)
+          nextAnnId++
+        }
+        seenAnnIds.add(aid)
+        return { ...a, id: aid }
+      })
       stored = {
         ...stored, ...body, id: detail.id,
         version: (stored.version || 1) + 1,
         nodes: updatedNodes, edges: updatedEdges,
+        annotations: updatedAnnotations,
         root_node_ids: (body.root_node_ids || []).map(mapId),
         node_count: updatedNodes.length,
       }
-      return json(stored)
+      return json(withStatus ? stored : definitionOnly(stored))
     }
     if (path === `/api/v1/business/chains/${detail.id}/status` && method === 'GET') {
+      statusCalls += 1
+      if (opts.statusWait && statusCalls >= opts.statusWait.from) await opts.statusWait.promise
       if (statusFailsLeft > 0) {
         statusFailsLeft -= 1
         return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: '状态服务暂时不可用' }) })
@@ -432,7 +499,9 @@ test('业务画布 P1：长文本截断与原生提示、故障传播路径高�
 
   // blame_path = [1,2,3]：仅 1→2、2→3 高亮，非路径边 4→1 不流动
   await expect(page.locator('.biz-edge.fault')).toHaveCount(2)
-  await expect(page.locator('.biz-edge.fault[marker-end="url(#biz-arrow-fault)"]')).toHaveCount(2)
+  await expect(page.locator('.biz-edge[marker-end]')).toHaveCount(0)
+  await expect(page.locator('.edge-cap.hollow-circle')).toHaveCount(6)
+  await expect(page.locator('.edge-cap.fault')).toHaveCount(4)
   await expect(page.locator('.biz-edge-group.fault > title')).toHaveCount(2)
   await expect(page.locator('.biz-edge-group.fault > title').first()).toContainText('故障传播路径')
   await expect(page.locator('.edge-flow')).toHaveCount(3)
@@ -763,6 +832,210 @@ test('业务画布 P3：保存携带 version 并在成功后递增', async ({ pa
   await expect(page.getByText('未保存', { exact: true })).toBeHidden()
 })
 
+test('业务画布 P0：编辑后自动异步保存，连续输入合并并保留选中态', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  const putUrls: string[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) {
+      putBodies.push(req.postDataJSON())
+      putUrls.push(req.url())
+    }
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  await page.locator('.biz-node').nth(0).click()
+  const input = nodeNameInput(page)
+  await input.fill('自动保存A')
+  await expect(page.getByText('未保存', { exact: true })).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(putBodies.length).toBe(0)
+
+  await expect.poll(() => putBodies.length).toBe(1)
+  expect(new URL(putUrls[0]).searchParams.get('with_status')).toBe('false')
+  expect(putBodies[0].version).toBe(1)
+  expect(putBodies[0].nodes.find((n: any) => n.id === 1).name).toBe('自动保存A')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  await expect(input).toHaveValue('自动保存A')
+  await expect(page.locator('.biz-node.selected')).toHaveCount(1)
+
+  // 防抖窗口内的连续输入合并为一次保存
+  await input.fill('自动保存B')
+  await input.fill('自动保存C')
+  await expect.poll(() => putBodies.length).toBe(2)
+  expect(putBodies[1].version).toBe(2)
+  expect(putBodies[1].nodes.find((n: any) => n.id === 1).name).toBe('自动保存C')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  expect(putBodies.length).toBe(2)
+})
+
+test('业务画布 P0：保存进行中继续编辑会串行保存并使用最新版本', async ({ page }) => {
+  let releaseSave!: () => void
+  const saveGate = new Promise<void>(resolve => { releaseSave = resolve })
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL, { saveWait: { from: 1, promise: saveGate } })
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  await page.locator('.biz-node').nth(0).click()
+  const input = nodeNameInput(page)
+  await input.fill('第一次')
+  await expect.poll(() => putBodies.length).toBe(1)
+  await input.fill('第二次')
+  await expect(page.getByText('未保存', { exact: true })).toBeVisible()
+  // 首个请求仍挂起时防抖计时到达，保存应进入 pending 而不是并发提交旧版本
+  await page.waitForTimeout(1100)
+  expect(putBodies.length).toBe(1)
+
+  releaseSave()
+  await expect.poll(() => putBodies.length).toBe(2)
+  expect(putBodies[1].version).toBe(2)
+  expect(putBodies[1].nodes.find((n: any) => n.id === 1).name).toBe('第二次')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  await expect(page.locator('.canvas-banner.conflict')).toBeHidden()
+  await expect(input).toHaveValue('第二次')
+})
+
+test('业务画布 P0：自动保存新建节点后替换临时 ID 并继续自动保存', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const drawer = page.locator('.biz-drawer')
+  await page.getByRole('button', { name: '+ 节点' }).click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^主机/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'order-01' }).click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^监控项/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟' }).click()
+  await drawer.locator('.el-drawer__header').click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^健康触发器/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟过高' }).click()
+  await drawer.locator('.el-drawer__header').click()
+
+  await expect.poll(() => putBodies.length).toBe(1)
+  expect(putBodies[0].nodes.find((n: any) => n.id <= 0)).toBeTruthy()
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  await expect(page.locator('.biz-node')).toHaveCount(3)
+  await expect(page.locator('.biz-node.selected')).toHaveCount(1)
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('节点配置')
+  await expect(drawer).toContainText('订单延迟')
+  await expect(drawer).toContainText('订单延迟过高')
+
+  await nodeNameInput(page).fill('新节点改名')
+  await expect.poll(() => putBodies.length).toBe(2)
+  const renamed = putBodies[1].nodes.find((n: any) => n.name === '新节点改名')
+  expect(renamed).toBeTruthy()
+  expect(renamed.id).toBeGreaterThan(0)
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  expect(putBodies.length).toBe(2)
+})
+
+test('业务画布 P0：删除已保存节点后撤销恢复临时 ID、实时状态并继续保存', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+  const gateway = page.locator('.biz-node').filter({ hasText: '网关' })
+  await expect(gateway.locator('.node-score')).toHaveText('95')
+
+  await gateway.click()
+  await page.keyboard.press('Delete')
+  const delBox = page.locator('.el-message-box').filter({ hasText: '删除节点' })
+  await expect(delBox).toBeVisible()
+  await delBox.getByRole('button', { name: '确定' }).click()
+  await expect(page.locator('.biz-node')).toHaveCount(1)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(0)
+  await expect.poll(() => putBodies.length).toBe(1)
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+
+  await page.getByRole('button', { name: '撤销' }).click()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+  await expect(page.locator('.biz-node').filter({ hasText: '网关' }).locator('.node-score'))
+    .toHaveText('95', { timeout: 1500 })
+
+  await expect.poll(() => putBodies.length).toBe(2)
+  const restoredNode = putBodies[1].nodes.find((n: any) => n.name === '网关')
+  expect(restoredNode?.id).toBeLessThan(0)
+  expect(putBodies[1].edges).toHaveLength(1)
+  expect(putBodies[1].edges[0].id).toBeLessThan(0)
+  expect(putBodies[1].edges[0].source_id).toBe(restoredNode.id)
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  await expect(page.locator('.canvas-banner.error')).toBeHidden()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+})
+
+test('业务画布 P0：自动保存响应替换临时 ID 时不中断进行中的节点拖拽', async ({ page }) => {
+  let releaseSave!: () => void
+  const saveGate = new Promise<void>(resolve => { releaseSave = resolve })
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL, { saveWait: { from: 1, promise: saveGate } })
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const drawer = page.locator('.biz-drawer')
+  await page.getByRole('button', { name: '+ 节点' }).click()
+  await expect(page.locator('.biz-node')).toHaveCount(3)
+  await drawer.locator('.el-form-item').filter({ hasText: /^主机/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'order-01' }).click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^监控项/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟' }).click()
+  await drawer.locator('.el-drawer__header').click()
+  await drawer.locator('.el-form-item').filter({ hasText: /^健康触发器/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '订单延迟过高' }).click()
+  await drawer.locator('.el-drawer__header').click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  expect(putBodies[0].nodes.some((n: any) => n.id <= 0)).toBe(true)
+  await drawer.locator('.el-drawer__close-btn').click()
+  await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
+
+  const added = page.locator('.biz-node').filter({ hasText: '节点 3' })
+  const start = await center(added)
+  const responsePromise = page.waitForResponse(res =>
+    res.request().method() === 'PUT' && res.url().includes('/business/chains/1'))
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 30, start.y + 20, { steps: 4 })
+  const transformBefore = await added.getAttribute('transform')
+
+  releaseSave()
+  await responsePromise
+  await expect(page.getByRole('button', { name: '保存', exact: true })).not.toHaveClass(/is-loading/)
+  const transformAfterSave = await added.getAttribute('transform')
+  expect(transformAfterSave).toBe(transformBefore)
+
+  await page.mouse.move(start.x + 90, start.y + 70, { steps: 5 })
+  const transformAfterMove = await added.getAttribute('transform')
+  expect(transformAfterMove).not.toBe(transformAfterSave)
+  await page.mouse.up()
+
+  await expect.poll(() => putBodies.length).toBe(2)
+  const moved = putBodies[1].nodes.find((n: any) => n.name === '节点 3')
+  expect(moved?.id).toBeGreaterThan(0)
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+})
+
 test('业务画布：复制节点可改名称主机并保留全部配置参数', async ({ page }) => {
   const putBodies: Record<string, unknown>[] = []
   page.on('request', req => {
@@ -799,15 +1072,18 @@ test('业务画布：复制节点可改名称主机并保留全部配置参数',
   await triggerItem.locator('.el-tag').filter({ hasText: '订单延迟过高' }).locator('.el-tag__close').click()
   await drawer.locator('.el-drawer__header').click()
   await drawer.locator('button[title="数据库"]').click()
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-
   type SavedNode = {
     id: number; name: string; host_id: number | null; host_name: string
     metrics: unknown[]; triggers: { triggerid: string; itemids: string[] }[]; icon: string
   }
-  const body = putBodies[0] as { nodes: SavedNode[] }
-  const copied = body.nodes.find(n => n.id < 0)
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1] as { nodes?: SavedNode[] } | undefined
+    const copied = last?.nodes?.find(n => n.name === '订单服务副本')
+    return copied ? `${copied.host_id}|${copied.icon}|${copied.metrics.length}|${copied.triggers.length}` : ''
+  }).toBe('103|preset:database|1|1')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  const body = putBodies[putBodies.length - 1] as { nodes: SavedNode[] }
+  const copied = body.nodes.find(n => n.name === '订单服务副本')
   expect(copied).toBeTruthy()
   expect(copied!.name).toBe('订单服务副本')
   expect(copied!.host_id).toBe(103)
@@ -933,8 +1209,9 @@ test('业务画布 P3：节点配置可选择主机/监控项/触发器且选项
   await expect(drawer).toContainText('订单延迟过高')
   await expect(drawer).not.toContainText('1002')
   await expect(drawer).not.toContainText('9002')
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
+  await expect(page.getByText('未保存', { exact: true })).toBeVisible()
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  await expect.poll(() => putBodies.length).toBeGreaterThan(0)
   const added = putBodies[0].nodes.find((n: any) => n.id <= 0)
   expect(added.host_id).toBe(102)
   expect(added.metrics).toEqual([{ itemid: '1002', key_: 'order.latency', name: '订单延迟', unit: 'ms' }])
@@ -1012,12 +1289,78 @@ test('业务画布 P3：状态刷新失败显示局部错误并可重试', async
   await page.goto('/business/1')
   await expect(page.locator('.biz-node')).toHaveCount(2)
 
-  await page.getByRole('button', { name: '刷新状态' }).click()
+  // 首屏定义的自动状态刷新失败后显示局部错误，可重试
   const retry = page.locator('.status-retry')
   await expect(retry).toBeVisible()
   await expect(retry).toContainText('状态刷新失败')
   await retry.click()
   await expect(retry).toBeHidden()
+})
+
+test('业务画布 P0：直链首屏先渲染定义，状态异步补齐且不拉列表', async ({ page }) => {
+  let releaseStatus!: () => void
+  const statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
+  const listRequests: string[] = []
+  const detailRequests: string[] = []
+  const statusRequests: string[] = []
+  page.on('request', req => {
+    if (req.method() !== 'GET') return
+    const u = new URL(req.url())
+    if (u.pathname === '/api/v1/business/chains') listRequests.push(req.url())
+    if (u.pathname === '/api/v1/business/chains/1') detailRequests.push(req.url())
+    if (u.pathname === '/api/v1/business/chains/1/status') statusRequests.push(req.url())
+  })
+  await mockCustomApi(page, DETAIL, { statusWait: { from: 1, promise: statusGate } })
+  await login(page)
+  listRequests.length = 0
+  detailRequests.length = 0
+  statusRequests.length = 0
+  await page.goto('/business/1')
+
+  // /status 挂起时画布已按定义渲染（unknown 状态）
+  await expect(page.locator('.biz-canvas')).toBeVisible()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+  await expect(page.locator('.canvas-status')).toContainText('未知')
+  await expect.poll(() => statusRequests.length).toBe(1)
+  expect(listRequests).toHaveLength(0)
+  expect(detailRequests).toHaveLength(1)
+  expect(new URL(detailRequests[0]).searchParams.get('with_status')).toBe('false')
+
+  // 放行状态后异步补齐节点与链路状态
+  releaseStatus()
+  await expect(page.locator('.canvas-status')).toContainText('健康')
+  await expect(page.locator('.canvas-status')).toContainText('92 分')
+})
+
+test('业务画布 P0：保存不等待实时状态，PUT 带 with_status=false 并异步刷新', async ({ page }) => {
+  let releaseStatus!: () => void
+  const statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
+  const putUrls: string[] = []
+  let statusRequests = 0
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putUrls.push(req.url())
+    if (req.method() === 'GET' && new URL(req.url()).pathname === '/api/v1/business/chains/1/status') statusRequests++
+  })
+  await mockCustomApi(page, SAVE_DETAIL, { statusWait: { from: 2, promise: statusGate } })
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.canvas-status')).toContainText('健康')
+
+  await page.locator('.biz-node').first().click()
+  await nodeNameInput(page).fill('网关2')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putUrls.length).toBe(1)
+  expect(new URL(putUrls[0]).searchParams.get('with_status')).toBe('false')
+  // 状态刷新仍挂起，保存流程已结束且保留旧状态
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+  await expect.poll(() => statusRequests).toBe(2)
+  await expect(page.locator('.canvas-status')).toContainText('健康')
+  releaseStatus()
+  await expect(page.locator('.canvas-status')).toContainText('健康')
+  await expect(page.locator('.status-retry')).toBeHidden()
 })
 
 test('业务画布 P3：加载失败保留画布错误提示并可重试', async ({ page }) => {
@@ -1187,12 +1530,15 @@ test('业务画布：节点角点缩放、抽屉尺寸重置与持久化', async
   await inputs.nth(1).press('Tab')
   await expect(box).toHaveAttribute('width', '320')
   await expect(box).toHaveAttribute('height', '180')
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-  const savedNode = (putBodies[0].nodes as any[]).find(n => n.id === 1)
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1]
+    const saved = (last?.nodes as any[] | undefined)?.find(n => n.id === 1)
+    return saved ? `${saved.width}x${saved.height}` : ''
+  }).toBe('320x180')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  const savedNode = ((putBodies[putBodies.length - 1].nodes as any[]).find(n => n.id === 1))
   expect(savedNode.width).toBe(320)
   expect(savedNode.height).toBe(180)
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await page.reload()
   await expect(page.locator('.biz-node')).toHaveCount(2)
   await expect(page.locator('.biz-node').nth(0).locator('.node-box')).toHaveAttribute('width', '320')
@@ -1254,11 +1600,14 @@ test('业务画布：节点框背景/边框色设置、重置、选中优先级�
   await setColor(0, '#fef3c7')
   await setColor(1, '#16a34a')
   await closeDrawer()
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-  const savedNode = (putBodies[0].nodes as any[]).find(n => n.id === 1)
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1]
+    const saved = (last?.nodes as any[] | undefined)?.find(n => n.id === 1)
+    return saved?.style ? JSON.stringify(saved.style) : ''
+  }).toBe(JSON.stringify({ fill: '#fef3c7', stroke: '#16a34a' }))
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  const savedNode = ((putBodies[putBodies.length - 1].nodes as any[]).find(n => n.id === 1))
   expect(savedNode.style).toEqual({ fill: '#fef3c7', stroke: '#16a34a' })
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
 
   await page.reload()
   await expect(page.locator('.biz-node')).toHaveCount(2)
@@ -1313,6 +1662,9 @@ test('业务画布：边线型/点划线/彩虹样式保存恢复与流动动画
   await expect(flow).toHaveCount(1)
   await expect(flow).toHaveCSS('animation-name', /^edge-flow/)
   await expect(flow).toHaveCSS('animation-duration', '1.8s')
+  // 端点默认两端空心圆点（不带箭头 marker）
+  await expect(page.locator('.edge-cap.hollow-circle')).toHaveCount(2)
+  expect(await base.evaluate(el => el.hasAttribute('marker-start') || el.hasAttribute('marker-end'))).toBe(false)
 
   const openEdgeDrawer = async () => {
     const mid = await edgeMidpoint(page, page.locator('.edge-hit').first())
@@ -1351,13 +1703,15 @@ test('业务画布：边线型/点划线/彩虹样式保存恢复与流动动画
   await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '点划线' }).click()
   await page.locator('.edge-style-row').filter({ hasText: '彩虹' }).locator('.el-switch').click()
   // 选中态优先于彩虹/点划线
-  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  await expect(page.locator('.edge-cap.active')).toHaveCount(2)
   expect(await base.getAttribute('style')).not.toContain('biz-edge-rainbow')
 
   await page.keyboard.press('Escape')
   await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
   await expect(base).toHaveAttribute('d', roundedD)
-  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-rainbow)')
+  await expect(page.locator('.edge-cap.active')).toHaveCount(0)
+  const rainbowCapStroke = await page.locator('.edge-cap').first().evaluate(el => getComputedStyle(el).stroke)
+  expect(rainbowCapStroke).toContain('biz-edge-rainbow-id-21')
   await expect(base).toHaveClass(/dash-flow/)
   await expect(base).toHaveCSS('animation-name', /^edge-dash-flow/)
   await expect(base).toHaveCSS('animation-duration', '1.2s')
@@ -1377,23 +1731,28 @@ test('业务画布：边线型/点划线/彩虹样式保存恢复与流动动画
   const flowStroke = await flow.evaluate(el => getComputedStyle(el).stroke)
   expect(flowStroke).toMatch(/rgba?\(255, 255, 255/)
 
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-  expect(putBodies[0].edges[0].style).toEqual({ shape: 'rounded', dash: 'dashdot', rainbow: true })
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1]
+    return last?.edges?.[0]?.style ? JSON.stringify(last.edges[0].style) : ''
+  }).toBe(JSON.stringify({ shape: 'rounded', dash: 'dashdot', rainbow: true }))
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  expect(putBodies[putBodies.length - 1].edges[0].style).toEqual({
+    shape: 'rounded', dash: 'dashdot', rainbow: true,
+  })
 
   await page.reload()
   await expect(page.locator('.biz-node')).toHaveCount(2)
   await expect(base).toHaveAttribute('d', roundedD)
-  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-rainbow)')
+  const rainbowCapAfter = await page.locator('.edge-cap').first().evaluate(el => getComputedStyle(el).stroke)
+  expect(rainbowCapAfter).toContain('biz-edge-rainbow-id-21')
   await expect(page.locator('#biz-edge-rainbow-id-21 stop')).toHaveCount(5)
   const dashAfter = await base.evaluate(el => getComputedStyle(el).strokeDasharray)
   expect(dashAfter).toContain('10px')
   await expect(page.locator('.edge-flow.rainbow')).toHaveCount(1)
 
-  // 刷新后选中态仍覆盖彩虹：箭头/描边回到蓝色
+  // 刷新后选中态仍覆盖彩虹：端点/描边回到蓝色
   await openEdgeDrawer()
-  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  await expect(page.locator('.edge-cap.active')).toHaveCount(2)
   expect(await base.getAttribute('style')).not.toContain('biz-edge-rainbow')
   await page.keyboard.press('Escape')
 
@@ -1401,6 +1760,85 @@ test('业务画布：边线型/点划线/彩虹样式保存恢复与流动动画
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(flow).toHaveCSS('display', 'none')
   await expect(base).toHaveCSS('animation-name', 'none')
+})
+
+test('业务画布：边端点默认两端空心圆点，可配置并保存恢复', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const base = page.locator('.biz-edge')
+  await expect(page.locator('.edge-cap.hollow-circle')).toHaveCount(2)
+  expect(await base.evaluate(el => el.hasAttribute('marker-start') || el.hasAttribute('marker-end'))).toBe(false)
+  const hollow = await page.locator('.edge-cap.hollow-circle').first().evaluate(el => {
+    const cs = getComputedStyle(el)
+    return { fill: cs.fill, stroke: cs.stroke }
+  })
+  expect(hollow.fill).not.toBe('none')
+  expect(hollow.stroke).not.toBe('none')
+  expect(hollow.fill).not.toBe(hollow.stroke)
+
+  const mid = await edgeMidpoint(page, page.locator('.edge-hit').first())
+  await page.mouse.click(mid.x, mid.y)
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('依赖边配置')
+
+  const sourceRow = page.locator('.edge-style-row').filter({ hasText: '起点' })
+  const targetRow = page.locator('.edge-style-row').filter({ hasText: '终点' })
+  const pickEndpoint = async (row: Locator, label: string) => {
+    await row.locator('.el-select').click()
+    const controls = await row.locator('input[role="combobox"]').getAttribute('aria-controls')
+    expect(controls).toBeTruthy()
+    const listbox = page.locator(`#${controls}`)
+    await expect(listbox).toBeVisible()
+    await listbox.getByRole('option', { name: label, exact: true }).click()
+    await expect(listbox).toBeHidden()
+  }
+
+  // 源端切为箭头：marker-start 生效；目标端仍为空心圆点
+  await pickEndpoint(sourceRow, '箭头')
+  await expect(base).toHaveAttribute('marker-start', 'url(#biz-arrow-active)')
+  expect(await base.getAttribute('marker-end')).toBeNull()
+  await expect(page.locator('.edge-cap.hollow-circle')).toHaveCount(1)
+
+  // 目标端也切为箭头：两端箭头，不再渲染圆点
+  await pickEndpoint(targetRow, '箭头')
+  await expect(base).toHaveAttribute('marker-start', 'url(#biz-arrow-active)')
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  await expect(page.locator('.edge-cap')).toHaveCount(0)
+
+  // 源端改为实心圆点：仅目标端保留箭头，便于保存恢复验证
+  await pickEndpoint(sourceRow, '实心圆点')
+  expect(await base.getAttribute('marker-start')).toBeNull()
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  await expect(page.locator('.edge-cap.solid-circle')).toHaveCount(1)
+
+  // 点击抽屉标题移出 select 焦点，再按 Esc 关闭配置面板
+  await page.locator('.biz-drawer .el-drawer__title').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow)')
+
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1]
+    return last?.edges?.[0]?.style ? JSON.stringify(last.edges[0].style) : ''
+  }).toBe(JSON.stringify({ source_endpoint: 'solid-circle', target_endpoint: 'arrow' }))
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  expect(putBodies[putBodies.length - 1].edges[0].style).toEqual({
+    source_endpoint: 'solid-circle',
+    target_endpoint: 'arrow',
+  })
+
+  await page.reload()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.edge-cap.solid-circle')).toHaveCount(1)
+  await expect(page.locator('.edge-cap.hollow-circle')).toHaveCount(0)
+  await expect(page.locator('.biz-edge')).toHaveAttribute('marker-end', 'url(#biz-arrow)')
+  expect(await page.locator('.biz-edge').getAttribute('marker-start')).toBeNull()
 })
 
 test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复', async ({ page }) => {
@@ -1498,10 +1936,16 @@ test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复
   await page.keyboard.press('Delete')
   await expect(note).toHaveCount(1)
 
-  // 保存载荷包含四个装饰组件，节点与边保持不变
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-  const body = putBodies[0]
+  // 自动保存载荷包含四个装饰组件，节点与边保持不变
+  await expect.poll(() => {
+    const last = putBodies[putBodies.length - 1]
+    const anns = (last?.annotations || []) as any[]
+    const note = anns.find(a => a.type === 'note')
+    return anns.length === 4 && note?.title === '发布窗口' && note?.text === '仅工作日变更'
+      && note?.width > beforeW && note?.height > beforeH ? 'ok' : ''
+  }).toBe('ok')
+  await expect(page.getByText('未保存', { exact: true })).toBeHidden()
+  const body = putBodies[putBodies.length - 1]
   const annotations = body.annotations as any[]
   expect(annotations).toHaveLength(4)
   expect(annotations.map(a => a.type).sort()).toEqual(['divider', 'frame', 'note', 'text'])
@@ -1513,7 +1957,6 @@ test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复
   expect(savedNote.height).toBeGreaterThan(beforeH)
   expect(body.nodes).toHaveLength(2)
   expect(body.edges).toHaveLength(1)
-  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
 
   // 刷新后从已保存数据恢复装饰组件
   await page.reload()

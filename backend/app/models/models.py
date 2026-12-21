@@ -516,7 +516,7 @@ class BizEdge(Base):
     target_side = Column(String(10), nullable=True,
                          comment="目标连接点边 top/right/bottom/left；空=前端按相对位置自动")
     style = Column(JSON, nullable=True,
-                   comment="线条样式 {shape:line|curve, color, width, dash}；空=默认")
+                   comment="线条样式 {shape,color,rainbow,width,dash,source_endpoint,target_endpoint}；端点默认空心圆点")
 
 
 class AICallLog(Base):

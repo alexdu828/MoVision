@@ -13,8 +13,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models.models import AuditLog, MCPServer
-from app.routers import settings as settings_router
-from app.schemas.schemas import MCPServerIn, MCPServerTestIn
+from app.routers.settings import mcp as settings_router
+from app.schemas.mcp import MCPServerIn, MCPServerTestIn
 from app.services.ai import mcp as mcp_registry
 from app.services.ai import mcp_settings
 from app.services.ai import mcp_transport

@@ -20,7 +20,7 @@ from app.models.models import (
 )
 from app.routers import templates as templates_router
 from app.routers.auth import get_current_user
-from app.schemas.schemas import TokenPayload
+from app.schemas.auth import TokenPayload
 
 
 CPU_CHECK = {

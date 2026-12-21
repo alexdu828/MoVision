@@ -19,7 +19,7 @@ from app.config import settings
 from app.database import Base
 from app.models.models import AuditLog, LoginLog, PatrolUser, SystemSetting
 from app.routers import auth as m
-from app.schemas.schemas import LoginRequest
+from app.schemas.auth import LoginRequest
 from app.security import hash_password
 
 PWD = "Str0ng#Pass2026"
@@ -248,3 +248,61 @@ def test_missing_credentials_rejected(db):
     with pytest.raises(HTTPException) as e:
         _run(m.get_current_user(_request(), None, db))
     assert e.value.status_code == 401
+
+
+# ─── Zabbix 凭据校验短缓存 ────────────────────────────────
+
+
+def test_zabbix_client_token_validation_cached(db, monkeypatch):
+    """健康校验结果短 TTL 复用；显式失效后重新校验。"""
+    import app.database as database_mod
+    from sqlalchemy.orm import sessionmaker
+
+    db.add(SystemSetting(key="zabbix_api_url",
+                         value="https://zabbix.example/api_jsonrpc.php"))
+    db.add(SystemSetting(key="zabbix_api_token", value="tok-cache-test"))
+    db.commit()
+
+    engine = db.get_bind()
+    monkeypatch.setattr(database_mod, "SessionLocal",
+                        lambda: sessionmaker(bind=engine)())
+
+    posts: list[str] = []
+    init_count = 0
+
+    class FakeResp:
+        def json(self):
+            return {"result": [{"hostid": "1"}]}
+
+    class FakeAsyncClient:
+        def __init__(self, *a, **kw):
+            nonlocal init_count
+            init_count += 1
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            posts.append(url)
+            return FakeResp()
+
+    monkeypatch.setattr(m.httpx, "AsyncClient", FakeAsyncClient)
+    m.invalidate_zabbix_client_cache()
+    try:
+        c1 = _run(m.get_zabbix_client())
+        assert c1._auth_token == "tok-cache-test"
+        assert len(posts) == 1 and init_count == 1
+
+        c2 = _run(m.get_zabbix_client())
+        assert c2._auth_token == "tok-cache-test"
+        assert len(posts) == 1 and init_count == 1
+
+        m.invalidate_zabbix_client_cache()
+        c3 = _run(m.get_zabbix_client())
+        assert c3._auth_token == "tok-cache-test"
+        assert len(posts) == 2 and init_count == 2
+    finally:
+        m.invalidate_zabbix_client_cache()

@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from app.routers import reports as reports_router
+from app.routers.reports import ai as reports_router
 from app.services.ai import contract, tasks
 
 CFG = {

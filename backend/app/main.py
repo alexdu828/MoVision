@@ -1,10 +1,11 @@
 """Zabbix 智能巡检系统 - FastAPI 入口"""
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import apply_app_timezone, settings
@@ -207,6 +208,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+SLOW_REQUEST_THRESHOLD_MS = 800
+
+
+@app.middleware("http")
+async def log_request_duration(request: Request, call_next):
+    """记录慢接口耗时，便于定位列表/状态等聚合请求瓶颈。"""
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if elapsed_ms >= SLOW_REQUEST_THRESHOLD_MS:
+        logger.warning("慢请求 %s %s -> %s %.0fms",
+                       request.method, request.url.path, response.status_code, elapsed_ms)
+    else:
+        logger.debug("请求 %s %s -> %s %.0fms",
+                     request.method, request.url.path, response.status_code, elapsed_ms)
+    return response
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["认证"])
 app.include_router(users_router.router, prefix="/api/v1/auth", tags=["用户管理"])

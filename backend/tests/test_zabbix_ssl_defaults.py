@@ -1,7 +1,7 @@
 """M7：Zabbix SSL 校验安全默认值与 CA bundle 解析单元测试。"""
 
 from app.config import settings
-from app.routers.settings import DEFAULT_SETTINGS
+from app.routers.settings.core import DEFAULT_SETTINGS
 from app.zabbix.client import ZabbixClient
 
 

@@ -4,7 +4,7 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from app.routers import reports as reports_mod
+from app.routers.reports import zabbix as reports_mod
 
 
 class _FakeZabbixClient:

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import PlanGroup, ReportPlan
 from app.routers.auth import get_current_user, require_role, TokenPayload
-from app.schemas.schemas import PlanGroupCreate, PlanGroupUpdate, PlanGroupOut
+from app.schemas.report_plans import PlanGroupCreate, PlanGroupUpdate, PlanGroupOut
 
 router = APIRouter()
 

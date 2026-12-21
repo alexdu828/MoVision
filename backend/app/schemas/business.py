@@ -173,6 +173,7 @@ class BizChainOut(BaseModel):
     version: int = 1
     status: BizChainStatusOut = Field(default_factory=BizChainStatusOut)
     blame_node_name: str = ""
+    status_error: str | None = None
 
 
 class BizChainDetail(BizChainOut):

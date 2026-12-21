@@ -255,18 +255,29 @@ def test_detail_workbook_sheets_rows_coverage_and_sanitization(db):
 
     detail = wb[SHEET_DETAIL]
     headers = [c.value for c in detail[1]]
-    assert headers[:6] == ["模板", "设备名称", "IP", "检查项", "实例/指标", "级别"]
+    assert headers == [
+        "设备名称", "IP", "CPU 使用率", "磁盘使用率", "内存使用率",
+    ]
     rows = [
         [c.value for c in row]
         for row in detail.iter_rows(min_row=2)
     ]
-    assert len(rows) == 3
-    unknown_row = next(r for r in rows if r[3] == "内存使用率")
-    assert unknown_row[0] == "核心交易"
-    assert unknown_row[5] == "未知"
-    assert unknown_row[6] == "'=1+1"  # 公式注入文本被转义
+    assert len(rows) == 2
+    by_host = {r[0]: r for r in rows}
+    assert by_host["web-1"][1] == "10.0.0.1"
+    assert by_host["web-1"][2] == "45%"
+    assert by_host["web-1"][3] == "—"
+    assert by_host["web-1"][4] == "—"
+    assert by_host["web-2"][1] == "10.0.0.2"
+    assert by_host["web-2"][2] == "—"
+    assert by_host["web-2"][3] == "85%"
+    assert by_host["web-2"][4] == "'=1+1"  # 公式注入文本被转义
+    assert detail.freeze_panes == "A2"
 
     anomaly = wb[SHEET_ANOMALY]
+    assert [c.value for c in anomaly[1]][:6] == [
+        "模板", "设备名称", "IP", "检查项", "实例/指标", "级别",
+    ]
     anomaly_rows = [[c.value for c in row] for row in anomaly.iter_rows(min_row=2)]
     assert sorted(r[3] for r in anomaly_rows) == ["内存使用率", "磁盘使用率"]
     disk = next(r for r in anomaly_rows if r[3] == "磁盘使用率")
@@ -281,13 +292,63 @@ def test_detail_workbook_sheets_rows_coverage_and_sanitization(db):
 
 def test_detail_workbook_chain_uses_persisted_task(db):
     _plan, digest, _task = _seed_plan_report(db, chain=True)
+    digest.trend_json = [
+        *digest.trend_json,
+        {"node_id": 100, "name": "数据库", "host_name": "web-1",
+         "status": "healthy", "base": "healthy", "score": 100.0,
+         "checks": 0, "issues": 0, "blame_path": []},
+    ]
+    db.commit()
+
+    wb = load_workbook(io.BytesIO(build_digest_detail_workbook(db, digest)))
+    summary = wb[SHEET_SUMMARY]
+    summary_rows = {
+        str(row[0].value): row[1].value
+        for row in summary.iter_rows() if len(row) > 1 and row[0].value
+    }
+    assert summary_rows["节点数"] == 2
+    detail = wb[SHEET_DETAIL]
+    assert [c.value for c in detail[1]] == [
+        "设备名称", "IP", "CPU 使用率", "磁盘使用率", "内存使用率",
+    ]
+    rows = [[c.value for c in row] for row in detail.iter_rows(min_row=2)]
+    assert len(rows) == 2
+    assert {r[0] for r in rows} == {"web-1", "web-2"}
+
+
+def test_detail_matrix_groups_instances_and_aggregates_duplicates(db):
+    _plan, digest, task = _seed_plan_report(db, with_results=False)
+    db.add_all([
+        _result(
+            task.id, host_id=1, host_name="web-1",
+            check_name="磁盘使用率", instance="/", current_value="10",
+            severity=Severity.HEALTHY,
+        ),
+        _result(
+            task.id, host_id=1, host_name="web-1",
+            check_name="磁盘使用率", instance="/", current_value="20",
+            severity=Severity.UNKNOWN,
+        ),
+        _result(
+            task.id, host_id=1, host_name="web-1",
+            check_name="磁盘使用率", instance="/data", current_value="90",
+            severity=Severity.WARNING, has_anomaly=True,
+            anomaly_detail="空间不足",
+        ),
+    ])
+    db.commit()
 
     wb = load_workbook(io.BytesIO(build_digest_detail_workbook(db, digest)))
     detail = wb[SHEET_DETAIL]
-    assert detail["A1"].value == "节点"
-    rows = [[c.value for c in row] for row in detail.iter_rows(min_row=2)]
-    assert len(rows) == 3
-    assert {r[0] for r in rows} == {"支付网关"}
+    assert [c.value for c in detail[1]] == [
+        "设备名称", "IP", "磁盘使用率 · /", "磁盘使用率 · /data",
+    ]
+    assert [c.value for c in detail[2]][:4] == [
+        "web-1", "10.0.0.1", "10%\n20%", "90%",
+    ]
+    assert detail["C2"].fill.fgColor.rgb.endswith("F4F4F4")
+    assert detail["C2"].comment is not None
+    assert detail["D2"].comment is not None
 
 
 def test_export_detail_api_success_and_404s(client, db):

@@ -393,6 +393,46 @@ def test_live_signals_zabbix_unreachable_degrades_unknown(db, monkeypatch):
     node_id = detail["nodes"][0]["id"]
     assert st["nodes"][node_id]["final"] == "unknown"
     assert st["status"] == "unknown"
+    assert st["status_error"] and "zabbix down" in st["status_error"]
+
+
+def test_list_detail_and_save_expose_status_error(db, monkeypatch):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "DB", triggers=[dict(T_CPU)])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    node_id = detail["nodes"][0]["id"]
+    client = _live(monkeypatch, error=RuntimeError("zabbix down"))
+    cs.invalidate_live_signals_cache()
+
+    lst = _call(biz.list_chains, db=db, user=VIEWER)
+    assert lst[0]["status_error"] and "zabbix down" in lst[0]["status_error"]
+
+    got = _call(biz.get_chain, c["id"], db=db, user=VIEWER)
+    assert got["status_error"] and "zabbix down" in got["status_error"]
+
+    off = _call(biz.get_chain, c["id"], with_status=False, db=db, user=VIEWER)
+    assert off["status_error"] is None
+
+    saved = _call(
+        biz.save_chain, c["id"],
+        BizChainSave(
+            name="支付服务改名",
+            nodes=[_node(node_id, "DB", triggers=[dict(T_CPU)])],
+            edges=[], root_node_ids=[node_id], version=detail["version"],
+        ),
+        with_status=True, db=db, user=ADMIN, _r=ADMIN,
+    )
+    assert saved["status_error"] and "zabbix down" in saved["status_error"]
+
+    client.error = None
+    client.triggers = [{"triggerid": "9001", "value": "0", "priority": "4"}]
+    cs.invalidate_live_signals_cache()
+    lst = _call(biz.list_chains, db=db, user=VIEWER)
+    assert lst[0]["status_error"] is None
+    got = _call(biz.get_chain, c["id"], db=db, user=VIEWER)
+    assert got["status_error"] is None
 
 
 def test_live_signals_missing_trigger_unknown(db, monkeypatch):
@@ -473,9 +513,10 @@ def test_get_chain_without_status_skips_zabbix(db, monkeypatch):
     async def boom(*a, **kw):
         raise AssertionError("with_status=false 不应采集 Zabbix 实时状态")
 
-    monkeypatch.setattr(biz, "_live_signals", boom)
+    monkeypatch.setattr(biz, "_live_signals_detailed", boom)
     got = _call(biz.get_chain, detail["id"], with_status=False, db=db, user=VIEWER)
     assert got["id"] == detail["id"]
+    assert got["status_error"] is None
     assert len(got["nodes"]) == len(detail["nodes"])
     assert len(got["edges"]) == len(detail["edges"])
     root_id = detail["nodes"][0]["id"]
@@ -493,7 +534,7 @@ def test_save_chain_without_status_skips_zabbix(db, monkeypatch):
     async def boom(*a, **kw):
         raise AssertionError("with_status=false 不应采集 Zabbix 实时状态")
 
-    monkeypatch.setattr(biz, "_live_signals", boom)
+    monkeypatch.setattr(biz, "_live_signals_detailed", boom)
     out = _call(
         biz.save_chain,
         detail["id"],
@@ -509,6 +550,7 @@ def test_save_chain_without_status_skips_zabbix(db, monkeypatch):
     )
     assert out["name"] == "支付服务V2"
     assert out["version"] == detail["version"] + 1
+    assert out["status_error"] is None
     assert out["status"]["status"] == "unknown"
     assert out["status"]["score"] is None
     assert out["status"]["blame_node_id"] == app_node["id"]
@@ -619,16 +661,62 @@ def test_status_failure_not_cached(db, monkeypatch):
 
     st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
     assert st["status"] == "unknown"
+    assert st["status_error"]
     client.error = None
     client.triggers = [{"triggerid": "9001", "value": "1", "priority": "5"}]
     client.problems = [{"objectid": "9001", "severity": 5}]
     st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
     assert st["status"] == "critical"
+    assert st["status_error"] is None
     assert sum(1 for m, _ in client.calls if m == "trigger.get") == 2
 
 
+def test_firing_trigger_without_problem_does_not_fallback_priority(db, monkeypatch):
+    """活动触发器缺少 problem 记录：严重度 unknown，不拿配置 priority 冒充故障级别。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "DB", triggers=[dict(T_CPU)])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    _live(monkeypatch, triggers=[{"triggerid": "9001", "value": "1", "priority": "5"}])
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["nodes"][detail["nodes"][0]["id"]]["final"] == "unknown"
+    assert st["status"] == "unknown" and st["status_error"] is None
+
+
+def test_problem_query_failure_keeps_determinable_healthy_nodes(db, monkeypatch):
+    """problem.get 失败：返回错误且保留 value=0 的可确定健康节点。"""
+    class ProblemDown(FakeZabbix):
+        async def call(self, method, params=None):
+            if method == "problem.get":
+                raise RuntimeError("problem down")
+            return await super().call(method, params)
+
+    client = ProblemDown(triggers=[
+        {"triggerid": "9001", "value": "0", "priority": "4"},
+        {"triggerid": "9002", "value": "1", "priority": "4"},
+    ])
+    _patch_client(monkeypatch, client)
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [
+            _node(-1, "健康节点", host_id=7, triggers=[dict(T_CPU)]),
+            _node(-2, "故障节点", host_id=8, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)]),
+        ],
+        "edges": [], "root_node_ids": [-1],
+    })
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    healthy_id = next(n["id"] for n in detail["nodes"] if n["name"] == "健康节点")
+    failing_id = next(n["id"] for n in detail["nodes"] if n["name"] == "故障节点")
+    assert st["nodes"][healthy_id]["final"] == "healthy"
+    assert st["nodes"][failing_id]["final"] == "unknown"
+    assert st["status"] == "healthy"
+    assert st["status_error"] and "problem" in st["status_error"]
+
+
 def test_live_signals_concurrent_single_flight(monkeypatch):
-    """同节点配置并发请求只触发一次 Zabbix 采集（含 force 并发）。"""
+    """普通并发请求单飞；force 独立采集，不复用旧在途结果。"""
     class SlowClient(FakeZabbix):
         async def call(self, method, params=None):
             await asyncio.sleep(0.03)
@@ -656,9 +744,55 @@ def test_live_signals_concurrent_single_flight(monkeypatch):
         )
 
     results = asyncio.run(_run())
-    assert factory_calls == 1
-    assert sum(1 for m, _ in client.calls if m == "trigger.get") == 1
+    # 两个普通请求共享一次采集；force 不受在途普通任务约束，单独触发一次采集。
+    assert factory_calls == 2
+    assert sum(1 for m, _ in client.calls if m == "trigger.get") == 2
     assert all(r[101]["9001"] == "critical" for r in results)
+
+
+def test_force_refresh_does_not_let_stale_inflight_overwrite_cache(monkeypatch):
+    """force 采集先完成时，更早启动的普通采集不得把旧结果写回缓存。"""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowOldClient(FakeZabbix):
+        async def call(self, method, params=None):
+            if method == "trigger.get":
+                entered.set()
+                await release.wait()
+            return await super().call(method, params)
+
+    old_client = SlowOldClient(triggers=[
+        {"triggerid": "9001", "value": "1", "priority": "5"}],
+        problems=[{"objectid": "9001", "severity": 5}])
+    new_client = FakeZabbix(triggers=[
+        {"triggerid": "9001", "value": "0", "priority": "5"}])
+    factory_calls = 0
+
+    async def factory(user=None):
+        nonlocal factory_calls
+        factory_calls += 1
+        return old_client if factory_calls == 1 else new_client
+
+    node = BizNode(id=102, chain_id=1, target_type="host", host_id=7,
+                   metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
+    cs.invalidate_live_signals_cache()
+
+    async def _run():
+        old_task = asyncio.create_task(
+            cs.live_signals_for_nodes_detailed([node], factory))
+        await entered.wait()
+        forced, _ = await cs.live_signals_for_nodes_detailed([node], factory, force=True)
+        release.set()
+        old, _ = await old_task
+        return forced, old
+
+    forced, old = asyncio.run(_run())
+    assert forced[102]["9001"] == "healthy"
+    assert old[102]["9001"] == "critical"
+    cached, err = asyncio.run(cs.live_signals_for_nodes_detailed([node], factory))
+    assert err is None and cached[102]["9001"] == "healthy"
+    assert factory_calls == 2
 
 
 # ─── 监控项级关联 ─────────────────────────────────────────

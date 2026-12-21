@@ -137,6 +137,7 @@ type MockOpts = {
   saveConflict?: boolean
   failStatusOnce?: boolean
   failLoadOnce?: boolean
+  failListStatusOnce?: boolean
   /** 第 from 次（1 开始）及之后的 PUT 请求挂起，直至 promise resolve */
   saveWait?: { from: number; promise: Promise<void> }
   /** 第 from 次（1 开始）及之后的 /status 请求挂起，直至 promise resolve */
@@ -152,6 +153,7 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
   }
   let statusFailsLeft = opts.failStatusOnce ? 1 : 0
   let loadFailsLeft = opts.failLoadOnce ? 1 : 0
+  let listStatusFailsLeft = opts.failListStatusOnce ? 1 : 0
   let conflictFailsLeft = opts.saveConflict ? 1 : 0
   let statusCalls = 0
   let saveCalls = 0
@@ -171,6 +173,13 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
       return json({ access_token: 't', username: 'admin', role: 'admin' })
     if (path === '/api/v1/business/chains' && method === 'GET') {
       const { nodes: storedNodes, edges: _edges, ...meta } = stored
+      if (listStatusFailsLeft > 0) {
+        listStatusFailsLeft -= 1
+        return json([{
+          ...meta, node_count: storedNodes.length, status: UNKNOWN_STATUS,
+          status_error: 'Zabbix 采集失败：zabbix down',
+        }])
+      }
       return json([{ ...meta, node_count: storedNodes.length }])
     }
     if (path === `/api/v1/business/chains/${detail.id}` && method === 'GET') {
@@ -1283,6 +1292,20 @@ test('业务画布 P3：节点未选择监控项或健康触发器时保存被�
   expect(putCount).toBe(0)
 })
 
+test('业务链列表：状态采集错误显示提示并可重试', async ({ page }) => {
+  await mockCustomApi(page, DETAIL, { failListStatusOnce: true })
+  await login(page)
+  await page.goto('/business')
+
+  const retry = page.locator('.status-retry')
+  await expect(retry).toBeVisible()
+  await expect(retry).toContainText('状态刷新失败，重试')
+  await expect(retry).toHaveAttribute('title', 'Zabbix 采集失败：zabbix down')
+  await retry.click()
+  await expect(retry).toBeHidden()
+  await expect(page.locator('.biz-canvas')).toHaveCount(0)
+})
+
 test('业务画布 P3：状态刷新失败显示局部错误并可重试', async ({ page }) => {
   await mockCustomApi(page, DETAIL, { failStatusOnce: true })
   await login(page)
@@ -1964,4 +1987,77 @@ test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复
   await expect(page.locator('.biz-annotation.annotation-note .annotation-title').first()).toHaveText('发布窗口')
   await expect(page.locator('.biz-node')).toHaveCount(2)
   await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+})
+
+test('业务画布：全屏编辑保留操作栏与抽屉，Esc 先收面板再退出', async ({ page }) => {
+  await mockCustomApi(page, DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const stage = page.locator('.canvas-stage')
+  const wrap = page.locator('.canvas-wrap')
+  const viewport = page.viewportSize()!
+  const wrapBefore = await wrap.boundingBox()
+  expect(wrapBefore).toBeTruthy()
+
+  // 已选中节点时进入全屏：抽屉应随画布顶部重新定位，不遮挡页面操作栏
+  await page.locator('.biz-node').first().click()
+  await expect(page.locator('.biz-drawer')).toBeVisible()
+  await page.getByRole('button', { name: '全屏编辑', exact: true }).click()
+  await expect(stage).toHaveClass(/is-fullscreen/)
+  await expect(page.locator('body')).toHaveClass(/canvas-fullscreen-active/)
+  await expect(page.getByRole('button', { name: '退出全屏编辑', exact: true })).toBeVisible()
+  await expect(page.locator('.canvas-stage .el-alert')).toHaveCount(0)
+
+  const stageBox = await stage.boundingBox()
+  expect(stageBox).toBeTruthy()
+  expect(Math.abs(stageBox!.x)).toBeLessThan(1)
+  expect(Math.abs(stageBox!.y)).toBeLessThan(1)
+  expect(Math.abs(stageBox!.width - viewport.width)).toBeLessThan(1)
+  expect(Math.abs(stageBox!.height - viewport.height)).toBeLessThan(1)
+
+  const wrapAfter = await wrap.boundingBox()
+  expect(wrapAfter!.height).toBeGreaterThan(wrapBefore!.height)
+
+  // 页面操作栏持续可用，保存不被抽屉遮挡
+  await expect(page.getByRole('button', { name: '+ 节点' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '刷新状态' })).toBeVisible()
+  const saveBtn = page.getByRole('button', { name: '保存', exact: true })
+  await expect(saveBtn).toBeVisible()
+  const drawer = page.locator('.biz-drawer')
+  await expect.poll(async () => {
+    const db = await drawer.boundingBox()
+    const wb = await wrap.boundingBox()
+    return db && wb ? Math.abs(db.y - wb.y) < 1 : false
+  }).toBe(true)
+  const drawerBox = await drawer.boundingBox()
+  const saveBox = await saveBtn.boundingBox()
+  expect(drawerBox!.y + 1).toBeGreaterThanOrEqual(wrapAfter!.y)
+  expect(saveBox!.y + saveBox!.height).toBeLessThanOrEqual(drawerBox!.y + 1)
+
+  // 全屏内继续编辑并保存
+  await nodeNameInput(page).fill('全屏编辑网关')
+  await expect(saveBtn).toBeEnabled()
+  await saveBtn.click()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await expect.poll(async () => {
+    const box = await wrap.boundingBox()
+    return box ? Math.abs(box.y - drawerBox!.y) < 1 : false
+  }).toBe(true)
+
+  // 第一次 Esc 仅收起配置面板，仍保持全屏；第二次 Esc 退出全屏
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
+  await expect(stage).toHaveClass(/is-fullscreen/)
+  await page.keyboard.press('Escape')
+  await expect(stage).not.toHaveClass(/is-fullscreen/)
+  await expect(page.locator('body')).not.toHaveClass(/canvas-fullscreen-active/)
+  await expect(page.getByRole('button', { name: '全屏编辑', exact: true })).toBeVisible()
+
+  // 工具栏按钮可再次进入并退出全屏
+  await page.getByRole('button', { name: '全屏编辑', exact: true }).click()
+  await expect(stage).toHaveClass(/is-fullscreen/)
+  await page.getByRole('button', { name: '退出全屏编辑', exact: true }).click()
+  await expect(stage).not.toHaveClass(/is-fullscreen/)
 })

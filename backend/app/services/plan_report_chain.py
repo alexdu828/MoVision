@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.models.models import DigestReport, InspectionResult, ReportPlan, Severity
 from app.services import report_style as rst
+from app.services.biz_propagation import aggregate_worst
 from app.services.chain_state import (
-    build_signals, compute_states, sev_str as _sev_str,
+    build_signals, compute_states, node_signal_results, sev_str as _sev_str,
 )
 from app.services.plan_report_collect import SEV_ORDER as _SEV_ORDER
 from app.services.product_info import get_product_name
@@ -24,22 +25,63 @@ _STATUS_COLOR = {"healthy": rst.OK, "warning": rst.TEXT, "error": rst.DANGER,
 
 
 def _chain_resend_data(plan: ReportPlan, digest: DigestReport) -> dict:
-    """用已落库节点快照重建业务链补发摘要所需的展示数据。"""
+    """用已落库快照重建业务链补发摘要所需的展示数据。
+
+    新报告优先使用 category_json 中落库的链状态/根因路径/影响面/快照时间，
+    保证补发 IM 与正式报告发送时完全一致；旧报告没有快照时回退到节点行重建。
+    """
     rows = digest.trend_json if isinstance(digest.trend_json, list) else []
     rows = [r for r in rows if isinstance(r, dict)]
-    rank = {"healthy": 0, "warning": 1, "error": 2, "critical": 3}
-    known = [r for r in rows if r.get("status") in rank]
+    raw_snapshot = digest.category_json if isinstance(digest.category_json, dict) else {}
+    snapshot = raw_snapshot.get("chain_snapshot")
+    if not isinstance(snapshot, dict):
+        snapshot = raw_snapshot
+    snap_status = snapshot.get("status") if isinstance(snapshot.get("status"), dict) else None
+
+    if snap_status is not None:
+        st = str(snap_status.get("status") or "unknown")
+        blame_path = [int(x) for x in (snap_status.get("blame_path") or [])
+                      if isinstance(x, (int, str)) and str(x).lstrip("-").isdigit()]
+        score = (digest.overall_avg_score if digest.overall_avg_score is not None
+                 else snap_status.get("score"))
+        node_count = snapshot.get("node_count")
+        if not isinstance(node_count, int) or node_count < 0:
+            node_count = len(rows)
+        impact = snapshot.get("impact") if isinstance(snapshot.get("impact"), list) else []
+        task = None
+        snap_at = snapshot.get("snapshot_at")
+        if isinstance(snap_at, str) and snap_at:
+            try:
+                task = SimpleNamespace(finished_at=datetime.fromisoformat(snap_at))
+            except ValueError:
+                task = None
+        return {
+            "chain": SimpleNamespace(name=digest.plan_name or plan.name),
+            "status": {"status": st, "score": score,
+                       "blame_node_id": snap_status.get("blame_node_id"),
+                       "blame_path": blame_path},
+            "totals": {
+                "node_count": node_count,
+                "total_hosts": digest.total_hosts or 0,
+                "total_issues": digest.total_issues or 0,
+            },
+            "node_rows": rows,
+            "impact": impact,
+            "task": task,
+        }
+
+    # 兼容旧报告（无 category_json 快照）：从节点行重建，无法还原未落库的根节点集合。
+    st = aggregate_worst([str(r.get("status") or "") for r in rows])
+    candidates = [r for r in rows if str(r.get("status") or "") == st]
     worst = (
-        max(
-            known,
+        min(
+            candidates,
             key=lambda r: (
-                rank[r["status"]],
-                -(r.get("score") if isinstance(r.get("score"), (int, float)) else 101),
+                r.get("score") if isinstance(r.get("score"), (int, float)) else 101
             ),
         )
-        if known else None
+        if candidates else None
     )
-    st = worst["status"] if worst else "unknown"
     blame_path = list(worst.get("blame_path") or []) if worst else []
     return {
         "chain": SimpleNamespace(name=digest.plan_name or plan.name),
@@ -169,7 +211,6 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
             for r in rs:
                 if r.host_id is None:
                     continue
-                by_host.setdefault(r.host_id, []).append(r)
                 group_results.append({
                     "node_id": n.id, "node_name": n.name,
                     "host_id": r.host_id, "host_name": r.host_name or f"主机 #{r.host_id}",
@@ -180,6 +221,11 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
                         r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
                     "severity": _sev_str(r.severity),
                 })
+            # 主机明细状态与节点状态同口径：只取已关联所选触发器的结果。
+            for r in node_signal_results(rs, n):
+                if r.host_id is None:
+                    continue
+                by_host.setdefault(r.host_id, []).append(r)
             for hid, host_rows in by_host.items():
                 hname = host_rows[0].host_name or f"主机 #{hid}"
                 hsev = group_worst([_sev_str(r.severity) for r in host_rows])

@@ -21,7 +21,7 @@ from app.models.models import (
 from app.routers.auth import get_current_user
 from app.schemas.auth import TokenPayload
 from app.services.inspection_export_service import (
-    build_inspection_workbook, inspection_export_filename,
+    _worst_severity, build_inspection_workbook, inspection_export_filename,
 )
 
 
@@ -210,6 +210,23 @@ def test_export_detail_matrix_two_level_header(client, db):
 def test_export_detail_404(client):
     resp = client.get("/api/v1/inspections/tasks/99999/export")
     assert resp.status_code == 404
+
+
+def test_worst_severity_matches_unified_aggregation():
+    def result(severity):
+        return SimpleNamespace(severity=severity)
+
+    assert _worst_severity([]) == "unknown"
+    assert _worst_severity([result(Severity.HEALTHY)]) == "healthy"
+    assert _worst_severity([
+        result(Severity.HEALTHY), result(Severity.UNKNOWN),
+    ]) == "unknown"
+    assert _worst_severity([
+        result(Severity.UNKNOWN), result(Severity.WARNING),
+    ]) == "warning"
+    assert _worst_severity([
+        result(Severity.WARNING), result(Severity.CRITICAL),
+    ]) == "critical"
 
 
 def test_build_workbook_without_template_uses_result_names_and_filename():

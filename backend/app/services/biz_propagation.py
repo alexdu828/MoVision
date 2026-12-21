@@ -23,6 +23,21 @@ SEV_RANK = {"healthy": 0, "warning": 1, "error": 2, "critical": 3}
 RANK_SEV = {v: k for k, v in SEV_RANK.items()}
 
 
+def aggregate_worst(values, default: str = "unknown") -> str:
+    """统一最重状态口径：已知异常优先；仅剩健康但存在缺失/未知时返回 unknown。
+
+    单主机、群组、节点巡检结果与链根节点聚合共用，避免“缺数据被健康掩盖”。
+    """
+    vals = [str(v or "") for v in (values or [])]
+    known = [v for v in vals if v in SEV_RANK]
+    if not known:
+        return default
+    worst = max(known, key=lambda v: SEV_RANK[v])
+    if worst == "healthy" and any(v not in SEV_RANK for v in vals):
+        return "unknown"
+    return worst
+
+
 def score_to_severity(score) -> str:
     """主机分 → 状态（全站 80/60 口径）；无分 = unknown。"""
     if score is None:
@@ -193,8 +208,10 @@ def propagate(nodes: list[dict], edges: list[dict],
 
 
 def chain_status(states: dict[int, NodeState], root_ids: list[int]) -> dict:
-    """服务状态 = 根节点最严重者；服务分 = 根因路径上节点分的短板（min）。
+    """服务状态 = 根节点聚合状态；服务分 = 根因路径上节点分的短板（min）。
 
+    根节点聚合统一走 aggregate_worst：已知异常优先；根节点全健康但存在 unknown
+    时服务状态为 unknown（不把缺数据当健康），且取该 unknown 根节点作为代表。
     分数沿根因路径取（而非仅根节点）：根节点无分数时，
     分数取传导路径上节点的最差值，与状态语义一致。
     返回 {status, score, blame_node_id, blame_path}。
@@ -202,16 +219,20 @@ def chain_status(states: dict[int, NodeState], root_ids: list[int]) -> dict:
     roots = [states[i] for i in root_ids if i in states]
     if not roots:
         return {"status": "unknown", "score": None, "blame_node_id": None, "blame_path": []}
-    # 最严重状态优先；同级时主机分最低者为先（短板代表服务）
-    worst = max(roots, key=lambda s: (SEV_RANK.get(s.final, -1),
-                                      -(s.score if s.score is not None else 101)))
+    overall = aggregate_worst([s.final for s in roots])
+    candidates = [s for s in roots if s.final == overall]
+    if not candidates:
+        # 理论不可达；兜底取 unknown 根节点，避免返回值与根节点状态脱节。
+        candidates = [s for s in roots if s.final not in SEV_RANK] or roots
+    # 同状态时主机分最低者为先（短板代表服务）
+    worst = min(candidates, key=lambda s: s.score if s.score is not None else 101)
     path = worst.blame_path or [worst.node_id]
     # 服务分 = 全部根节点主机分短板 与 根因路径设备分 的最小值
     root_scores = [s.score for s in roots if s.score is not None]
     path_scores = [states[i].score for i in path if i in states and states[i].score is not None]
     all_scores = root_scores + path_scores
     return {
-        "status": worst.final,
+        "status": overall,
         "score": min(all_scores) if all_scores else None,
         "blame_node_id": path[-1],
         "blame_path": path,

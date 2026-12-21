@@ -321,6 +321,65 @@ def test_resend_chain_report_uses_chain_summary(db, alerts):
     assert "**根因路径**: 支付网关 → 核心数据库" in alerts["wechat"][0][1]
 
 
+def test_resend_chain_report_legacy_fallback_unknown_not_masked_by_healthy(db, alerts):
+    """旧报告无快照回退节点行时，unknown 不可被 healthy 掩盖。"""
+    plan = _plan(db, name="支付链路日报", target_type="chain", chain_id=1,
+                 template_ids=[], notify_method="wechat")
+    d = _digest(db, plan)
+    d.status = "send_failed"
+    d.overall_avg_score = 100
+    d.total_hosts = 1
+    d.total_issues = 0
+    d.trend_json = [
+        {"node_id": 1, "name": "支付网关", "host_name": "gw-01",
+         "status": "healthy", "score": 100, "issues": 0},
+        {"node_id": 2, "name": "核心数据库", "host_name": "db-01",
+         "status": "unknown", "score": None, "issues": 0, "blame_path": [2]},
+    ]
+    db.commit()
+    asyncio.run(prs._resend_failed_reports(db, plan))
+    db.refresh(d)
+    assert d.status == "success"
+    assert len(alerts["wechat"]) == 1
+    content = alerts["wechat"][0][1]
+    assert "**链状态**: 未知" in content
+    assert "**节点**: 2" in content
+
+
+def test_resend_chain_report_prefers_saved_chain_snapshot(db, alerts):
+    """补发优先使用落库链快照，节点明细与正式报告/快照口径保持一致。"""
+    plan = _plan(db, name="支付链路日报", target_type="chain", chain_id=1,
+                 template_ids=[], notify_method="wechat")
+    d = _digest(db, plan)
+    d.status = "send_failed"
+    d.overall_avg_score = 100
+    d.total_hosts = 2
+    d.total_issues = 0
+    d.category_json = {"chain_snapshot": {
+        "version": 1,
+        "status": {"status": "healthy", "score": 100,
+                   "blame_node_id": None, "blame_path": []},
+        "node_count": 2,
+        "impact": [{"chain_id": 1, "chain_name": "支付服务"}],
+        "snapshot_at": "2026-09-14T18:30:00",
+    }}
+    # 节点行本身可能含下游异常，但根节点健康时正式链状态为正常。
+    d.trend_json = [
+        {"node_id": 1, "name": "支付网关", "host_name": "gw-01",
+         "status": "healthy", "score": 100, "issues": 0},
+        {"node_id": 2, "name": "核心数据库", "host_name": "db-01",
+         "status": "critical", "score": 0, "issues": 1},
+    ]
+    db.commit()
+    asyncio.run(prs._resend_failed_reports(db, plan))
+    db.refresh(d)
+    assert d.status == "success" and d.notify_snapshot == ["wechat:ok"]
+    content = alerts["wechat"][0][1]
+    assert "**链状态**: 正常" in content
+    assert "**服务分**: 100.0/100" in content
+    assert "**根因路径**" not in content
+
+
 def test_resend_previous_send_failed_on_next_trigger(db, alerts, smtp_down, monkeypatch):
     """SMTP 恢复后，下次自动触发补发上期 send_failed 并清标。"""
     from app.services import mailer

@@ -717,6 +717,8 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         reason = getattr(db, "_ai_degrade_reason", "") or ("" if t["total_checks"] else "本期无检查数据")
         ai_overview = _chain_fallback_overview(data, reason)
 
+    snap_at = (getattr(task, "finished_at", None) or getattr(task, "started_at", None)
+               or getattr(task, "created_at", None))
     digest = DigestReport(
         period_type=period_type,
         plan_id=plan.id,
@@ -731,7 +733,23 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         detail_task_id=task.id if task is not None else None,
         ai_overview=ai_overview,
         status="success",
-        category_json=None,
+        # 业务链状态快照：补发/复盘与正式报告同口径（含根节点集合计算出的链状态）。
+        # 放进 chain_snapshot 子对象，避免被模板报告分类分析按维度 key 解析。
+        category_json={"chain_snapshot": {
+            "version": 1,
+            "status": {
+                "status": status.get("status"),
+                "score": status.get("score"),
+                "blame_node_id": status.get("blame_node_id"),
+                "blame_path": list(status.get("blame_path") or []),
+            },
+            "node_count": len(data["node_rows"]),
+            "impact": [
+                {"chain_id": c.get("chain_id"), "chain_name": c.get("chain_name")}
+                for c in data.get("impact") or []
+            ],
+            "snapshot_at": snap_at.isoformat() if snap_at else None,
+        }},
     )
     digest.report_html = _render_chain_plan_html(
         plan, digest, data, system_title=get_product_name(db))

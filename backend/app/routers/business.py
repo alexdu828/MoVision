@@ -38,9 +38,15 @@ def _get_chain_or_404(db: Session, chain_id: int, lock: bool = False) -> BizChai
     return chain
 
 
-def _live_signals(nodes: list[BizNode], force: bool = False) -> dict:
+async def _live_signals_detailed(nodes: list[BizNode], force: bool = False) -> tuple[dict, str | None]:
+    """节点所选触发器的 Zabbix 实时状态及采集错误信息。"""
+    return await cs.live_signals_for_nodes_detailed(nodes, get_zabbix_client, force=force)
+
+
+async def _live_signals(nodes: list[BizNode], force: bool = False) -> dict:
     """节点所选触发器的 Zabbix 实时状态（同主机多节点按节点隔离）。"""
-    return cs.live_signals_for_nodes(nodes, get_zabbix_client, force=force)
+    signals, _ = await _live_signals_detailed(nodes, force=force)
+    return signals
 
 
 def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
@@ -67,7 +73,8 @@ def _node_out(n: BizNode, state: dict) -> dict:
 
 
 def _chain_out(chain: BizChain, node_count: int, status: dict,
-               nodes: list[BizNode] | None = None) -> dict:
+               nodes: list[BizNode] | None = None,
+               status_error: str | None = None) -> dict:
     blame_name = ""
     blame_id = (status or {}).get("blame_node_id")
     if blame_id is not None:
@@ -79,15 +86,17 @@ def _chain_out(chain: BizChain, node_count: int, status: dict,
         "root_node_ids": chain.root_node_ids or [], "node_count": node_count,
         "version": int(chain.version or 1),
         "status": status, "blame_node_name": blame_name,
+        "status_error": status_error,
     }
 
 
 def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
                 node_states: dict[int, dict], status: dict,
-                edges: list[BizEdge] | None = None) -> dict:
+                edges: list[BizEdge] | None = None,
+                status_error: str | None = None) -> dict:
     if edges is None:
         edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).order_by(BizEdge.id).all()
-    out = _chain_out(chain, len(nodes), status, nodes)
+    out = _chain_out(chain, len(nodes), status, nodes, status_error=status_error)
     out["nodes"] = [_node_out(n, node_states.get(n.id, {})) for n in nodes]
     out["edges"] = [{"id": e.id, "chain_id": e.chain_id, "source_id": e.source_id,
                      "target_id": e.target_id, "strength": e.strength,
@@ -318,12 +327,12 @@ async def list_chains(
     edges_by_chain: dict[int, list[BizEdge]] = {}
     for e in edges:
         edges_by_chain.setdefault(e.chain_id, []).append(e)
-    live = await _live_signals(nodes)
+    live, status_error = await _live_signals_detailed(nodes)
     out = []
     for c in chains:
         cnodes = nodes_by_chain.get(c.id, [])
         status, _ = _compute_chain(db, c, cnodes, live, edges_by_chain.get(c.id, []))
-        out.append(_chain_out(c, len(cnodes), status, cnodes))
+        out.append(_chain_out(c, len(cnodes), status, cnodes, status_error=status_error))
     return out
 
 
@@ -358,12 +367,14 @@ async def get_chain(
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
     edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
+    status_error: str | None = None
     if with_status:
-        live = await _live_signals(nodes)
+        live, status_error = await _live_signals_detailed(nodes)
         status, node_states = _compute_chain(db, chain, nodes, live, edges)
     else:
         status, node_states = _compute_chain(db, chain, nodes, live_signals={}, edges=edges)
-    return _detail_out(db, chain, nodes, node_states, status, edges)
+    return _detail_out(db, chain, nodes, node_states, status, edges,
+                       status_error=status_error)
 
 
 @router.put("/chains/{chain_id}", response_model=BizChainDetail)
@@ -548,12 +559,14 @@ async def save_chain(
     cs.invalidate_live_signals_cache()
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
     edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
+    status_error: str | None = None
     if with_status:
-        live = await _live_signals(nodes, force=True)
+        live, status_error = await _live_signals_detailed(nodes, force=True)
         status, node_states = _compute_chain(db, chain, nodes, live, edges)
     else:
         status, node_states = _compute_chain(db, chain, nodes, live_signals={}, edges=edges)
-    return _detail_out(db, chain, nodes, node_states, status, edges)
+    return _detail_out(db, chain, nodes, node_states, status, edges,
+                       status_error=status_error)
 
 
 @router.delete("/chains/{chain_id}")
@@ -587,9 +600,9 @@ async def get_chain_status(
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
     edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
-    live = await _live_signals(nodes, force=force)
+    live, status_error = await _live_signals_detailed(nodes, force=force)
     status, node_states = _compute_chain(db, chain, nodes, live, edges)
-    return {**status, "nodes": node_states}
+    return {**status, "nodes": node_states, "status_error": status_error}
 
 
 @router.get("/host-items")

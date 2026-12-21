@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app.services.biz_propagation import SEV_RANK
+from app.services.biz_propagation import SEV_RANK, aggregate_worst
 
 TARGET_HOST = "host"
 TARGET_HOST_GROUP = "host_group"
@@ -53,15 +53,8 @@ def group_trigger_item_keys(trigger: dict) -> set[str]:
 
 
 def group_worst(values) -> str:
-    """群组聚合：取最严重状态；仅剩健康但存在缺失/未知时返回 unknown，不把缺数据当健康。"""
-    vals = [str(v or "") for v in (values or [])]
-    known = [v for v in vals if v in SEV_RANK]
-    if not known:
-        return "unknown"
-    worst = max(known, key=lambda v: SEV_RANK[v])
-    if worst == "healthy" and any(v not in SEV_RANK for v in vals):
-        return "unknown"
-    return worst
+    """群组聚合：复用统一最重状态口径（单主机/群组/报告一致）。"""
+    return aggregate_worst(values)
 
 
 def host_severity_summary(host_triggers: dict[str, dict[str, str]], tokens: list[str]) -> dict[str, dict]:

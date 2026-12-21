@@ -356,6 +356,24 @@ def test_run_same_host_multiple_nodes_isolated(db, fake_zx):
     assert by_node[b.id].severity == Severity.HEALTHY
 
 
+def test_run_trigger_fetch_failure_marks_failed(db, fake_zx, monkeypatch):
+    """trigger.get 失败时巡检任务 FAILED，不能静默完成成全 unknown。"""
+    orig = fake_zx.call
+
+    async def boom(method, params=None):
+        if method == "trigger.get":
+            raise RuntimeError("trigger.get down")
+        return await orig(method, params)
+
+    monkeypatch.setattr(fake_zx, "call", boom)
+    chain = _mk_chain(db)
+    _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+             metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
+    task = _run(bis.run_business_inspection(db, chain))
+    assert task.status == TaskStatus.FAILED
+    assert task.error_message and "trigger.get down" in task.error_message
+
+
 def test_run_node_failure_isolated(db, fake_zx, monkeypatch):
     chain, dev, app = _two_node_chain(db)
     orig = bis._run_node
@@ -606,6 +624,65 @@ def test_group_node_expands_hosts_signature_and_report(db, fake_zx, monkeypatch)
     assert node_row["host_count"] == 2 and node_row["abnormal_hosts"] == ["db-02"]
 
 
+def test_group_node_skips_disabled_hosts(db, fake_zx, monkeypatch):
+    """群组内禁用主机（status=1）不参与巡检与画布状态。"""
+    from app.routers import business as biz
+    fake_zx.hosts[30] = {
+        "hostid": "30", "host": "db-02", "name": "db-02", "status": "1",
+        "groups": [{"groupid": "1", "name": "数据库集群"}],
+        "interfaces": [{"ip": "10.0.0.30"}],
+    }
+    fake_zx.items[30] = [
+        {"itemid": "3001", "hostid": "30", "key_": CPU_KEY,
+         "name": "CPU utilization", "lastvalue": "99", "units": "%"},
+    ]
+    fake_zx.triggers.extend([
+        {"triggerid": "9101", "description": "CPU 过高", "value": "0",
+         "priority": "4", "itemids": ["1001"], "item_keys": [CPU_KEY],
+         "hosts": ["10"]},
+        {"triggerid": "9102", "description": "CPU 过高", "value": "1",
+         "priority": "4", "itemids": ["3001"], "item_keys": [CPU_KEY],
+         "hosts": ["30"]},
+    ])
+    fake_zx.problems = [{"objectid": "9102", "severity": 4}]
+
+    chain = _mk_chain(db)
+    node = _mk_group_node(db, chain)
+    task = _run(bis.run_business_inspection(db, chain))
+    rows = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
+    assert [(r.host_id, r.severity) for r in rows] == [(10, Severity.HEALTHY)]
+    assert task.total_hosts == 1
+
+    async def factory(user=None):
+        return fake_zx
+    monkeypatch.setattr(biz, "get_zabbix_client", factory)
+    st = _run(biz.get_chain_status(chain.id, db=db, user=None))
+    assert st["nodes"][node.id]["final"] == "healthy"
+    assert st["nodes"][node.id]["group_host_count"] == 1
+
+
+def test_report_node_state_ignores_unlinked_metric_unknown(db, fake_zx):
+    """未关联任何选中触发器监控项的 unknown 明细不污染节点与报告状态。"""
+    chain = _mk_chain(db)
+    node = _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+                    metrics=[dict(M_CPU), dict(M_MEM), dict(M_DISK)],
+                    triggers=[dict(T_CPU), dict(T_MEM)])
+    task = _run(bis.run_business_inspection(db, chain))
+    rows = (db.query(InspectionResult)
+            .filter(InspectionResult.task_id == task.id,
+                    InspectionResult.node_id == node.id)
+            .order_by(InspectionResult.id).all())
+    by_key = {r.item_key: r.severity for r in rows}
+    assert by_key[DISK_KEY] == Severity.UNKNOWN
+    assert by_key[CPU_KEY] == Severity.HEALTHY
+
+    plan = _mk_plan(db, chain)
+    d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
+    node_row = next(r for r in d.trend_json if r["node_id"] == node.id)
+    assert node_row["status"] == "healthy"
+    assert "链状态：正常" in d.report_html
+
+
 def test_group_node_missing_host_trigger_is_unknown(db, fake_zx, monkeypatch):
     """群组内主机缺监控项/触发器签名时落 unknown，不被同组健康主机掩盖。"""
     from app.routers import business as biz
@@ -647,6 +724,9 @@ def test_chain_report_healthy_chain(db, fake_zx):
     assert "链状态：正常" in d.report_html
     assert "根因节点" not in d.report_html
     assert d.total_issues == 0
+    snapshot = d.category_json["chain_snapshot"]
+    assert snapshot["status"]["status"] == "healthy"
+    assert snapshot["node_count"] == 2
 
 
 def test_chain_report_weak_dependency_degrades(db, fake_zx):

@@ -4,9 +4,12 @@
 服务短板计分、DAG 环检测、主机分判级口径。
 """
 
+from types import SimpleNamespace
+
 from app.services.biz_propagation import (
-    propagate, chain_status, detect_cycle, score_to_severity,
+    aggregate_worst, propagate, chain_status, detect_cycle, score_to_severity,
 )
+from app.services.chain_state import compute_states, effective_root_ids
 
 
 def _nodes(*ids):
@@ -130,6 +133,47 @@ def test_chain_status_empty_roots():
     st = chain_status({}, [])
     assert st["status"] == "unknown"
     assert st["score"] is None
+
+
+def test_chain_status_healthy_root_does_not_hide_unknown_root():
+    """根节点既有健康又有未知：服务状态取未知，不能被健康根掩盖。"""
+    states = propagate(_nodes(1, 2), [], {
+        1: _sig("healthy", 100), 2: _sig("unknown"),
+    })
+    st = chain_status(states, [1, 2])
+    assert st["status"] == "unknown"
+    assert st["blame_node_id"] == 2
+    assert st["blame_path"] == [2]
+
+
+def test_aggregate_worst_unknown_only_without_known_issue():
+    assert aggregate_worst(["healthy", "unknown"]) == "unknown"
+    assert aggregate_worst(["healthy", None, "unknown"]) == "unknown"
+    assert aggregate_worst(["healthy", "warning", "unknown"]) == "warning"
+    assert aggregate_worst(["critical", "unknown"]) == "critical"
+    assert aggregate_worst([None, "unknown"]) == "unknown"
+    assert aggregate_worst([], default="unknown") == "unknown"
+
+
+def test_effective_root_ids_falls_back_to_entry_nodes():
+    """未显式配置根节点时，按无上游入口节点自动判定，空图仍为空。"""
+    nodes = [SimpleNamespace(id=1), SimpleNamespace(id=2), SimpleNamespace(id=3)]
+    edges = [{"source_id": 1, "target_id": 2, "strength": "strong"}]
+    assert effective_root_ids(nodes, edges, [3]) == [3]
+    assert effective_root_ids(nodes, edges, []) == [1, 3]
+    assert effective_root_ids([], [], []) == []
+
+    status, states = compute_states(
+        nodes,
+        [{"source_id": 1, "target_id": 2, "strength": "strong"}],
+        {1: {"severity": "healthy", "score": 100},
+         2: {"severity": "healthy", "score": 100},
+         3: {"severity": "healthy", "score": 95}},
+        [],
+    )
+    assert status["status"] == "healthy"
+    assert status["score"] == 95  # 入口节点 1=100、3=95，取短板
+    assert states[2].final == "healthy"
 
 
 # ─── DAG 环检测 ───────────────────────────────────────────

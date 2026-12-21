@@ -3,7 +3,7 @@
 工作簿固定 4 个 Sheet：
 - 摘要：任务/周期/生成时间/KPI + 各模板（或业务链节点）概览
 - 异常明细：告警/错误/严重/未知项
-- 全量明细：全部检查结果
+- 全量明细：设备行 × 指标列的矩阵（全部检查结果）
 - 覆盖与未知：模板覆盖、检查项覆盖、未知/缺失监控项
 
 明细从报告快照中的 task_id（业务链为 detail_task_id）回查 InspectionResult，
@@ -19,11 +19,13 @@ from datetime import date, datetime
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from app.models.models import (
     DigestReport, InspectionResult, InspectionTask, InspectionTemplate, ReportPlan,
 )
+from app.services.biz_propagation import aggregate_worst
 from app.services.digest_service import report_end_date
 from app.services.product_info import (
     PRODUCT_DESCRIPTION, get_product_name, get_product_version,
@@ -78,7 +80,8 @@ def _set_cell(cell, value: Any, *, severity: str | None = None,
 
 def _write_header_row(ws, row_idx: int, headers: list[str]) -> None:
     for col, label in enumerate(headers, 1):
-        cell = ws.cell(row_idx, col, label)
+        cell = ws.cell(row_idx, col)
+        cell.value = _safe_cell_value(label)
         _apply_header_style(cell)
 
 
@@ -260,6 +263,17 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
     if is_chain:
         chain_task = next(iter(task_map.values()), None)
         chain_name = getattr(chain_task, "template_name", "") or ""
+        node_count = len(rows)
+        if not rows:
+            raw_snapshot = digest.category_json if isinstance(digest.category_json, dict) else {}
+            snapshot = raw_snapshot.get("chain_snapshot")
+            if not isinstance(snapshot, dict):
+                snapshot = raw_snapshot
+            snap_count = snapshot.get("node_count")
+            if isinstance(snap_count, int) and snap_count >= 0:
+                node_count = snap_count
+            elif digest.total_reports:
+                node_count = digest.total_reports
         meta = [
             ("任务名称", task_name),
             ("巡检对象", f"业务链 · {chain_name}" if chain_name else "业务链"),
@@ -267,7 +281,7 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
             ("统计窗口", _window_text(digest)),
             ("生成时间", _fmt_dt(digest.created_at)),
             ("服务分", digest.overall_avg_score),
-            ("节点数", digest.total_reports if digest.total_reports else len(rows)),
+            ("节点数", node_count),
             ("主机数", digest.total_hosts or 0),
             ("问题总数", digest.total_issues or 0),
             ("检查结果条数", len(results)),
@@ -401,6 +415,7 @@ def _prepare_result_rows(data: dict) -> tuple[list[dict], dict[int, str], dict[i
         )
         prepared.append({
             "object": object_name,
+            "host_id": getattr(r, "host_id", None),
             "host": getattr(r, "host_name", "") or "未知设备",
             "host_ip": getattr(r, "host_ip", "") or "",
             "check": base_check or (getattr(r, "check_name", "") or ""),
@@ -473,6 +488,123 @@ def _write_result_sheet(ws, sheet_title: str, prepared: list[dict], *,
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:L{max(row_idx - 1, 1)}"
     _set_widths(ws, [24, 22, 15, 24, 18, 10, 18, 8, 14, 14, 42, 20])
+
+
+def _matrix_metric_parts(item: dict) -> tuple[str, str]:
+    check = str(item.get("check") or "").strip() or "未命名检查项"
+    instance = str(item.get("instance") or "").strip()
+    if instance in ("", "—"):
+        instance = ""
+    return check, instance
+
+
+def _matrix_metric_label(check: str, instance: str) -> str:
+    return f"{check} · {instance}" if instance else check
+
+
+def _detail_cell_comment(items: list[dict]) -> str:
+    lines: list[str] = []
+    for item in items:
+        if lines:
+            lines.append("")
+        obj = str(item.get("object") or "").strip()
+        if obj:
+            lines.append(f"节点/模板: {obj}")
+        lines.append(
+            f"当前值: {item.get('display_value') or '—'}"
+            f"（{item.get('severity_label') or '未知'}）"
+        )
+        if item.get("warning"):
+            lines.append(f"告警阈值: {item['warning']}")
+        if item.get("error"):
+            lines.append(f"严重阈值: {item['error']}")
+        if item.get("anomaly"):
+            lines.append(f"异常说明: {str(item['anomaly'])[:400]}")
+        if item.get("checked_at"):
+            lines.append(f"检查时间: {item['checked_at']}")
+    return _ILLEGAL_XML.sub("", "\n".join(lines))
+
+
+def _write_detail_matrix_sheet(ws, prepared: list[dict]) -> None:
+    """全量明细矩阵：设备行 × 指标列。
+
+    同一设备按稳定键（host_id，缺失时回退设备名）合并为一行；同设备同指标
+    （检查项 + 实例）多结果按快照顺序换行展示，状态用 aggregate_worst 聚合，
+    非健康单元格附阈值/异常说明批注，缺失单元格输出 "—"。
+    """
+    ws.title = SHEET_DETAIL
+    instances_by_check: dict[str, list[str]] = {}
+    for item in prepared:
+        check, instance = _matrix_metric_parts(item)
+        bucket = instances_by_check.setdefault(check, [])
+        if instance not in bucket:
+            bucket.append(instance)
+    metric_cols = [
+        (check, instance)
+        for check, instances in instances_by_check.items()
+        for instance in instances
+    ]
+    headers = ["设备名称", "IP"] + [
+        _matrix_metric_label(check, instance) for check, instance in metric_cols
+    ]
+    _write_header_row(ws, 1, headers)
+
+    hosts: dict[tuple, dict] = {}
+    for item in prepared:
+        host_id = item.get("host_id")
+        host_key = ("id", host_id) if host_id is not None else ("name", item["host"])
+        host = hosts.get(host_key)
+        if host is None:
+            host = {
+                "key": host_key,
+                "name": item["host"] or "未知设备",
+                "ip": item["host_ip"] or "",
+                "cells": {},
+            }
+            hosts[host_key] = host
+        elif not host["ip"] and item["host_ip"]:
+            host["ip"] = item["host_ip"]
+        if (item["host"] and item["host"] != "未知设备"
+                and host["name"] == "未知设备"):
+            host["name"] = item["host"]
+        metric = _matrix_metric_parts(item)
+        host["cells"].setdefault(metric, []).append(item)
+
+    metric_col_index = {
+        metric: idx for idx, metric in enumerate(metric_cols, start=3)
+    }
+    row_idx = 2
+    for host in sorted(
+        hosts.values(),
+        key=lambda h: (_natural_key(h["name"]), _natural_key(str(h["key"]))),
+    ):
+        _set_cell(ws.cell(row_idx, 1), host["name"], align=LEFT)
+        _set_cell(ws.cell(row_idx, 2), host["ip"] or "—", align=CENTER)
+        for metric in metric_cols:
+            cell = ws.cell(row_idx, metric_col_index[metric])
+            cell_items = host["cells"].get(metric) or []
+            if not cell_items:
+                _set_cell(cell, "—", align=CENTER)
+                cell.font = Font(color=SEVERITY_FONT["unknown"])
+                continue
+            severity = aggregate_worst([item["severity"] for item in cell_items])
+            value = "\n".join(
+                str(item.get("display_value") or "—") for item in cell_items
+            )
+            _set_cell(cell, value, severity=severity, align=CENTER)
+            if severity != "healthy":
+                cell.comment = Comment(_detail_cell_comment(cell_items), "Patrol CI")
+        row_idx += 1
+
+    widths = [24, 16]
+    for check, instance in metric_cols:
+        label = _matrix_metric_label(check, instance)
+        widths.append(max(14, min(32, len(label) * 2 + 4)))
+    _set_widths(ws, widths)
+    ws.row_dimensions[1].height = 26
+    ws.freeze_panes = "A2"
+    last_col = ws.cell(1, len(headers)).column_letter
+    ws.auto_filter.ref = f"A1:{last_col}{max(row_idx - 1, 1)}"
 
 
 def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
@@ -634,10 +766,7 @@ def build_digest_detail_workbook(db, digest: DigestReport) -> bytes:
         wb.create_sheet(), SHEET_ANOMALY, prepared,
         only_anomalies=True, is_chain=data["is_chain"],
     )
-    _write_result_sheet(
-        wb.create_sheet(), SHEET_DETAIL, prepared,
-        only_anomalies=False, is_chain=data["is_chain"],
-    )
+    _write_detail_matrix_sheet(wb.create_sheet(), prepared)
     _write_coverage_sheet(wb.create_sheet(), digest, data, node_names)
 
     plan = data["plan"]

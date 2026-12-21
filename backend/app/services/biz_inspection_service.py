@@ -25,7 +25,7 @@ from app.services.biz_group import (
     is_group_node,
 )
 from app.services.biz_propagation import SEV_RANK
-from app.services.chain_state import fetch_live_trigger_signals
+from app.services.chain_state import fetch_live_trigger_signals_detailed
 from app.services.health_scorer import HealthScorer
 from app.zabbix.client import HostService, ItemService, ZabbixClient
 
@@ -41,19 +41,18 @@ _TRIGGER_STATUS_TEXT = {
 
 
 def _worst_severity(values: list[str]) -> str:
-    known = [v for v in values if v in SEV_RANK]
-    if not known:
-        return "unknown"
-    return max(known, key=lambda v: SEV_RANK[v])
+    return group_worst(values)
 
 
 async def _live_trigger_signals(client: ZabbixClient, nodes: list[BizNode]) -> dict[int, dict[str, str]]:
-    """节点所选触发器的 Zabbix 实时状态（与业务画布共用同一实现）。"""
-    try:
-        return await fetch_live_trigger_signals(client, nodes)
-    except Exception as e:
-        logger.warning(f"[biz] 节点触发器实时信号采集失败（已降级 unknown）: {e}")
-        return {}
+    """节点所选触发器的 Zabbix 实时状态（与业务画布共用同一实现）。
+
+    采集失败不再静默吞掉：任务需落 FAILED，而不是 COMPLETED 且全量 unknown。
+    """
+    signals, errors = await fetch_live_trigger_signals_detailed(client, nodes)
+    if errors:
+        raise RuntimeError("；".join(errors))
+    return signals
 
 
 async def _run_group_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
@@ -84,6 +83,8 @@ async def _run_group_node(node: BizNode, host_svc: HostService, item_svc: ItemSe
 
     out: list[InspectionResult] = []
     for host in hosts:
+        if str(host.get("status")) == "1":
+            continue
         try:
             host_id = int(host.get("hostid"))
         except (TypeError, ValueError):
@@ -116,8 +117,11 @@ async def _run_group_node(node: BizNode, host_svc: HostService, item_svc: ItemSe
             if matching:
                 covered_tokens.update(matching)
             if zitem:
-                sevs = [host_live.get(token, "unknown") for token in matching]
-                severity = group_worst(sevs) if matching else "unknown"
+                if matching:
+                    sevs = [host_live.get(token, "unknown") for token in matching]
+                    severity = group_worst(sevs)
+                else:
+                    severity = "unknown"
             else:
                 severity = "unknown"
             out.append(InspectionResult(
@@ -205,8 +209,7 @@ async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
             t_itemids = {str(x).strip() for x in raw_ids if str(x).strip()}
             if iid and iid in t_itemids:
                 covered_trigger_ids.add(tid)
-                if tid in live_node:
-                    severities.append(live_node[tid])
+                severities.append(live_node.get(tid, "unknown"))
         severity = _worst_severity(severities)
         out.append(InspectionResult(
             task_id=task.id,
@@ -227,6 +230,8 @@ async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
         if not tid or tid in covered_trigger_ids:
             continue
         severity = live_node.get(tid, "unknown")
+        if severity not in SEV_RANK:
+            severity = "unknown"
         out.append(InspectionResult(
             task_id=task.id,
             node_id=node.id,

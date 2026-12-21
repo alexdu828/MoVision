@@ -19,6 +19,8 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.services.biz_propagation import aggregate_worst
+
 SEVERITY_RANK = {"healthy": 0, "unknown": 1, "warning": 2, "error": 3, "critical": 4}
 SEVERITY_SCORE = {"healthy": 100, "warning": 60, "error": 30, "critical": 0, "unknown": 50}
 SEVERITY_LABELS = {
@@ -106,9 +108,7 @@ def _severity(result: Any) -> str:
 
 
 def _worst_severity(results: list[Any]) -> str:
-    if not results:
-        return "healthy"
-    return max((_severity(r) for r in results), key=lambda s: SEVERITY_RANK.get(s, 0))
+    return aggregate_worst([_severity(r) for r in results])
 
 
 def _display_value(result: Any) -> str:

@@ -30,13 +30,17 @@
             <span v-else style="color:var(--c-text-muted)">暂无描述</span>
           </template>
         </el-table-column>
-        <el-table-column label="当前状态" width="170">
+        <el-table-column label="当前状态" width="190">
           <template #default="{ row }">
-            <span class="status-chip">
-              <span class="status-dot" :style="{ background: sevColor(row.status.status) }"></span>
-              {{ sevText(row.status.status) }}
-              <template v-if="row.status.score != null"> · {{ Math.round(row.status.score) }} 分</template>
-            </span>
+            <div class="status-cell">
+              <span class="status-chip">
+                <span class="status-dot" :style="{ background: sevColor(row.status.status) }"></span>
+                {{ sevText(row.status.status) }}
+                <template v-if="row.status.score != null"> · {{ Math.round(row.status.score) }} 分</template>
+              </span>
+              <button v-if="row.status_error" type="button" class="status-locate status-retry"
+                :title="row.status_error" @click.stop="loadChains()">状态刷新失败，重试</button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="节点数" width="90" align="center">
@@ -69,6 +73,7 @@
 
     <!-- ========== 画布视图 ========== -->
     <template v-else>
+      <div class="canvas-stage" :class="{ 'is-fullscreen': canvasFullscreen }">
       <PageHeader :title="detail?.name || '业务链'" :desc="detail?.description || undefined">
         <template #actions>
           <span class="status-chip canvas-status">
@@ -80,7 +85,7 @@
               title="定位故障传播路径（短板）" @click="focusBlamePath">定位</button>
           </span>
           <button v-if="statusError" type="button" class="status-locate status-retry"
-            title="重新刷新业务链状态" @click="refreshStatus(false, true)">状态刷新失败，重试</button>
+            :title="statusError" @click="refreshStatus(false, true)">状态刷新失败，重试</button>
           <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
           <el-button size="small" @click="addNode()">+ 节点</el-button>
           <el-button size="small" @click="selectChain()">链设置</el-button>
@@ -105,7 +110,7 @@
         </div>
       </div>
 
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
+      <el-alert v-if="!canvasFullscreen" type="info" :closable="false" show-icon style="margin-bottom:12px"
         title="拖动节点调整布局，拖节点四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配端点/线型与样式；工具栏可添加注释框/分组框/文本/分隔线（仅画布展示，不参与巡检）；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边/组件在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
 
       <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }"
@@ -355,6 +360,12 @@
           <button type="button" title="放大" aria-label="放大" @click="zoomBy(1.25)">+</button>
           <button type="button" title="重置为 100%" @click="resetZoom">100%</button>
           <button type="button" title="适应画布" @click="fitView">适应</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" :title="canvasFullscreen ? '退出全屏编辑 (Esc)' : '全屏编辑'"
+            :aria-label="canvasFullscreen ? '退出全屏编辑' : '全屏编辑'" :aria-pressed="canvasFullscreen"
+            :class="{ active: canvasFullscreen }" @click="toggleCanvasFullscreen">
+            {{ canvasFullscreen ? '退出全屏' : '全屏' }}
+          </button>
         </div>
         <div v-if="detail && (nodes.length || annotations.length) && showMinimap" class="canvas-minimap" aria-label="画布小地图"
           title="点击跳转到对应区域" @pointerdown.stop="onMinimapPointerDown">
@@ -387,11 +398,12 @@
           </el-empty>
         </div>
       </div>
+      </div>
     </template>
 
     <!-- ========== Dify 式侧弹配置面板（画布保留可见，点选即切换内容） ========== -->
     <el-drawer v-model="drawerOpen" :title="drawerTitle" direction="rtl" :size="'min(420px, 94vw)'" :modal="false"
-      :trap-focus="false" class="biz-drawer" :style="drawerStyle">
+      :trap-focus="false" :close-on-press-escape="false" class="biz-drawer" :style="drawerStyle">
       <!-- 多选面板：批量对齐/复制/删除 -->
       <template v-if="selection?.kind === 'multi'">
         <div class="multi-summary">
@@ -577,7 +589,7 @@
           <el-form-item label="根节点">
             <el-switch :model-value="rootIds.includes(selectedNode.id)"
               @change="(v: boolean) => toggleRoot(selectedNode!.id, v)" />
-            <span class="drawer-tip">服务状态取根节点的最严重者</span>
+            <span class="drawer-tip">服务状态取根节点的最严重者；未设置根节点时按入口节点自动判定</span>
           </el-form-item>
           <el-form-item label="操作">
             <div class="align-actions">
@@ -772,6 +784,7 @@
             <el-select v-model="rootIds" multiple filterable placeholder="服务入口节点（可多选）" style="width:100%" @change="dirty = true">
               <el-option v-for="n in nodes" :key="n.id" :label="n.name" :value="n.id" />
             </el-select>
+            <div class="drawer-tip">服务状态取根节点最严重者；未选择时按无上游依赖的入口节点自动计算</div>
           </el-form-item>
         </el-form>
       </template>
@@ -859,6 +872,8 @@ const annotations = ref<BizAnnotation[]>([])
 const rootIds = ref<number[]>([])
 const chainStatus = ref<BizChainStatus>({ status: 'unknown', score: null, blame_node_id: null, blame_path: [] })
 const canvasLoading = ref(false)
+/** 全屏编辑覆盖浏览器视口，不改动浏览器原生 Fullscreen 状态 */
+const canvasFullscreen = ref(false)
 const statusLoading = ref(false)
 const saving = ref(false)
 const canvasError = ref('')
@@ -1014,6 +1029,7 @@ function invalidateStatusRequests() {
 }
 
 function resetCanvas() {
+  clearCanvasFullscreen()
   cancelDrag()
   cancelNodeResize()
   cancelAnnotationDrag()
@@ -1098,6 +1114,33 @@ const viewH = ref(600)
 const view = reactive({ tx: 0, ty: 0, scale: 1 })
 const canvasTop = ref(0)
 let resizeObs: ResizeObserver | null = null
+
+/** 全屏编辑：编辑区覆盖浏览器视口，保留页面操作栏、侧抽屉与画布工具栏 */
+async function setCanvasFullscreen(next: boolean) {
+  if (canvasFullscreen.value === next) return
+  if (next) flushPendingHistory()
+  canvasFullscreen.value = next
+  document.body.classList.toggle('canvas-fullscreen-active', next)
+  await nextTick()
+  if (mode.value !== 'canvas') return
+  measureCanvas()
+  fitView()
+}
+
+function toggleCanvasFullscreen() {
+  void setCanvasFullscreen(!canvasFullscreen.value)
+}
+
+function exitCanvasFullscreen() {
+  if (!canvasFullscreen.value) return
+  void setCanvasFullscreen(false)
+}
+
+/** 离开画布或卸载时同步清理全屏状态，不触发重新适配 */
+function clearCanvasFullscreen() {
+  canvasFullscreen.value = false
+  document.body.classList.remove('canvas-fullscreen-active')
+}
 
 /** 侧抽屉从画布顶部开始，避免遮住页面标题栏操作按钮与提示条 */
 const drawerStyle = computed(() => {
@@ -1355,6 +1398,7 @@ function onKeyDown(ev: KeyboardEvent) {
     else if (linking.value) cancelLink()
     else if (panning.value) cancelPan()
     else if (selection.value) clearSelection()
+    else if (canvasFullscreen.value) exitCanvasFullscreen()
     return
   }
   if (isTypingTarget(ev.target) || isDrawerControlTarget(ev.target)) return
@@ -3503,7 +3547,7 @@ async function refreshStatus(silent = false, force = false) {
         }
       }
     }
-    statusError.value = ''
+    statusError.value = res.status_error || ''
   } catch (err) {
     if (seq !== statusSeq || chainId.value !== cid || mode.value !== 'canvas') return
     statusError.value = apiErrorInfo(err).detail || '状态刷新失败'
@@ -3582,6 +3626,7 @@ onBeforeUnmount(() => {
   openSeq++
   stopPoll()
   resetSaveRuntime()
+  clearCanvasFullscreen()
   resizeObs?.disconnect()
   resizeObs = null
   window.removeEventListener('keydown', onKeyDown)
@@ -3624,6 +3669,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--c-border); border-radius: 0;
   background: var(--c-card); color: var(--c-blue); font-size: 12px; cursor: pointer;
 }
+.status-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.status-cell .status-locate { margin-left: 0; }
 .status-locate:hover { background: var(--c-soft-bg); border-color: var(--c-blue); }
 .status-retry { color: var(--c-danger); border-color: var(--c-danger); }
 .canvas-banner {
@@ -3634,8 +3681,35 @@ onBeforeUnmount(() => {
 .canvas-banner.error { background: var(--c-danger-soft); color: var(--c-danger); border-color: var(--c-danger); }
 .canvas-banner-actions { display: flex; gap: 6px; flex: none; }
 
-/* ===== 画布 ===== */
+    /* ===== 画布 ===== */
 :deep(.clickable-row) { cursor: pointer; }
+.canvas-stage.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--c-bg);
+  overflow: hidden;
+}
+.canvas-stage.is-fullscreen :deep(.page-head) {
+  margin-bottom: 0;
+  align-items: center;
+  gap: 8px 16px;
+}
+.canvas-stage.is-fullscreen :deep(.page-crumb),
+.canvas-stage.is-fullscreen :deep(.page-desc) { display: none; }
+.canvas-stage.is-fullscreen :deep(.page-title) { font-size: 18px; line-height: 26px; }
+.canvas-stage.is-fullscreen :deep(.page-head-actions) { padding-top: 0; }
+.canvas-stage.is-fullscreen .canvas-banner { margin-bottom: 0; }
+.canvas-stage.is-fullscreen .canvas-wrap {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+:global(body.canvas-fullscreen-active) { overflow: hidden; }
 .canvas-wrap {
   position: relative;
   border: 1px solid var(--c-border);
@@ -3864,7 +3938,8 @@ onBeforeUnmount(() => {
 .node-style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .node-style-tip { margin-left: 0; line-height: 1.5; }
 /* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互：
-   Element Plus 的根容器固定铺满全屏，这里透传画布区域事件，仅抽屉面板本身可交互 */
+   Element Plus 的根容器固定铺满全屏，这里透传画布区域事件，仅抽屉面板本身可交互；
+   全屏编辑时抽屉定位仍由 drawerStyle 按画布顶部对齐，避免遮住页面操作栏 */
 :global(.el-modal-drawer:has(> .biz-drawer)) { pointer-events: none; }
 :global(.el-modal-drawer > .biz-drawer) { pointer-events: auto; }
 </style>

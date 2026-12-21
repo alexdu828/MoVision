@@ -213,6 +213,7 @@ export interface BizChainListItem {
   version: number
   status: BizChainStatus
   blame_node_name: string
+  status_error?: string | null
 }
 
 /** 节点指标（从主机监控项清单选择：itemid + key_ + name） */
@@ -427,6 +428,8 @@ export interface BizChainSavePayload {
 /** GET /business/chains/{id}/status 轻量刷新（画布轮询用） */
 export interface BizChainStatusOut extends BizChainStatus {
   nodes: Record<number, BizNodeState>
+  /** 实时采集部分/全部失败时的错误信息；状态降级为 unknown 或部分值 */
+  status_error?: string | null
 }
 
 /** 巡检计划页任务（v1.11.0：target_type=templates 设备模板组 / chain 业务链） */

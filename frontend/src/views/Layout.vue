@@ -97,15 +97,44 @@
       <header class="topbar">
         <div class="topbar-left">
           <span class="topbar-title">{{ systemTitle }}</span>
-          <span v-if="zabbixInfo" class="h-status" :class="zabbixInfo.server_status === 'connected' ? 'is-ok' : 'is-err'">
-            <span class="h-status-dot" />
-            Zabbix {{ zabbixInfo.server_status === 'connected' ? '运行正常' : '未连接' }}
-          </span>
-          <span v-if="zabbixInfo" class="h-meta">数据库 {{ zabbixInfo.db_version || '—' }}</span>
-          <template v-if="aiEnabled">
-            <span class="h-meta">AI {{ aiProviderName }} · {{ aiModel }}</span>
-          </template>
-          <span v-else class="h-meta ai-off">AI 未启用</span>
+          <div class="topbar-status" aria-label="Zabbix 与 AI 状态">
+            <span
+              v-if="zabbixInfo"
+              class="h-pill h-pill-zabbix"
+              :class="zabbixConnected ? 'is-ok' : 'is-err'"
+              :title="zabbixConnected ? 'Zabbix 服务连接正常' : 'Zabbix 服务未连接'"
+            >
+              <span class="h-pill-dot" aria-hidden="true" />
+              <span class="h-pill-name">Zabbix</span>
+              <span class="h-pill-value">{{ zabbixConnected ? '运行正常' : '未连接' }}</span>
+            </span>
+            <span
+              v-if="aiEnabled"
+              class="h-pill h-pill-ai"
+              :title="aiTitle"
+            >
+              <svg class="h-pill-ai-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 1.5l1.35 4.15L13.5 7 9.35 8.35 8 12.5 6.65 8.35 2.5 7l4.15-1.35L8 1.5z" fill="currentColor"/>
+                <path d="M12.6 10.4l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55.55-1.45z" fill="currentColor" opacity=".65"/>
+              </svg>
+              <span class="h-pill-name">AI</span>
+              <span class="h-pill-value h-pill-ai-value">
+                <span>{{ aiProviderName }}</span>
+                <template v-if="aiModel">
+                  <span class="h-pill-sep" aria-hidden="true">·</span>
+                  <span class="h-pill-model" :title="aiModel">{{ aiModel }}</span>
+                </template>
+              </span>
+            </span>
+            <span v-else class="h-pill h-pill-ai is-off" title="AI 分析未启用">
+              <svg class="h-pill-ai-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 1.5l1.35 4.15L13.5 7 9.35 8.35 8 12.5 6.65 8.35 2.5 7l4.15-1.35L8 1.5z" fill="currentColor"/>
+                <path d="M12.6 10.4l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55.55-1.45z" fill="currentColor" opacity=".65"/>
+              </svg>
+              <span class="h-pill-name">AI</span>
+              <span class="h-pill-value">未启用</span>
+            </span>
+          </div>
         </div>
         <div class="topbar-right">
           <span class="header-clock" v-if="clock">{{ clock }}</span>
@@ -178,7 +207,6 @@ interface SettingsLite {
 }
 interface ZabbixInfo {
   server_status?: string
-  db_version?: string
 }
 
 const { isDark, toggleTheme } = useTheme()
@@ -207,6 +235,8 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
   custom: '自定义',
 }
 const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
+const zabbixConnected = computed(() => zabbixInfo.value?.server_status === 'connected')
+const aiTitle = computed(() => `AI 分析已启用：${aiProviderName.value}${aiModel.value ? ` · ${aiModel.value}` : ''}`)
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let narrowMq: MediaQueryList | null = null
 
@@ -364,16 +394,46 @@ async function handleCommand(command: string) {
   background: var(--c-card);
   border-bottom: 1px solid var(--c-border);
 }
-.topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; overflow: hidden; }
+.topbar-left { display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
 .topbar-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 14px; font-weight: 500; color: var(--c-heading); white-space: nowrap;
 }
-.h-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-sub); white-space: nowrap; }
-.h-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c-ok); }
-.h-status.is-err .h-status-dot { background: var(--c-danger); }
-.h-meta { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; }
-.h-meta.ai-off { color: var(--c-text-muted); }
+.topbar-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.h-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--c-text-sub);
+  background: var(--c-soft-bg);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.h-pill-name { font-weight: 500; opacity: 0.78; letter-spacing: 0.1px; }
+.h-pill-value { font-weight: 500; }
+.h-pill-dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.h-pill-dot::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; background: currentColor; opacity: 0.16; }
+.h-pill-zabbix.is-ok { background: var(--c-ok-soft); border-color: var(--c-tag-ok-border); color: var(--c-ok-deep); }
+.h-pill-zabbix.is-err { background: var(--c-danger-soft); border-color: var(--c-tag-danger-border); color: var(--c-danger); }
+.h-pill-ai { background: var(--c-purple-soft); color: var(--c-purple); }
+.h-pill-ai-icon { width: 13px; height: 13px; flex-shrink: 0; }
+.h-pill-ai.is-off { background: var(--c-soft-bg); border-color: var(--c-border); color: var(--c-text-muted); }
+.h-pill-ai-value { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.h-pill-sep { opacity: 0.45; }
+.h-pill-model {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+}
 .topbar-right { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
 .header-clock { font-size: 12px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .user-info { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--c-text); outline: none; }
@@ -390,8 +450,12 @@ async function handleCommand(command: string) {
 .readonly-banner { margin: 16px 28px 0; width: auto; }
 
 @media (max-width: 900px) {
-  .topbar { padding: 0 16px; }
-  .h-meta, .header-clock { display: none; }
+  .topbar { padding: 0 16px; gap: 8px; }
+  .topbar-left { gap: 10px; }
+  .topbar-status { gap: 6px; }
+  .h-pill { height: 26px; padding: 0 8px; gap: 5px; }
+  .h-pill-model { max-width: 140px; }
+  .header-clock { display: none; }
   .rail { width: 52px; }
   .rail-item { width: 34px; height: 34px; }
 }

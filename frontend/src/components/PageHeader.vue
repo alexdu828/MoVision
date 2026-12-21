@@ -43,7 +43,7 @@ const crumb = computed(() => (route.meta?.title as string | undefined) || '')
   line-height: 18px;
   color: var(--c-text-muted);
 }
-.crumb-sep { color: var(--c-border); }
+.crumb-sep { color: var(--c-text-muted); }
 .crumb-cur { color: var(--c-text-muted); }
 .page-title {
   margin: 0;

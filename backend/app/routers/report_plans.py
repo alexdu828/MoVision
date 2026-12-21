@@ -63,6 +63,8 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
         "exec_lead_minutes": plan.exec_lead_minutes if plan.exec_lead_minutes is not None else 60,
         "notify_method": plan.notify_method or "",
         "notify_target": plan.notify_target or "",
+        "attach_detail_excel": bool(
+            True if plan.attach_detail_excel is None else plan.attach_detail_excel),
         "enabled": bool(plan.enabled),
         "created_at": plan.created_at,
         "updated_at": plan.updated_at,
@@ -171,6 +173,7 @@ async def create_plan(
         periods=[p.model_dump() for p in data.periods],
         exec_lead_minutes=data.exec_lead_minutes,
         notify_method=data.notify_method, notify_target=data.notify_target,
+        attach_detail_excel=data.attach_detail_excel,
     )
     db.add(plan)
     db.commit()

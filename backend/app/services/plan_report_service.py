@@ -8,8 +8,9 @@
    ai_digest.generate_daily_digest_overview（分类分析口径的提示词通用）。
 4. 落库为 DigestReport(plan_id=计划ID)，判重 UNIQUE(period_type, biz_date, plan_id)，
    手动触发覆盖重建（与全局综合报告同规则）。
-5. 发送：email 用报告 HTML（无附件，合并后的一份报告）；wechat/dingtalk 发摘要。
-   AI 失败自动降级静态汇总，不阻断发送。
+5. 发送：email 用报告 HTML；日报默认附带一份合并明细 Excel（计划级可关），
+   附件生成/大小超限失败不阻断汇总邮件并在正文明确提示未附带；
+   wechat/dingtalk 发摘要。AI 失败自动降级静态汇总，不阻断发送。
 
 设计文档：docs/汇总分析计划改造方案.md §4.2
 """
@@ -24,6 +25,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 from app.services import report_style as rst
+from app.services.digest_service import report_end_date, report_window_end_date
 from app.services.product_info import get_product_name
 from app.services.chain_state import (
     SEVERITY_SCORE_BY_STATUS, build_signals, compute_states, sev_str as _sev_str,
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 from app.services.report_style import PERIOD_LABEL
 from app.services.thresholds import format_result_threshold
 _SEV_ORDER = {Severity.CRITICAL: 0, Severity.ERROR: 1, Severity.WARNING: 2}
+MAX_DETAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 
 # ─── 窗口与数据采集 ─────────────────────────────────────
@@ -539,12 +542,13 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
                 "check": item.get("check", ""),
                 "value": item.get("value", ""),
             })
+    report_day = report_window_end_date(start, end, period_type)
     return {
         "scope": "plan",
         "plan_name": plan.name,
         "period": period_type,
         "period_label": PERIOD_LABEL.get(period_type, period_type),
-        "date": end.strftime("%Y-%m-%d"),
+        "date": report_day.strftime("%Y-%m-%d") if report_day else "",
         "window": (f"任务「{plan.name}」 {start.strftime('%m-%d %H:%M')} ~ "
                    f"{end.strftime('%m-%d %H:%M')}"),
         "totals": totals,
@@ -614,15 +618,16 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     meta = f"统计窗口：{win} · 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
-           align: str = "left", colspan: int = 0) -> str:
+           align: str = "left", colspan: int = 0, nowrap: bool = False) -> str:
         """计划报告表格单格：委托 rst.cell（统一内联样式真相源）。"""
-        return rst.cell(text, bold=bold, align=align, color=color, mono=mono, colspan=colspan)
+        return rst.cell(text, bold=bold, align=align, color=color, mono=mono,
+                        colspan=colspan, nowrap=nowrap)
 
     # 缺失模板警示（红色信息条）
     miss_tr = ""
     if snap["missing"]:
         miss_tr = (
-            "<tr><td style=\"padding:0 24px;\">"
+            '<tr><td class="rpt-pad" style="padding:0 24px 12px;">'
             '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
             '<tr><td style="background:#fff1f1;border:1px solid #e0e0e0;'
             'padding:10px 12px;color:#da1e28;font-size:12px;font-weight:600;">'
@@ -667,12 +672,14 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             for e in series:
                 score = e.get("avg_score")
                 trend_rows += "<tr>" + (
-                    td(escape(str(e.get("date", "—"))), mono=True, color=rst.MUTED)
+                    td(escape(str(e.get("date", "—"))), mono=True, color=rst.MUTED,
+                       nowrap=True)
                     + td("—" if score is None else str(score),
-                         color=rst.score_color(score), bold=True, align="right")
-                    + td(str(e.get("total_issues", 0)), align="right")
-                    + td(str(e.get("covered_templates", 0)), align="right")
-                    + td(str(e.get("runs", 0)), align="right")
+                         color=rst.score_color(score), bold=True, align="right",
+                         nowrap=True)
+                    + td(str(e.get("total_issues", 0)), align="right", nowrap=True)
+                    + td(str(e.get("covered_templates", 0)), align="right", nowrap=True)
+                    + td(str(e.get("runs", 0)), align="right", nowrap=True)
                 ) + "</tr>"
             svg = rst.trend_svg(series)
             trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
@@ -688,12 +695,13 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                 score = e.get("avg_score")
                 trend_rows += "<tr>" + (
                     td(escape(str(e.get("week_start", e.get("date", "—")))), mono=True,
-                       color=rst.MUTED)
+                       color=rst.MUTED, nowrap=True)
                     + td("—" if score is None else str(score),
-                         color=rst.score_color(score), bold=True, align="right")
-                    + td(str(e.get("total_issues", 0)), align="right")
-                    + td(str(e.get("days", 0)), align="right")
-                    + td(str(e.get("runs", 0)), align="right")
+                         color=rst.score_color(score), bold=True, align="right",
+                         nowrap=True)
+                    + td(str(e.get("total_issues", 0)), align="right", nowrap=True)
+                    + td(str(e.get("days", 0)), align="right", nowrap=True)
+                    + td(str(e.get("runs", 0)), align="right", nowrap=True)
                 ) + "</tr>"
             svg = rst.trend_svg(series)
             trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "")
@@ -746,17 +754,19 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             unknown_color = ""
         row_html = (
             td(escape(r["template_name"]), bold=True)
-            + td(escape(r["run_at"]), mono=True, color=rst.MUTED)
+            + td(escape(r["run_at"]), mono=True, color=rst.MUTED, nowrap=True)
             + td(f'{r["score"] if r["score"] is not None else "—"}',
-                 color=rst.score_color(r["score"]), bold=True, align="right")
-            + td(d_s, align="right")
+                 color=rst.score_color(r["score"]), bold=True, align="right",
+                 nowrap=True)
+            + td(d_s, align="right", nowrap=True)
         )
         if show_runs:
-            row_html += td(str(r.get("runs", 1)), align="right")
+            row_html += td(str(r.get("runs", 1)), align="right", nowrap=True)
         row_html += (
             td(host_html, align="right", color=host_color)
-            + td(unknown_html, align="right", color=unknown_color)
-            + td(f'{r["warning"]} / {r["error"]} / {r["critical"]}', align="right")
+            + td(unknown_html, align="right", color=unknown_color, nowrap=True)
+            + td(f'{r["warning"]} / {r["error"]} / {r["critical"]}', align="right",
+                 nowrap=True)
         )
         rows_html += "<tr>" + row_html + "</tr>"
     for name in snap["missing"]:
@@ -770,11 +780,11 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             + td("—", align="right", color=rst.MUTED)
         )
         if show_runs:
-            missing_cells += td("0", align="right", color=rst.MUTED)
+            missing_cells += td("0", align="right", color=rst.MUTED, nowrap=True)
         missing_cells += (
-            td("—", align="right", color=rst.MUTED)
-            + td("—", align="right", color=rst.MUTED)
-            + td("—", align="right", color=rst.MUTED)
+            td("—", align="right", color=rst.MUTED, nowrap=True)
+            + td("—", align="right", color=rst.MUTED, nowrap=True)
+            + td("—", align="right", color=rst.MUTED, nowrap=True)
         )
         rows_html += "<tr>" + missing_cells + "</tr>"
 
@@ -791,7 +801,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     skipped_tr = ""
     if skipped_parts:
         skipped_tr = (
-            "<tr><td style=\"padding:0 24px;\">"
+            '<tr><td class="rpt-pad" style="padding:0 24px 12px;">'
             '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
             '<tr><td style="background:#fff8e1;border:1px solid #e0e0e0;'
             'padding:10px 12px;color:#8a6d00;font-size:12px;line-height:1.6;">'
@@ -812,12 +822,12 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
             check_rows_html += "<tr>" + (
                 td(escape(r["template_name"]), bold=True)
                 + td(check_label)
-                + td(str(int(s.get("total") or 0)), align="right")
-                + td(str(int(s.get("healthy") or 0)), align="right")
+                + td(str(int(s.get("total") or 0)), align="right", nowrap=True)
+                + td(str(int(s.get("healthy") or 0)), align="right", nowrap=True)
                 + td(str(int(s.get("unknown") or 0)), align="right",
-                     color=rst.WARN if int(s.get("unknown") or 0) else "")
+                     color=rst.WARN if int(s.get("unknown") or 0) else "", nowrap=True)
                 + td(f'{int(s.get("warning") or 0)} / {int(s.get("error") or 0)} / '
-                     f'{int(s.get("critical") or 0)}', align="right")
+                     f'{int(s.get("critical") or 0)}', align="right", nowrap=True)
             ) + "</tr>"
             if s.get("constant_value") is not None:
                 dq_notes.append(
@@ -826,7 +836,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                 )
     if check_rows_html:
         coverage_body = rst.data_table(
-            ["模板", "检查项", "检查数", "健康", "未知", "告警/错误/严重"],
+            ["模板", "检查项", "检查数", "健康", "未知", ("异常", "告/错/严")],
             check_rows_html)
         if dq_notes:
             coverage_body += (
@@ -870,11 +880,13 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     for i in top_issues:
         sev_clr = rst.sev_color(i.get("severity", ""))
         issues_html += "<tr>" + (
-            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>')
+            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>',
+               nowrap=True)
             + td(escape(i["host"]))
             + td(escape(i["check"]))
-            + td(escape(i["value"]), mono=True, color=rst.MUTED)
-            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED)
+            + td(escape(i["value"]), mono=True, color=rst.MUTED, nowrap=True)
+            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED,
+                 nowrap=True)
         ) + "</tr>"
     if not issues_html:
         issues_html = ("<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=5)
@@ -883,7 +895,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     ai_body = digest.ai_overview or (
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
-    # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 明细表
+    # 结论先行：判定条 → 数据质量提示 → AI 摘要 → KPI → 趋势 → 分类 → 容量 → 明细表
     pieces = rst.brand_header(title, meta)
     pieces += rst.verdict_banner(
         t["avg_score"], issues=t["total_issues"],
@@ -891,7 +903,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     )
     ai_title = {"daily": "AI 整体分析", "weekly": "AI 周度复盘",
                 "monthly": "AI 月度复盘"}.get(period, "AI 整体分析")
-    pieces += miss_tr
+    pieces += miss_tr + skipped_tr
     pieces += rst.section(ai_title, ai_body)
     pieces += rst.kpi_row(kpis)
     pieces += trend_sec
@@ -900,11 +912,10 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     table_headers = ["模板", "最近执行", "得分", "环比"]
     if show_runs:
         table_headers.append("执行次数")
-    table_headers += ["主机(执行/配置)", "未知", "告警/错误/严重"]
+    table_headers += [("主机", "执行/配置"), "未知", ("异常", "告/错/严")]
     table_title = {"daily": "模板得分", "weekly": "模板周度表现",
                    "monthly": "模板月度表现"}.get(period, "模板得分")
     pieces += rst.section(table_title, rst.data_table(table_headers, rows_html))
-    pieces += skipped_tr
     if coverage_body:
         pieces += rst.section("模板检查项覆盖", coverage_body)
     if unknown_body:
@@ -918,7 +929,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")
     head = rst.email_head(title)
-    return head + rst.body_open(680) + pieces + rst.body_close(
+    return head + rst.body_open() + pieces + rst.body_close(
         footer_note, system_title=system_title or get_product_name())
 
 
@@ -980,9 +991,12 @@ async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
     from app.services.notify_service import NotifyService
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
     title = f"📮 投递失败: {plan.name}·任务{label}"
-    content = (f"> **任务**: {plan.name}\n\n> **报告**: {digest.date_end:%Y-%m-%d} 期次\n\n"
-               f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
-               f"> **失败**: {'；'.join(failed)[:200]}")
+    report_day = report_end_date(digest)
+    content = (f"> **任务**: {plan.name}\n\n"
+               f"> **报告**: {report_day:%Y-%m-%d} 期次\n\n" if report_day else
+               f"> **任务**: {plan.name}\n\n")
+    content += (f"> **时间**: {datetime.now():%Y-%m-%d %H:%M}\n\n"
+                f"> **失败**: {'；'.join(failed)[:200]}")
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
     results = await NotifyService().send_delivery_failure(
         title, content, channels, plan.notify_target or "")
@@ -996,11 +1010,23 @@ def _chain_resend_data(plan: ReportPlan, digest: DigestReport) -> dict:
     rows = digest.trend_json if isinstance(digest.trend_json, list) else []
     rows = [r for r in rows if isinstance(r, dict)]
     rank = {"healthy": 0, "warning": 1, "error": 2, "critical": 3}
-    known = [r.get("status") for r in rows if r.get("status") in rank]
-    st = max(known, key=rank.get) if known else "unknown"
+    known = [r for r in rows if r.get("status") in rank]
+    worst = (
+        max(
+            known,
+            key=lambda r: (
+                rank[r["status"]],
+                -(r.get("score") if isinstance(r.get("score"), (int, float)) else 101),
+            ),
+        )
+        if known else None
+    )
+    st = worst["status"] if worst else "unknown"
+    blame_path = list(worst.get("blame_path") or []) if worst else []
     return {
         "chain": SimpleNamespace(name=digest.plan_name or plan.name),
-        "status": {"status": st, "score": digest.overall_avg_score, "blame_path": []},
+        "status": {"status": st, "score": digest.overall_avg_score,
+                   "blame_path": blame_path},
         "totals": {
             "node_count": len(rows),
             "total_hosts": digest.total_hosts or 0,
@@ -1064,15 +1090,30 @@ async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
         await resend_failed_plan_report(db, plan, digest)
 
 
+def _append_email_notice(body: str, text: str) -> str:
+    """在报告邮件正文末尾插入可见提示（附件未附带的显式告知）。"""
+    block = (
+        '<div style="margin:16px 24px;padding:10px 12px;border:1px solid #e0e0e0;'
+        'background:#fff8e1;color:#8a6d00;font-size:12px;line-height:1.6;">'
+        f"⚠ {escape(text)}</div>"
+    )
+    idx = body.lower().rfind("</body>")
+    if idx >= 0:
+        return body[:idx] + block + body[idx:]
+    return body + block
+
+
 def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,
                         port: int, from_addr: str, user: str, password: str,
-                        to_list: List[str], tls_off: bool) -> None:
+                        to_list: List[str], tls_off: bool,
+                        attachments: Optional[list[tuple[str, bytes, str]]] = None) -> None:
     """计划报告邮件的 CSS 内联 + SMTP 投递（纯网络/CPU 工作，线程池执行）。
     委托 services.mailer 统一实现；异常向上抛给 async 调用方统一记日志返回
     False，不影响报告落库。"""
     from app.services import mailer
     mailer.deliver_html(subject, body, to_list, host, port, from_addr, user,
-                        password, tls_off, from_name=sys_title)
+                        password, tls_off, from_name=sys_title,
+                        attachments=attachments)
 
 
 async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, label: str) -> bool:
@@ -1097,11 +1138,56 @@ async def _send_plan_email(db: Session, plan: ReportPlan, digest: DigestReport, 
     to_list = [x.strip() for x in (plan.notify_target or "").split(",") if x.strip()]
     sys_title = sget("system_title", "Zabbix Patrol")
     tls_off = sget("smtp_tls_mode", "required").strip().lower() == "off"
-    subject = f"[{sys_title}] {plan.name} · 任务{label}（{digest.date_end:%Y-%m-%d}）"
+    report_day = report_end_date(digest)
+    subject = (f"[{sys_title}] {plan.name} · 任务{label}"
+               f"（{report_day:%Y-%m-%d}）") if report_day else f"[{sys_title}] {plan.name} · 任务{label}"
+    body = digest.report_html or ""
+    attachments: list[tuple[str, bytes, str]] = []
+    attach_enabled = getattr(plan, "attach_detail_excel", True)
+    if digest.period_type == "daily" and (
+        True if attach_enabled is None else bool(attach_enabled)
+    ):
+        from app.services.report_detail_export_service import (
+            DetailExportUnavailable, XLSX_MEDIA_TYPE,
+            build_digest_detail_workbook, digest_detail_filename,
+        )
+        notice = ""
+        try:
+            payload = build_digest_detail_workbook(db, digest)
+            if len(payload) > MAX_DETAIL_ATTACHMENT_BYTES:
+                mb = len(payload) / (1024 * 1024)
+                limit_mb = MAX_DETAIL_ATTACHMENT_BYTES // (1024 * 1024)
+                logger.warning(
+                    "[plan] 明细 Excel 过大未附带: plan=%s digest=%s size=%.2fMB limit=%sMB",
+                    plan.id, digest.id, mb, limit_mb)
+                notice = (
+                    f"明细 Excel 未附带：文件大小 {mb:.1f} MB 超过邮件附件上限 "
+                    f"{limit_mb} MB，请在报告详情页按需导出。"
+                )
+            else:
+                attachments.append((
+                    digest_detail_filename(digest), payload, XLSX_MEDIA_TYPE,
+                ))
+        except DetailExportUnavailable as e:
+            logger.warning(
+                "[plan] 报告无明细数据，未附带 Excel: plan=%s digest=%s %s",
+                plan.id, digest.id, e)
+            notice = (
+                "明细 Excel 未附带：该报告没有可导出的巡检结果数据，"
+                "请在报告详情页查看。"
+            )
+        except Exception:
+            logger.exception(
+                "[plan] 明细 Excel 生成失败，改为仅发送汇总邮件: plan=%s digest=%s",
+                plan.id, digest.id)
+            notice = "明细 Excel 未附带：生成失败，请在报告详情页按需导出。"
+        if notice:
+            body = _append_email_notice(body, notice)
     try:
         await asyncio.to_thread(
-            _deliver_plan_email, subject, digest.report_html or "", sys_title,
+            _deliver_plan_email, subject, body, sys_title,
             host, port, from_addr, login_user, password, to_list, tls_off,
+            attachments,
         )
         logger.info(f"[plan] 计划报告邮件已发送: {plan.name} -> {len(to_list)} 人")
         return True
@@ -1327,7 +1413,7 @@ def _chain_status_banner(status: dict) -> str:
     score = status.get("score")
     note = f"服务分 {score}" if score is not None else "无可用服务分"
     return (
-        '<tr><td style="padding:14px 24px 0;">'
+        '<tr><td class="rpt-pad" style="padding:14px 24px 12px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         f'<td width="3" bgcolor="{color}" style="background:{color};font-size:0;'
@@ -1359,8 +1445,9 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
             f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')} · "
             f"数据源：业务巡检（执行时间 {snap_txt}）")
 
-    def td(text, color="", bold=False, mono=False, align="left", colspan=0):
-        return rst.cell(text, bold=bold, align=align, color=color, mono=mono, colspan=colspan)
+    def td(text, color="", bold=False, mono=False, align="left", colspan=0, nowrap=False):
+        return rst.cell(text, bold=bold, align=align, color=color, mono=mono,
+                        colspan=colspan, nowrap=nowrap)
 
     kpis = [
         ("服务分", f"{status['score']}" if status.get("score") is not None else "—",
@@ -1379,12 +1466,13 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
         rows_html += "<tr>" + (
             td(escape(r["name"]), bold=True)
             + td(escape(r["host_name"] or "—"), color=rst.MUTED)
-            + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>')
+            + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>',
+               nowrap=True)
             + td(f'{r["score"] if r["score"] is not None else "—"}',
-                 color=rst.score_color(r["score"]), align="right")
-            + td(str(r["checks"]), align="right")
+                 color=rst.score_color(r["score"]), align="right", nowrap=True)
+            + td(str(r["checks"]), align="right", nowrap=True)
             + td(str(r["issues"]), align="right",
-                 color=rst.DANGER if r["issues"] else rst.OK)
+                 color=rst.DANGER if r["issues"] else rst.OK, nowrap=True)
         ) + "</tr>"
     if not rows_html:
         rows_html = "<tr>" + td("业务链暂无节点", color=rst.MUTED, colspan=6) + "</tr>"
@@ -1418,11 +1506,13 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     for i in data["top_issues"]:
         sev_clr = rst.sev_color(i.get("severity", ""))
         issues_html += "<tr>" + (
-            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>')
+            td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>',
+               nowrap=True)
             + td(escape(i["host"]))
             + td(escape(i["check"]))
-            + td(escape(i["value"]), mono=True, color=rst.MUTED)
-            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED)
+            + td(escape(i["value"]), mono=True, color=rst.MUTED, nowrap=True)
+            + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED,
+                 nowrap=True)
         ) + "</tr>"
     if not issues_html:
         issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=5) + "</tr>"
@@ -1452,7 +1542,7 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
     head = rst.email_head(title)
-    return head + rst.body_open(680) + pieces + rst.body_close(
+    return head + rst.body_open() + pieces + rst.body_close(
         footer_note, system_title=system_title or get_product_name())
 
 
@@ -1520,11 +1610,12 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     t = data["totals"]
 
     from app.services.ai import digest as ai_digest
+    report_day = report_window_end_date(start, end, period_type)
     ai_input = {
         "scope": "chain",
         "period": period_type,
         "period_label": PERIOD_LABEL.get(period_type, period_type),
-        "date": end.strftime("%Y-%m-%d"),
+        "date": report_day.strftime("%Y-%m-%d") if report_day else "",
         "window": (f"业务链「{chain.name}」 {start.strftime('%m-%d %H:%M')} ~ "
                    f"{end.strftime('%m-%d %H:%M')}"),
         "chain": {
@@ -1555,6 +1646,7 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         total_issues=t["total_issues"],
         overall_avg_score=status.get("score"),
         trend_json=data["node_rows"],          # 业务报告：节点状态快照
+        detail_task_id=task.id if task is not None else None,
         ai_overview=ai_overview,
         status="success",
         category_json=None,

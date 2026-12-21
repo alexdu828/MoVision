@@ -306,14 +306,19 @@ def test_resend_chain_report_uses_chain_summary(db, alerts):
     d.overall_avg_score = 20
     d.total_hosts = 1
     d.total_issues = 1
-    d.trend_json = [{"node_id": 1, "name": "支付网关", "host_name": "gw-01",
-                     "status": "critical", "score": 20, "issues": 1}]
+    d.trend_json = [
+        {"node_id": 1, "name": "支付网关", "host_name": "gw-01",
+         "status": "critical", "score": 20, "issues": 1, "blame_path": [1, 2]},
+        {"node_id": 2, "name": "核心数据库", "host_name": "db-01",
+         "status": "critical", "score": 20, "issues": 1, "blame_path": [2]},
+    ]
     db.commit()
     asyncio.run(prs._resend_failed_reports(db, plan))
     db.refresh(d)
     assert d.status == "success" and d.notify_snapshot == ["wechat:ok"]
     assert len(alerts["wechat"]) == 1
-    assert "**节点**: 1 | **主机**: 1 | **问题**: 1" in alerts["wechat"][0][1]
+    assert "**节点**: 2 | **主机**: 1 | **问题**: 1" in alerts["wechat"][0][1]
+    assert "**根因路径**: 支付网关 → 核心数据库" in alerts["wechat"][0][1]
 
 
 def test_resend_previous_send_failed_on_next_trigger(db, alerts, smtp_down, monkeypatch):

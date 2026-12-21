@@ -473,6 +473,7 @@ export interface ReportPlan {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  attach_detail_excel: boolean
   enabled: boolean
   created_at?: string | null
   updated_at?: string | null
@@ -540,5 +541,6 @@ export interface ReportPlanForm {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  attach_detail_excel?: boolean
   enabled?: boolean
 }

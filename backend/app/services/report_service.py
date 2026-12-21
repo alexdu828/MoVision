@@ -1025,7 +1025,7 @@ body {{
                 <span>{escape(system_title.strip() if system_title and system_title.strip() else get_product_name())}</span>
                 <span class="footer-version mono">v{escape(get_product_version())}</span>
             </div>
-            <div class="footer-desc">产品说明：{escape(PRODUCT_DESCRIPTION)}</div>
+            <div class="footer-desc">{escape(PRODUCT_DESCRIPTION)}</div>
         </div>
         <span class="footer-time">{now_str}</span>
     </div>

@@ -1,5 +1,5 @@
 """巡检模板路由回归：CRUD 校验/主机组重算、删除引用规则、计划名填充、
-预览主机约束、非测试任务禁止发送测试报告。
+预览主机约束、非巡检预览任务禁止发送预览通知。
 
 TestClient + 内存 SQLite（ATTACH public）+ 桩 Zabbix，不触真实网络/数据库。
 """
@@ -395,9 +395,9 @@ def test_preview_match_host_and_group_constraints(client, fake_zx):
     assert r.status_code == 200 and r.json()["host_id"] == 10
 
 
-# ─── 测试报告发送限制 ────────────────────────────────────
+# ─── 预览通知发送限制 ────────────────────────────────────
 
-def test_test_send_rejects_non_test_task(client, db):
+def test_test_send_rejects_non_preview_task(client, db):
     task = InspectionTask(template_id=None, template_name="手工巡检",
                           trigger_type="manual", status=TaskStatus.COMPLETED)
     db.add(task)
@@ -405,4 +405,4 @@ def test_test_send_rejects_non_test_task(client, db):
     r = client.post(f"/api/v1/inspections/tasks/{task.id}/test-send", json={
         "channel": "email", "to_addr": "ops@example.com"})
     assert r.status_code == 400
-    assert "仅模板测试任务" in r.json()["detail"]
+    assert "仅巡检预览任务" in r.json()["detail"]

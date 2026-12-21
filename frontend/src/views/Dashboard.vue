@@ -96,7 +96,7 @@
             </div>
             <div class="ov-lines" v-if="overview.expected_today.length">
               <div v-for="p in overview.expected_today.slice(0, 5)" :key="p.plan_id" class="ov-line">
-                <span class="ov-dot" :class="p.sent ? 'ok' : 'pending'">{{ p.sent ? '✓' : '○' }}</span>
+                <span class="ov-dot" :class="p.failed ? 'failed' : p.sent ? 'ok' : 'pending'">{{ p.failed ? '!' : p.sent ? '✓' : '○' }}</span>
                 <span class="ov-name" :title="p.name">{{ p.name }}</span>
                 <span class="ov-time">{{ p.time }}</span>
               </div>
@@ -104,6 +104,9 @@
             </div>
             <div class="ov-foot">
               计划报告已发 <b>{{ overview.sent_today }}</b>/{{ overview.expected_today.length }}
+              <template v-if="overview.failed_today">
+                · 未送达 <b class="ov-failed">{{ overview.failed_today }}</b>
+              </template>
               <span class="ov-note">全局综合周/月报按周期调度另发</span>
             </div>
             <div class="ov-actions">
@@ -202,7 +205,8 @@ interface DigestOverview {
   plans_enabled: number
   jobs_enabled: number
   sent_today: number
-  expected_today: { plan_id: number; name: string; time: string; sent: boolean }[]
+  failed_today?: number
+  expected_today: { plan_id: number; name: string; time: string; sent: boolean; failed?: boolean }[]
 }
 interface RecentReport {
   template_name: string
@@ -700,6 +704,7 @@ onUnmounted(() => {
 .ov-dot { font-weight: 600; }
 .ov-dot.ok { color: var(--c-ok-deep); }
 .ov-dot.pending { color: var(--c-warning-text); }
+.ov-dot.failed { color: var(--c-danger); }
 .ov-foot {
   margin-top: 10px;
   font-size: 12px;
@@ -707,6 +712,7 @@ onUnmounted(() => {
   line-height: 1.8;
 }
 .ov-foot b { color: var(--c-text); }
+.ov-foot b.ov-failed { color: var(--c-danger); }
 .ov-note { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--c-text-muted); }
 .ov-actions { display: flex; gap: 4px; margin-top: 12px; margin-left: -8px; }
 

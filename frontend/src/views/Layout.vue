@@ -166,7 +166,7 @@
             <span class="app-footer-name">{{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
             <span class="app-footer-version">v{{ branding.app_version }}</span>
           </div>
-          <p class="app-footer-desc">产品说明：{{ branding.product_description }}</p>
+          <p class="app-footer-desc">{{ branding.product_description }}</p>
         </footer>
       </main>
     </div>

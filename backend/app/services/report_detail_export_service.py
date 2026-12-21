@@ -1,0 +1,658 @@
+"""任务报告明细 Excel：一份合并工作簿，供日报邮件附件与报告详情页按需导出复用。
+
+工作簿固定 4 个 Sheet：
+- 摘要：任务/周期/生成时间/KPI + 各模板（或业务链节点）概览
+- 异常明细：告警/错误/严重/未知项
+- 全量明细：全部检查结果
+- 覆盖与未知：模板覆盖、检查项覆盖、未知/缺失监控项
+
+明细从报告快照中的 task_id（业务链为 detail_task_id）回查 InspectionResult，
+历史报告不依赖重新访问 Zabbix，保证与报告生成时数据一致。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from datetime import date, datetime
+from typing import Any
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from app.models.models import (
+    DigestReport, InspectionResult, InspectionTask, InspectionTemplate, ReportPlan,
+)
+from app.services.digest_service import report_end_date
+from app.services.product_info import (
+    PRODUCT_DESCRIPTION, get_product_name, get_product_version,
+)
+from app.services.inspection_export_service import (
+    CENTER, DATA_BORDER, LEFT, SEVERITY_FILL, SEVERITY_FONT, SEVERITY_LABELS,
+    SEVERITY_RANK, _apply_header_style, _display_value, _natural_key,
+    _resolve_base_instance, _safe_filename, _severity,
+)
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SHEET_SUMMARY = "摘要"
+SHEET_ANOMALY = "异常明细"
+SHEET_DETAIL = "全量明细"
+SHEET_COVERAGE = "覆盖与未知"
+
+_PERIOD_LABELS = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
+_STATUS_LABELS = {
+    "healthy": "健康", "warning": "告警", "error": "错误",
+    "critical": "严重", "unknown": "未知",
+}
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+class DetailExportUnavailable(Exception):
+    """报告没有可导出的巡检结果数据（如旧报告/空报告）。"""
+
+
+def _safe_cell_value(value: Any) -> Any:
+    """防止文本被 Excel 解释为公式，并清理 XML 非法控制字符。"""
+    if isinstance(value, str):
+        value = _ILLEGAL_XML.sub("", value)
+        if value.startswith(_FORMULA_PREFIXES):
+            return "'" + value
+    return value
+
+
+def _set_cell(cell, value: Any, *, severity: str | None = None,
+              align=CENTER, bold: bool = False) -> None:
+    cell.value = _safe_cell_value(value)
+    cell.border = DATA_BORDER
+    cell.alignment = align
+    if severity is not None:
+        fill = SEVERITY_FILL.get(severity)
+        if fill:
+            cell.fill = PatternFill("solid", fgColor=fill)
+        cell.font = Font(color=SEVERITY_FONT.get(severity, "161616"), bold=bold)
+    elif bold:
+        cell.font = Font(bold=True, color="161616")
+
+
+def _write_header_row(ws, row_idx: int, headers: list[str]) -> None:
+    for col, label in enumerate(headers, 1):
+        cell = ws.cell(row_idx, col, label)
+        _apply_header_style(cell)
+
+
+def _set_widths(ws, widths: list[int]) -> None:
+    from openpyxl.utils import get_column_letter
+    for idx, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(idx)].width = width
+
+
+def _fmt_dt(value: Any, pattern: str = "%Y-%m-%d %H:%M") -> str:
+    if isinstance(value, (datetime, date)):
+        return value.strftime(pattern)
+    return str(value or "")
+
+
+def _write_product_footer(ws, row_idx: int, end_col: int,
+                          system_title: str | None = None) -> None:
+    """摘要页底部产品信息：名称/版本/说明。"""
+    name = (system_title or "").strip() or get_product_name()
+    row_idx += 1
+    ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=end_col)
+    brand = ws.cell(row_idx, 1, f"{name}  v{get_product_version()}")
+    brand.font = Font(bold=True, size=10, color="161616")
+    brand.alignment = Alignment(horizontal="left", vertical="center")
+    row_idx += 1
+    ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=end_col)
+    desc = ws.cell(row_idx, 1, PRODUCT_DESCRIPTION)
+    desc.font = Font(size=9, color="525252")
+    desc.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+
+def _window_text(digest: DigestReport) -> str:
+    if digest.date_start and digest.date_end:
+        return (f"{_fmt_dt(digest.date_start)} ~ "
+                f"{_fmt_dt(digest.date_end)}")
+    return ""
+
+
+def _is_chain_digest(digest: DigestReport, plan: ReportPlan | None,
+                     rows: list[dict]) -> bool:
+    if plan is not None and digest.plan_id:
+        return (plan.target_type or "templates") == "chain"
+    first = rows[0] if rows else None
+    return bool(first and "node_id" in first and "template_name" not in first)
+
+
+def _chain_task_id(db, digest: DigestReport) -> int | None:
+    if digest.detail_task_id:
+        return int(digest.detail_task_id)
+    if not digest.plan_id:
+        return None
+    q = db.query(InspectionTask).filter(
+        InspectionTask.plan_id == digest.plan_id,
+        InspectionTask.scope == "business",
+    )
+    if digest.date_start and digest.date_end:
+        window_task = (
+            q.filter(InspectionTask.started_at >= digest.date_start,
+                     InspectionTask.started_at < digest.date_end)
+            .order_by(InspectionTask.id.desc())
+            .first()
+        )
+        if window_task is not None:
+            return int(window_task.id)
+    # 兼容历史上未存 detail_task_id、或执行跨窗口边界的报告
+    fallback = q.order_by(InspectionTask.id.desc()).first()
+    return int(fallback.id) if fallback is not None else None
+
+
+def _load_export_data(db, digest: DigestReport) -> dict:
+    rows = [
+        r for r in (digest.trend_json or [])
+        if isinstance(r, dict)
+    ] if isinstance(digest.trend_json, list) else []
+    plan = (
+        db.query(ReportPlan).filter(ReportPlan.id == digest.plan_id).first()
+        if digest.plan_id else None
+    )
+    is_chain = _is_chain_digest(digest, plan, rows)
+
+    task_ids: list[int] = []
+    if is_chain:
+        task_id = _chain_task_id(db, digest)
+        if task_id is not None:
+            task_ids = [task_id]
+    else:
+        seen: set[int] = set()
+        for row in rows:
+            raw = row.get("task_id")
+            try:
+                tid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if tid not in seen:
+                seen.add(tid)
+                task_ids.append(tid)
+
+    tasks = (
+        db.query(InspectionTask)
+        .filter(InspectionTask.id.in_(task_ids))
+        .all()
+        if task_ids else []
+    )
+    task_map = {int(t.id): t for t in tasks}
+    results = (
+        db.query(InspectionResult)
+        .filter(InspectionResult.task_id.in_(task_ids))
+        .order_by(InspectionResult.task_id.asc(), InspectionResult.id.asc())
+        .all()
+        if task_ids else []
+    )
+
+    missing: list[str] = []
+    if not is_chain and plan is not None:
+        covered = {
+            int(r["template_id"]) for r in rows
+            if r.get("template_id") is not None
+        }
+        missing_ids = [
+            int(tid) for tid in (plan.template_ids or [])
+            if isinstance(tid, int) and tid not in covered
+        ]
+        if missing_ids:
+            names = {
+                int(t.id): t.name for t in db.query(InspectionTemplate)
+                .filter(InspectionTemplate.id.in_(missing_ids)).all()
+            }
+            missing = [names.get(tid, f"模板#{tid}") for tid in missing_ids]
+
+    return {
+        "rows": rows, "plan": plan, "is_chain": is_chain,
+        "task_ids": task_ids, "task_map": task_map,
+        "results": results, "missing": missing,
+    }
+
+
+def _object_name_for(result: Any, *, is_chain: bool, row_by_task: dict[int, dict],
+                     node_names: dict[int, str], task_map: dict[int, Any]) -> str:
+    tid = getattr(result, "task_id", None)
+    if is_chain:
+        node_id = getattr(result, "node_id", None)
+        if node_id is not None:
+            name = node_names.get(int(node_id))
+            if name:
+                return name
+        task = task_map.get(int(tid)) if tid is not None else None
+        return getattr(task, "template_name", "") or "业务链"
+    row = row_by_task.get(int(tid)) if tid is not None else None
+    if row and row.get("template_name"):
+        return str(row["template_name"])
+    task = task_map.get(int(tid)) if tid is not None else None
+    return getattr(task, "template_name", "") or "未知模板"
+
+
+def _anomaly_text(result: Any) -> str:
+    detail = getattr(result, "anomaly_detail", None)
+    if not detail:
+        return ""
+    if isinstance(detail, str):
+        return detail
+    try:
+        return json.dumps(detail, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return str(detail)
+
+
+def _write_summary_sheet(ws, digest: DigestReport, data: dict,
+                         system_title: str | None = None) -> None:
+    ws.title = SHEET_SUMMARY
+    plan = data["plan"]
+    is_chain = data["is_chain"]
+    rows = data["rows"]
+    missing = data["missing"]
+    results = data["results"]
+    task_map = data["task_map"]
+    label = _PERIOD_LABELS.get(digest.period_type, digest.period_type or "")
+
+    task_name = (plan.name if plan is not None else (digest.plan_name or "任务报告"))
+    if is_chain:
+        chain_task = next(iter(task_map.values()), None)
+        chain_name = getattr(chain_task, "template_name", "") or ""
+        meta = [
+            ("任务名称", task_name),
+            ("巡检对象", f"业务链 · {chain_name}" if chain_name else "业务链"),
+            ("报告类型", f"任务{label}"),
+            ("统计窗口", _window_text(digest)),
+            ("生成时间", _fmt_dt(digest.created_at)),
+            ("服务分", digest.overall_avg_score),
+            ("节点数", digest.total_reports if digest.total_reports else len(rows)),
+            ("主机数", digest.total_hosts or 0),
+            ("问题总数", digest.total_issues or 0),
+            ("检查结果条数", len(results)),
+        ]
+    else:
+        meta = [
+            ("任务名称", task_name),
+            ("巡检对象", "设备模板组"),
+            ("报告类型", f"任务{label}"),
+            ("统计窗口", _window_text(digest)),
+            ("生成时间", _fmt_dt(digest.created_at)),
+            ("平均得分", digest.overall_avg_score),
+            ("覆盖模板", digest.total_reports or 0),
+            ("主机数", digest.total_hosts or 0),
+            ("问题总数", digest.total_issues or 0),
+            ("缺失模板", "；".join(missing) if missing else "无"),
+            ("检查结果条数", len(results)),
+            ("明细口径", "全量明细含全部检查结果；异常明细含告警/错误/严重/未知项"),
+        ]
+
+    row_idx = 1
+    for key, value in meta:
+        key_cell = ws.cell(row_idx, 1, key)
+        key_cell.font = Font(bold=True, color="161616")
+        key_cell.border = DATA_BORDER
+        key_cell.alignment = LEFT
+        val_cell = ws.cell(row_idx, 2)
+        _set_cell(val_cell, value, align=LEFT)
+        ws.merge_cells(start_row=row_idx, start_column=2, end_row=row_idx, end_column=6)
+        row_idx += 1
+
+    row_idx += 1  # 空行分隔
+    if is_chain:
+        _write_header_row(ws, row_idx, [
+            "节点", "主机", "状态", "基础状态", "节点分", "检查项", "问题数",
+            "根因路径", "节点ID",
+        ])
+        table_header_row = row_idx
+        row_idx += 1
+        for item in sorted(rows, key=lambda r: _natural_key(str(r.get("name") or ""))):
+            status = str(item.get("status") or "unknown")
+            values = [
+                item.get("name") or "",
+                item.get("host_name") or "",
+                _STATUS_LABELS.get(status, status),
+                _STATUS_LABELS.get(str(item.get("base") or ""), item.get("base") or ""),
+                item.get("score"),
+                item.get("checks", 0),
+                item.get("issues", 0),
+                " → ".join(str(x) for x in (item.get("blame_path") or [])),
+                item.get("node_id"),
+            ]
+            for col, value in enumerate(values, 1):
+                cell = ws.cell(row_idx, col)
+                sev = status if col == 3 and status in SEVERITY_RANK else None
+                _set_cell(cell, value, severity=sev,
+                          align=LEFT if col in (1, 2, 4, 8) else CENTER)
+            row_idx += 1
+        ws.freeze_panes = f"A{table_header_row + 1}"
+        ws.auto_filter.ref = f"A{table_header_row}:I{max(row_idx - 1, table_header_row)}"
+        _set_widths(ws, [24, 22, 12, 12, 10, 10, 10, 32, 10])
+        _write_product_footer(ws, row_idx, 9, system_title)
+        return
+
+    _write_header_row(ws, row_idx, [
+        "模板", "最近执行", "得分", "环比", "执行次数", "执行主机", "配置主机",
+        "跳过主机", "未知", "告警", "错误", "严重", "检查项(配置)", "检查项(结果)",
+        "备注",
+    ])
+    table_header_row = row_idx
+    row_idx += 1
+    for r in sorted(rows, key=lambda x: _natural_key(str(x.get("template_name") or ""))):
+        values = [
+            r.get("template_name") or "",
+            r.get("run_at") or "—",
+            r.get("score"),
+            r.get("delta"),
+            r.get("runs", 1),
+            r.get("executed_hosts", r.get("hosts", 0)),
+            r.get("expected_hosts", r.get("hosts", 0)),
+            r.get("skipped_host_count", 0),
+            r.get("unknown", 0),
+            r.get("warning", 0),
+            r.get("error", 0),
+            r.get("critical", 0),
+            r.get("configured_checks", 0),
+            r.get("total_checks", 0),
+            "；".join(
+                f"{s.get('check')} 疑似恒定值 {s.get('constant_value')}"
+                for s in (r.get("check_stats") or [])
+                if s.get("constant_value") is not None
+            ),
+        ]
+        for col, value in enumerate(values, 1):
+            cell = ws.cell(row_idx, col)
+            _set_cell(cell, value, align=LEFT if col in (1, 15) else CENTER)
+        row_idx += 1
+    for name in sorted(missing, key=_natural_key):
+        values = [name, "未执行", None, None, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  "缺失：本期无已完成巡检"]
+        for col, value in enumerate(values, 1):
+            cell = ws.cell(row_idx, col)
+            _set_cell(cell, value, severity="unknown" if col == 1 else None,
+                      align=LEFT if col in (1, 15) else CENTER)
+        row_idx += 1
+    ws.freeze_panes = f"A{table_header_row + 1}"
+    ws.auto_filter.ref = f"A{table_header_row}:O{max(row_idx - 1, table_header_row)}"
+    _set_widths(ws, [24, 14, 9, 9, 10, 10, 10, 10, 8, 8, 8, 8, 13, 13, 40])
+    _write_product_footer(ws, row_idx, 15, system_title)
+
+
+def _prepare_result_rows(data: dict) -> tuple[list[dict], dict[int, str], dict[int, dict]]:
+    rows = data["rows"]
+    task_map = data["task_map"]
+    node_names = {
+        int(r["node_id"]): str(r.get("name") or "")
+        for r in rows if r.get("node_id") is not None
+    }
+    row_by_task = {
+        int(r["task_id"]): r for r in rows
+        if r.get("task_id") is not None
+    }
+    prepared = []
+    for r in data["results"]:
+        sev = _severity(r)
+        base_check, embedded_instance = _resolve_base_instance(r, [])
+        instance = (getattr(r, "instance", "") or "").strip() or embedded_instance
+        object_name = _object_name_for(
+            r, is_chain=data["is_chain"], row_by_task=row_by_task,
+            node_names=node_names, task_map=task_map,
+        )
+        prepared.append({
+            "object": object_name,
+            "host": getattr(r, "host_name", "") or "未知设备",
+            "host_ip": getattr(r, "host_ip", "") or "",
+            "check": base_check or (getattr(r, "check_name", "") or ""),
+            "instance": instance or "—",
+            "severity": sev,
+            "severity_label": SEVERITY_LABELS.get(sev, sev),
+            "value": getattr(r, "current_value", "") or "",
+            "display_value": _display_value(r),
+            "unit": getattr(r, "unit", "") or "",
+            "warning": getattr(r, "warning_threshold", "") or "",
+            "error": getattr(r, "error_threshold", "") or "",
+            "anomaly": _anomaly_text(r),
+            "checked_at": _fmt_dt(getattr(r, "checked_at", None), "%Y-%m-%d %H:%M:%S"),
+        })
+    return prepared, node_names, row_by_task
+
+
+def _write_result_sheet(ws, sheet_title: str, prepared: list[dict], *,
+                        only_anomalies: bool, is_chain: bool) -> None:
+    ws.title = sheet_title
+    headers = [
+        "节点" if is_chain else "模板",
+        "设备名称", "IP", "检查项", "实例/指标", "级别", "当前值", "单位",
+        "告警阈值", "严重阈值", "异常说明", "检查时间",
+    ]
+    _write_header_row(ws, 1, headers)
+    selected = [
+        r for r in prepared
+        if not only_anomalies or r["severity"] != "healthy"
+    ]
+    if only_anomalies:
+        selected.sort(key=lambda r: (
+            -SEVERITY_RANK.get(r["severity"], 0),
+            _natural_key(r["object"]),
+            _natural_key(r["host"]),
+            _natural_key(r["check"]),
+            _natural_key(r["instance"]),
+        ))
+    else:
+        selected.sort(key=lambda r: (
+            _natural_key(r["object"]),
+            _natural_key(r["host"]),
+            _natural_key(r["check"]),
+            _natural_key(r["instance"]),
+            -SEVERITY_RANK.get(r["severity"], 0),
+        ))
+
+    row_idx = 2
+    for item in selected:
+        values = [
+            item["object"], item["host"], item["host_ip"], item["check"],
+            item["instance"], item["severity_label"], item["value"],
+            item["unit"], item["warning"], item["error"], item["anomaly"],
+            item["checked_at"],
+        ]
+        for col, value in enumerate(values, 1):
+            cell = ws.cell(row_idx, col)
+            _set_cell(
+                cell, value,
+                severity=item["severity"] if col == 6 else None,
+                align=LEFT if col in (1, 2, 4, 5, 11) else CENTER,
+            )
+        row_idx += 1
+
+    if only_anomalies and not selected:
+        cell = ws.cell(2, 1, "本期无告警/错误/严重/未知项")
+        cell.alignment = LEFT
+        cell.font = Font(color=SEVERITY_FONT["healthy"])
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:L{max(row_idx - 1, 1)}"
+    _set_widths(ws, [24, 22, 15, 24, 18, 10, 18, 8, 14, 14, 42, 20])
+
+
+def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
+                          node_names: dict[int, str]) -> None:
+    ws.title = SHEET_COVERAGE
+    is_chain = data["is_chain"]
+    rows = data["rows"]
+    missing = data["missing"]
+    row_idx = 1
+
+    if is_chain:
+        _write_header_row(ws, row_idx, [
+            "节点", "主机", "状态", "基础状态", "检查项", "问题数", "根因路径", "节点ID",
+        ])
+        node_header = row_idx
+        row_idx += 1
+        for item in sorted(rows, key=lambda r: _natural_key(str(r.get("name") or ""))):
+            status = str(item.get("status") or "unknown")
+            values = [
+                item.get("name") or "", item.get("host_name") or "",
+                _STATUS_LABELS.get(status, status),
+                _STATUS_LABELS.get(str(item.get("base") or ""), item.get("base") or ""),
+                item.get("checks", 0), item.get("issues", 0),
+                " → ".join(str(x) for x in (item.get("blame_path") or [])),
+                item.get("node_id"),
+            ]
+            for col, value in enumerate(values, 1):
+                cell = ws.cell(row_idx, col)
+                _set_cell(cell, value,
+                          severity=status if col == 3 and status in SEVERITY_RANK else None,
+                          align=LEFT if col in (1,2,4,7) else CENTER)
+            row_idx += 1
+        ws.freeze_panes = f"A{node_header + 1}"
+        ws.auto_filter.ref = f"A{node_header}:H{max(row_idx - 1, node_header)}"
+        row_idx += 2
+
+        unknown = [
+            r for r in data["_prepared"]
+            if r["severity"] == "unknown"
+        ]
+        ws.cell(row_idx, 1, "未知明细").font = Font(bold=True, size=12)
+        row_idx += 1
+        _write_header_row(ws, row_idx, ["节点", "主机", "检查项", "实例/指标", "当前值/原因"])
+        row_idx += 1
+        for item in unknown:
+            values = [item["object"], item["host"], item["check"],
+                      item["instance"], item["value"]]
+            for col, value in enumerate(values, 1):
+                cell = ws.cell(row_idx, col)
+                _set_cell(cell, value, severity="unknown" if col == 5 else None,
+                          align=LEFT if col in (1, 2, 3, 4) else CENTER)
+            row_idx += 1
+        if not unknown:
+            ws.cell(row_idx, 1, "本期无未知/缺失监控项").font = Font(color=SEVERITY_FONT["healthy"])
+        _set_widths(ws, [24, 22, 12, 12, 24, 10, 32, 10])
+        return
+
+    # 1) 模板覆盖
+    ws.cell(row_idx, 1, "模板覆盖").font = Font(bold=True, size=12)
+    row_idx += 1
+    _write_header_row(ws, row_idx, [
+        "模板", "最近执行", "执行主机", "配置主机", "跳过主机数", "跳过主机",
+        "已配置检查项", "结果条数", "未知", "备注",
+    ])
+    row_idx += 1
+    for r in sorted(rows, key=lambda x: _natural_key(str(x.get("template_name") or ""))):
+        skipped = r.get("skipped_hosts") or []
+        values = [
+            r.get("template_name") or "", r.get("run_at") or "—",
+            r.get("executed_hosts", r.get("hosts", 0)),
+            r.get("expected_hosts", r.get("hosts", 0)),
+            r.get("skipped_host_count", 0),
+            "、".join(str(x) for x in skipped) or "无",
+            r.get("configured_checks", 0), r.get("total_checks", 0),
+            r.get("unknown", 0), "",
+        ]
+        for col, value in enumerate(values, 1):
+            cell = ws.cell(row_idx, col)
+            _set_cell(cell, value, align=LEFT if col in (1, 6, 10) else CENTER)
+        row_idx += 1
+    for name in sorted(missing, key=_natural_key):
+        values = [name, "未执行", 0, 0, 0, "—", 0, 0, 0, "缺失：本期无已完成巡检"]
+        for col, value in enumerate(values, 1):
+            cell = ws.cell(row_idx, col)
+            _set_cell(cell, value, severity="unknown" if col == 1 else None,
+                      align=LEFT if col in (1, 6, 10) else CENTER)
+        row_idx += 1
+
+    # 2) 检查项覆盖
+    row_idx += 2
+    ws.cell(row_idx, 1, "检查项覆盖").font = Font(bold=True, size=12)
+    row_idx += 1
+    _write_header_row(ws, row_idx, [
+        "模板", "检查项", "是否配置", "检查数", "健康", "未知", "告警", "错误",
+        "严重", "数据质量提示",
+    ])
+    row_idx += 1
+    has_check_stats = False
+    for r in sorted(rows, key=lambda x: _natural_key(str(x.get("template_name") or ""))):
+        for stat in sorted(r.get("check_stats") or [],
+                           key=lambda s: _natural_key(str(s.get("check") or ""))):
+            has_check_stats = True
+            dq = (
+                f"疑似数据质量：{stat.get('total', 0)} 台均为 {stat.get('constant_value')}"
+                if stat.get("constant_value") is not None else ""
+            )
+            values = [
+                r.get("template_name") or "", stat.get("check") or "",
+                "否" if stat.get("configured") is False else "是",
+                stat.get("total", 0), stat.get("healthy", 0),
+                stat.get("unknown", 0), stat.get("warning", 0),
+                stat.get("error", 0), stat.get("critical", 0), dq,
+            ]
+            for col, value in enumerate(values, 1):
+                cell = ws.cell(row_idx, col)
+                _set_cell(cell, value, align=LEFT if col in (1, 2, 10) else CENTER)
+            row_idx += 1
+    if not has_check_stats:
+        ws.cell(row_idx, 1, "报告快照未含检查项覆盖明细").font = Font(color=SEVERITY_FONT["unknown"])
+        row_idx += 1
+
+    # 3) 未知/缺失监控项
+    row_idx += 2
+    ws.cell(row_idx, 1, "未知/缺失监控项").font = Font(bold=True, size=12)
+    row_idx += 1
+    _write_header_row(ws, row_idx, ["模板", "主机", "检查项", "当前值/原因"])
+    row_idx += 1
+    has_unknown = False
+    for r in sorted(rows, key=lambda x: _natural_key(str(x.get("template_name") or ""))):
+        for item in sorted(r.get("unknown_items") or [],
+                           key=lambda u: (_natural_key(str(u.get("check") or "")),
+                                          _natural_key(str(u.get("host") or "")))):
+            has_unknown = True
+            values = [
+                r.get("template_name") or "", item.get("host") or "",
+                item.get("check") or "", item.get("value") or "",
+            ]
+            for col, value in enumerate(values, 1):
+                cell = ws.cell(row_idx, col)
+                _set_cell(cell, value, align=LEFT if col in (1, 2, 3, 4) else CENTER)
+            row_idx += 1
+    if not has_unknown:
+        ws.cell(row_idx, 1, "本期无未知/缺失监控项").font = Font(color=SEVERITY_FONT["healthy"])
+    _set_widths(ws, [24, 20, 14, 14, 14, 26, 28, 16, 16, 9, 9, 9, 9, 9, 36])
+
+
+def build_digest_detail_workbook(db, digest: DigestReport) -> bytes:
+    """按报告快照生成任务报告明细工作簿（摘要/异常明细/全量明细/覆盖与未知）。"""
+    data = _load_export_data(db, digest)
+    if not data["results"]:
+        raise DetailExportUnavailable("该报告没有对应的巡检明细数据")
+    prepared, node_names, _ = _prepare_result_rows(data)
+    data["_prepared"] = prepared
+
+    wb = Workbook()
+    ws_summary = wb.active
+    _write_summary_sheet(ws_summary, digest, data, system_title=get_product_name(db))
+    _write_result_sheet(
+        wb.create_sheet(), SHEET_ANOMALY, prepared,
+        only_anomalies=True, is_chain=data["is_chain"],
+    )
+    _write_result_sheet(
+        wb.create_sheet(), SHEET_DETAIL, prepared,
+        only_anomalies=False, is_chain=data["is_chain"],
+    )
+    _write_coverage_sheet(wb.create_sheet(), digest, data, node_names)
+
+    plan = data["plan"]
+    plan_name = (plan.name if plan is not None else (digest.plan_name or "任务报告"))
+    wb.properties.title = f"{plan_name} - {SHEET_DETAIL}"
+    wb.properties.creator = "Patrol CI"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def digest_detail_filename(digest: DigestReport) -> str:
+    name = _safe_filename(digest.plan_name or "任务报告")
+    label = _PERIOD_LABELS.get(digest.period_type, digest.period_type or "报告")
+    report_day = report_end_date(digest)
+    day = report_day.strftime("%Y%m%d") if report_day else str(digest.id)
+    return f"{name}_{label}明细_{day}.xlsx"

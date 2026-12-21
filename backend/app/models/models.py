@@ -324,6 +324,8 @@ class ReportPlan(Base):
     exec_lead_minutes = Column(Integer, default=60, comment="执行提前量（分钟）：自动排巡检 = 发送时刻 - N 分钟，多模板逐 +2min 错峰")
     notify_method = Column(String(60), default="", comment="通知渠道，逗号分隔 email/wechat/dingtalk")
     notify_target = Column(String(500), default="", comment="收件人（邮箱/群机器人目标）")
+    attach_detail_excel = Column(Boolean, nullable=False, default=True, server_default="true",
+                                 comment="日报邮件是否附带明细 Excel（周/月报不附带）")
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -366,6 +368,8 @@ class DigestReport(Base):
     status = Column(String(20), default="success",
                     comment="状态: success/send_failed（评审 M3：报告已生成但投递失败）")
     notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")
+    detail_task_id = Column(Integer, nullable=True,
+                            comment="业务链计划报告对应的业务巡检任务ID（明细导出/附件复用）")
     # Phase 2：分类聚合数据（按 infra/service/capacity 维度，跨计划汇总）
     category_json = Column(JSON, nullable=True, comment="分类分析数据 {infra:{score,host_stats,...}, service:{...}, capacity:{...}}")
     created_at = Column(DateTime, default=datetime.now)

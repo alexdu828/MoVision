@@ -33,7 +33,7 @@ async def _run_inspection_bg(task_id: int, template_id: int, token: str,
                              api_url: str | None, timeout: int | None,
                              verify: bool | None, test: bool,
                              schedule_job_id: int | None) -> None:
-    """M9：后台执行手动/测试巡检，使用独立 Session；接口不再阻塞请求。"""
+    """M9：后台执行手动/巡检预览任务，使用独立 Session；接口不再阻塞请求。"""
     from app.database import SessionLocal
     from app.services.inspection_service import run_inspection_with_notify
     db = SessionLocal()
@@ -77,7 +77,7 @@ async def _run_inspection_bg(task_id: int, template_id: int, token: str,
 async def run_inspection(
     template_id: int,
     schedule_job_id: Optional[int] = Query(None),
-    test: bool = Query(False, description="模板测试：trigger_type=test，不进入周期报告聚合"),
+    test: bool = Query(False, description="巡检预览：trigger_type=test，不进入周期报告聚合"),
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
@@ -131,7 +131,7 @@ async def list_tasks(
     end_date: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD"),
     date_field: Optional[str] = Query(None, description="日期过滤字段: started(默认) / finished"),
     scope: Optional[str] = Query(None, description="巡检范围: device / business"),
-    include_test: bool = Query(False, description="是否包含模板测试记录（默认排除）"),
+    include_test: bool = Query(False, description="是否包含巡检预览记录（默认排除）"),
     limit: int = Query(20, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -255,7 +255,7 @@ async def export_task_detail(
 
 
 class TestSendRequest(BaseModel):
-    """模板测试弹窗：测试发送请求（邮件需 to_addr；IM 走系统 Webhook）"""
+    """巡检预览弹窗：试发通知请求（邮件需 to_addr；IM 走系统 Webhook）"""
     channel: Literal["email", "wechat", "dingtalk"] = "email"
     to_addr: str = ""
 
@@ -268,17 +268,17 @@ async def test_send_task_report(
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
 ):
-    """模板测试弹窗的测试发送：邮件发完整巡检 HTML，IM 发摘要。"""
+    """巡检预览弹窗的试发通知：邮件发完整巡检 HTML，IM 发摘要。"""
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     if task.trigger_type != "test":
-        raise HTTPException(status_code=400, detail="仅模板测试任务允许发送测试报告")
+        raise HTTPException(status_code=400, detail="仅巡检预览任务允许发送预览通知")
 
     from app.services.notify_service import NotifyService
     notify = NotifyService()
     score_text = f"{task.overall_score} 分" if task.overall_score is not None else "无评分"
-    title = f"【巡检模板测试】{task.template_name}（{score_text}）"
+    title = f"【巡检预览】{task.template_name}（{score_text}）"
     channel_label = {"email": "邮件", "wechat": "企业微信", "dingtalk": "钉钉"}[payload.channel]
 
     try:
@@ -294,7 +294,7 @@ async def test_send_task_report(
             from app.routers.reports import _render_inspection_html
             _, html = await _render_inspection_html(db, user, task_id)
             ok = await notify.send_mail(title, html, to_addr)
-            msg = "测试邮件已发送" if ok else "邮件发送失败，请检查系统设置的 SMTP 配置"
+            msg = "预览邮件已发送" if ok else "邮件发送失败，请检查系统设置的 SMTP 配置"
         else:
             results = db.query(InspectionResult).filter(
                 InspectionResult.task_id == task_id
@@ -322,7 +322,7 @@ async def test_send_task_report(
                 ok = await notify.send_wechat(title, content)
             else:
                 ok = await notify.send_dingtalk(title, content)
-            msg = f"测试消息已发送（{channel_label}）" if ok else f"{channel_label}发送失败，请检查系统设置的 Webhook 配置"
+            msg = f"预览通知已发送（{channel_label}）" if ok else f"{channel_label}发送失败，请检查系统设置的 Webhook 配置"
     except HTTPException:
         raise
     except Exception as e:

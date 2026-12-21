@@ -45,9 +45,10 @@ def _seed_smtp(db):
 
 
 def _digest_row(db, plan_id=0):
-    now = datetime(2026, 9, 14, 10, 0)
+    now = datetime(2026, 9, 7, 0, 0)
     d = DigestReport(
-        period_type="weekly", plan_id=plan_id, date_start=now, date_end=now,
+        period_type="weekly", plan_id=plan_id, date_start=now,
+        date_end=datetime(2026, 9, 14, 0, 0),
         biz_date=now.date(), total_reports=5, status="success",
     )
     d.report_html = "<html><body>test</body></html>"
@@ -116,7 +117,7 @@ def test_digest_email_success_path(db, monkeypatch):
     assert inst.login_args == ("u@test.local", "pw")
     _frm, _to, msg = inst.sent[0]
     subject, to_hdr, html_body = _parse_mail(msg)
-    assert "综合巡检周报" in subject and "ops@x.com" in to_hdr
+    assert "综合巡检周报（09-07~09-13）" in subject and "ops@x.com" in to_hdr
     assert "<body>test</body>" in html_body
 
 
@@ -145,17 +146,21 @@ def test_plan_email_success_path(db, monkeypatch):
     plan = ReportPlan(name="核心日报", template_ids=[1],
                       periods=[{"type": "daily", "send_time": "18:30", "days": []}],
                       enabled=True, notify_method="email",
-                      notify_target="team@x.com")
+                      notify_target="team@x.com", attach_detail_excel=False)
     db.add(plan)
     db.commit()
     db.refresh(plan)
     digest = _digest_row(db, plan_id=plan.id)
+    digest.period_type = "daily"
+    digest.date_start = datetime(2026, 9, 14, 0, 0)
+    digest.date_end = datetime(2026, 9, 15, 0, 0)
+    db.commit()
     # _send_plan_email 为 async（SMTP 投递走 to_thread），同步测试用 asyncio.run 驱动
     ok = asyncio.run(_send_plan_email(db, plan, digest, "日报"))
     assert ok is True
     _frm, _to, msg = _FakeSMTP.instances[0].sent[0]
     subject, to_hdr, html_body = _parse_mail(msg)
-    assert "核心日报" in subject and "team@x.com" in to_hdr
+    assert "核心日报 · 任务日报（2026-09-14）" in subject and "team@x.com" in to_hdr
     assert "<body>test</body>" in html_body
 
 
@@ -212,7 +217,7 @@ def test_test_smtp_explicit_tls_overrides_saved_off(db, monkeypatch):
 
 
 def test_settings_persist_smtp_test_email(db):
-    """smtp_test_email 必须在白名单中：保存可落库、GET 可读回（测试发送/任务测试默认收件人依赖它）。"""
+    """smtp_test_email 必须在白名单中：保存可落库、GET 可读回（试发通知/巡检预览默认收件人依赖它）。"""
     from app.routers import settings as settings_router
 
     user = SimpleNamespace(sub="admin")

@@ -5,6 +5,7 @@
       <PageHeader :title="digest.plan_id ? `计划报告 · ${planTitle}` : `综合巡检${periodLabel}`" :desc="headDesc">
         <template #actions>
           <el-button size="small" @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
+          <el-button v-if="canExportDetail" size="small" @click="exportDetailExcel">导出明细 Excel</el-button>
           <el-button size="small" type="primary" @click="exportHTML">导出 HTML</el-button>
         </template>
       </PageHeader>
@@ -211,6 +212,12 @@ const headDesc = computed(() => {
 // v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
 const isGlobalDigest = computed(() => !digest.value?.plan_id)
 const isChainDigest = computed(() => digest.value?.target_type === 'chain')
+const canExportDetail = computed(() => {
+  const d = digest.value
+  if (!d?.plan_id) return false
+  const rows = d.trend_json as unknown
+  return Array.isArray(rows) ? rows.length > 0 : !!rows
+})
 const canRetrySend = computed(() =>
   !!digest.value?.plan_id
   && digest.value.status === 'send_failed'
@@ -256,6 +263,9 @@ function onWindowResize() {
 // 导出改用 downloadWithAuth：尊重后端 Content-Disposition 文件名（window.open(blob) 会丢文件名）
 function exportHTML() {
   downloadWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.html`)
+}
+function exportDetailExcel() {
+  downloadWithAuth(`/digests/${digestId}/export-detail`, localStorage.getItem('patrol_token') || '', `任务报告明细_${digestId}.xlsx`)
 }
 function openSubReport(row: DigestChild) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')

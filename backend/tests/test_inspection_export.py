@@ -165,7 +165,7 @@ def test_export_detail_matrix_two_level_header(client, db):
     cd = resp.headers["content-disposition"]
     assert "filename*=UTF-8''" in cd
     filename = unquote(cd.split("filename*=UTF-8''", 1)[1])
-    assert filename == "巡检测试明细_VDI 测试模板_20261220_100000.xlsx"
+    assert filename == "巡检预览明细_VDI 测试模板_20261220_100000.xlsx"
 
     wb = load_workbook(io.BytesIO(resp.content))
     assert wb.sheetnames == ["设备明细", "指标配置", "异常明细"]

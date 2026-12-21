@@ -93,11 +93,11 @@ export const inspectionAPI = {
     // 巡检执行为长任务，超时与 Plans.vue runJob 对齐（10 分钟），两处调用方同受益
     http.post<unknown, InspectionTask>(`/inspections/run/${templateId}`, null, { timeout: 600000 }),
 
-  /** 模板测试：trigger_type=test，不进入报告/分析聚合 */
-  runTest: (templateId: number) =>
+  /** 巡检预览：trigger_type=test，不进入报告/分析聚合 */
+  runPreview: (templateId: number) =>
     http.post<unknown, InspectionTask>(`/inspections/run/${templateId}`, null, { params: { test: true }, timeout: 600000 }),
 
-  testSend: (taskId: number, data: { channel: 'email' | 'wechat' | 'dingtalk'; to_addr?: string }) =>
+  sendPreview: (taskId: number, data: { channel: 'email' | 'wechat' | 'dingtalk'; to_addr?: string }) =>
     http.post<unknown, { success: boolean; message: string }>(`/inspections/tasks/${taskId}/test-send`, data),
 
   listTasks: (params?: { template_id?: number; schedule_job_id?: number; status?: string; trigger_type?: string; template_name?: string; start_date?: string; end_date?: string; scope?: string; include_test?: boolean; limit?: number; offset?: number }) =>

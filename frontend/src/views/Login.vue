@@ -127,7 +127,7 @@
           <span>© 2026 {{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
           <span class="mono">v{{ branding.app_version }}</span>
         </div>
-        <p class="login-foot-desc">产品说明：{{ branding.product_description }}</p>
+        <p class="login-foot-desc">{{ branding.product_description }}</p>
       </footer>
     </div>
 

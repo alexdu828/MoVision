@@ -7,10 +7,12 @@
 import logging
 import smtplib
 import ssl
+from email import encoders
+from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +34,34 @@ def _inline_css(html_body: str) -> str:
 
 def _deliver(subject: str, body: str, subtype: str, to_list: List[str],
              host: str, port: int, frm: str, user: str, pw: str, tls_off: bool,
-             timeout: int = 30, from_name: Optional[str] = None) -> None:
-    msg = MIMEMultipart("alternative")
+             timeout: int = 30, from_name: Optional[str] = None,
+             attachments: Optional[List[Tuple[str, bytes, str]]] = None) -> None:
+    # 无附件保持既有 alternative MIME；有附件用 mixed 包一层 alternative，
+    # 兼容只认 multipart/alternative 的旧客户端同时保证正文可读优先。
+    if attachments:
+        msg = MIMEMultipart("mixed")
+    else:
+        msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = formataddr((from_name, frm)) if from_name else frm
     msg["To"] = ", ".join(to_list)
-    msg.attach(MIMEText(body, subtype, "utf-8"))
+    if attachments:
+        body_part = MIMEMultipart("alternative")
+        body_part.attach(MIMEText(body, subtype, "utf-8"))
+        msg.attach(body_part)
+        for filename, payload, mime_type in attachments:
+            if "/" not in (mime_type or ""):
+                maintype, subtype_att = "application", "octet-stream"
+            else:
+                maintype, subtype_att = mime_type.split("/", 1)
+            part = MIMEBase(maintype, subtype_att)
+            part.set_payload(payload)
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", "attachment",
+                            filename=("utf-8", "", filename))
+            msg.attach(part)
+    else:
+        msg.attach(MIMEText(body, subtype, "utf-8"))
 
     ctx = ssl.create_default_context()   # 校验证书链+主机名，防 SMTP 凭据被 MITM 截获
     if port == 465:
@@ -71,12 +95,14 @@ def _deliver(subject: str, body: str, subtype: str, to_list: List[str],
 def deliver_html(subject: str, html_body: str, to_list: List[str],
                  host: str, port: int, frm: str, user: str, pw: str, tls_off: bool,
                  timeout: int = 30, from_name: Optional[str] = None,
-                 inline_css: bool = True) -> None:
-    """投递 HTML 邮件（默认先做 CSS 内联）。异常向上抛。"""
+                 inline_css: bool = True,
+                 attachments: Optional[List[Tuple[str, bytes, str]]] = None) -> None:
+    """投递 HTML 邮件（默认先做 CSS 内联；可附带文件）。异常向上抛。"""
     if inline_css:
         html_body = _inline_css(html_body)
     _deliver(subject, html_body, "html", to_list, host, port, frm, user, pw,
-             tls_off, timeout=timeout, from_name=from_name)
+             tls_off, timeout=timeout, from_name=from_name,
+             attachments=attachments)
 
 
 def deliver_plain(subject: str, text_body: str, to_list: List[str],

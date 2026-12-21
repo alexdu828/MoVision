@@ -390,6 +390,7 @@ def test_chain_report_manual_executes_and_renders(db, fake_zx):
 
     tasks = db.query(InspectionTask).filter(InspectionTask.scope == "business").all()
     assert len(tasks) == 1 and tasks[0].chain_id == chain.id
+    assert d.detail_task_id == tasks[0].id
 
     assert d.overall_avg_score == 0
     assert d.total_issues == 1 and d.total_hosts == 2

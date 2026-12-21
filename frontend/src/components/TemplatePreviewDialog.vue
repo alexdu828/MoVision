@@ -4,30 +4,30 @@
     width="min(1180px, 96vw)"
     top="6vh"
     append-to-body
-    class="test-dialog"
+    class="preview-dialog"
     :title="dialogTitle"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
     @closed="onClosed"
   >
-    <div class="test-body">
-      <!-- 测试执行中 -->
-      <div v-if="running" class="test-state">
+    <div class="preview-body">
+      <!-- 巡检预览执行中 -->
+      <div v-if="running" class="preview-state">
         <el-icon class="is-loading" :size="24"><Loading /></el-icon>
-        <div class="test-state-title">正在执行巡检测试…</div>
-        <div class="test-state-sub">实时拉取 Zabbix 数据并按模板阈值判定，请稍候</div>
+        <div class="preview-state-title">正在执行巡检预览…</div>
+        <div class="preview-state-sub">实时拉取 Zabbix 数据并按模板阈值判定，请稍候</div>
       </div>
 
       <!-- 执行失败 -->
       <template v-else-if="error">
         <el-alert type="error" :closable="false" show-icon :title="error" />
         <div style="margin-top:12px">
-          <el-button size="small" type="primary" @click="runTest">重新测试</el-button>
+          <el-button size="small" type="primary" @click="runPreview">重新执行</el-button>
         </div>
       </template>
 
-      <!-- 测试结果 -->
+      <!-- 巡检预览结果 -->
       <template v-else-if="task">
-        <div class="test-meta">
+        <div class="preview-meta">
           <span>{{ template?.name || task.template_name }}</span>
           <span v-if="task.started_at">· {{ formatTime(task.started_at) }}</span>
           <span v-if="task.duration_seconds != null">· 耗时 {{ task.duration_seconds.toFixed(1) }}s</span>
@@ -36,47 +36,47 @@
         </div>
 
         <el-alert v-if="task.status === 'failed'" type="error" :closable="false" show-icon
-          style="margin-bottom:12px" :title="task.error_message || '测试巡检执行失败'" />
+          style="margin-bottom:12px" :title="task.error_message || '巡检预览执行失败'" />
 
-        <div class="test-kpi">
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" :style="{ color: taskScoreColor }">{{ task.overall_score ?? '—' }}</div>
-            <div class="test-kpi-label">综合健康度</div>
+        <div class="preview-kpi">
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" :style="{ color: taskScoreColor }">{{ task.overall_score ?? '—' }}</div>
+            <div class="preview-kpi-label">综合健康度</div>
           </div>
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" style="color:var(--c-ok-deep)">{{ task.healthy_count ?? 0 }}</div>
-            <div class="test-kpi-label">健康指标</div>
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" style="color:var(--c-ok-deep)">{{ task.healthy_count ?? 0 }}</div>
+            <div class="preview-kpi-label">健康指标</div>
           </div>
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" :style="{ color: task.warning_count ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ task.warning_count ?? 0 }}</div>
-            <div class="test-kpi-label">告警指标</div>
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" :style="{ color: task.warning_count ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ task.warning_count ?? 0 }}</div>
+            <div class="preview-kpi-label">告警指标</div>
           </div>
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" :style="{ color: task.error_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.error_count ?? 0 }}</div>
-            <div class="test-kpi-label">错误指标</div>
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" :style="{ color: task.error_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.error_count ?? 0 }}</div>
+            <div class="preview-kpi-label">错误指标</div>
           </div>
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" :style="{ color: task.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.critical_count ?? 0 }}</div>
-            <div class="test-kpi-label">严重指标</div>
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" :style="{ color: task.critical_count ? 'var(--c-danger)' : 'var(--c-text-muted)' }">{{ task.critical_count ?? 0 }}</div>
+            <div class="preview-kpi-label">严重指标</div>
           </div>
-          <div class="test-kpi-item">
-            <div class="test-kpi-num" :style="{ color: unknownCount ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ unknownCount }}</div>
-            <div class="test-kpi-label">未知指标</div>
+          <div class="preview-kpi-item">
+            <div class="preview-kpi-num" :style="{ color: unknownCount ? 'var(--c-warning-text)' : 'var(--c-text-muted)' }">{{ unknownCount }}</div>
+            <div class="preview-kpi-label">未知指标</div>
           </div>
         </div>
 
-        <!-- 测试发送 -->
+        <!-- 试发通知 -->
         <div class="send-bar">
-          <span class="send-label">测试发送</span>
+          <span class="send-label">试发通知</span>
           <el-select v-model="channel" size="small" style="width:110px" @change="sendResult = null">
             <el-option label="邮件" value="email" />
             <el-option label="企业微信" value="wechat" />
             <el-option label="钉钉" value="dingtalk" />
           </el-select>
           <el-input v-if="channel === 'email'" v-model="toAddr" size="small" clearable
-            placeholder="收件邮箱（留空使用系统测试邮箱）" style="width:260px" @keyup.enter="sendTest" />
+            placeholder="收件邮箱（留空使用系统测试邮箱）" style="width:260px" @keyup.enter="sendPreview" />
           <el-button size="small" type="primary" :loading="sending" :disabled="running || task.status !== 'completed'"
-            @click="sendTest">测试发送</el-button>
+            @click="sendPreview">试发通知</el-button>
           <span v-if="sendResult" class="send-result" :class="sendResult.ok ? 'ok' : 'fail'">{{ sendResult.msg }}</span>
         </div>
 
@@ -108,8 +108,8 @@
           </div>
         </div>
 
-        <div v-if="!matrix.hosts.length" class="test-empty">暂无设备检查结果</div>
-        <div v-else-if="!filteredHosts.length" class="test-empty">无匹配的巡检结果</div>
+        <div v-if="!matrix.hosts.length" class="preview-empty">暂无设备检查结果</div>
+        <div v-else-if="!filteredHosts.length" class="preview-empty">无匹配的巡检结果</div>
         <template v-else>
           <div class="matrix-hint">每行一台设备；同一检查项的多实例展开为二级列，缺失实例显示 —；悬停单元格查看阈值与异常详情</div>
           <div class="matrix-scroll" tabindex="0" role="region" aria-label="设备巡检明细矩阵">
@@ -184,7 +184,7 @@
 
     <template #footer>
       <div class="dialog-footer">
-        <el-button size="small" :loading="running" @click="runTest">重新测试</el-button>
+        <el-button size="small" :loading="running" @click="runPreview">重新执行</el-button>
         <el-button size="small" @click="emit('update:modelValue', false)">关闭</el-button>
       </div>
     </template>
@@ -235,7 +235,7 @@ const sending = ref(false)
 const exporting = ref(false)
 const sendResult = ref<{ ok: boolean; msg: string } | null>(null)
 
-const dialogTitle = computed(() => `模板测试 · ${props.template?.name || ''}`)
+const dialogTitle = computed(() => `巡检预览 · ${props.template?.name || ''}`)
 const taskScoreColor = computed(() => {
   const score = task.value?.overall_score
   return score != null ? scoreColor(score) : 'var(--c-text-muted)'
@@ -315,13 +315,13 @@ function resetState() {
   sendResult.value = null
 }
 
-async function runTest() {
+async function runPreview() {
   if (!props.template?.id || running.value) return
   resetState()
   running.value = true
   try {
-    const created = await inspectionAPI.runTest(props.template.id) as InspectionTask
-    if (!created?.id) throw new Error('未返回测试任务')
+    const created = await inspectionAPI.runPreview(props.template.id) as InspectionTask
+    if (!created?.id) throw new Error('未返回巡检预览任务')
     // M9：后端异步执行，轮询任务详情直到 completed/failed
     let data = await inspectionAPI.getTaskDetail(created.id)
     let guard = 0
@@ -332,29 +332,29 @@ async function runTest() {
       data = await inspectionAPI.getTaskDetail(created.id)
     }
     if (data.task && ['pending', 'running'].includes(data.task.status)) {
-      error.value = '测试执行超时，请稍后到巡检任务中查看结果或重新测试'
+      error.value = '巡检预览执行超时，请稍后到巡检任务中查看结果或重新执行'
       return
     }
     task.value = data.task ?? null
     results.value = data.results || []
-    if (data.task?.status === 'failed') error.value = data.task?.error_message || '测试执行失败'
+    if (data.task?.status === 'failed') error.value = data.task?.error_message || '巡检预览执行失败'
   } catch (e: unknown) {
-    error.value = errorText(e) || '测试执行失败，请检查 Zabbix 配置或模板'
+    error.value = errorText(e) || '巡检预览执行失败，请检查 Zabbix 配置或模板'
   } finally {
     running.value = false
   }
 }
 
-async function sendTest() {
+async function sendPreview() {
   if (!task.value?.id || task.value.status !== 'completed' || sending.value) return
   sending.value = true
   sendResult.value = null
   try {
-    const res = await inspectionAPI.testSend(task.value.id, {
+    const res = await inspectionAPI.sendPreview(task.value.id, {
       channel: channel.value,
       to_addr: channel.value === 'email' ? toAddr.value.trim() : '',
     })
-    sendResult.value = { ok: !!res?.success, msg: res?.message || (res?.success ? '测试消息已发送' : '发送失败') }
+    sendResult.value = { ok: !!res?.success, msg: res?.message || (res?.success ? '预览通知已发送' : '发送失败') }
   } catch (e: unknown) {
     sendResult.value = { ok: false, msg: errorText(e) || '发送失败，请稍后重试' }
   } finally {
@@ -370,7 +370,7 @@ async function exportDetail() {
     await downloadWithAuth(
       `/inspections/tasks/${task.value.id}/export`,
       localStorage.getItem('patrol_token') || '',
-      `巡检测试明细_${templateName}.xlsx`,
+      `巡检预览明细_${templateName}.xlsx`,
     )
   } finally {
     exporting.value = false
@@ -386,22 +386,22 @@ function onClosed() {
 watch(
   () => props.modelValue,
   (visible) => {
-    if (visible) runTest()
+    if (visible) runPreview()
   },
 )
 </script>
 
 <style scoped>
-.test-body { min-height: 160px; }
-.test-state { text-align: center; padding: 48px 16px; color: var(--c-text-muted); }
-.test-state-title { margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--c-text); }
-.test-state-sub { margin-top: 4px; font-size: 12px; }
-.test-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; color: var(--c-text-muted); margin-bottom: 12px; }
+.preview-body { min-height: 160px; }
+.preview-state { text-align: center; padding: 48px 16px; color: var(--c-text-muted); }
+.preview-state-title { margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--c-text); }
+.preview-state-sub { margin-top: 4px; font-size: 12px; }
+.preview-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; color: var(--c-text-muted); margin-bottom: 12px; }
 
-.test-kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 14px; }
-.test-kpi-item { text-align: center; padding: 12px 8px 10px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
-.test-kpi-num { font-family: 'IBM Plex Sans', 'MiSans', sans-serif; font-size: 24px; font-weight: 600; line-height: 30px; }
-.test-kpi-label { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-top: 2px; }
+.preview-kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 14px; }
+.preview-kpi-item { text-align: center; padding: 12px 8px 10px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 0; }
+.preview-kpi-num { font-family: 'IBM Plex Sans', 'MiSans', sans-serif; font-size: 24px; font-weight: 600; line-height: 30px; }
+.preview-kpi-label { font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin-top: 2px; }
 
 .send-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-radius: 0; }
 .send-label { font-size: 13px; font-weight: 600; color: var(--c-heading); margin-right: 2px; }
@@ -484,11 +484,11 @@ watch(
 .trend-flag { padding: 0 4px; font-size: 10px; font-weight: 600; line-height: 16px; color: var(--c-danger); background: var(--c-danger-soft); }
 .value-empty { color: var(--c-text-muted); }
 
-.test-empty { text-align: center; padding: 28px 12px; color: var(--c-text-muted); font-size: 13px; }
+.preview-empty { text-align: center; padding: 28px 12px; color: var(--c-text-muted); font-size: 13px; }
 .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 720px) {
-  .test-kpi { grid-template-columns: repeat(2, 1fr); }
+  .preview-kpi { grid-template-columns: repeat(2, 1fr); }
   .matrix-scroll { max-height: 42vh; }
   .matrix-table { --col-host: 136px; --col-ip: 92px; --col-score: 62px; }
   .section-tools { width: 100%; }

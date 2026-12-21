@@ -8,7 +8,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="模板 = 目标主机组 + 巡检指标清单 + 告警阈值。启用模板后可点击「测试」执行单次巡检并测试发送；保存巡检计划后系统会按发送时刻自动为该模板编排定时巡检。" />
+      title="模板 = 目标主机组 + 巡检指标清单 + 告警阈值。启用模板后可点击「巡检预览」实时执行一次巡检，查看结果、试发通知并导出明细；保存巡检计划后系统会按发送时刻自动为该模板编排定时巡检。" />
 
     <el-table :data="templates" v-loading="loading" stripe style="width: 100%">
       <el-table-column prop="name" label="模板名称" min-width="180" />
@@ -73,7 +73,7 @@
               <button type="button" class="more-btn" aria-label="更多操作"><el-icon><MoreFilled /></el-icon></button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="test" :disabled="!row.enabled">测试</el-dropdown-item>
+                  <el-dropdown-item command="preview" :disabled="!row.enabled">巡检预览</el-dropdown-item>
                   <el-dropdown-item command="copy">复制</el-dropdown-item>
                   <el-dropdown-item command="remove" divided>删除模板</el-dropdown-item>
                 </el-dropdown-menu>
@@ -85,7 +85,7 @@
     </el-table>
     <el-empty v-if="!loading && !templates.length" description="还没有巡检模板，点击右上角「新建模板」开始" />
 
-    <TemplateTestDialog v-model="testVisible" :template="testTemplate" />
+    <TemplatePreviewDialog v-model="previewVisible" :template="previewTemplate" />
   </div>
 </template>
 
@@ -95,20 +95,20 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { templateAPI } from '@/api'
 import type { CheckItem, InspectionTemplate } from '@/api/types'
-import TemplateTestDialog from '@/components/TemplateTestDialog.vue'
+import TemplatePreviewDialog from '@/components/TemplatePreviewDialog.vue'
 
 type TemplateRow = InspectionTemplate & { _togglingEnabled?: boolean }
 
-const testVisible = ref(false)
-const testTemplate = ref<{ id: number; name: string; checks?: CheckItem[] } | null>(null)
+const previewVisible = ref(false)
+const previewTemplate = ref<{ id: number; name: string; checks?: CheckItem[] } | null>(null)
 
-function openTest(row: TemplateRow) {
-  testTemplate.value = { id: row.id, name: row.name, checks: row.checks }
-  testVisible.value = true
+function openPreview(row: TemplateRow) {
+  previewTemplate.value = { id: row.id, name: row.name, checks: row.checks }
+  previewVisible.value = true
 }
 
 function templateMore(cmd: string, row: TemplateRow) {
-  if (cmd === 'test') openTest(row)
+  if (cmd === 'preview') openPreview(row)
   else if (cmd === 'copy') copyTemplate(row)
   else if (cmd === 'remove') removeTemplate(row)
 }

@@ -60,7 +60,7 @@ declare module 'vue' {
     PlanTasksTable: typeof import('./src/components/PlanTasksTable.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    TemplateTestDialog: typeof import('./src/components/TemplateTestDialog.vue')['default']
+    TemplatePreviewDialog: typeof import('./src/components/TemplatePreviewDialog.vue')['default']
   }
   export interface ComponentCustomProperties {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

@@ -54,14 +54,17 @@ export function useTimeFormat() {
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
   }
 
-  /** 报告统计周期（date_end 为排他边界 [start,end)，展示收口到前一天）。
-   * withTime=false → MM-DD（列表）；true → MM-DD HH:mm（详情页）。daily 只展示收口日。 */
+  /** 报告统计周期（date_end 为排他边界 [start,end)）。
+   * daily 展示 report day（date_start）；周/月报展示收口到前一天。
+   * withTime=false → MM-DD（列表）；true → MM-DD HH:mm（详情页）。 */
   function formatRange(row?: { date_start?: string | null; date_end?: string | null; period_type?: string } | null, withTime = false): string {
     if (!row?.date_start || !row?.date_end) return '—'
-    const fmt = (t: string) => (withTime ? formatShort(t) : formatShort(t).slice(0, 5))
-    const endPrev = new Date(new Date(row.date_end).getTime() - 86400000).toISOString()
-    if (row.period_type === 'daily') return fmt(row.date_end)
-    return `${fmt(row.date_start)} ~ ${fmt(endPrev)}`
+    const fmt = (t: string, offset = 0) => {
+      const s = formatDate(t, offset)
+      return withTime ? s : s.slice(0, 5)
+    }
+    if (row.period_type === 'daily') return fmt(row.date_start)
+    return `${fmt(row.date_start)} ~ ${fmt(row.date_end, -1)}`
   }
 
   return { formatShort, formatFull, formatHM, formatTs, formatLocale, formatDate, formatRange }

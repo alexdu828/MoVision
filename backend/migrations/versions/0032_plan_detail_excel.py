@@ -1,7 +1,7 @@
 """计划日报明细附件配置 + 业务链报告明细任务快照
 
-Revision ID: 0030
-Revises: 0029
+Revision ID: 0032
+Revises: 0031
 
 - patrol_report_plans.attach_detail_excel：日报邮件是否附带明细 Excel（默认附带，
   周/月报不附带；计划级可关闭）。
@@ -11,8 +11,8 @@ Revises: 0029
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0030"
-down_revision = "0029"
+revision = "0032"
+down_revision = "0031"
 branch_labels = None
 depends_on = None
 

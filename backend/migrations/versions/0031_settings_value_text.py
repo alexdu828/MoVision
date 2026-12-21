@@ -1,7 +1,7 @@
 """patrol_settings.value 改为 TEXT（支持 Logo 的 base64 data URL）
 
 Revision ID: 0031
-Revises: 0030
+Revises: 0029
 
 历史 0001 迁移把 patrol_settings.value 建为 VARCHAR(500)，而 ORM 模型早已改为 Text。
 在 PostgreSQL 上上传 Logo 写入 base64 data URL 会触发
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0031"
-down_revision = "0030"
+down_revision = "0029"
 branch_labels = None
 depends_on = None
 

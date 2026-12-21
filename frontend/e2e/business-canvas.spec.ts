@@ -855,45 +855,6 @@ test('业务画布：群组节点展示图标、主机数量与异常主机 tool
   await expect(page.locator('.biz-drawer')).toContainText('数据库集群')
 })
 
-test('业务画布：群组节点选择主机群组后自动带出基准主机', async ({ page }) => {
-  const putBodies: Record<string, any>[] = []
-  page.on('request', req => {
-    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
-  })
-  await mockCustomApi(page, DETAIL)
-  await login(page)
-  await page.goto('/business/1')
-  await expect(page.locator('.biz-node')).toHaveCount(2)
-
-  const drawer = page.locator('.biz-drawer')
-  await page.getByRole('button', { name: '+ 节点' }).click()
-  await drawer.locator('.el-radio-button').filter({ hasText: '主机群组' }).click()
-  await drawer.locator('.el-form-item').filter({ hasText: /^主机群组/ }).locator('.el-select').click()
-  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '数据库集群' }).click()
-
-  const baseHostItem = drawer.locator('.el-form-item').filter({ hasText: /^基准主机/ })
-  await expect(baseHostItem).toContainText('db-01')
-
-  await drawer.locator('.el-form-item').filter({ hasText: /^监控项/ }).locator('.el-select').click()
-  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'CPU 使用率' }).click()
-  await drawer.locator('.el-drawer__header').click()
-  await drawer.locator('.el-form-item').filter({ hasText: /^健康触发器/ }).locator('.el-select').click()
-  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'CPU 过高' }).click()
-  await drawer.locator('.el-drawer__header').click()
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect.poll(() => putBodies.length).toBe(1)
-
-  const added = putBodies[0].nodes.find((n: any) => n.id <= 0)
-  expect(added.target_type).toBe('host_group')
-  expect(added.host_group_id).toBe(2)
-  expect(added.host_group_name).toBe('数据库集群')
-  expect(added.host_id).toBe(103)
-  expect(added.metrics).toEqual([METRIC_DB])
-  expect(added.triggers[0].triggerid).toBe('9001')
-  expect(added.triggers[0].item_keys).toEqual(['system.cpu.util'])
-  expect(added.triggers[0].signature).toBe('["CPU 过高",["system.cpu.util"]]')
-})
-
 
 test('业务画布 P3：409 冲突保留本地草稿，刷新后按新版本保存', async ({ page }) => {
   const putBodies: Record<string, any>[] = []

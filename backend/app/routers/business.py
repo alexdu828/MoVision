@@ -8,15 +8,21 @@
 边 item_links=[{source_key,target_key}] 非空时为监控项级关联；空=节点级。
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.models import BizChain, BizNode, BizEdge
+from app.models.models import BizChain, BizIcon, BizNode, BizEdge
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
-from app.schemas.schemas import BizChainCreate, BizChainOut, BizChainSave, BizChainDetail
+from app.schemas.schemas import (
+    BizChainCreate, BizChainOut, BizChainSave, BizChainDetail, BizIconOut,
+)
 from app.zabbix.client import ItemService, TriggerService
 from app.services import chain_state as cs
+from app.services.biz_group import (
+    TARGET_HOST, TARGET_HOST_GROUP, TARGET_TYPES,
+    normalize_item_keys, trigger_signature_token,
+)
 from app.services.biz_propagation import detect_cycle, chain_status
 
 router = APIRouter()
@@ -46,7 +52,11 @@ def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
 def _node_out(n: BizNode, state: dict) -> dict:
     return {
         "id": n.id, "chain_id": n.chain_id, "name": n.name,
+        "target_type": n.target_type or TARGET_HOST,
         "host_id": n.host_id, "host_name": n.host_name or "",
+        "host_group_id": n.host_group_id,
+        "host_group_name": n.host_group_name or "",
+        "icon": n.icon or "",
         "metrics": n.metrics or [], "triggers": n.triggers or [],
         "pos_x": n.pos_x or 0.0, "pos_y": n.pos_y or 0.0, "state": state,
     }
@@ -131,6 +141,93 @@ def _clean_triggers(raw: list[dict], node_name: str) -> list[dict]:
         out.append({"triggerid": tid, "description": description,
                     "priority": priority, "itemids": itemids})
     return out
+
+
+def _clean_group_metrics(raw: list[dict], node_name: str) -> list[dict]:
+    """群组节点监控项：跨主机按 item key 识别，itemid 仅保留基准主机快照。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key_") or "").strip()
+        if not key:
+            raise HTTPException(
+                status_code=400, detail=f"节点「{node_name}」的监控项信息不完整，请重新选择")
+        if key in seen:
+            continue
+        seen.add(key)
+        itemid = str(item.get("itemid") or "").strip()
+        name = str(item.get("name") or "").strip() or key
+        unit = str(item.get("unit", item.get("units")) or "").strip()
+        out.append({"itemid": itemid, "key_": key, "name": name, "unit": unit})
+    return out
+
+
+def _clean_group_triggers(raw: list[dict], node_name: str) -> list[dict]:
+    """群组节点触发器：转换为 description + 关联 item key 的签名配置。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        description = str(item.get("description") or "").strip() or "未命名触发器"
+        item_keys = normalize_item_keys(item.get("item_keys"))
+        if not item_keys:
+            raise HTTPException(
+                status_code=400,
+                detail=f"节点「{node_name}」的群组触发器未关联监控项，无法生成匹配签名",
+            )
+        signature = trigger_signature_token(description, item_keys)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        tid = str(item.get("triggerid") or "").strip()
+        try:
+            priority = int(item.get("priority") or 0)
+        except (TypeError, ValueError):
+            priority = 0
+        out.append({
+            "triggerid": tid,
+            "description": description,
+            "priority": priority,
+            "itemids": [],
+            "item_keys": item_keys,
+            "signature": signature,
+        })
+    return out
+
+
+def _clean_icon(db: Session, raw: str | None) -> str:
+    icon = str(raw or "").strip()
+    if not icon:
+        return ""
+    if len(icon) > 100:
+        raise HTTPException(status_code=400, detail="节点图标引用过长")
+    if icon.startswith("preset:"):
+        key = icon[7:].strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="节点预设图标无效")
+        return f"preset:{key}"
+    if icon.startswith("custom:"):
+        raw_id = icon[7:].strip()
+        try:
+            icon_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="节点自定义图标无效")
+        if icon_id <= 0 or db.get(BizIcon, icon_id) is None:
+            raise HTTPException(status_code=400, detail="节点引用的自定义图标不存在")
+        return f"custom:{icon_id}"
+    raise HTTPException(status_code=400, detail="节点图标引用格式无效")
+
+
+def _icon_out(row: BizIcon) -> dict:
+    return {
+        "id": row.id, "name": row.name or "", "mime": row.mime,
+        "size": row.size or 0, "created_by": row.created_by or "",
+        "created_at": row.created_at,
+        "url": f"/api/v1/business/icons/{row.id}/image",
+    }
 
 
 def _metric_names(node: BizNode) -> dict[str, str]:
@@ -260,30 +357,50 @@ async def save_chain(
     old_nodes = {n.id: n for n in db.query(BizNode).filter(BizNode.chain_id == chain_id).all()}
     old_edges = {e.id: e for e in db.query(BizEdge).filter(BizEdge.chain_id == chain_id).all()}
 
-    cleaned: list[tuple[object, list[dict], list[dict]]] = []
+    cleaned: list[tuple[object, list[dict], list[dict], str, int | None, str, str]] = []
     for nd in data.nodes:
-        if nd.host_id is None:
-            raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择主机")
-        metrics = _clean_metrics(nd.metrics, nd.name)
-        triggers = _clean_triggers(nd.triggers, nd.name)
+        target_type = nd.target_type or TARGET_HOST
+        if target_type not in TARGET_TYPES:
+            raise HTTPException(status_code=400, detail=f"节点「{nd.name}」目标类型无效")
+        if target_type == TARGET_HOST_GROUP:
+            if nd.host_group_id is None or int(nd.host_group_id) <= 0:
+                raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择主机群组")
+            if nd.host_id is None:
+                raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择配置基准主机")
+            metrics = _clean_group_metrics(nd.metrics, nd.name)
+            triggers = _clean_group_triggers(nd.triggers, nd.name)
+            group_id = int(nd.host_group_id)
+            group_name = (nd.host_group_name or "").strip() or f"主机群组 #{group_id}"
+        else:
+            if nd.host_id is None:
+                raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择主机")
+            metrics = _clean_metrics(nd.metrics, nd.name)
+            triggers = _clean_triggers(nd.triggers, nd.name)
+            group_id = None
+            group_name = ""
         if not metrics:
             raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择监控项")
         if not triggers:
             raise HTTPException(status_code=400, detail=f"节点「{nd.name}」未选择健康触发器")
-        cleaned.append((nd, metrics, triggers))
+        icon = _clean_icon(db, nd.icon)
+        cleaned.append((nd, metrics, triggers, target_type, group_id, group_name, icon))
 
     id_map: dict[int, int] = {}
     keep_nodes: set[int] = set()
     nodes_by_id: dict[int, BizNode] = {}
-    for nd, metrics, triggers in cleaned:
+    for nd, metrics, triggers, target_type, group_id, group_name, icon in cleaned:
         if nd.id is not None and nd.id > 0:
             node = old_nodes.get(nd.id)
             if node is None:
                 db.rollback()
                 raise HTTPException(status_code=400, detail="节点不存在或已失效，请刷新后重试")
             node.name = nd.name
+            node.target_type = target_type
             node.host_id = nd.host_id
             node.host_name = nd.host_name
+            node.host_group_id = group_id
+            node.host_group_name = group_name
+            node.icon = icon
             node.metrics = metrics
             node.triggers = triggers
             node.pos_x = nd.pos_x
@@ -291,7 +408,10 @@ async def save_chain(
             id_map[nd.id] = nd.id
         else:
             node = BizNode(chain_id=chain_id, name=nd.name,
+                           target_type=target_type,
                            host_id=nd.host_id, host_name=nd.host_name,
+                           host_group_id=group_id, host_group_name=group_name,
+                           icon=icon,
                            metrics=metrics, triggers=triggers,
                            pos_x=nd.pos_x, pos_y=nd.pos_y)
             db.add(node)
@@ -452,11 +572,91 @@ async def host_triggers(
             priority = int(t.get("priority") or 0)
         except (TypeError, ValueError):
             priority = 0
+        description = str(t.get("description") or "")
+        item_keys = normalize_item_keys(
+            [i.get("key_") for i in raw_items if isinstance(i, dict)])
         out.append({
             "triggerid": str(t.get("triggerid") or ""),
-            "description": str(t.get("description") or ""),
+            "description": description,
             "priority": priority,
             "value": str(t.get("value") or "0"),
             "itemids": itemids,
+            "item_keys": item_keys,
+            "signature": trigger_signature_token(description, item_keys),
         })
     return out
+
+
+# ─── 业务画布自定义图标库（全局共享） ──────────────────────
+
+@router.get("/icons", response_model=list[BizIconOut])
+def list_biz_icons(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+):
+    """自定义图标元数据列表（不返回二进制内容）。"""
+    rows = db.query(BizIcon).order_by(BizIcon.id.desc()).all()
+    return [_icon_out(r) for r in rows]
+
+
+@router.post("/icons", response_model=BizIconOut, status_code=201)
+async def upload_biz_icon(
+    file: UploadFile = File(...),
+    name: str = Form(""),
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """上传全局共享自定义图标（PNG/JPG/GIF/WebP/SVG，<=200KB）。"""
+    from app.routers.settings import LOGO_ALLOWED_TYPES, LOGO_MAX_BYTES, _validate_logo_bytes
+    content_type = (file.content_type or "").lower()
+    if content_type not in LOGO_ALLOWED_TYPES:
+        raise HTTPException(status_code=400, detail="不支持的图片格式，仅支持 PNG/JPG/GIF/WebP/SVG")
+    raw = await file.read(LOGO_MAX_BYTES + 1)
+    if len(raw) > LOGO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="图片过大，请控制在 200KB 以内")
+    _validate_logo_bytes(content_type, raw)
+    clean_name = (name or "").strip()[:100] or (file.filename or "自定义图标")[:100]
+    row = BizIcon(name=clean_name, mime=content_type, size=len(raw), data=raw,
+                  created_by=user.sub)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _icon_out(row)
+
+
+@router.get("/icons/{icon_id}/image")
+def get_biz_icon_image(icon_id: int, db: Session = Depends(get_db)):
+    """公开读取自定义图标图片（供画布 SVG <image> 直接加载）。"""
+    row = db.get(BizIcon, icon_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="图标不存在")
+    return Response(
+        content=row.data,
+        media_type=row.mime,
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        },
+    )
+
+
+@router.delete("/icons/{icon_id}")
+def delete_biz_icon(
+    icon_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """删除自定义图标；仍被业务节点引用时拒绝删除。"""
+    row = db.get(BizIcon, icon_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="图标不存在")
+    ref = f"custom:{icon_id}"
+    used = db.query(BizNode).filter(BizNode.icon == ref).first()
+    if used is not None:
+        raise HTTPException(status_code=409, detail="图标正在被业务节点使用，无法删除")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}

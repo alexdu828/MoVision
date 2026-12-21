@@ -8,9 +8,16 @@ const TRIGGER_GATEWAY = { triggerid: '9003', description: '网关不可达', pri
 const TRIGGER_ORDER = { triggerid: '9002', description: '订单延迟过高', priority: 4, itemids: ['1002'] }
 const TRIGGER_DB = { triggerid: '9001', description: 'CPU 过高', priority: 4, itemids: ['1001'] }
 const HOSTS = [
-  { hostid: '101', host: 'gateway-01', name: 'gateway-01', status: '0', groups: [] },
-  { hostid: '102', host: 'order-01', name: 'order-01', status: '0', groups: [] },
-  { hostid: '103', host: 'db-01', name: 'db-01', status: '0', groups: [] },
+  { hostid: '101', host: 'gateway-01', name: 'gateway-01', status: '0',
+    groups: [{ groupid: '1', name: '接入层' }] },
+  { hostid: '102', host: 'order-01', name: 'order-01', status: '0',
+    groups: [{ groupid: '1', name: '接入层' }] },
+  { hostid: '103', host: 'db-01', name: 'db-01', status: '0',
+    groups: [{ groupid: '2', name: '数据库集群' }] },
+]
+const HOST_GROUPS = [
+  { groupid: '1', name: '接入层' },
+  { groupid: '2', name: '数据库集群' },
 ]
 const HOST_ITEMS = [
   { itemid: '1001', key_: 'system.cpu.util', name: 'CPU 使用率', units: '%', lastvalue: '12' },
@@ -18,9 +25,12 @@ const HOST_ITEMS = [
   { itemid: '1003', key_: 'gateway.ping', name: '网关连通性', units: '', lastvalue: '1' },
 ]
 const HOST_TRIGGERS = [
-  { triggerid: '9001', description: 'CPU 过高', priority: 4, value: '0', itemids: ['1001'] },
-  { triggerid: '9002', description: '订单延迟过高', priority: 4, value: '0', itemids: ['1002'] },
-  { triggerid: '9003', description: '网关不可达', priority: 5, value: '0', itemids: ['1003'] },
+  { triggerid: '9001', description: 'CPU 过高', priority: 4, value: '0', itemids: ['1001'],
+    item_keys: ['system.cpu.util'], signature: '["CPU 过高",["system.cpu.util"]]' },
+  { triggerid: '9002', description: '订单延迟过高', priority: 4, value: '0', itemids: ['1002'],
+    item_keys: ['order.latency'], signature: '["订单延迟过高",["order.latency"]]' },
+  { triggerid: '9003', description: '网关不可达', priority: 5, value: '0', itemids: ['1003'],
+    item_keys: ['gateway.ping'], signature: '["网关不可达",["gateway.ping"]]' },
 ]
 const NODES = [
   {
@@ -60,7 +70,9 @@ function mockApi(page: Page) {
     if (path === '/api/v1/business/chains/1' && method === 'GET') return json(DETAIL)
     if (path === '/api/v1/business/host-items') return json(HOST_ITEMS)
     if (path === '/api/v1/business/host-triggers') return json(HOST_TRIGGERS)
+    if (path === '/api/v1/business/icons') return json([])
     if (path === '/api/v1/templates/hosts') return json(HOSTS)
+    if (path === '/api/v1/templates/host-groups') return json(HOST_GROUPS)
     if (path === '/api/v1/templates') return json([])
     return json({})
   })
@@ -180,7 +192,9 @@ function mockCustomApi(page: Page, detail: Record<string, any>, opts: MockOpts =
     }
     if (path === '/api/v1/business/host-items') return json(HOST_ITEMS)
     if (path === '/api/v1/business/host-triggers') return json(HOST_TRIGGERS)
+    if (path === '/api/v1/business/icons') return json([])
     if (path === '/api/v1/templates/hosts') return json(HOSTS)
+    if (path === '/api/v1/templates/host-groups') return json(HOST_GROUPS)
     if (path === '/api/v1/templates') return json([])
     return json({})
   })
@@ -749,6 +763,99 @@ test('业务画布 P3：保存携带 version 并在成功后递增', async ({ pa
   await expect(page.getByText('未保存', { exact: true })).toBeHidden()
 })
 
+test('业务画布：复制节点可改名称主机并保留全部配置参数', async ({ page }) => {
+  const putBodies: Record<string, unknown>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const drawer = page.locator('.biz-drawer')
+  await page.locator('.biz-node').nth(1).click()
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('节点配置')
+  await expect(nodeNameInput(page)).toHaveValue('订单服务')
+  await page.getByRole('button', { name: '复制节点' }).click()
+  await expect(page.locator('.biz-node')).toHaveCount(3)
+
+  // 复制后可修改名称与主机，监控项/触发器/图标等其它配置保持不变
+  await nodeNameInput(page).fill('订单服务副本')
+  await drawer.locator('.el-form-item').filter({ hasText: /^主机/ }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'db-01' }).click()
+  await expect(drawer).toContainText('订单延迟')
+  await expect(drawer).toContainText('订单延迟过高')
+
+  // 保留的监控项/触发器仍可修改，图标也可修改
+  const metricItem = drawer.locator('.el-form-item').filter({ hasText: /^监控项/ })
+  await metricItem.locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'CPU 使用率' }).click()
+  await metricItem.locator('.el-tag').filter({ hasText: '订单延迟' }).locator('.el-tag__close').click()
+  await drawer.locator('.el-drawer__header').click()
+  const triggerItem = drawer.locator('.el-form-item').filter({ hasText: /^健康触发器/ })
+  await triggerItem.locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'CPU 过高' }).click()
+  await triggerItem.locator('.el-tag').filter({ hasText: '订单延迟过高' }).locator('.el-tag__close').click()
+  await drawer.locator('.el-drawer__header').click()
+  await drawer.locator('button[title="数据库"]').click()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+
+  type SavedNode = {
+    id: number; name: string; host_id: number | null; host_name: string
+    metrics: unknown[]; triggers: { triggerid: string; itemids: string[] }[]; icon: string
+  }
+  const body = putBodies[0] as { nodes: SavedNode[] }
+  const copied = body.nodes.find(n => n.id < 0)
+  expect(copied).toBeTruthy()
+  expect(copied!.name).toBe('订单服务副本')
+  expect(copied!.host_id).toBe(103)
+  expect(copied!.host_name).toBe('db-01')
+  expect(copied!.metrics).toEqual([METRIC_DB])
+  expect(copied!.triggers).toHaveLength(1)
+  expect(copied!.triggers[0].triggerid).toBe('9001')
+  expect(copied!.triggers[0].itemids).toEqual(['1001'])
+  expect(copied!.icon).toBe('preset:database')
+})
+
+
+test('业务画布：群组节点展示图标、主机数量与异常主机 tooltip', async ({ page }) => {
+  const groupTrigger = {
+    triggerid: '9001', description: 'CPU 过高', priority: 4, itemids: [],
+    item_keys: ['system.cpu.util'], signature: '["CPU 过高",["system.cpu.util"]]',
+  }
+  const groupDetail = {
+    ...DETAIL,
+    nodes: [{
+      id: 1, chain_id: 1, name: '数据库集群', target_type: 'host_group',
+      host_id: 103, host_name: 'db-01', host_group_id: 2, host_group_name: '数据库集群',
+      icon: 'preset:database', metrics: [METRIC_DB], triggers: [groupTrigger],
+      pos_x: 120, pos_y: 140,
+      state: {
+        base: 'critical', final: 'critical', blame_path: [], score: 20,
+        group_host_count: 2, group_abnormal_hosts: ['db-02'], group_unknown_hosts: [],
+      },
+    }],
+    edges: [],
+  }
+  await mockCustomApi(page, groupDetail)
+  await login(page)
+  await page.goto('/business/1')
+  const node = page.locator('.biz-node')
+  await expect(node).toHaveCount(1)
+  await expect(node.locator('.node-icon path')).toHaveCount(3)
+  await expect(node.locator('.node-group-mark')).toHaveText('组')
+  await expect(node.locator('title').first()).toContainText('主机数量：2 台')
+  await expect(node.locator('title').first()).toContainText('异常主机：db-02')
+  await node.click()
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
+  await expect(nodeNameInput(page)).toHaveValue('数据库集群')
+  await expect(page.locator('.biz-drawer')).toContainText('基准主机')
+  await expect(page.locator('.biz-drawer')).toContainText('数据库集群')
+})
+
+
 test('业务画布 P3：409 冲突保留本地草稿，刷新后按新版本保存', async ({ page }) => {
   const putBodies: Record<string, any>[] = []
   page.on('request', req => {
@@ -979,6 +1086,8 @@ test('业务画布 P2：自动布局/网格吸附/小地图/键盘可达性与�
   // 小地图可见，点击后视口平移
   const minimap = page.locator('.canvas-minimap')
   await expect(minimap).toBeVisible()
+  await expect(page.locator('.canvas-wrap')).not.toHaveClass(/has-drawer/)
+  await minimap.scrollIntoViewIfNeeded()
   const world = page.locator('.canvas-world')
   const beforePan = await world.getAttribute('transform')
   const mb = await minimap.boundingBox()

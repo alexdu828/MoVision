@@ -21,6 +21,7 @@ from app.models.models import (
     InspectionTemplate, ReportPlan, Severity, SystemSetting, TaskStatus,
 )
 from app.services import biz_inspection_service as bis
+from app.services.biz_group import trigger_signature_token
 from app.services.plan_report_service import generate_plan_report
 
 
@@ -83,6 +84,28 @@ def _mk_node(db, chain, name, host_id=10, host_name="", metrics=None, triggers=N
     return n
 
 
+def _group_trigger(description, item_keys, priority=4):
+    return {
+        "triggerid": "9100", "description": description, "priority": priority,
+        "itemids": [], "item_keys": list(item_keys),
+        "signature": trigger_signature_token(description, item_keys),
+    }
+
+
+def _mk_group_node(db, chain, name="数据库集群", group_id=1, group_name="数据库集群",
+                   host_id=10, host_name="db-01", metrics=None, triggers=None):
+    n = BizNode(
+        chain_id=chain.id, name=name, target_type="host_group",
+        host_id=host_id, host_name=host_name,
+        host_group_id=group_id, host_group_name=group_name,
+        metrics=[dict(M_CPU)] if metrics is None else metrics,
+        triggers=[_group_trigger("CPU 过高", [CPU_KEY])] if triggers is None else triggers,
+    )
+    db.add(n)
+    db.commit()
+    return n
+
+
 def _mk_edge(db, chain, source, target, strength="strong"):
     e = BizEdge(chain_id=chain.id, source_id=source.id, target_id=target.id,
                 strength=strength)
@@ -137,7 +160,17 @@ class FakeZabbix:
         params = params or {}
         if method == "host.get":
             ids = params.get("hostids")
-            return [h for hid, h in self.hosts.items() if ids is None or hid in ids]
+            group_ids = {str(g) for g in (params.get("groupids") or [])}
+            out = []
+            for hid, h in self.hosts.items():
+                if ids is not None and hid not in ids:
+                    continue
+                if group_ids:
+                    groups = {str(g.get("groupid")) for g in (h.get("groups") or [])}
+                    if not (groups & group_ids):
+                        continue
+                out.append(h)
+            return out
         if method == "item.get":
             hid = int(params.get("hostids", [0])[0])
             items = self.items.get(hid, [])
@@ -147,12 +180,30 @@ class FakeZabbix:
             return items
         if method == "trigger.get":
             ids = set(params.get("triggerids") or [])
+            host_ids = {str(h) for h in (params.get("hostids") or [])}
+            select_items = params.get("selectItems") or []
+            select_hosts = params.get("selectHosts") or []
             out = []
             for t in self.triggers:
                 if ids and str(t.get("triggerid")) not in ids:
                     continue
+                t_hosts = [str(h) for h in (t.get("hosts") or [])]
+                if host_ids and t_hosts and not (host_ids & set(t_hosts)):
+                    continue
                 t2 = dict(t)
-                t2["items"] = [{"itemid": x} for x in (t.get("itemids") or [])]
+                item_ids = t.get("itemids") or []
+                item_keys = t.get("item_keys") or []
+                items = []
+                for idx, iid in enumerate(item_ids):
+                    item = {"itemid": iid}
+                    if "key_" in select_items:
+                        item["key_"] = item_keys[idx] if idx < len(item_keys) else ""
+                    items.append(item)
+                if not item_ids and "key_" in select_items:
+                    items = [{"key_": key} for key in item_keys]
+                t2["items"] = items
+                if "hostid" in select_hosts:
+                    t2["hosts"] = [{"hostid": h} for h in t_hosts]
                 out.append(t2)
             return out
         if method == "problem.get":
@@ -168,8 +219,10 @@ def fake_zx(monkeypatch):
     fake = FakeZabbix(
         hosts={
             10: {"hostid": "10", "host": "db-01", "name": "db-01",
+                 "groups": [{"groupid": "1", "name": "数据库集群"}],
                  "interfaces": [{"ip": "10.0.0.10"}]},
             20: {"hostid": "20", "host": "app-01", "name": "app-01",
+                 "groups": [{"groupid": "2", "name": "应用集群"}],
                  "interfaces": [{"ip": "10.0.0.20"}]},
         },
         items={
@@ -498,6 +551,94 @@ def test_canvas_and_chain_report_same_state_after_generation(db, fake_zx, monkey
     assert st["status"] == "critical" and st["score"] == d.overall_avg_score == 0
 
 
+def test_group_node_expands_hosts_signature_and_report(db, fake_zx, monkeypatch):
+    """群组节点逐主机展开：按签名匹配触发器，画布与报告展示主机数/异常主机。"""
+    from app.routers import business as biz
+    fake_zx.hosts[30] = {
+        "hostid": "30", "host": "db-02", "name": "db-02",
+        "groups": [{"groupid": "1", "name": "数据库集群"}],
+        "interfaces": [{"ip": "10.0.0.30"}],
+    }
+    fake_zx.items[30] = [
+        {"itemid": "3001", "hostid": "30", "key_": CPU_KEY,
+         "name": "CPU utilization", "lastvalue": "50", "units": "%"},
+    ]
+    fake_zx.triggers.extend([
+        {"triggerid": "9101", "description": "CPU 过高", "value": "0",
+         "priority": "4", "itemids": ["1001"], "item_keys": [CPU_KEY],
+         "hosts": ["10"]},
+        {"triggerid": "9102", "description": "CPU 过高", "value": "1",
+         "priority": "4", "itemids": ["3001"], "item_keys": [CPU_KEY],
+         "hosts": ["30"]},
+    ])
+    fake_zx.problems = [{"objectid": "9102", "severity": 4}]
+
+    chain = _mk_chain(db)
+    node = _mk_group_node(db, chain)
+    task = _run(bis.run_business_inspection(db, chain))
+    rows = (db.query(InspectionResult)
+            .filter(InspectionResult.task_id == task.id,
+                    InspectionResult.node_id == node.id)
+            .order_by(InspectionResult.host_id).all())
+    assert [(r.host_id, r.severity) for r in rows] == [
+        (10, Severity.HEALTHY), (30, Severity.CRITICAL)]
+    assert task.total_hosts == 2 and task.total_checks == 2
+    assert task.healthy_count == 1 and task.critical_count == 1
+
+    async def factory(user=None):
+        return fake_zx
+    monkeypatch.setattr(biz, "get_zabbix_client", factory)
+    st = _run(biz.get_chain_status(chain.id, db=db, user=None))
+    ns = st["nodes"][node.id]
+    assert ns["final"] == "critical"
+    assert ns["group_host_count"] == 2
+    assert ns["group_abnormal_hosts"] == ["db-02"]
+    assert ns["group_unknown_hosts"] == []
+
+    plan = _mk_plan(db, chain)
+    d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
+    html = d.report_html
+    assert "群组主机明细" in html and "群组主机巡检结果" in html
+    assert "数据库集群（2 台主机；异常：db-02）" in html
+    assert "db-01" in html and "db-02" in html
+    node_row = next(r for r in d.trend_json if r["node_id"] == node.id)
+    assert node_row["target_type"] == "host_group"
+    assert node_row["host_count"] == 2 and node_row["abnormal_hosts"] == ["db-02"]
+
+
+def test_group_node_missing_host_trigger_is_unknown(db, fake_zx, monkeypatch):
+    """群组内主机缺监控项/触发器签名时落 unknown，不被同组健康主机掩盖。"""
+    from app.routers import business as biz
+    fake_zx.hosts[30] = {
+        "hostid": "30", "host": "db-02", "name": "db-02",
+        "groups": [{"groupid": "1", "name": "数据库集群"}],
+        "interfaces": [{"ip": "10.0.0.30"}],
+    }
+    fake_zx.items[30] = []
+    fake_zx.triggers.append({
+        "triggerid": "9101", "description": "CPU 过高", "value": "0",
+        "priority": "4", "itemids": ["1001"], "item_keys": [CPU_KEY],
+        "hosts": ["10"],
+    })
+    chain = _mk_chain(db)
+    node = _mk_group_node(db, chain)
+    task = _run(bis.run_business_inspection(db, chain))
+    rows = (db.query(InspectionResult)
+            .filter(InspectionResult.task_id == task.id,
+                    InspectionResult.node_id == node.id)
+            .order_by(InspectionResult.host_id).all())
+    assert [(r.host_id, r.severity) for r in rows] == [
+        (10, Severity.HEALTHY), (30, Severity.UNKNOWN)]
+
+    async def factory(user=None):
+        return fake_zx
+    monkeypatch.setattr(biz, "get_zabbix_client", factory)
+    st = _run(biz.get_chain_status(chain.id, db=db, user=None))
+    ns = st["nodes"][node.id]
+    assert ns["final"] == "unknown"
+    assert ns["group_host_count"] == 2
+    assert ns["group_abnormal_hosts"] == []
+    assert ns["group_unknown_hosts"] == ["db-02"]
 def test_chain_report_healthy_chain(db, fake_zx):
     chain, dev, app = _two_node_chain(db)
     plan = _mk_plan(db, chain)

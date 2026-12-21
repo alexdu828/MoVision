@@ -48,6 +48,9 @@ class NodeState:
     final: str = "unknown"         # max(base, propagated)
     blame_path: list = field(default_factory=list)  # 根因路径 [自身, ..., 根因节点]
     score: Optional[float] = None  # 节点健康分（服务短板计分用）
+    group_host_count: Optional[int] = None
+    group_abnormal_hosts: list = field(default_factory=list)
+    group_unknown_hosts: list = field(default_factory=list)
 
 
 def detect_cycle(nodes: list[dict], edges: list[dict]) -> Optional[list[int]]:
@@ -94,7 +97,12 @@ def propagate(nodes: list[dict], edges: list[dict],
         base = sig.get("severity", "unknown")
         if base not in SEV_RANK:
             base = "unknown"
-        states[n["id"]] = NodeState(node_id=n["id"], base=base, score=sig.get("score"))
+        states[n["id"]] = NodeState(
+            node_id=n["id"], base=base, score=sig.get("score"),
+            group_host_count=sig.get("group_host_count"),
+            group_abnormal_hosts=list(sig.get("group_abnormal_hosts") or []),
+            group_unknown_hosts=list(sig.get("group_unknown_hosts") or []),
+        )
         item_sevs[n["id"]] = {k: v for k, v in (sig.get("items") or {}).items()
                               if v in SEV_RANK}
 

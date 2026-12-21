@@ -8,7 +8,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column, Integer, String, Text, Float, Boolean, DateTime, Date,
-    JSON, ForeignKey, Enum as SAEnum, UniqueConstraint,
+    JSON, ForeignKey, Enum as SAEnum, UniqueConstraint, LargeBinary,
 )
 from sqlalchemy.orm import relationship
 
@@ -444,7 +444,11 @@ class BizChain(Base):
 
 
 class BizNode(Base):
-    """业务链节点：绑定 Zabbix 主机，直接选择该主机的监控项与健康触发器。"""
+    """业务链节点：单主机节点或主机群组节点。
+
+    群组节点以 host_group_id 为巡检目标，host_id/host_name 仅作为配置基准主机快照；
+    metrics 按 key_ 存储，triggers 存储 description + 关联 item key 的签名配置。
+    """
     __tablename__ = "patrol_biz_nodes"
     __table_args__ = {"schema": "public", "comment": "业务链节点"}
 
@@ -452,14 +456,34 @@ class BizNode(Base):
     chain_id = Column(Integer, ForeignKey("public.patrol_biz_chains.id", ondelete="CASCADE"),
                       nullable=False, comment="所属业务链")
     name = Column(String(200), nullable=False, comment="节点名")
-    host_id = Column(Integer, nullable=True, comment="绑定 Zabbix 主机 ID")
+    target_type = Column(String(20), nullable=False, default="host", server_default="host",
+                         comment="目标类型：host 单主机 / host_group 主机群组")
+    host_id = Column(Integer, nullable=True, comment="绑定 Zabbix 主机 ID（群组节点为配置基准主机）")
     host_name = Column(String(200), default="", comment="主机名快照（展示用）")
+    host_group_id = Column(Integer, nullable=True, comment="目标主机群组 ID（群组节点）")
+    host_group_name = Column(String(200), default="", comment="主机群组名快照")
+    icon = Column(String(100), nullable=False, default="", server_default="",
+                  comment="节点图标引用：preset:<key> / custom:<id> / 空")
     metrics = Column(JSON, default=list,
                      comment="节点监控项 [{itemid,key_,name,unit}]")
     triggers = Column(JSON, default=list,
-                      comment="健康触发器 [{triggerid,description,priority,itemids}]")
+                      comment="健康触发器 [{triggerid,description,priority,itemids,item_keys}]")
     pos_x = Column(Float, default=0, comment="画布坐标 X")
     pos_y = Column(Float, default=0, comment="画布坐标 Y")
+
+
+class BizIcon(Base):
+    """业务画布全局共享自定义图标库。"""
+    __tablename__ = "patrol_biz_icons"
+    __table_args__ = {"schema": "public", "comment": "业务画布自定义图标"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False, default="", comment="图标名称")
+    mime = Column(String(50), nullable=False, comment="图片 MIME")
+    size = Column(Integer, nullable=False, default=0, comment="图片字节数")
+    data = Column(LargeBinary, nullable=False, comment="图片二进制内容")
+    created_by = Column(String(100), nullable=False, default="", comment="上传人")
+    created_at = Column(DateTime, default=datetime.now, comment="上传时间")
 
 
 class BizEdge(Base):

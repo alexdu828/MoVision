@@ -647,10 +647,14 @@ class BizNodeIn(BaseModel):
     """整体保存的节点入参：id 缺省/负数 = 新建（负数为前端临时 id，后端映射真实 id）"""
     id: int | None = None
     name: str = Field(..., min_length=1, max_length=200)
+    target_type: str = Field(default="host", pattern="^(host|host_group)$")
     host_id: int | None = None
     host_name: str = ""
+    host_group_id: int | None = None
+    host_group_name: str = Field(default="", max_length=200)
+    icon: str = Field(default="", max_length=100)
     metrics: list[dict] = Field(default_factory=list)  # [{itemid,key_,name,unit}]
-    triggers: list[dict] = Field(default_factory=list)  # [{triggerid,description,priority,itemids}]
+    triggers: list[dict] = Field(default_factory=list)  # [{triggerid,description,priority,itemids,item_keys}]
     pos_x: float = 0.0
     pos_y: float = 0.0
 
@@ -703,6 +707,9 @@ class BizNodeStateOut(BaseModel):
     final: str = "unknown"
     blame_path: list[int] = Field(default_factory=list)
     score: float | None = None
+    group_host_count: int | None = None
+    group_abnormal_hosts: list[str] = Field(default_factory=list)
+    group_unknown_hosts: list[str] = Field(default_factory=list)
 
 
 class BizChainStatusOut(BaseModel):
@@ -718,13 +725,28 @@ class BizNodeOut(BaseModel):
     id: int
     chain_id: int
     name: str
+    target_type: str = "host"
     host_id: int | None = None
     host_name: str = ""
+    host_group_id: int | None = None
+    host_group_name: str = ""
+    icon: str = ""
     metrics: list[dict] = Field(default_factory=list)
     triggers: list[dict] = Field(default_factory=list)
     pos_x: float = 0.0
     pos_y: float = 0.0
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
+
+
+class BizIconOut(BaseModel):
+    """业务画布自定义图标元数据（不含二进制）"""
+    id: int
+    name: str = ""
+    mime: str
+    size: int = 0
+    created_by: str = ""
+    created_at: datetime | None = None
+    url: str = ""
 
 
 class BizEdgeOut(BaseModel):

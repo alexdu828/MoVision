@@ -7,20 +7,23 @@ host-items / host-triggers 端点、乐观锁 409、权限。
 """
 
 import asyncio
+from io import BytesIO
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
+from starlette.datastructures import Headers
 
 from app.database import Base
 from app.models.models import (
-    BizChain, BizNode, BizEdge, InspectionResult, InspectionTask,
+    BizChain, BizNode, BizEdge, BizIcon, InspectionResult, InspectionTask,
     InspectionTemplate, Severity, TaskStatus,
 )
 from app.routers import business as biz
 from app.schemas.schemas import BizChainCreate, BizChainSave
+from app.services.biz_group import trigger_signature_token
 
 
 @pytest.fixture()
@@ -34,7 +37,7 @@ def db():
         cur.close()
 
     Base.metadata.create_all(engine, tables=[
-        BizChain.__table__, BizNode.__table__, BizEdge.__table__,
+        BizChain.__table__, BizNode.__table__, BizEdge.__table__, BizIcon.__table__,
         InspectionTemplate.__table__, InspectionTask.__table__, InspectionResult.__table__,
     ])
     s = sessionmaker(bind=engine)()
@@ -652,13 +655,110 @@ def test_host_triggers_returns_selector_fields(db, monkeypatch):
     _patch_client(monkeypatch, client)
     out = _call(biz.host_triggers, 7, user=ADMIN, _r=ADMIN)
     assert out == [{"triggerid": "9001", "description": "CPU 过高", "priority": 4,
-                    "value": "0", "itemids": ["1001", "1002"]}]
+                    "value": "0", "itemids": ["1001", "1002"],
+                    "item_keys": [], "signature": '["CPU 过高",[]]'}]
     assert client.calls[0][0] == "trigger.get"
     assert client.calls[0][1]["hostids"] == [7]
     guard = __import__("inspect").signature(biz.host_triggers).parameters["_r"].default
     with pytest.raises(HTTPException) as ei:
         _call(guard.dependency, user=VIEWER)
     assert ei.value.status_code == 403
+
+
+def test_save_group_node_converts_trigger_signature(db):
+    c = _create_chain(db)
+    out = _save(db, c["id"], {
+        "nodes": [_node(
+            -1, "数据库集群", host_id=7, target_type="host_group",
+            host_group_id=3, host_group_name="数据库组", icon="preset:database",
+            triggers=[{**T_CPU, "item_keys": [" system.cpu.util ", "system.cpu.util"],
+                       "signature": "ignored"}],
+        )],
+        "edges": [], "root_node_ids": [-1],
+    })
+    node = out["nodes"][0]
+    assert node["target_type"] == "host_group"
+    assert node["host_group_id"] == 3 and node["host_group_name"] == "数据库组"
+    assert node["icon"] == "preset:database"
+    assert node["host_id"] == 7 and node["host_name"] == "host7"
+    trigger = node["triggers"][0]
+    assert trigger["itemids"] == []
+    assert trigger["item_keys"] == ["system.cpu.util"]
+    assert trigger["signature"] == trigger_signature_token("CPU 过高", ["system.cpu.util"])
+
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-2, "缺群组", target_type="host_group",
+                            triggers=[{**T_CPU, "item_keys": ["system.cpu.util"]}])],
+            "edges": [],
+        })
+    assert ei.value.status_code == 400 and "主机群组" in ei.value.detail
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-2, "缺基准主机", host_id=None, target_type="host_group",
+                            host_group_id=3,
+                            triggers=[{**T_CPU, "item_keys": ["system.cpu.util"]}])],
+            "edges": [],
+        })
+    assert ei.value.status_code == 400 and "基准主机" in ei.value.detail
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-2, "缺签名项", target_type="host_group",
+                            host_group_id=3, triggers=[dict(T_CPU)])],
+            "edges": [],
+        })
+    assert ei.value.status_code == 400 and "未关联监控项" in ei.value.detail
+
+
+def test_biz_icon_upload_list_image_delete_and_reference_guard(db):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    def upload(raw, name="", filename="icon.png", mime="image/png"):
+        return biz.upload_biz_icon(
+            file=UploadFile(filename=filename, file=BytesIO(raw),
+                            headers=Headers({"content-type": mime})),
+            name=name, db=db, user=ADMIN, _r=ADMIN,
+        )
+
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(upload(b"not-png"))
+    assert ei.value.status_code == 400
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(upload(png, mime="image/svg+xml"))
+    assert ei.value.status_code == 400
+
+    row = asyncio.run(upload(png, name="  数据库图标  "))
+    assert row["name"] == "数据库图标" and row["mime"] == "image/png"
+    assert row["size"] == len(png) and row["url"] == f"/api/v1/business/icons/{row['id']}/image"
+    listed = biz.list_biz_icons(db=db, user=VIEWER)
+    assert [x["id"] for x in listed] == [row["id"]]
+    assert "data" not in listed[0]
+
+    img = biz.get_biz_icon_image(row["id"], db=db)
+    assert img.body == png and img.media_type == "image/png"
+    assert img.headers["x-content-type-options"] == "nosniff"
+    assert "immutable" in img.headers["cache-control"]
+
+    c = _create_chain(db)
+    _save(db, c["id"], {
+        "nodes": [_node(-1, "图标节点", icon=f"custom:{row['id']}")],
+        "edges": [],
+    })
+    with pytest.raises(HTTPException) as ei:
+        biz.delete_biz_icon(row["id"], db=db, user=ADMIN, _r=ADMIN)
+    assert ei.value.status_code == 409
+
+    _save(db, c["id"], {"nodes": [], "edges": []})
+    assert biz.delete_biz_icon(row["id"], db=db, user=ADMIN, _r=ADMIN) == {"ok": True}
+    with pytest.raises(HTTPException) as ei:
+        biz.get_biz_icon_image(row["id"], db=db)
+    assert ei.value.status_code == 404
+    with pytest.raises(HTTPException) as ei:
+        _save(db, c["id"], {
+            "nodes": [_node(-1, "坏图标", icon="custom:9999")],
+            "edges": [],
+        })
+    assert ei.value.status_code == 400
 
 
 # ─── 权限 / 乐观锁 / 重复校验 ─────────────────────────────

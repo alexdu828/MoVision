@@ -18,6 +18,12 @@ from app.models.models import (
     BizChain, BizNode, InspectionResult, InspectionTask, Severity, TaskStatus,
 )
 from app.routers.auth import get_zabbix_client
+from app.services.biz_group import (
+    group_trigger_item_keys,
+    group_trigger_token,
+    group_worst,
+    is_group_node,
+)
 from app.services.biz_propagation import SEV_RANK
 from app.services.chain_state import fetch_live_trigger_signals
 from app.services.health_scorer import HealthScorer
@@ -50,10 +56,112 @@ async def _live_trigger_signals(client: ZabbixClient, nodes: list[BizNode]) -> d
         return {}
 
 
+async def _run_group_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
+                          task: InspectionTask, live_node: dict,
+                          host_cache: dict[int, dict]) -> list[InspectionResult]:
+    """群组节点执行：展开群组内每台主机，逐主机按 key_/触发器签名落检查结果。"""
+    if node.host_group_id is None:
+        return []
+    metrics = [m for m in (node.metrics or []) if isinstance(m, dict)]
+    triggers = [t for t in (node.triggers or []) if isinstance(t, dict)]
+    if not metrics and not triggers:
+        return []
+
+    hosts = await host_svc.get_hosts_by_group([int(node.host_group_id)])
+    if not hosts:
+        return []
+
+    keys: list[str] = []
+    for m in metrics:
+        key = str(m.get("key_") or "").strip()
+        if key and key not in keys:
+            keys.append(key)
+
+    tokens = [group_trigger_token(t) for t in triggers]
+    live_hosts = live_node.get("hosts") if isinstance(live_node, dict) else None
+    if not isinstance(live_hosts, dict):
+        live_hosts = {}
+
+    out: list[InspectionResult] = []
+    for host in hosts:
+        try:
+            host_id = int(host.get("hostid"))
+        except (TypeError, ValueError):
+            continue
+        host_name = str(host.get("name") or host.get("host") or host_id)
+        host_cache[host_id] = host
+        host_live = (live_hosts.get(str(host_id)) or {}).get("triggers") or {}
+        if not isinstance(host_live, dict):
+            host_live = {}
+
+        by_key: dict[str, dict] = {}
+        if keys:
+            try:
+                items = await item_svc.get_by_keys(host_id, keys)
+                by_key = {str(it.get("key_") or ""): it for it in (items or [])}
+            except Exception as e:
+                logger.warning(f"[biz] 群组节点 {node.name} 主机 {host_name}({host_id}) 监控项拉取失败: {e}")
+
+        covered_tokens: set[str] = set()
+        for m in metrics:
+            key = str(m.get("key_") or "").strip()
+            if not key:
+                continue
+            zitem = by_key.get(key) or {}
+            iid = str(zitem.get("itemid") or "").strip()
+            matching: list[str] = []
+            for t, token in zip(triggers, tokens):
+                if key in group_trigger_item_keys(t):
+                    matching.append(token)
+            if matching:
+                covered_tokens.update(matching)
+            if zitem:
+                sevs = [host_live.get(token, "unknown") for token in matching]
+                severity = group_worst(sevs) if matching else "unknown"
+            else:
+                severity = "unknown"
+            out.append(InspectionResult(
+                task_id=task.id,
+                node_id=node.id,
+                host_id=host_id,
+                host_name=host_name,
+                check_type="zabbix_item",
+                check_name=str(m.get("name") or key),
+                item_key=key,
+                item_id=int(iid) if iid.isdigit() else None,
+                current_value=zitem.get("lastvalue") or "N/A",
+                unit=str(zitem.get("units") or m.get("unit") or ""),
+                severity=Severity(severity),
+            ))
+
+        for t, token in zip(triggers, tokens):
+            if token in covered_tokens:
+                continue
+            severity = host_live.get(token, "unknown")
+            if severity not in SEV_RANK:
+                severity = "unknown"
+            out.append(InspectionResult(
+                task_id=task.id,
+                node_id=node.id,
+                host_id=host_id,
+                host_name=host_name,
+                check_type="zabbix_trigger",
+                check_name=str(t.get("description") or "未命名触发器"),
+                item_key="",
+                item_id=None,
+                current_value=_TRIGGER_STATUS_TEXT.get(severity, "未知"),
+                unit="",
+                severity=Severity(severity),
+            ))
+    return out
+
+
 async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
-                    task: InspectionTask, live_node: dict[str, str],
+                    task: InspectionTask, live_node: dict,
                     host_cache: dict[int, dict]) -> list[InspectionResult]:
     """统一节点执行：监控项明细 + 触发器健康状态判级。"""
+    if is_group_node(node):
+        return await _run_group_node(node, host_svc, item_svc, task, live_node, host_cache)
     if node.host_id is None:
         return []
     metrics = [m for m in (node.metrics or []) if isinstance(m, dict)]

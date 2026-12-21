@@ -220,7 +220,7 @@ class TriggerService:
         return await self._client.call("trigger.get", {
             "output": ["triggerid", "description", "priority", "value"],
             "hostids": [host_id],
-            "selectItems": ["itemid"],
+            "selectItems": ["itemid", "key_"],
             "sortfield": "priority",
             "sortorder": "DESC",
         })

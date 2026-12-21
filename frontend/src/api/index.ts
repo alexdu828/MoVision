@@ -3,7 +3,7 @@ import http from './http'
 import type {
   LoginRequest, LoginResponse, PatrolUser, Host, HostGroup, InspectionTemplate,
   ScheduleJob, InspectionTask, HealthScoreData, BizChainListItem, BizChainDetail,
-  BizChainSavePayload, BizChainStatusOut, BizHostItem, BizHostTrigger,
+  BizChainSavePayload, BizChainStatusOut, BizHostItem, BizHostTrigger, BizIcon,
   ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemGroup, ZabbixProblemAIResponse, ProblemSummaryItem,
   ProblemSummaryResponse, ProblemSummaryFollowupResponse, PatrolIssue,
   InspectionDetailOut,
@@ -225,4 +225,17 @@ export const bizAPI = {
 
   hostTriggers: (hostId: number) =>
     http.get<unknown, BizHostTrigger[]>('/business/host-triggers', { params: { host_id: hostId } }),
+
+  icons: () =>
+    http.get<unknown, BizIcon[]>('/business/icons'),
+
+  uploadIcon: (file: File, name = '') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (name) fd.append('name', name)
+    return http.post<unknown, BizIcon>('/business/icons', fd)
+  },
+
+  deleteIcon: (id: number) =>
+    http.delete<unknown, { ok: boolean }>(`/business/icons/${id}`),
 }

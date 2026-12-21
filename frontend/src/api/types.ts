@@ -223,12 +223,16 @@ export interface BizNodeMetric {
   unit?: string
 }
 
-/** 节点健康触发器（从主机触发器清单选择：triggerid + description + priority + itemids） */
+export type BizNodeTargetType = 'host' | 'host_group'
+
+/** 节点健康触发器（单主机按 triggerid/itemids；群组节点按 description+item_keys 签名） */
 export interface BizNodeTrigger {
   triggerid: string
   description: string
   priority: number
   itemids: string[]
+  item_keys?: string[]
+  signature?: string
 }
 
 /** 边监控项级关联：source 节点监控项 key → target 节点监控项 key */
@@ -253,6 +257,8 @@ export interface BizHostTrigger {
   priority: number
   value: string
   itemids: string[]
+  item_keys?: string[]
+  signature?: string
 }
 
 export interface BizNodeState {
@@ -260,19 +266,37 @@ export interface BizNodeState {
   final: BizSeverity
   blame_path: number[]
   score: number | null
+  group_host_count?: number | null
+  group_abnormal_hosts?: string[]
+  group_unknown_hosts?: string[]
 }
 
 export interface BizNode {
   id: number
   chain_id: number
   name: string
+  target_type: BizNodeTargetType
   host_id: number | null
   host_name: string
+  host_group_id: number | null
+  host_group_name: string
+  icon: string
   metrics: BizNodeMetric[]
   triggers: BizNodeTrigger[]
   pos_x: number
   pos_y: number
   state: BizNodeState
+}
+
+/** 业务画布全局共享自定义图标 */
+export interface BizIcon {
+  id: number
+  name: string
+  mime: string
+  size: number
+  created_by: string
+  created_at: string | null
+  url: string
 }
 
 /** 连接点边：节点上/右/下/左四向锚点 */
@@ -307,8 +331,12 @@ export interface BizChainDetail extends BizChainListItem {
 export interface BizNodeSave {
   id?: number
   name: string
+  target_type?: BizNodeTargetType
   host_id?: number | null
   host_name?: string
+  host_group_id?: number | null
+  host_group_name?: string
+  icon?: string
   metrics?: BizNodeMetric[]
   triggers?: BizNodeTrigger[]
   pos_x: number

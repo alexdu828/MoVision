@@ -1337,46 +1337,131 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         if r.node_id is not None:
             by_node.setdefault(r.node_id, []).append(r)
 
+    from app.services.biz_group import (
+        group_worst, is_group_node,
+    )
+
     signals = build_signals(nodes, live_signals=None, node_results_by_node=by_node)
     edge_dicts = [{"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
                    "item_links": e.item_links or []} for e in edges]
     status, states = compute_states(nodes, edge_dicts, signals, chain.root_node_ids or [])
 
-    # 影响面：绑定相同主机的其他业务链（同主机故障会波及这些链）
-    host_ids = {n.host_id for n in nodes if n.host_id is not None}
+    # 影响面：按群组展开实际主机后，绑定相同主机/相同群组的其他业务链
+    expanded_host_ids: set[int] = set()
+    expanded_host_names: dict[int, str] = {}
+    group_host_map: dict[int, dict[int, str]] = {}
+    group_ids: set[int] = set()
+    for n in nodes:
+        rs = by_node.get(n.id, [])
+        if is_group_node(n):
+            if n.host_group_id is not None:
+                group_ids.add(int(n.host_group_id))
+            gmap = group_host_map.setdefault(int(n.host_group_id), {}) if n.host_group_id is not None else {}
+            for r in rs:
+                if r.host_id is None:
+                    continue
+                expanded_host_ids.add(r.host_id)
+                expanded_host_names.setdefault(r.host_id, r.host_name or f"主机 #{r.host_id}")
+                gmap[r.host_id] = r.host_name or f"主机 #{r.host_id}"
+        elif n.host_id is not None:
+            expanded_host_ids.add(n.host_id)
+            expanded_host_names.setdefault(n.host_id, n.host_name or f"主机 #{n.host_id}")
+
     impact = []
-    if host_ids:
-        other_nodes = (db.query(BizNode)
-                       .filter(BizNode.host_id.in_(host_ids), BizNode.chain_id != chain.id)
-                       .all())
-        if other_nodes:
-            chain_names = {c.id: c.name for c in db.query(BizChain).filter(
-                BizChain.id.in_({n.chain_id for n in other_nodes})).all()}
-            agg: dict[int, dict] = {}
-            for n in other_nodes:
-                bucket = agg.setdefault(n.chain_id, {"host_ids": set(), "host_names": set()})
+    other_nodes = []
+    if expanded_host_ids:
+        other_nodes.extend(
+            db.query(BizNode)
+            .filter(BizNode.host_id.in_(expanded_host_ids), BizNode.chain_id != chain.id,
+                    (BizNode.target_type == "host") | (BizNode.target_type.is_(None)))
+            .all()
+        )
+    if group_ids:
+        other_nodes.extend(
+            db.query(BizNode)
+            .filter(BizNode.host_group_id.in_(group_ids), BizNode.chain_id != chain.id,
+                    BizNode.target_type == "host_group")
+            .all()
+        )
+    if other_nodes:
+        chain_names = {c.id: c.name for c in db.query(BizChain).filter(
+            BizChain.id.in_({n.chain_id for n in other_nodes})).all()}
+        agg: dict[int, dict] = {}
+        for n in other_nodes:
+            bucket = agg.setdefault(n.chain_id, {"host_ids": set(), "host_names": set()})
+            if is_group_node(n):
+                gmap = group_host_map.get(int(n.host_group_id), {}) if n.host_group_id is not None else {}
+                if gmap:
+                    bucket["host_ids"].update(gmap.keys())
+                    bucket["host_names"].update(gmap.values())
+                elif n.host_group_name:
+                    bucket["host_names"].add(n.host_group_name)
+            elif n.host_id is not None:
                 bucket["host_ids"].add(n.host_id)
-                if n.host_name:
-                    bucket["host_names"].add(n.host_name)
-            impact = [{
-                "chain_id": cid,
-                "chain_name": chain_names.get(cid, "已删除业务链"),
-                "host_ids": sorted(bucket["host_ids"]),
-                "host_names": sorted(bucket["host_names"]),
-            } for cid, bucket in agg.items()]
+                bucket["host_names"].add(n.host_name or expanded_host_names.get(n.host_id, ""))
+        impact = [{
+            "chain_id": cid,
+            "chain_name": chain_names.get(cid, "已删除业务链"),
+            "host_ids": sorted(bucket["host_ids"]),
+            "host_names": sorted(x for x in bucket["host_names"] if x),
+        } for cid, bucket in agg.items()]
 
     node_rows = []
+    host_details = []
+    group_results = []
     for n in nodes:
         st = states[n.id]
         rs = by_node.get(n.id, [])
         issues = sum(1 for r in rs if r.severity in
                      (Severity.WARNING, Severity.ERROR, Severity.CRITICAL))
+        is_group = is_group_node(n)
+        group_name = n.host_group_name or (f"主机群组 #{n.host_group_id}" if n.host_group_id else "主机群组")
+        host_display = group_name if is_group else (n.host_name or "")
+        host_count = st.group_host_count if is_group else (1 if n.host_id is not None else 0)
+        abnormal_hosts = list(st.group_abnormal_hosts or []) if is_group else []
+        unknown_hosts = list(st.group_unknown_hosts or []) if is_group else []
         node_rows.append({
             "node_id": n.id, "name": n.name,
+            "target_type": n.target_type or "host",
             "host_id": n.host_id, "host_name": n.host_name or "",
+            "host_group_id": n.host_group_id,
+            "host_group_name": n.host_group_name or "",
+            "host_display": host_display,
+            "host_count": host_count,
+            "abnormal_hosts": abnormal_hosts,
+            "unknown_hosts": unknown_hosts,
             "status": st.final, "base": st.base, "score": st.score,
             "checks": len(rs), "issues": issues, "blame_path": list(st.blame_path),
         })
+        if is_group:
+            by_host: dict[int, list] = {}
+            for r in rs:
+                if r.host_id is None:
+                    continue
+                by_host.setdefault(r.host_id, []).append(r)
+                group_results.append({
+                    "node_id": n.id, "node_name": n.name,
+                    "host_id": r.host_id, "host_name": r.host_name or f"主机 #{r.host_id}",
+                    "check_type": r.check_type,
+                    "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
+                    "value": f"{r.current_value}{r.unit or ''}",
+                    "threshold": format_result_threshold(
+                        r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
+                    "severity": _sev_str(r.severity),
+                })
+            for hid, host_rows in by_host.items():
+                hname = host_rows[0].host_name or f"主机 #{hid}"
+                hsev = group_worst([_sev_str(r.severity) for r in host_rows])
+                host_details.append({
+                    "node_id": n.id, "node_name": n.name,
+                    "host_id": hid, "host_name": hname,
+                    "status": hsev,
+                    "checks": len(host_rows),
+                    "issues": sum(1 for r in host_rows if r.severity in
+                                  (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)),
+                })
+    host_details.sort(key=lambda x: (x["node_id"], x["host_name"]))
+    group_results.sort(key=lambda x: (x["node_id"], x["host_name"], x["check_type"], x["check"]))
     top_issues = []
     bad = [r for r in results if r.severity in
            (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)]
@@ -1393,6 +1478,7 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
     return {
         "chain": chain, "task": task, "status": status, "states": states,
         "node_rows": node_rows, "impact": impact, "top_issues": top_issues,
+        "host_details": host_details, "group_results": group_results,
         "totals": {
             "node_count": len(nodes),
             "total_hosts": len({r.host_id for r in results}),
@@ -1463,9 +1549,22 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     rows_html = ""
     for r in data["node_rows"]:
         clr = _STATUS_COLOR.get(r["status"], rst.FAINT)
+        host_label = r.get("host_display") or r.get("host_name") or "—"
+        if r.get("target_type") == "host_group":
+            extra = []
+            if r.get("host_count") is not None:
+                extra.append(f'{r["host_count"]} 台主机')
+            abnormal = r.get("abnormal_hosts") or []
+            unknown_hosts = r.get("unknown_hosts") or []
+            if abnormal:
+                extra.append("异常：" + "、".join(abnormal))
+            if unknown_hosts:
+                extra.append("未知：" + "、".join(unknown_hosts))
+            if extra:
+                host_label = f"{host_label}（{'；'.join(extra)}）"
         rows_html += "<tr>" + (
             td(escape(r["name"]), bold=True)
-            + td(escape(r["host_name"] or "—"), color=rst.MUTED)
+            + td(escape(host_label), color=rst.MUTED)
             + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>',
                nowrap=True)
             + td(f'{r["score"] if r["score"] is not None else "—"}',
@@ -1534,6 +1633,39 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     pieces += rst.section("节点明细", rst.data_table(
         ["节点", "主机", "状态", "节点分", "检查项", "问题数"], rows_html))
     pieces += rst.section("根因路径", blame_body)
+
+    # 群组主机汇总（每台主机一行）
+    host_details_html = ""
+    for h in data.get("host_details") or []:
+        hclr = _STATUS_COLOR.get(h["status"], rst.FAINT)
+        host_details_html += "<tr>" + (
+            td(escape(h["node_name"]), bold=True)
+            + td(escape(h["host_name"]), color=rst.MUTED)
+            + td(f'<b style="color:{hclr}">{_STATUS_LABEL.get(h["status"], h["status"])}</b>', nowrap=True)
+            + td(str(h["checks"]), align="right", nowrap=True)
+            + td(str(h["issues"]), align="right",
+                 color=rst.DANGER if h["issues"] else rst.OK, nowrap=True)
+        ) + "</tr>"
+    if host_details_html:
+        pieces += rst.section("群组主机明细", rst.data_table(
+            ["节点", "主机", "状态", "检查项", "问题数"], host_details_html))
+
+    # 群组主机逐项巡检结果（每台主机展开）
+    group_results_html = ""
+    for r in data.get("group_results") or []:
+        sev_clr = rst.sev_color(r.get("severity", ""))
+        group_results_html += "<tr>" + (
+            td(escape(r["node_name"]), bold=True)
+            + td(escape(r["host_name"]))
+            + td(escape(r["check"]))
+            + td(escape(r["value"]), mono=True, color=rst.MUTED, nowrap=True)
+            + td(escape(str(r.get("threshold") or "—")), mono=True, color=rst.MUTED, nowrap=True)
+            + td(f'<b style="color:{sev_clr}">{escape(str(r.get("severity", "")).upper())}</b>', nowrap=True)
+        ) + "</tr>"
+    if group_results_html:
+        pieces += rst.section("群组主机巡检结果", rst.data_table(
+            ["节点", "主机", "检查项", "当前值", "阈值", "级别"], group_results_html))
+
     pieces += rst.section("影响面（共享主机的其他业务链）", rst.data_table(
         ["业务链", "共享主机"], impact_html))
     pieces += rst.section("异常明细（Top" + (f" {len(data['top_issues'])}" if data["top_issues"] else " 无") + "）",
@@ -1621,8 +1753,9 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         "chain": {
             "name": chain.name, "status": status.get("status"), "score": status.get("score"),
             "blame_path": status.get("blame_path"),
-            "nodes": [{k: r[k] for k in ("name", "status", "score",
-                                         "checks", "issues")} for r in data["node_rows"]],
+            "nodes": [{k: r.get(k) for k in (
+                "name", "status", "score", "checks", "issues", "target_type",
+                "host_group_name", "host_count", "abnormal_hosts")} for r in data["node_rows"]],
             "impact": [{"chain_name": c["chain_name"], "host_names": c["host_names"]}
                        for c in data["impact"]],
         },

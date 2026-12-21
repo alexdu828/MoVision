@@ -180,16 +180,25 @@
               <title>{{ nodeTooltip(n) }}</title>
               <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
                 :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
-              <circle cx="16" cy="21" r="4.5" :style="{ fill: sevColor(n.state.final) }" />
-              <text x="28" y="25" class="node-name">{{ nodeNameText(n) }}</text>
+              <circle :cx="n.icon ? 11 : 16" :cy="n.icon ? 12 : 21" :r="n.icon ? 3.5 : 4.5"
+                class="node-status-dot" :style="{ fill: sevColor(n.state.final) }" />
+              <g v-if="n.icon" class="node-icon" :transform="`translate(${NODE_ICON_X}, 10)`">
+                <template v-if="presetPathsFor(n.icon).length">
+                  <path v-for="(d, i) in presetPathsFor(n.icon)" :key="i" :d="d" />
+                </template>
+                <image v-else-if="n.icon.startsWith('custom:')" :href="customIconUrl(n.icon)"
+                  width="20" height="20" preserveAspectRatio="xMidYMid meet" />
+              </g>
+              <text :x="nodeTextX(n)" y="25" class="node-name">{{ nodeNameText(n) }}</text>
               <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
                 :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
-              <text x="28" y="46" class="node-sub">{{ nodeSub(n) }}</text>
+              <text :x="nodeTextX(n)" y="46" class="node-sub">{{ nodeSub(n) }}</text>
               <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
               <!-- 连线目标反馈：合法蓝框 / 非法红框 -->
               <rect v-if="isLinkTarget(n)" :width="NODE_W" :height="NODE_H" rx="0"
                 class="node-link-ring" :class="{ invalid: linkTarget && !linkTarget.valid }" />
               <!-- 连线手柄：四边各一个（12px 命中区 + 5px 可视圆点） -->
+              <text v-if="isGroupNode(n) && !rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-group-mark">组</text>
               <g v-for="sd in SIDES" :key="sd" class="link-handle-g"
                 @pointerdown.stop="startLink(n, sd, $event)">
                 <circle :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="12" class="link-handle-hit" />
@@ -302,17 +311,72 @@
           <el-form-item label="名称" required>
             <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
           </el-form-item>
-          <el-form-item label="主机" required>
-            <el-select v-model="selectedNode.host_id" filterable clearable placeholder="选择 Zabbix 主机" style="width:100%"
-              @change="(v: number | null) => onHostChange(selectedNode!, v)">
-              <el-option v-for="h in hosts" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+          <el-form-item label="目标类型">
+            <el-radio-group v-model="selectedNode.target_type" @change="onTargetTypeChange(selectedNode!)">
+              <el-radio-button value="host">单主机</el-radio-button>
+              <el-radio-button value="host_group">主机群组</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="selectedNode.target_type === 'host_group'" label="主机群组" required>
+            <el-select v-model="selectedNode.host_group_id" filterable clearable placeholder="选择 Zabbix 主机群组" style="width:100%"
+              @change="(v: number | null) => onGroupNodeGroupChange(selectedNode!, v)">
+              <el-option v-for="g in hostGroups" :key="g.groupid" :label="g.name" :value="Number(g.groupid)" />
             </el-select>
-            <div v-if="selectedNode.host_id == null" class="drawer-tip drawer-hint">先选择主机，再选择该主机的监控项与触发器</div>
+            <div v-if="selectedNode.host_group_id == null" class="drawer-tip drawer-hint">群组节点巡检时展开群组内每台主机</div>
+          </el-form-item>
+          <el-form-item v-if="selectedNode.target_type !== 'host_group'" label="群组筛选">
+            <el-select :model-value="nodeHostGroupFilter[selectedNode.id] || []" multiple filterable collapse-tags clearable
+              placeholder="按主机群组筛选主机（仅前端筛选）" style="width:100%"
+              @change="(v: string[]) => onNodeHostGroupFilterChange(selectedNode!, v)">
+              <el-option v-for="g in hostGroups" :key="g.groupid" :label="g.name" :value="String(g.groupid)" />
+            </el-select>
+            <div class="drawer-tip drawer-hint">仅用于筛选下方主机列表，不随节点保存</div>
+          </el-form-item>
+          <el-form-item :label="selectedNode.target_type === 'host_group' ? '基准主机' : '主机'" required>
+            <el-select v-model="selectedNode.host_id" filterable clearable
+              :placeholder="selectedNode.target_type === 'host_group'
+                ? (selectedNode.host_group_id == null ? '请先选择主机群组' : '选择基准主机')
+                : '选择 Zabbix 主机'"
+              :disabled="selectedNode.target_type === 'host_group' && selectedNode.host_group_id == null"
+              style="width:100%"
+              @change="(v: number | null) => onHostChange(selectedNode!, v)">
+              <el-option v-for="h in filteredHostsFor(selectedNode)" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
+            </el-select>
+            <div v-if="selectedNode.host_id == null" class="drawer-tip drawer-hint">
+              {{ selectedNode.target_type === 'host_group' ? '先选择基准主机，再配置监控项与触发器签名' : '先选择主机，再选择该主机的监控项与触发器' }}
+            </div>
+            <div v-else-if="selectedNode.target_type === 'host_group'" class="drawer-tip drawer-hint">基准主机仅用于选择监控项/触发器并生成跨主机匹配签名</div>
+          </el-form-item>
+          <el-form-item label="图标">
+            <div class="icon-picker">
+              <button type="button" class="icon-choice" :class="{ active: !selectedNode.icon }"
+                title="无图标" @click="setNodeIcon(selectedNode!, '')">无</button>
+              <button v-for="p in ICON_PRESETS" :key="p.key" type="button" class="icon-choice"
+                :class="{ active: selectedNode.icon === `preset:${p.key}` }" :title="p.label"
+                @click="setNodeIcon(selectedNode!, `preset:${p.key}`)">
+                <svg viewBox="0 0 24 24" width="20" height="20" class="icon-svg">
+                  <path v-for="(d, i) in p.paths" :key="i" :d="d" />
+                </svg>
+              </button>
+              <span v-for="ic in customIcons" :key="ic.id" class="icon-custom-wrap">
+                <button type="button" class="icon-choice" :class="{ active: selectedNode.icon === `custom:${ic.id}` }"
+                  :title="ic.name || '自定义图标'" @click="setNodeIcon(selectedNode!, `custom:${ic.id}`)">
+                  <img :src="ic.url" :alt="ic.name || '自定义图标'" />
+                </button>
+                <button type="button" class="icon-del" title="删除自定义图标" @click="removeCustomIcon(ic)">×</button>
+              </span>
+              <button type="button" class="icon-choice icon-upload" :disabled="iconUploading"
+                title="上传自定义图标" @click="triggerIconUpload">{{ iconUploading ? '…' : '+ 上传' }}</button>
+              <input ref="iconFileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+                class="icon-file-input" @change="onIconFileChange" />
+            </div>
+            <div class="drawer-tip drawer-hint">自定义图标全局共享，单张 ≤200KB，支持 PNG/JPG/GIF/WebP/SVG</div>
           </el-form-item>
           <el-form-item label="监控项">
             <el-select :model-value="selectedNode.metrics.map(m => m.key_)" multiple filterable
               :loading="hostItemsLoadingFor(selectedNode.host_id)" :disabled="selectedNode.host_id == null"
-              :placeholder="selectedNode.host_id == null ? '请先选择主机' : '从主机监控项多选作为指标'"
+              :placeholder="selectedNode.host_id == null ? '请先选择主机'
+                : (selectedNode.target_type === 'host_group' ? '从基准主机监控项多选（按 key 跨主机匹配）' : '从主机监控项多选作为指标')"
               style="width:100%" @change="(keys: string[]) => onMetricsChange(selectedNode!, keys)">
               <el-option v-for="it in hostItemOptions(selectedNode)" :key="it.key_" :label="it.name || '未命名监控项'" :value="it.key_">
                 <span>{{ it.name || '未命名监控项' }}</span>
@@ -326,11 +390,13 @@
             <div class="drawer-tip drawer-hint">已选 {{ selectedNode.metrics.length }} 项，用于节点指标与边级关联</div>
           </el-form-item>
           <el-form-item label="健康触发器">
-            <el-select :model-value="selectedNode.triggers.map(t => t.triggerid)" multiple filterable
+            <el-select :model-value="selectedTriggerKeys(selectedNode)" multiple filterable
               :loading="hostTriggersLoadingFor(selectedNode.host_id)" :disabled="selectedNode.host_id == null"
-              :placeholder="selectedNode.host_id == null ? '请先选择主机' : '选择触发器判定节点健康状态'"
+              :placeholder="selectedNode.host_id == null ? '请先选择主机'
+                : (selectedNode.target_type === 'host_group' ? '选择触发器（按名称+关联监控项 key 签名匹配）' : '选择触发器判定节点健康状态')"
               style="width:100%" @change="(ids: string[]) => onTriggersChange(selectedNode!, ids)">
-              <el-option v-for="t in hostTriggerOptions(selectedNode)" :key="t.triggerid" :label="t.description || '未命名触发器'" :value="t.triggerid">
+              <el-option v-for="t in hostTriggerOptions(selectedNode)" :key="triggerOptionKey(selectedNode, t)"
+                :label="t.description || '未命名触发器'" :value="triggerOptionKey(selectedNode, t)">
                 <span>{{ t.description || '未命名触发器' }}</span>
                 <span class="item-opt-meta">
                   <el-tag size="small" :type="priorityTagType(t.priority)">{{ priorityLabel(t.priority) }}</el-tag>
@@ -342,7 +408,11 @@
               <span>触发器清单加载失败</span>
               <el-button link type="primary" size="small" @click="retryHostTriggers(selectedNode!.host_id)">重试</el-button>
             </div>
-            <div class="drawer-tip drawer-hint">节点健康状态取所选触发器中的最严重状态；未选择时为未知</div>
+            <div class="drawer-tip drawer-hint">
+              {{ selectedNode.target_type === 'host_group'
+                ? '群组节点取组内所有主机、所有已选触发器的最严重状态；触发器按名称+关联监控项 key 匹配'
+                : '节点健康状态取所选触发器中的最严重状态；未选择时为未知' }}
+            </div>
           </el-form-item>
 
           <el-form-item v-if="nodes.length > 1" label="建立依赖">
@@ -359,8 +429,11 @@
               @change="(v: boolean) => toggleRoot(selectedNode!.id, v)" />
             <span class="drawer-tip">服务状态取根节点的最严重者</span>
           </el-form-item>
-          <el-form-item>
-            <el-button type="danger" plain size="small" @click="removeNode(selectedNode!)">删除节点</el-button>
+          <el-form-item label="操作">
+            <div class="align-actions">
+              <el-button size="small" @click="duplicateNode(selectedNode!)">复制节点</el-button>
+              <el-button type="danger" plain size="small" @click="removeNode(selectedNode!)">删除节点</el-button>
+            </div>
           </el-form-item>
         </el-form>
       </template>
@@ -500,11 +573,32 @@ import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI } from '@/api'
 import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
-  BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger, Host,
+  BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger,
+  BizIcon, BizNodeTargetType, Host, HostGroup,
 } from '@/api/types'
 
 const NODE_W = 160
 const NODE_H = 64
+const NODE_ICON_X = 10
+
+/** 内置预设图标（24x24 线性 SVG，节点存 preset:<key>） */
+const ICON_PRESETS: { key: string; label: string; paths: string[] }[] = [
+  { key: 'server', label: '服务器', paths: ['M4 5h16v6H4z', 'M4 13h16v6H4z', 'M8 8h.01', 'M8 16h.01'] },
+  { key: 'database', label: '数据库', paths: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'] },
+  { key: 'cache', label: '缓存', paths: ['M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z', 'M4 7.5l8 4.5 8-4.5', 'M12 12v9'] },
+  { key: 'web', label: 'Web', paths: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18', 'M12 3c2.5 2.5 4 5.6 4 9s-1.5 6.5-4 9c-2.5-2.5-4-5.6-4-9s1.5-6.5 4-9z'] },
+  { key: 'api', label: 'API', paths: ['M8 4L3 12l5 8', 'M16 4l5 8-5 8', 'M13.5 5l-3 14'] },
+  { key: 'queue', label: '队列', paths: ['M4 5h4v4H4z', 'M10 5h4v4h-4z', 'M16 5h4v4h-4z', 'M4 15h4v4H4z', 'M10 15h4v4h-4z', 'M16 15h4v4h-4z', 'M8 7h2', 'M14 7h2', 'M6 9v6', 'M12 9v6', 'M18 9v6'] },
+  { key: 'storage', label: '存储', paths: ['M3 6h18v5H3z', 'M3 13h18v5H3z', 'M6 8.5h.01', 'M6 15.5h.01', 'M12 8.5h5', 'M12 15.5h5'] },
+  { key: 'network', label: '网络', paths: ['M12 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M5 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M19 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M12 8v4', 'M12 12L6.5 16', 'M12 12l5.5 4'] },
+  { key: 'monitor', label: '监控', paths: ['M3 12h4l2-6 4 12 2-6h6'] },
+  { key: 'auth', label: '认证', paths: ['M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z', 'M9 12l2 2 4-4'] },
+  { key: 'worker', label: '任务', paths: ['M5 8h14v11H5z', 'M9 8V6a3 3 0 0 1 6 0v2', 'M9 12h6', 'M9 15h4'] },
+  { key: 'cloud', label: '云', paths: ['M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z'] },
+  { key: 'gateway', label: '网关', paths: ['M4 7h16v10H4z', 'M8 12h8', 'M12 9v6'] },
+  { key: 'alert', label: '告警', paths: ['M12 4l9 16H3L12 4z', 'M12 10v4', 'M12 17h.01'] },
+]
+const ICON_PRESET_MAP = new Map(ICON_PRESETS.map(p => [p.key, p]))
 const GRID = 20
 const MIN_SCALE = 0.25
 const MAX_SCALE = 2.5
@@ -673,22 +767,51 @@ let tempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const hosts = ref<Host[]>([])
+const hostGroups = ref<HostGroup[]>([])
+const customIcons = ref<BizIcon[]>([])
+const iconUploading = ref(false)
+const iconFileInput = ref<HTMLInputElement | null>(null)
+/** 单主机节点的前端群组筛选（仅本地 UI 状态，不落库） */
+const nodeHostGroupFilter = reactive<Record<number, string[]>>({})
 let refDataLoaded = false
 
 async function loadRefData() {
   if (refDataLoaded) return
   try {
-    hosts.value = (await hostAPI.getHosts()) || []
+    const [hostList, groupList] = await Promise.all([hostAPI.getHosts(), hostAPI.getGroups()])
+    hosts.value = Array.isArray(hostList) ? hostList : []
+    hostGroups.value = Array.isArray(groupList) ? groupList : []
     refDataLoaded = true
+  } catch { /* 拦截器已提示 */ }
+}
+
+async function loadCustomIcons() {
+  try {
+    const list = await bizAPI.icons()
+    customIcons.value = Array.isArray(list) ? list : []
   } catch { /* 拦截器已提示 */ }
 }
 
 function cloneNode(n: BizNode): BizNode {
   return {
     ...n,
+    target_type: n.target_type || 'host',
+    host_group_id: n.host_group_id ?? null,
+    host_group_name: n.host_group_name || '',
+    icon: n.icon || '',
     metrics: (n.metrics || []).map(m => ({ ...m })),
-    triggers: (n.triggers || []).map(t => ({ ...t, itemids: [...(t.itemids || [])] })),
-    state: { ...n.state, blame_path: [...(n.state.blame_path || [])] },
+    triggers: (n.triggers || []).map(t => ({
+      ...t,
+      itemids: [...(t.itemids || [])],
+      item_keys: t.item_keys ? [...t.item_keys] : undefined,
+    })),
+    state: {
+      ...(n.state || {}),
+      blame_path: [...((n.state || {}).blame_path || [])],
+      group_host_count: n.state?.group_host_count ?? null,
+      group_abnormal_hosts: [...(n.state?.group_abnormal_hosts || [])],
+      group_unknown_hosts: [...(n.state?.group_unknown_hosts || [])],
+    },
   }
 }
 
@@ -753,7 +876,7 @@ async function openCanvas(id: number, opts: { fromRoute?: boolean } = {}) {
     void router.push({ name: 'Business', params: { id: String(id) } })
   }
   try {
-    const [, d] = await Promise.all([loadRefData(), bizAPI.get(id)])
+    const [, , d] = await Promise.all([loadRefData(), loadCustomIcons(), bizAPI.get(id)])
     if (seq !== openSeq) return
     cloneCanvas(d)
     await nextTick()
@@ -1069,7 +1192,37 @@ const blameNodeName = computed(() => {
   return nodes.value.find(n => n.id === chainStatus.value.blame_node_id)?.name || ''
 })
 
+function isGroupNode(n: BizNode) {
+  return n.target_type === 'host_group'
+}
+
+function nodeTextX(n: BizNode) {
+  return n.icon ? NODE_ICON_X + 28 : 28
+}
+
+function presetPathsFor(icon: string) {
+  if (!icon.startsWith('preset:')) return []
+  return ICON_PRESET_MAP.get(icon.slice(7))?.paths || []
+}
+
+function customIconUrl(icon: string) {
+  if (!icon.startsWith('custom:')) return ''
+  const id = Number(icon.slice(7))
+  return customIcons.value.find(i => i.id === id)?.url || `/api/v1/business/icons/${id}/image`
+}
+
+function groupDisplayName(n: BizNode) {
+  if (n.host_group_name) return n.host_group_name
+  if (n.host_group_id == null) return '未选择主机群组'
+  return `主机群组 #${n.host_group_id}`
+}
+
 function nodeSubFull(n: BizNode) {
+  if (isGroupNode(n)) {
+    const count = n.state.group_host_count
+    const countTxt = count != null ? `${count} 台主机` : '主机数未知'
+    return `${groupDisplayName(n)} · ${countTxt} · ${(n.metrics || []).length} 项指标 · ${(n.triggers || []).length} 个触发器`
+  }
   if (n.host_id == null) return '未选择主机'
   const host = hosts.value.find(h => Number(h.hostid) === n.host_id)
   const hostName = n.host_name || host?.name || host?.host || '已选主机'
@@ -1077,14 +1230,14 @@ function nodeSubFull(n: BizNode) {
 }
 
 function nodeSub(n: BizNode) {
-  const reserve = rootIds.value.includes(n.id) ? 26 : 0
-  const px = NODE_W - 28 - 12 - reserve
+  const reserve = rootIds.value.includes(n.id) ? 26 : (isGroupNode(n) ? 18 : 0)
+  const px = NODE_W - nodeTextX(n) - 12 - reserve
   return fitWidth(nodeSubFull(n), Math.max(4, Math.floor(px / 6.2)))
 }
 
 function nodeNameText(n: BizNode) {
   const reserve = n.state.score != null ? 38 : 0
-  const px = NODE_W - 28 - 12 - reserve
+  const px = NODE_W - nodeTextX(n) - 12 - reserve
   return fitWidth(n.name, Math.max(4, Math.floor(px / 6.5)))
 }
 
@@ -1094,6 +1247,12 @@ function nodeStateLabel(n: BizNode) {
 }
 
 function nodeTooltip(n: BizNode) {
+  if (isGroupNode(n)) {
+    const abnormal = (n.state.group_abnormal_hosts || []).join('、') || '无'
+    const unknown = (n.state.group_unknown_hosts || []).join('、') || '无'
+    const count = n.state.group_host_count != null ? `${n.state.group_host_count} 台` : '未知'
+    return `${n.name}\n状态：${nodeStateLabel(n)}\n主机群组：${groupDisplayName(n)}\n主机数量：${count}\n异常主机：${abnormal}\n未知主机：${unknown}\n${(n.metrics || []).length} 项指标 · ${(n.triggers || []).length} 个触发器`
+  }
   return `${n.name}\n状态：${nodeStateLabel(n)}\n${nodeSubFull(n)}`
 }
 
@@ -1339,6 +1498,9 @@ function pasteClipboard(offset = 60) {
     n.chain_id = chainId.value!
     n.pos_x = src.pos_x + offset
     n.pos_y = src.pos_y + offset
+    if (nodeHostGroupFilter[src.id]?.length) {
+      nodeHostGroupFilter[n.id] = [...nodeHostGroupFilter[src.id]]
+    }
     return n
   })
   const newEdges: BizEdge[] = []
@@ -1369,15 +1531,143 @@ function pasteClipboard(offset = 60) {
   ensureSelectionVisible()
 }
 
+function filteredHostsFor(n: BizNode): Host[] {
+  if (isGroupNode(n)) {
+    if (n.host_group_id == null) return []
+    return hosts.value.filter(h =>
+      (h.groups || []).some(g => Number(g.groupid) === n.host_group_id)
+      || Number(h.hostid) === n.host_id)
+  }
+  const selected = nodeHostGroupFilter[n.id] || []
+  if (!selected.length) return hosts.value
+  const ids = new Set(selected.map(Number))
+  const out = hosts.value.filter(h => (h.groups || []).some(g => ids.has(Number(g.groupid))))
+  if (n.host_id != null) {
+    const current = hosts.value.find(h => Number(h.hostid) === n.host_id)
+    if (current && !out.includes(current)) out.unshift(current)
+  }
+  return out
+}
+
+function onNodeHostGroupFilterChange(n: BizNode, groupIds: string[]) {
+  nodeHostGroupFilter[n.id] = [...(groupIds || [])]
+  if (n.host_id != null && !filteredHostsFor(n).some(h => Number(h.hostid) === n.host_id)) {
+    onHostChange(n, null)
+  }
+}
+
+function onTargetTypeChange(n: BizNode) {
+  n.target_type = (n.target_type || 'host') as BizNodeTargetType
+  n.metrics = []
+  n.triggers = []
+  if (n.target_type === 'host_group') {
+    n.host_group_id = n.host_group_id ?? null
+    n.host_group_name = n.host_group_name || ''
+    if (n.host_group_id != null && n.host_id != null) {
+      const h = hosts.value.find(x => Number(x.hostid) === n.host_id)
+      if (!h || !(h.groups || []).some(g => Number(g.groupid) === n.host_group_id)) {
+        onHostChange(n, null)
+      }
+    }
+  } else {
+    n.host_group_id = null
+    n.host_group_name = ''
+  }
+  dirty.value = true
+}
+
+function onGroupNodeGroupChange(n: BizNode, groupId: number | null | undefined) {
+  const gid = groupId == null ? null : Number(groupId)
+  n.host_group_id = gid
+  const g = hostGroups.value.find(x => Number(x.groupid) === gid)
+  n.host_group_name = g?.name || ''
+  if (n.host_id != null) {
+    const h = hosts.value.find(x => Number(x.hostid) === n.host_id)
+    if (!h || gid == null || !(h.groups || []).some(x => Number(x.groupid) === gid)) {
+      onHostChange(n, null)
+    }
+  }
+  dirty.value = true
+}
+
 function onHostChange(n: BizNode, hostId: number | null | undefined) {
   const hid = hostId == null ? null : Number(hostId)
   const h = hosts.value.find(x => Number(x.hostid) === hid)
   n.host_id = hid
   n.host_name = h ? (h.name || h.host) : ''
-  n.metrics = []
-  n.triggers = []
+  // 切换主机只更新绑定目标，已配置的监控项/触发器/图标等其它参数全部保留
   dirty.value = true
   if (hid != null) loadHostCatalog(hid)
+}
+
+function setNodeIcon(n: BizNode, icon: string) {
+  n.icon = icon
+  dirty.value = true
+}
+
+function triggerIconUpload() {
+  iconFileInput.value?.click()
+}
+
+async function onIconFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !selectedNode.value) return
+  if (file.size > 200 * 1024) { ElMessage.warning('图标文件不能超过 200KB'); return }
+  const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']
+  if (!allowed.includes(file.type)) { ElMessage.warning('仅支持 PNG/JPG/GIF/WebP/SVG 图标'); return }
+  iconUploading.value = true
+  try {
+    const ic = await bizAPI.uploadIcon(file, file.name.replace(/\.[^.]+$/, ''))
+    if (!customIcons.value.some(x => x.id === ic.id)) customIcons.value.push(ic)
+    if (selectedNode.value) setNodeIcon(selectedNode.value, `custom:${ic.id}`)
+    ElMessage.success('图标已上传')
+  } catch { /* 拦截器已提示 */ } finally { iconUploading.value = false }
+}
+
+async function removeCustomIcon(ic: BizIcon) {
+  const ref = `custom:${ic.id}`
+  if (nodes.value.some(n => n.icon === ref)) {
+    ElMessage.warning('图标正在被节点使用，请先更换节点图标')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(`删除自定义图标「${ic.name || '未命名'}」？`, '删除图标', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch { return }
+  try {
+    await bizAPI.deleteIcon(ic.id)
+    customIcons.value = customIcons.value.filter(x => x.id !== ic.id)
+    ElMessage.success('图标已删除')
+  } catch { /* 拦截器已提示 */ }
+}
+
+function duplicateNode(n: BizNode) {
+  if (chainId.value == null) return
+  const copy = cloneNode(n)
+  copy.id = tempId--
+  copy.chain_id = chainId.value
+  let x = n.pos_x + 60
+  let y = n.pos_y + 60
+  if (spotOccupied(x, y)) {
+    const spot = findFreeSpot()
+    x = spot.x
+    y = spot.y
+  }
+  copy.pos_x = x
+  copy.pos_y = y
+  if (nodeHostGroupFilter[n.id]?.length) {
+    nodeHostGroupFilter[copy.id] = [...nodeHostGroupFilter[n.id]]
+  }
+  nodes.value.push(copy)
+  chainSelected.value = false
+  selectedEdges.value = []
+  selectedNodes.value = [copy.id]
+  dirty.value = true
+  commitHistory()
+  ensureSelectionVisible()
 }
 
 // ==================== 主机监控项 / 触发器清单 ====================
@@ -1441,13 +1731,47 @@ function hostItemOptions(n: BizNode): BizHostItem[] {
   return out
 }
 
+function triggerSignatureOf(t: { description?: string; item_keys?: string[]; signature?: string }) {
+  if (t.signature) return t.signature
+  const keys = Array.from(new Set((t.item_keys || []).map(k => String(k || '').trim()).filter(Boolean))).sort()
+  return JSON.stringify([String(t.description || '').trim(), keys])
+}
+
+function triggerOptionKey(n: BizNode, t: BizNodeTrigger) {
+  return isGroupNode(n) ? triggerSignatureOf(t) : t.triggerid
+}
+
+function selectedTriggerKeys(n: BizNode) {
+  return (n.triggers || []).map(t => triggerOptionKey(n, t))
+}
+
 function hostTriggerOptions(n: BizNode): (BizNodeTrigger & { value?: string })[] {
-  const out: (BizNodeTrigger & { value?: string })[] = hostTriggerList(n.host_id)
-    .map(t => ({ ...t, itemids: [...(t.itemids || [])] }))
+  const out: (BizNodeTrigger & { value?: string })[] = []
+  const seen = new Set<string>()
+  const add = (t: BizNodeTrigger & { value?: string }) => {
+    const key = triggerOptionKey(n, t)
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(t)
+  }
+  for (const t of hostTriggerList(n.host_id)) {
+    add({
+      triggerid: t.triggerid,
+      description: t.description,
+      priority: t.priority,
+      itemids: [...(t.itemids || [])],
+      item_keys: [...(t.item_keys || [])],
+      signature: triggerSignatureOf(t),
+      value: t.value,
+    })
+  }
   for (const t of n.triggers || []) {
-    if (!out.some(x => x.triggerid === t.triggerid)) {
-      out.push({ ...t, itemids: [...(t.itemids || [])] })
-    }
+    add({
+      ...t,
+      itemids: [...(t.itemids || [])],
+      item_keys: [...(t.item_keys || [])],
+      signature: triggerSignatureOf(t),
+    })
   }
   return out
 }
@@ -1469,16 +1793,32 @@ function onMetricsChange(n: BizNode, keys: string[]) {
 }
 
 function onTriggersChange(n: BizNode, ids: string[]) {
-  const list = hostTriggerList(n.host_id)
+  const group = isGroupNode(n)
+  const list = hostTriggerOptions(n)
   const picked: BizNodeTrigger[] = []
   for (const id of ids) {
-    const t = list.find(x => x.triggerid === id)
+    const t = list.find(x => triggerOptionKey(n, x) === id)
     if (t) {
-      picked.push({ triggerid: t.triggerid, description: t.description, priority: t.priority, itemids: [...(t.itemids || [])] })
+      picked.push(group
+        ? {
+            triggerid: t.triggerid, description: t.description, priority: t.priority,
+            itemids: [], item_keys: [...(t.item_keys || [])], signature: triggerSignatureOf(t),
+          }
+        : {
+            triggerid: t.triggerid, description: t.description, priority: t.priority,
+            itemids: [...(t.itemids || [])],
+          })
       continue
     }
-    const old = (n.triggers || []).find(x => x.triggerid === id)
-    if (old) picked.push({ ...old, itemids: [...(old.itemids || [])] })
+    const old = (n.triggers || []).find(x => triggerOptionKey(n, x) === id)
+    if (old) {
+      picked.push(group
+        ? {
+            ...old, itemids: [], item_keys: [...(old.item_keys || [])],
+            signature: triggerSignatureOf(old),
+          }
+        : { ...old, itemids: [...(old.itemids || [])] })
+    }
   }
   n.triggers = picked
   dirty.value = true
@@ -1558,9 +1898,14 @@ function addNode() {
   const spot = findFreeSpot()
   nodes.value.push({
     id, chain_id: chainId.value!, name: `节点 ${idx + 1}`,
-    host_id: null, host_name: '', metrics: [], triggers: [],
+    target_type: 'host', host_id: null, host_name: '',
+    host_group_id: null, host_group_name: '', icon: '',
+    metrics: [], triggers: [],
     pos_x: spot.x, pos_y: spot.y,
-    state: { base: 'unknown', final: 'unknown', blame_path: [], score: null },
+    state: {
+      base: 'unknown', final: 'unknown', blame_path: [], score: null,
+      group_host_count: null, group_abnormal_hosts: [], group_unknown_hosts: [],
+    },
   })
   dirty.value = true
   selectSingleNode(id)
@@ -2402,7 +2747,10 @@ async function save() {
   for (const n of nodes.value) {
     const label = n.name.trim() || '未命名节点'
     if (!n.name.trim()) { ElMessage.warning('节点名称不能为空'); return }
-    if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择主机`); return }
+    if (isGroupNode(n)) {
+      if (n.host_group_id == null) { ElMessage.warning(`节点「${label}」未选择主机群组`); return }
+      if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择基准主机`); return }
+    } else if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择主机`); return }
     if (!(n.metrics || []).length) { ElMessage.warning(`节点「${label}」未选择监控项`); return }
     if (!(n.triggers || []).length) { ElMessage.warning(`节点「${label}」未选择健康触发器`); return }
   }
@@ -2450,15 +2798,24 @@ async function save() {
     nodes: nodes.value.map(n => ({
       id: n.id,
       name: n.name,
+      target_type: n.target_type || 'host',
       host_id: n.host_id,
       host_name: n.host_name,
+      host_group_id: isGroupNode(n) ? n.host_group_id : null,
+      host_group_name: isGroupNode(n) ? (n.host_group_name || '') : '',
+      icon: n.icon || '',
       metrics: (n.metrics || []).map(m => ({
         itemid: m.itemid, key_: m.key_, name: m.name, unit: m.unit || '',
       })),
-      triggers: (n.triggers || []).map(t => ({
-        triggerid: t.triggerid, description: t.description, priority: t.priority,
-        itemids: [...(t.itemids || [])],
-      })),
+      triggers: (n.triggers || []).map(t => {
+        const base = {
+          triggerid: t.triggerid, description: t.description, priority: t.priority,
+          itemids: [...(t.itemids || [])],
+        }
+        return isGroupNode(n)
+          ? { ...base, item_keys: [...(t.item_keys || [])], signature: triggerSignatureOf(t) }
+          : base
+      }),
       pos_x: n.pos_x,
       pos_y: n.pos_y,
     })),
@@ -2497,7 +2854,15 @@ async function refreshStatus(silent = false) {
     chainStatus.value = { status: res.status, score: res.score, blame_node_id: res.blame_node_id, blame_path: res.blame_path }
     for (const n of nodes.value) {
       const st = res.nodes?.[n.id]
-      if (st) n.state = { ...st, blame_path: [...(st.blame_path || [])] }
+      if (st) {
+        n.state = {
+          ...st,
+          blame_path: [...(st.blame_path || [])],
+          group_host_count: st.group_host_count ?? null,
+          group_abnormal_hosts: [...(st.group_abnormal_hosts || [])],
+          group_unknown_hosts: [...(st.group_unknown_hosts || [])],
+        }
+      }
     }
     statusError.value = ''
   } catch (err) {
@@ -2703,6 +3068,10 @@ onBeforeUnmount(() => {
 .biz-edge-group:focus { outline: none; }
 .biz-edge-group:focus-visible .edge-hover { opacity: 0.35; }
 .biz-edge-group:focus-visible .biz-edge { stroke-width: 2.4; }
+.node-icon { fill: none; stroke: var(--c-text-sub); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.node-icon image { stroke: none; }
+.node-status-dot { stroke: var(--c-card); stroke-width: 1.5; }
+.node-group-mark { font-size: 11px; font-weight: 600; fill: var(--c-blue-deep); }
 .node-name { font-size: 13px; font-weight: 600; fill: var(--c-text); }
 .node-sub { font-size: 12px; fill: var(--c-text-muted); }
 .node-score { font-size: 12px; font-weight: 600; }
@@ -2759,6 +3128,25 @@ onBeforeUnmount(() => {
 .drawer-tip { font-size: 12px; color: var(--c-text-muted); margin-left: 8px; }
 .drawer-status { font-size: 12px; color: var(--c-text-sub); }
 .drawer-hint { width: 100%; margin: 4px 0 0; line-height: 1.4; }
+.icon-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; }
+.icon-choice {
+  width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--c-border); background: var(--c-card); color: var(--c-text-sub);
+  font-size: 12px; cursor: pointer; border-radius: 0;
+}
+.icon-choice:hover { border-color: var(--c-blue); color: var(--c-blue-deep); }
+.icon-choice.active { border-color: var(--c-blue); background: var(--c-blue-soft); color: var(--c-blue-deep); }
+.icon-choice img { width: 20px; height: 20px; object-fit: contain; display: block; }
+.icon-svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon-upload { width: auto; padding: 0 10px; white-space: nowrap; }
+.icon-custom-wrap { position: relative; display: inline-flex; }
+.icon-del {
+  position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; padding: 0;
+  border: 1px solid var(--c-border); border-radius: 50%; background: var(--c-card); color: var(--c-text-muted);
+  font-size: 11px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.icon-del:hover { color: var(--c-danger); border-color: var(--c-danger); }
+.icon-file-input { display: none; }
 .drawer-error { width: 100%; margin-top: 4px; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--c-danger); }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .multi-summary { margin-bottom: 14px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); }

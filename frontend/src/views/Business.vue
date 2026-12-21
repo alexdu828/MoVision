@@ -343,7 +343,11 @@
               <el-option v-for="h in filteredHostsFor(selectedNode)" :key="h.hostid" :label="h.name || h.host" :value="Number(h.hostid)" />
             </el-select>
             <div v-if="selectedNode.host_id == null" class="drawer-tip drawer-hint">
-              {{ selectedNode.target_type === 'host_group' ? '先选择基准主机，再配置监控项与触发器签名' : '先选择主机，再选择该主机的监控项与触发器' }}
+              {{ selectedNode.target_type === 'host_group'
+                ? (selectedNode.host_group_id == null
+                  ? '选择主机群组后自动带出组内第一台主机作为基准主机'
+                  : '该主机群组暂无可选主机，无法配置监控项与触发器')
+                : '先选择主机，再选择该主机的监控项与触发器' }}
             </div>
             <div v-else-if="selectedNode.target_type === 'host_group'" class="drawer-tip drawer-hint">基准主机仅用于选择监控项/触发器并生成跨主机匹配签名</div>
           </el-form-item>
@@ -1586,6 +1590,10 @@ function onGroupNodeGroupChange(n: BizNode, groupId: number | null | undefined) 
     if (!h || gid == null || !(h.groups || []).some(x => Number(x.groupid) === gid)) {
       onHostChange(n, null)
     }
+  }
+  if (gid != null && n.host_id == null) {
+    const first = filteredHostsFor(n)[0]
+    if (first) onHostChange(n, Number(first.hostid))
   }
   dirty.value = true
 }

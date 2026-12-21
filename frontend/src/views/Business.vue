@@ -366,7 +366,9 @@
           <span class="toolbar-sep"></span>
           <el-popover placement="bottom-end" :width="360" trigger="click">
             <template #reference>
-              <button type="button" title="画布操作说明" aria-label="画布操作说明">操作说明</button>
+              <button type="button" class="help-btn" title="画布操作说明" aria-label="画布操作说明">
+                <el-icon><QuestionFilled /></el-icon>
+              </button>
             </template>
             <div style="font-size:12px; line-height:1.65; color:var(--c-text);">
               <p style="margin:0 0 6px"><b>布局与依赖</b>：拖节点调整布局，拖四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边配置端点、线型和样式。</p>
@@ -827,7 +829,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
+import { Plus, EditPen, MoreFilled, QuestionFilled } from '@element-plus/icons-vue'
 import { bizAPI } from '@/api/business'
 import { hostAPI } from '@/api/hosts'
 import type {
@@ -3752,6 +3754,10 @@ onBeforeUnmount(() => {
 .canvas-toolbar button.active { color: var(--c-blue); background: var(--c-blue-soft); border-color: var(--c-border); }
 .canvas-toolbar button:disabled { opacity: .42; cursor: not-allowed; }
 .canvas-toolbar button:disabled:hover { background: transparent; border-color: transparent; }
+.canvas-toolbar button.help-btn {
+  width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px; color: var(--c-text-sub);
+}
 .toolbar-sep { width: 1px; height: 16px; background: var(--c-border); margin: 0 2px; flex: none; }
 .canvas-wrap.has-drawer .canvas-toolbar { right: auto; left: 10px; max-width: calc(100% - 440px); }
 .canvas-wrap.has-drawer .canvas-minimap { right: auto; left: 10px; bottom: 64px; }

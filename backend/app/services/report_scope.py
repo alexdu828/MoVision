@@ -1,8 +1,8 @@
 """报告与聚合查询的统一任务过滤口径。
 
 - 设备聚合（全局综合报告、模板组计划报告、分类分析、健康度、近期问题、容量预测）：
-  仅 ``scope="device"``、completed、排除模板测试。
-- 业务链报告：仅 ``scope="business"`` + 指定链、completed、排除模板测试。
+  仅 ``scope="device"``、completed、排除巡检预览。
+- 业务链报告：仅 ``scope="business"`` + 指定链、completed、排除巡检预览。
 """
 
 from app.models.models import InspectionTask, TaskStatus

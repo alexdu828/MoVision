@@ -50,7 +50,9 @@ def _run(coro):
 
 
 def _mk_task(db, *, scope="device", score=90, finished=None, template_id=1,
-             template_name="设备模板", trigger_type="manual"):
+             template_name="设备模板", trigger_type="manual",
+             healthy_count=1, warning_count=0, error_count=0, critical_count=0,
+             total_checks=1, total_hosts=1):
     finished = finished or datetime.now()
     t = InspectionTask(
         scope=scope,
@@ -61,12 +63,12 @@ def _mk_task(db, *, scope="device", score=90, finished=None, template_id=1,
         started_at=finished - timedelta(minutes=1),
         finished_at=finished,
         overall_score=score,
-        total_hosts=1,
-        total_checks=1,
-        warning_count=0,
-        error_count=0,
-        critical_count=0,
-        healthy_count=1,
+        total_hosts=total_hosts,
+        total_checks=total_checks,
+        warning_count=warning_count,
+        error_count=error_count,
+        critical_count=critical_count,
+        healthy_count=healthy_count,
     )
     db.add(t)
     db.commit()
@@ -81,7 +83,73 @@ def test_health_score_excludes_business_tasks(db):
     res = _run(get_health_score(days=7, db=db, user=SimpleNamespace()))
     assert res["latest_task_id"] == dev.id
     assert res["overall_score"] == 88.0
+    assert res["template_count"] == 1
+    assert res["total_hosts"] == 1
     assert [r["id"] for r in res["trend"]] == [dev.id]
+
+
+def test_health_score_aggregates_latest_per_template(db):
+    now = datetime.now()
+    old_t1 = _mk_task(
+        db, score=60, finished=now - timedelta(hours=4), template_id=1,
+        template_name="模板A", healthy_count=1, total_checks=5, total_hosts=2,
+    )
+    latest_t1 = _mk_task(
+        db, score=90, finished=now - timedelta(hours=1), template_id=1,
+        template_name="模板A", healthy_count=8, warning_count=1,
+        total_checks=10, total_hosts=2,
+    )
+    old_t2 = _mk_task(
+        db, score=50, finished=now - timedelta(hours=3), template_id=2,
+        template_name="模板B", healthy_count=3, total_checks=5, total_hosts=2,
+    )
+    latest_t2 = _mk_task(
+        db, score=70, finished=now - timedelta(hours=2), template_id=2,
+        template_name="模板B", healthy_count=6, warning_count=1,
+        error_count=1, critical_count=1, total_checks=10, total_hosts=2,
+    )
+    _mk_task(
+        db, score=10, finished=now, template_id=1, template_name="巡检预览",
+        trigger_type="test",
+    )
+    _mk_task(
+        db, scope="business", score=10, finished=now, template_id=None,
+        template_name="核心业务链",
+    )
+    db.add_all([
+        InspectionResult(
+            task_id=latest_t1.id, host_id=1, host_name="h1",
+            check_type="cpu_usage", check_name="CPU", severity=Severity.HEALTHY,
+        ),
+        InspectionResult(
+            task_id=latest_t1.id, host_id=2, host_name="h2",
+            check_type="cpu_usage", check_name="CPU", severity=Severity.HEALTHY,
+        ),
+        InspectionResult(
+            task_id=latest_t2.id, host_id=2, host_name="h2",
+            check_type="cpu_usage", check_name="CPU", severity=Severity.HEALTHY,
+        ),
+        InspectionResult(
+            task_id=latest_t2.id, host_id=3, host_name="h3",
+            check_type="cpu_usage", check_name="CPU", severity=Severity.HEALTHY,
+        ),
+    ])
+    db.commit()
+
+    res = _run(get_health_score(days=7, db=db, user=SimpleNamespace()))
+    assert res["template_count"] == 2
+    assert res["overall_score"] == 80.0  # (90 + 70) / 2，各模板最新任务等权平均
+    assert res["healthy_count"] == 14
+    assert res["warning_count"] == 2
+    assert res["error_count"] == 1
+    assert res["critical_count"] == 1
+    assert res["total_checks"] == 20
+    assert res["total_hosts"] == 3  # host 2 跨模板去重
+    assert res["latest_task_id"] == latest_t1.id
+    assert res["latest_time"] == latest_t1.finished_at
+    assert [r["id"] for r in res["trend"]] == [
+        old_t1.id, old_t2.id, latest_t2.id, latest_t1.id,
+    ]
 
 
 def test_recent_issues_excludes_business_tasks(db):

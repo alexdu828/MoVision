@@ -14,7 +14,7 @@ class Settings(BaseSettings):
 
     # 应用基础配置
     APP_NAME: str = "Zabbix 智能巡检系统"
-    APP_VERSION: str = "1.9.2"
+    APP_VERSION: str = "1.11.4"
     DEBUG: bool = False
 
     # 应用时区（IANA 名称；PATROL_APP_TIMEZONE 可覆盖）——调度与业务日期的唯一来源。

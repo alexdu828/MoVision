@@ -11,13 +11,18 @@
   - 直角 0 圆角（含标签/胶囊），无阴影无渐变，hairline 边框 #e0e0e0
 
 邮件客户端兼容约束（本模块只产出安全结构）：
-  - 布局用 <table>，宽度固定 720px、容器内容用 %；禁用 flex/grid 依赖
+  - 布局用 <table>，邮件安全基线宽度 720px、桌面网页增强至 880px；
+    容器内容用 %；禁用 flex/grid 依赖
   - 关键色直接内联（background/color/border），不使用 CSS 变量
   - 直角/hairline 不依赖圆角渲染，Outlook 等客户端表现一致
   - 字体栈：IBM Plex Sans 优先 + 中文字体回退，数字/等宽用 IBM Plex Mono 栈
 """
 
 from html import escape
+
+from app.services.product_info import (
+    PRODUCT_DESCRIPTION, get_product_name, get_product_version,
+)
 
 # ─── 品牌与语义色（Carbon token；email 常量，勿用 CSS 变量） ───
 BRAND = "#0f62fe"        # Blue 60 — 唯一品牌/交互色
@@ -57,11 +62,12 @@ PERIOD_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
 
 
 def email_head(title: str) -> str:
-    """邮件报告 <head>：基础文档声明 + 渐进增强的窄屏样式。
+    """邮件报告 <head>：基础文档声明 + 渐进增强的桌面/窄屏/打印样式。
 
     邮件客户端兼容约束不变：关键布局与颜色仍全部内联在 table 中；
-    ``<style>`` 只做网页/移动客户端的窄屏增强（KPI 两列、数据表局部横滚），
-    被客户端忽略时自动退化为桌面内联布局，不依赖 flex/grid。
+    ``<style>`` 只做网页、移动客户端和打印的渐进增强（桌面宽度 880px、
+    移动端 KPI 两列、数据表局部横滚、打印表头重复），被客户端忽略时
+    自动退化为 720px 内联布局，不依赖 flex/grid。
     """
     return (
         '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n'
@@ -76,7 +82,11 @@ def email_head(title: str) -> str:
         '.rpt-sec-body .ai-table{border-collapse:collapse;font-size:12px;min-width:520px;}\n'
         '.rpt-sec-body .ai-table th,.rpt-sec-body .ai-table td{'
         'border:1px solid #e0e0e0;padding:6px 8px;text-align:left;}\n'
-        '@media screen and (max-width:680px){\n'
+        '@media screen and (min-width:960px){\n'
+        '  .rpt-shell{max-width:880px !important;}\n'
+        '  .rpt-pad{padding-left:32px !important;padding-right:32px !important;}\n'
+        '}\n'
+        '@media screen and (max-width:720px){\n'
         '  .rpt-page{padding:8px 4px !important;}\n'
         '  .rpt-shell{table-layout:fixed !important;}\n'
         '  .rpt-pad{padding-left:12px !important;padding-right:12px !important;}\n'
@@ -95,6 +105,16 @@ def email_head(title: str) -> str:
         'border-bottom:1px solid #e0e0e0 !important;vertical-align:top !important;}\n'
         '  .rpt-cards td:nth-child(odd){border-right:1px solid #e0e0e0 !important;}\n'
         '  .rpt-cards td:nth-child(odd):last-child{border-right:0 !important;}\n'
+        '}\n'
+        '@page{size:A4;margin:10mm 12mm;}\n'
+        '@media print{\n'
+        '  body{background:#ffffff !important;-webkit-print-color-adjust:exact;'
+        'print-color-adjust:exact;}\n'
+        '  .rpt-page{padding:0 !important;background:#ffffff !important;}\n'
+        '  .rpt-shell{max-width:100% !important;border:0 !important;}\n'
+        '  .rpt-table-wrap,.rpt-sec-body .md-table-wrap{overflow:visible !important;}\n'
+        '  .rpt-data thead{display:table-header-group;}\n'
+        '  .rpt-data tr{break-inside:avoid;}\n'
         '}\n'
         '</style>\n</head>\n'
     )
@@ -137,12 +157,15 @@ def sev_color(sev: str) -> str:
 # ─── 结构片断（全部 table 布局 + 内联样式） ───
 
 def brand_bar(title: str, meta_lines: str) -> str:
-    """顶部品牌条：Carbon 深色 masthead（纯色 #161616 无渐变；品牌方块 + 标题 + meta）。"""
+    """顶部品牌条：Carbon 深色 masthead（纯色 #161616 无渐变；品牌方块 + 标题 + meta）。
+
+    标题与 meta 上下排布，避免长统计周期/口径说明在窄容器中挤压标题。
+    """
     t = escape(title)
     m = escape(meta_lines)
     return (
         '<tr>'
-        '<td class="rpt-pad" style="background-color:#161616;padding:14px 24px;">'
+        '<td class="rpt-pad" style="background-color:#161616;padding:16px 24px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         '<td width="12" valign="middle">'
@@ -151,12 +174,11 @@ def brand_bar(title: str, meta_lines: str) -> str:
         'line-height:12px;height:12px;padding:0;">&nbsp;</td></tr>'
         '</table>'
         '</td>'
-        '<td valign="middle" style="padding-left:10px;">'
-        f'<div style="font-size:14px;font-weight:600;color:#FFFFFF;letter-spacing:0.16px;'
-        f'line-height:1.4;">{t}</div>'
-        '</td>'
-        '<td valign="middle" align="right" style="padding-left:12px;">'
-        f'<div style="font-size:12px;color:#c6c6c6;letter-spacing:0.32px;line-height:1.4;">{m}</div>'
+        '<td valign="middle" style="padding-left:12px;">'
+        f'<div style="font-size:18px;font-weight:600;color:#FFFFFF;letter-spacing:0.16px;'
+        f'line-height:1.35;">{t}</div>'
+        f'<div style="font-size:12px;color:#c6c6c6;letter-spacing:0.16px;'
+        f'line-height:1.6;margin-top:4px;">{m}</div>'
         '</td>'
         '</tr>'
         '</table>'
@@ -173,12 +195,13 @@ def brand_header(title: str, meta_lines: str) -> str:
 def body_open(width: int = 720) -> str:
     """邮件正文外壳开头（Gray 10 页面底色 + 居中白色直角容器，宽度可调默认 720）。
 
-    ``rpt-page`` / ``rpt-shell`` 是窄屏媒体的渐进增强钩子；桌面与邮件客户端
-    仍按内联 table 样式渲染。
+    ``rpt-page`` / ``rpt-shell`` 是桌面与窄屏媒体的渐进增强钩子；桌面网页
+    在 ``email_head`` 的 960px+ 媒体查询中扩展到 880px，邮件客户端忽略该规则
+    时仍按内联 720px 渲染。
     """
     return (
         f'<body style="margin:0;padding:0;background:#f4f4f4;font-family:{FONT};'
-        f'font-size:14px;line-height:20px;color:{TEXT};">'
+        f'font-size:14px;line-height:22px;color:{TEXT};">'
         '<table class="rpt-page" width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="background:#f4f4f4;padding:16px 8px;">'
         '<tr><td align="center">'
@@ -188,14 +211,33 @@ def body_open(width: int = 720) -> str:
     )
 
 
-def body_close(footer_note: str = "") -> str:
-    """白色主体结束 + 页脚（Gray 10 底 + Gray 70 小字）。"""
+def body_close(footer_note: str = "", *, system_title: str = "") -> str:
+    """白色主体结束 + 页脚（Gray 10 底：产品名称/版本/说明 + 报告上下文说明）。"""
+    product_name = escape(
+        system_title.strip() if system_title and system_title.strip()
+        else get_product_name()
+    )
+    version = escape(get_product_version())
+    description = escape(PRODUCT_DESCRIPTION)
+    note = footer_note or "本报告由 Zabbix 智能巡检平台自动生成。"
     f = (
         '<tr><td class="rpt-pad" style="padding:14px 24px;background:#f4f4f4;border-top:1px solid #e0e0e0;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
-        '<td style="font-size:12px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
-        f'{footer_note or "本报告由 Zabbix 智能巡检平台自动生成。"}'
+        '<td style="font-size:12px;color:#161616;line-height:1.6;letter-spacing:0.32px;font-weight:600;">'
+        f'{product_name}'
+        f'<span style="margin-left:8px;font-family:{MONO};font-size:10px;'
+        f'font-weight:400;color:#525252;letter-spacing:0.32px;">v{version}</span>'
+        '</td>'
+        '</tr>'
+        '<tr>'
+        '<td style="padding-top:4px;font-size:11px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
+        f'{description}'
+        '</td>'
+        '</tr>'
+        '<tr>'
+        '<td style="padding-top:6px;font-size:11px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
+        f'{note}'
         '</td>'
         '</tr>'
         '</table>'
@@ -208,15 +250,24 @@ def body_close(footer_note: str = "") -> str:
     return f
 
 
-def section(title: str, body_html: str, top: int = 6) -> str:
-    """分区标题 + 内容，Carbon 标题样式（2px Blue 60 左竖条 + 16px/600 标题）。"""
+def section(title: str, body_html: str, top: int = 6, note: str = "") -> str:
+    """分区标题 + 内容，Carbon 标题样式（2px Blue 60 左竖条 + 16px/600 标题）。
+
+    ``note`` 为层级更低的 12px 说明文字，避免长口径说明混进 16px 粗体标题。
+    """
+    note_html = (
+        f'<div style="font-size:12px;font-weight:400;color:#525252;'
+        f'letter-spacing:0.16px;line-height:1.5;margin-top:3px;">{escape(note)}</div>'
+        if note else ''
+    )
     return (
-        '<tr><td class="rpt-pad" style="padding:0 24px;">'
+        '<tr><td class="rpt-pad" style="padding:0 24px 16px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         f'<td width="2" bgcolor="#0f62fe" style="background:#0f62fe;">&nbsp;</td>'
-        f'<td style="padding-left:12px;font-size:16px;font-weight:600;color:#161616;'
-        f'letter-spacing:0;line-height:1.4;padding-top:{top}px;">{title}</td>'
+        f'<td style="padding-left:12px;padding-top:{top}px;">'
+        f'<div style="font-size:16px;font-weight:600;color:#161616;letter-spacing:0;'
+        f'line-height:1.4;">{title}</div>{note_html}</td>'
         '</tr>'
         '</table>'
         '<div class="rpt-sec-body" style="margin-top:12px;font-size:14px;color:#161616;line-height:1.6;'
@@ -232,18 +283,19 @@ def kpi_row(items) -> str:
     cells = ""
     unit = 100 // max(1, len(items))
     n = len(items)
+    num_size = 26 if n > 6 else 28
     for idx, (name, value, color) in enumerate(items):
         sep = 'border-right:1px solid #e0e0e0;' if idx < n - 1 else ''
         cells += (
-            f'<td width="{unit}%" valign="top" style="{sep}padding:16px 10px;">'
+            f'<td width="{unit}%" valign="top" style="{sep}padding:14px 10px;">'
             f'<div style="font-size:12px;color:#525252;letter-spacing:0.32px;'
             f'white-space:nowrap;">{escape(str(name))}</div>'
-            f'<div style="font-family:{MONO};font-size:28px;font-weight:400;color:{color};'
+            f'<div style="font-family:{MONO};font-size:{num_size}px;font-weight:400;color:{color};'
             f'margin-top:6px;line-height:1.2;letter-spacing:0;white-space:nowrap;">{value}</div>'
             '</td>'
         )
     return (
-        '<tr><td class="rpt-pad" style="padding:14px 24px 0;">'
+        '<tr><td class="rpt-pad" style="padding:14px 24px 16px;">'
         '<table class="rpt-kpi" width="100%" cellpadding="0" cellspacing="0" border="0" '
         'style="border-collapse:collapse;'
         'border:1px solid #e0e0e0;background:#ffffff;">'
@@ -252,29 +304,47 @@ def kpi_row(items) -> str:
 
 
 def data_table(headers, rows_html: str, align_last_left: bool = False) -> str:
-    """数据表骨架：Carbon DataTable（Gray 20 表头 + hairline 分隔，直角）。"""
+    """数据表骨架：Carbon DataTable（Gray 20 表头 + hairline 分隔，直角）。
+
+    ``headers`` 元素可为字符串或 ``(主标题, 副标题)`` 二元组；副标题以 11px
+    次要文字显示在表头第二行，避免长表头在窄列中硬换行。
+    """
     head_cells = ""
-    for i, h in enumerate(headers):
+    for h in headers:
+        if isinstance(h, (tuple, list)) and len(h) == 2:
+            main, sub = h
+            sub_html = (
+                f'<div style="display:block;font-size:11px;font-weight:400;color:#525252;'
+                f'line-height:1.4;margin-top:1px;">{escape(str(sub))}</div>'
+                if sub else ''
+            )
+            content = f'{escape(str(main))}{sub_html}'
+            title_text = f"{main} {sub}".strip()
+        else:
+            content = escape(str(h))
+            title_text = str(h)
         head_cells += (
-            '<td style="padding:12px 8px;font-size:14px;font-weight:600;color:#161616;'
-            'letter-spacing:0.16px;background-color:#e0e0e0;'
-            'border-top:1px solid #e0e0e0;border-bottom:1px solid #e0e0e0;">'
-            f'{escape(str(h))}</td>'
-        )
+            '<td title="{title}" style="padding:10px 8px;font-size:12px;font-weight:600;'
+            'color:#161616;letter-spacing:0.16px;background-color:#e0e0e0;'
+            'border-top:1px solid #e0e0e0;border-bottom:1px solid #e0e0e0;'
+            'vertical-align:bottom;white-space:nowrap;">{content}</td>'
+        ).format(title=escape(title_text), content=content)
     return (
         '<div class="rpt-table-wrap">'
-        '<table width="100%" cellpadding="0" cellspacing="0" border="0" '
-        'style="border-collapse:collapse;margin-top:6px;font-size:14px;color:#161616;'
+        '<table class="rpt-data" width="100%" cellpadding="0" cellspacing="0" border="0" '
+        'style="border-collapse:collapse;margin-top:6px;font-size:13px;color:#161616;'
         'line-height:1.5;letter-spacing:0.16px;">'
-        f'<tr>{head_cells}</tr>{rows_html}'
+        f'<thead><tr>{head_cells}</tr></thead>'
+        f'<tbody>{rows_html}</tbody>'
         '</table>'
         '</div>'
     )
 
 
 def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left",
-         bottom: bool = True, color: str = "", mono: bool = False, colspan: int = 0) -> str:
-    """单元格 HTML（宽/加粗/对齐/下边框/颜色/等宽/colspan 可选；加粗统一 600，
+         bottom: bool = True, color: str = "", mono: bool = False, colspan: int = 0,
+         nowrap: bool = False) -> str:
+    """单元格 HTML（宽/加粗/对齐/下边框/颜色/等宽/colspan/nowrap 可选；加粗统一 600，
     等宽继承表格字号，hairline 下边框）。"""
     w = f'width:{width};' if width else ""
     b = 'font-weight:600;' if bold else ""
@@ -282,8 +352,9 @@ def cell(text_html: str, width: str = "", bold: bool = False, align: str = "left
     m = f'font-family:{MONO};' if mono else ""
     bb = f"border-bottom:1px solid {LINE_SOFT};" if bottom else ""
     cs = f' colspan="{colspan}"' if colspan else ""
-    return (f'<td{cs} style="{bb}{w}{c}{b}{m}text-align:{align};padding:13px 8px;'
-            f'line-height:1.5;">'
+    nw = 'white-space:nowrap;' if nowrap else ""
+    return (f'<td{cs} style="{bb}{w}{c}{b}{m}text-align:{align};padding:10px 8px;'
+            f'line-height:1.5;{nw}">'
             f"{text_html}</td>")
 
 
@@ -324,7 +395,7 @@ def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0,
         extras.append(f"{issues} 个问题待关注")
     extra_txt = (" · " + "，".join(extras)) if extras else ""
     return (
-        '<tr><td class="rpt-pad" style="padding:14px 24px 0;">'
+        '<tr><td class="rpt-pad" style="padding:14px 24px 12px;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
         f'<td width="3" bgcolor="{color}" style="background:{color};font-size:0;'
@@ -394,7 +465,8 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
         for h in bad_hosts[:5]:
             rows += "<tr>" + (
                 cell(escape(str(h.get("host", ""))), bold=True)
-                + cell(f'{h.get("score", "—")}', color=score_color(h.get("score")), align="right")
+                + cell(f'{h.get("score", "—")}', color=score_color(h.get("score")),
+                       align="right", nowrap=True)
                 + cell(escape("；".join(h.get("issues", [])[:3])), color=MUTED)
             ) + "</tr>"
         if rows:
@@ -417,11 +489,13 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
             value = f'{item.get("value", "")}{item.get("unit", "")}'
             issue_rows += "<tr>" + (
                 cell(escape(str(label)), color=MUTED)
-                + cell(f'<b style="color:{sev_color(sev)}">{escape(sev.upper())}</b>')
+                + cell(f'<b style="color:{sev_color(sev)}">{escape(sev.upper())}</b>',
+                       nowrap=True)
                 + cell(escape(str(item.get("host", ""))), bold=True)
                 + cell(escape(str(item.get("check", ""))))
-                + cell(escape(value), mono=True, color=MUTED)
-                + cell(escape(str(item.get("threshold") or "—")), mono=True, color=MUTED)
+                + cell(escape(value), mono=True, color=MUTED, nowrap=True)
+                + cell(escape(str(item.get("threshold") or "—")), mono=True,
+                       color=MUTED, nowrap=True)
             ) + "</tr>"
         if issue_rows:
             body += (
@@ -432,7 +506,7 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
     return section("分类分析", body)
 
 
-def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
+def trend_svg(trend: list, width: int = 660, height: int = 230) -> str:
     """逐日趋势纯 SVG 折线图（Carbon 图表：Blue 60 折线 + Gray 30 虚线参考线
     + 浅灰问题柱，无 JS 依赖）。
 
@@ -442,7 +516,7 @@ def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
     pts = [t for t in (trend or []) if t.get("avg_score") is not None]
     if len(pts) < 2:
         return ""
-    pad_l, pad_r, pad_t, pad_b = 34, 12, 14, 26
+    pad_l, pad_r, pad_t, pad_b = 38, 14, 16, 30
     iw, ih = width - pad_l - pad_r, height - pad_t - pad_b
     n = len(pts)
     max_issues = max([t.get("total_issues", 0) for t in pts], default=0) or 1
@@ -473,7 +547,7 @@ def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
         if val != 100:
             refs += (f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{width - pad_r}" y2="{yy:.1f}" '
                      f'stroke="#c6c6c6" stroke-width="1" stroke-dasharray="4 4"/>')
-        refs += (f'<text x="{pad_l - 6}" y="{yy + 4:.1f}" font-size="11" fill="#525252" '
+        refs += (f'<text x="{pad_l - 8}" y="{yy + 4:.1f}" font-size="12" fill="#525252" '
                  f'text-anchor="end" font-family="{MONO}">{lbl}</text>')
     # 均分折线（Blue 60）+ 数据点（末点加大 + 分值标注）
     poly = " ".join(f"{x(i):.1f},{y(t['avg_score']):.1f}" for i, t in enumerate(pts))
@@ -484,17 +558,18 @@ def trend_svg(trend: list, width: int = 640, height: int = 220) -> str:
         dots += (f'<circle cx="{x(i):.1f}" cy="{y(t["avg_score"]):.1f}" r="{rr}" '
                  f'fill="{BRAND}" stroke="#FFFFFF" stroke-width="1.5"/>')
     last_t = pts[last]
-    score_note = (f'<text x="{x(last):.1f}" y="{y(last_t["avg_score"]) - 10:.1f}" '
-                  f'font-size="12" fill="#161616" text-anchor="middle" '
+    score_note = (f'<text x="{x(last):.1f}" y="{y(last_t["avg_score"]) - 11:.1f}" '
+                  f'font-size="13" fill="#161616" text-anchor="middle" '
                   f'font-family="{MONO}">{last_t["avg_score"]}</text>')
     # X 轴日期标签（最多 8 个，避免拥挤）
     step = max(1, n // 8)
     labels = "".join(
-        f'<text x="{x(i):.1f}" y="{height - 14}" font-size="11" fill="#525252" text-anchor="middle">{escape(str(t.get("date", ""))[-5:])}</text>'
+        f'<text x="{x(i):.1f}" y="{height - 12}" font-size="12" fill="#525252" text-anchor="middle">{escape(str(t.get("date", ""))[-5:])}</text>'
         for i, t in enumerate(pts) if i % step == 0 or i == n - 1)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" style="max-width:100%;height:auto;font-family:{FONT};">'
+        f'viewBox="0 0 {width} {height}" style="display:block;max-width:100%;height:auto;'
+        f'font-family:{FONT};">'
         f'{bars}{refs}'
         f'<polyline points="{poly}" fill="none" stroke="{BRAND}" stroke-width="2" '
         f'stroke-linejoin="round" stroke-linecap="round"/>'
@@ -532,13 +607,15 @@ def capacity_table(forecasts: list) -> str:
         rows += "<tr>" + (
             cell(escape(str(f.get("host", ""))), bold=True)
             + cell(escape(name))
-            + cell(f'{f.get("current", "—")}%', align="right", mono=True)
-            + cell(f'+{f.get("slope", "—")}%/天', align="right", mono=True, color=MUTED)
-            + cell(f'<b style="color:#161616">{days_txt}</b>', align="right")
-            + cell(escape(str(f.get("exhaust_date", "—"))), mono=True, color=MUTED)
+            + cell(f'{f.get("current", "—")}%', align="right", mono=True, nowrap=True)
+            + cell(f'+{f.get("slope", "—")}%/天', align="right", mono=True,
+                   color=MUTED, nowrap=True)
+            + cell(f'<b style="color:#161616">{days_txt}</b>', align="right", nowrap=True)
+            + cell(escape(str(f.get("exhaust_date", "—"))), mono=True,
+                   color=MUTED, nowrap=True)
             + cell(f'<span style="background:{pbg};color:{pfg};padding:1px 8px 2px;'
                    f'border-radius:0;font-size:12px;line-height:16px;'
-                   f'white-space:nowrap;">{lbl}</span>')
+                   f'white-space:nowrap;">{lbl}</span>', nowrap=True)
         ) + "</tr>"
     note = ('<div style="font-size:12px;color:#525252;margin-top:8px;letter-spacing:0.16px;">'
             '按近 7 日日均增速线性外推；仅展示拟合可信（R²≥0.6）且 90 天内耗尽的项。'

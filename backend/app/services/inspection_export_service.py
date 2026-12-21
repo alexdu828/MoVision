@@ -452,7 +452,8 @@ def build_inspection_workbook(
 
 
 def inspection_export_filename(task: Any) -> str:
-    prefix = "巡检测试明细" if (getattr(task, "trigger_type", None) or "") == "test" else "巡检明细"
+    # 巡检预览任务沿用 trigger_type="test"，文件名按预览场景区分。
+    prefix = "巡检预览明细" if (getattr(task, "trigger_type", None) or "") == "test" else "巡检明细"
     name = _safe_filename(getattr(task, "template_name", None) or "巡检任务")
     dt = (
         getattr(task, "started_at", None)

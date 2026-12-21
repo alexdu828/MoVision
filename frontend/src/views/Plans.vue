@@ -217,6 +217,10 @@
         <el-form-item v-if="notifyChannels.includes('email')" label="收件邮箱">
           <el-input v-model="emailTargets" placeholder="逗号分隔多个，如 ops@a.com, db@a.com" />
         </el-form-item>
+        <el-form-item v-if="notifyChannels.includes('email')" label="日报明细附件">
+          <el-checkbox v-model="form.attach_detail_excel">日报邮件附带明细 Excel</el-checkbox>
+          <div class="tip" style="margin-left:0;margin-top:4px">仅每日周期生效，周报/月报始终只发汇总正文；附件含摘要、异常明细、全量明细、覆盖与未知。</div>
+        </el-form-item>
         <el-form-item label="启用任务">
           <el-switch v-model="form.enabled" />
         </el-form-item>
@@ -357,7 +361,8 @@ const emptyForm = () => ({
   id: 0, name: '', description: '', template_ids: [] as number[],
   target_type: 'templates' as PlanTargetType, chain_id: null as number | null,
   group_id: null as number | null,
-  exec_lead_minutes: 60, notify_method: 'email', notify_target: '', enabled: true,
+  exec_lead_minutes: 60, notify_method: 'email', notify_target: '',
+  attach_detail_excel: true, enabled: true,
 })
 const form = ref(emptyForm())
 
@@ -522,7 +527,7 @@ async function runJob(row: PlanJob) {
   if (!row.template_id) { ElMessage.warning('该执行任务未关联巡检模板'); return }
   jobRunning.value = { ...jobRunning.value, [row.id]: true }
   try {
-    // M9：后端建任务后立即返回 running，需轮询任务详情直到终态（与模板测试一致）
+    // M9：后端建任务后立即返回 running，需轮询任务详情直到终态（与巡检预览一致）
     const created = await http.post<unknown, InspectionTask>(`/inspections/run/${row.template_id}?schedule_job_id=${row.id}`, null)
     if (!created?.id) { ElMessage.error('未返回巡检任务'); return }
     let current = created
@@ -582,6 +587,7 @@ function openEdit(row: ReportPlan) {
     target_type: row.target_type === 'chain' ? 'chain' : 'templates',
     chain_id: row.chain_id ?? null,
     group_id: row.group_id ?? null,
+    attach_detail_excel: row.attach_detail_excel !== false,
   }
   // 拆解 periods → 勾选状态 + 各类型独立配置（后端保证每类型至多一条）
   const ps: PeriodConfig[] = Array.isArray(row.periods) ? row.periods : []
@@ -623,7 +629,8 @@ async function save() {
     chain_id: f.target_type === 'chain' ? f.chain_id : null,
     group_id: f.group_id ?? null, periods,
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
-    notify_method: method, notify_target: target, enabled: f.enabled,
+    notify_method: method, notify_target: target,
+    attach_detail_excel: f.attach_detail_excel !== false, enabled: f.enabled,
   }
   saving.value = true
   try {

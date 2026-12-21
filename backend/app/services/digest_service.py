@@ -31,6 +31,7 @@ from app.models.models import (
 )
 from app.services.ai import digest as ai_digest
 from app.services import report_style as rst
+from app.services.product_info import get_product_name
 from app.services.report_scope import device_task_conditions
 
 logger = logging.getLogger(__name__)
@@ -344,17 +345,47 @@ def _delta_html(delta) -> str:
     return rst.delta_html(delta)
 
 
-def _window_str(digest: DigestReport) -> str:
-    if digest.period_type == "daily":
-        return digest.date_end.strftime("%Y-%m-%d")
-    return (
-        f"{digest.date_start.strftime('%Y-%m-%d')} ~ "
-        f"{(digest.date_end - timedelta(days=1)).strftime('%Y-%m-%d')}"
+def report_window_end_date(
+    start: datetime | date | None,
+    end: datetime | date | None,
+    period_type: str | None,
+) -> date | None:
+    """Report window's last included calendar day from half-open [start, end)."""
+    if period_type == "daily":
+        anchor = start or end
+        if isinstance(anchor, datetime):
+            return anchor.date()
+        return anchor if isinstance(anchor, date) else None
+    if end is not None:
+        if isinstance(end, datetime):
+            return (end - timedelta(days=1)).date()
+        if isinstance(end, date):
+            return end - timedelta(days=1)
+    if isinstance(start, datetime):
+        return start.date()
+    return start if isinstance(start, date) else None
+
+
+def report_end_date(digest: DigestReport) -> date | None:
+    return report_window_end_date(
+        getattr(digest, "date_start", None),
+        getattr(digest, "date_end", None),
+        getattr(digest, "period_type", None),
     )
 
 
+def _window_str(digest: DigestReport) -> str:
+    end_day = report_end_date(digest)
+    if end_day is None:
+        return "—"
+    if digest.period_type == "daily" or not digest.date_start:
+        return end_day.strftime("%Y-%m-%d")
+    return f"{digest.date_start.strftime('%Y-%m-%d')} ~ {end_day.strftime('%Y-%m-%d')}"
+
+
 def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict],
-                        capacity_forecasts: List[dict] | None = None) -> str:
+                        capacity_forecasts: List[dict] | None = None,
+                        system_title: str | None = None) -> str:
     """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
 
     结构与配色与「计划报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
@@ -367,9 +398,10 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
             " · 统计含全部已完成巡检（含手动执行）")
 
     def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
-           align: str = "left", width: str = "") -> str:
+           align: str = "left", width: str = "", nowrap: bool = False) -> str:
         """报告表格单格：委托 rst.cell（统一内联样式真相源）。"""
-        return rst.cell(text, width=width, bold=bold, align=align, color=color, mono=mono)
+        return rst.cell(text, width=width, bold=bold, align=align, color=color,
+                        mono=mono, nowrap=nowrap)
 
     # v1.9.0：daily 分支仅存量兜底；新生成只有 weekly/monthly（首卡=统计天数）
     if digest.period_type == "daily":
@@ -397,13 +429,14 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
             score = c.get("avg_score")
             rows_html += "<tr>" + (
                 td(html_mod.escape(c.get("name") or "-"), bold=True)
-                + td(html_mod.escape(c.get("run_at") or "-"), mono=True, color=rst.MUTED)
+                + td(html_mod.escape(c.get("run_at") or "-"), mono=True, color=rst.MUTED,
+                     nowrap=True)
                 + td(f'{score if score is not None else "-"}',
-                     color=rst.score_color(score), bold=True, align="right")
-                + td(_delta_html(c.get("score_delta")), align="right")
-                + td(str(c.get("total_hosts", 0)), align="right")
+                     color=rst.score_color(score), bold=True, align="right", nowrap=True)
+                + td(_delta_html(c.get("score_delta")), align="right", nowrap=True)
+                + td(str(c.get("total_hosts", 0)), align="right", nowrap=True)
                 + td(str(c.get("total_issues", 0)), align="right",
-                    color=rst.DANGER if c.get("total_issues") else rst.OK)
+                     color=rst.DANGER if c.get("total_issues") else rst.OK, nowrap=True)
             ) + "</tr>"
         table_title = "各模板统计"
         table_note = "每模板取最近一次巡检结果"
@@ -428,12 +461,12 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
             first = (t.get("week_start") or t.get("date", "-")) if is_monthly else t.get("date", "-")
             last = t.get("days", 0) if is_monthly else t.get("total_reports", 0)
             rows_html += "<tr>" + (
-                td(html_mod.escape(str(first)), mono=True, color=rst.MUTED)
+                td(html_mod.escape(str(first)), mono=True, color=rst.MUTED, nowrap=True)
                 + td(f'{score if score is not None else "-"}',
-                     color=rst.score_color(score), bold=True, align="right")
-                + td(f'{t.get("total_issues", 0)}' + bar)
-                + td(str(t.get("total_hosts", 0)), align="right")
-                + td(str(last), align="right")
+                     color=rst.score_color(score), bold=True, align="right", nowrap=True)
+                + td(f'{t.get("total_issues", 0)}' + bar, nowrap=True)
+                + td(str(t.get("total_hosts", 0)), align="right", nowrap=True)
+                + td(str(last), align="right", nowrap=True)
             ) + "</tr>"
         table_title = "月度走势（按周）" if is_monthly else "逐日趋势"
         table_note = ("按自然周汇总；问题数为周内累计，条状为问题规模占比"
@@ -456,7 +489,20 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
 
-    # 结论先行：判定条 → AI 摘要 → KPI → 分类分析 → 趋势（SVG 图 + 表）
+    svg_series = (_weekly_rollup(digest.trend_json or [])
+                  if digest.period_type == "monthly" else (digest.trend_json or []))
+    svg = rst.trend_svg(svg_series) if digest.period_type != "daily" else ""
+    if digest.period_type != "daily" and not trend_rows_present:
+        trend_body = (
+            '<div style="padding:12px 14px;border:1px solid #e0e0e0;background:#ffffff;'
+            'font-size:14px;color:#525252;line-height:1.6;">'
+            '本期统计窗口内暂无有效巡检数据，无法计算走势。</div>'
+        )
+    else:
+        trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
+    trend_sec = rst.section(table_title, trend_body, note=table_note or "")
+
+    # 结论先行：判定条 → AI 摘要 → KPI → 趋势 → 分类分析 → 容量
     critical = sum(
         int(c.get("critical") or 0)
         for c in (digest.category_json or {}).values()
@@ -474,25 +520,15 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     ai_title = "AI 月度管理复盘" if digest.period_type == "monthly" else "AI 综合分析"
     pieces += rst.section(ai_title, ai_body)
     pieces += rst.kpi_row(cards)
+    pieces += trend_sec
     pieces += rst.category_section(digest.category_json or {}, include_top_issues=True)
     pieces += rst.capacity_section(capacity_forecasts or [])
-    svg_series = (_weekly_rollup(digest.trend_json or [])
-                  if digest.period_type == "monthly" else (digest.trend_json or []))
-    svg = rst.trend_svg(svg_series) if digest.period_type != "daily" else ""
-    if digest.period_type != "daily" and not trend_rows_present:
-        trend_body = (
-            '<div style="padding:12px 14px;border:1px solid #e0e0e0;background:#ffffff;'
-            'font-size:14px;color:#525252;line-height:1.6;">'
-            '本期统计窗口内暂无有效巡检数据，无法计算走势。</div>'
-        )
-    else:
-        trend_body = (svg + '<div style="margin-top:10px;"></div>' if svg else "") + rst.data_table(headers, rows_html)
-    pieces += rst.section(table_title + (" · " + table_note if table_note else ""), trend_body)
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"
                    "各团队计划报告由对应计划另行单独发送。")
     head = rst.email_head(title)
-    return head + rst.body_open(720) + pieces + rst.body_close(footer_note)
+    return head + rst.body_open() + pieces + rst.body_close(
+        footer_note, system_title=system_title or get_product_name())
 
 
 # ─── 邮件发送 ────────────────────────────────────────────────────────
@@ -514,13 +550,11 @@ def _send_digest_email(db, digest: DigestReport,
     port = int(_setting(db, "smtp_port", "587") or 587)
     login_user = user or from_addr
     label = PERIOD_LABEL.get(digest.period_type, digest.period_type)
+    end_day = report_end_date(digest)
     if digest.period_type == "daily":
-        window_str = digest.date_end.strftime("%Y-%m-%d")
-    elif digest.period_type == "weekly":
-        window_str = (
-            f"{digest.date_start.strftime('%m-%d')}~"
-            f"{(digest.date_end - timedelta(days=1)).strftime('%m-%d')}"
-        )
+        window_str = end_day.strftime("%Y-%m-%d") if end_day else ""
+    elif digest.period_type == "weekly" and end_day:
+        window_str = f"{digest.date_start.strftime('%m-%d')}~{end_day.strftime('%m-%d')}"
     else:
         window_str = digest.date_start.strftime("%Y-%m")
     sys_title = _setting(db, "system_title", "Zabbix Patrol")
@@ -680,7 +714,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         category_json=categories or None,
     )
     digest.report_html = _render_digest_html(
-        digest, ai_input, [], capacity_forecasts)
+        digest, ai_input, [], capacity_forecasts,
+        system_title=get_product_name(db))
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

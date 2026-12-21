@@ -14,9 +14,9 @@
       <div class="section-tools">
         <el-radio-group v-model="planView" size="small" @change="onPlanViewChange">
           <el-radio-button value="group">按计划分组</el-radio-button>
-          <el-radio-button value="flat">平铺列表</el-radio-button>
+          <el-radio-button value="flat">全部历史</el-radio-button>
         </el-radio-group>
-        <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="loadPlanRuns">
+        <el-select v-model="planFilter" size="small" clearable placeholder="按计划筛选" style="width:200px" @change="onPlanFilterChange">
           <el-option v-for="p in planSelectOptions" :key="p.id" :value="p.id"
             :label="p.deleted ? p.name + '（历史计划）' : p.name" />
         </el-select>
@@ -35,8 +35,8 @@
         <template #default="{ row }">
           <div class="group-expand-panel">
             <div class="group-expand-bar">
-              <span>近期报告：显示最近 {{ row.recent.length }} 份<template v-if="row.total > row.recent.length">，共 {{ row.total }} 份</template></span>
-              <el-button v-if="row.total > row.recent.length" link type="primary" size="small" @click.stop="viewAllReports(row)">查看全部 →</el-button>
+              <span>近期报告：最多显示最近 {{ PLAN_GROUP_RECENT_LIMIT }} 份（当前显示 {{ row.recent.length }} 份，共 {{ row.total }} 份）</span>
+              <el-button link type="primary" size="small" @click.stop="viewAllReports(row)">查看全部历史 →</el-button>
             </div>
             <el-table :key="planDataVersion + '-' + row.plan_id" :data="row.recent" size="small" stripe style="width:100%"
               @row-click="(r: DigestRow) => router.push('/reports/digest/' + r.id)" :row-class-name="() => 'clickable-row'"
@@ -66,10 +66,14 @@
               <el-table-column label="生成时间" width="150" sortable :sort-method="sortByCreatedAt">
                 <template #default="{ row: r }"><span class="mono">{{ formatShort(r.created_at) }}</span></template>
               </el-table-column>
-              <el-table-column label="投递" width="96" align="center" sortable :sort-method="sortByDelivery"
+              <el-table-column label="投递" width="140" align="center" sortable :sort-method="sortByDelivery"
                 :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
                 <template #default="{ row: r }">
-                  <span v-if="r.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
+                  <span v-if="r.status === 'send_failed'" class="delivery-failed">
+                    <span>未送达</span>
+                    <el-button v-if="canOperate" link type="primary" size="small"
+                      :loading="resendingId === r.id" @click.stop="retrySend(r)">重试发送</el-button>
+                  </span>
                   <span v-else class="mono">—</span>
                 </template>
               </el-table-column>
@@ -140,7 +144,9 @@
         </template>
       </el-table-column>
       <el-table-column label="报告数" width="100" align="center" sortable :sort-method="sortGroupsByTotal">
-        <template #default="{ row }"><span class="mono">{{ row.total }}</span></template>
+        <template #default="{ row }">
+          <el-button link type="primary" size="small" title="查看全部历史报告" @click.stop="viewAllReports(row)">{{ row.total }}</el-button>
+        </template>
       </el-table-column>
     </el-table>
     <el-table v-else ref="flatTableRef" :data="planRuns" v-loading="planLoading" stripe style="width:100%"
@@ -175,10 +181,14 @@
       <el-table-column label="生成时间" width="150" sortable :sort-method="sortByCreatedAt">
         <template #default="{ row }"><span class="mono">{{ formatShort(row.created_at) }}</span></template>
       </el-table-column>
-      <el-table-column label="投递" width="104" align="center" sortable :sort-method="sortByDelivery"
+      <el-table-column label="投递" width="140" align="center" sortable :sort-method="sortByDelivery"
         :filters="DELIVERY_FILTERS" :filter-method="filterDelivery">
         <template #default="{ row }">
-          <span v-if="row.status === 'send_failed'" style="color:var(--c-danger);font-weight:600">未送达</span>
+          <span v-if="row.status === 'send_failed'" class="delivery-failed">
+            <span>未送达</span>
+            <el-button v-if="canOperate" link type="primary" size="small"
+              :loading="resendingId === row.id" @click.stop="retrySend(row)">重试发送</el-button>
+          </span>
           <span v-else class="mono">—</span>
         </template>
       </el-table-column>
@@ -202,6 +212,20 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="planView === 'flat' && planTotal > 0" class="plan-pagination">
+      <span class="plan-total">共 {{ planTotal }} 份历史报告</span>
+      <el-pagination
+        v-model:current-page="planPage"
+        v-model:page-size="planPageSize"
+        :total="planTotal"
+        :page-sizes="[20, 50, 100]"
+        layout="sizes, prev, pager, next, jumper"
+        size="small"
+        background
+        @size-change="onPlanPageSizeChange"
+        @current-change="loadPlanRunsFlat"
+      />
+    </div>
     <el-empty v-if="!planLoading && (planView === 'group' ? !visiblePlanGroups.length : !planRuns.length)"
       :description="planView === 'group' && hideHistory ? '暂无当前计划报告，可取消「隐藏历史计划」查看历史分组' : '暂无计划报告——可在「巡检计划」页创建计划并点「立即发送」验证'"
       :image-size="60" style="margin-bottom:16px" />
@@ -513,6 +537,7 @@ import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { sanitizeHtml } from '@/utils/sanitize'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
+import { useAuthStore } from '@/store/auth'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
 import type { ReportPlan } from '@/api/types'
 import type { CategoryStat } from '@/components/CategoryAnalysis.vue'
@@ -546,6 +571,13 @@ interface DigestRow {
   children?: DigestChild[]
 }
 interface TrendRow { date: string; avg_score?: number; total_issues?: number }
+interface ResendResult {
+  success?: boolean
+  status?: string
+  sent?: string[]
+  failed?: string[]
+  message?: string
+}
 interface PlanReportGroup {
   plan_id: number
   plan_name: string
@@ -591,11 +623,17 @@ const router = useRouter()
 const route = useRoute()
 const { scoreColor } = useScoreColor()
 const { formatShort, formatRange } = useTimeFormat()
+const authStore = useAuthStore()
+const canOperate = computed(() => ['admin', 'operator'].includes(authStore.userRole))
 
 // ─── 计划报告（v1.5.0 双轨）───
 const plansList = ref<ReportPlan[]>([])
 const planRuns = ref<DigestRow[]>([])
+const planTotal = ref(0)
+const planPage = ref(1)
+const planPageSize = ref(20)
 const planLoading = ref(false)
+const resendingId = ref<number | null>(null)
 const planFilter = ref<number | undefined>(undefined)
 const planView = ref<'group' | 'flat'>('group')
 const planGroups = ref<PlanReportGroup[]>([])
@@ -773,12 +811,38 @@ function toggleGroup(row: PlanReportGroup) {
 function viewAllReports(group: PlanReportGroup) {
   planFilter.value = group.plan_id
   planView.value = 'flat'
+  planPage.value = 1
+  loadPlanRuns()
+}
+
+function onPlanFilterChange() {
+  planPage.value = 1
   loadPlanRuns()
 }
 
 function onPlanViewChange() {
   clearPlanSelection()
+  planPage.value = 1
   loadPlanRuns()
+}
+
+async function retrySend(row: DigestRow) {
+  if (resendingId.value != null) return
+  resendingId.value = row.id
+  try {
+    const res = await http.post<unknown, ResendResult>(`/digests/${row.id}/resend`)
+    if (res?.success) {
+      if (res.failed?.length) {
+        ElMessage.warning(`已送达部分渠道，其余失败：${res.failed.join('；')}`)
+      } else {
+        ElMessage.success('重试发送成功')
+      }
+      await loadPlanRuns()
+    } else {
+      ElMessage.error(res?.message || '重试发送失败')
+    }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { resendingId.value = null }
 }
 
 async function removeOne(row: DigestRow) {
@@ -825,13 +889,30 @@ async function loadPlanRunsFlat() {
   clearPlanSelection()
   try {
     await ensurePlansList()
-    let q = '/digests?scope=plan&limit=20'
-    if (planFilter.value) q += `&plan_id=${planFilter.value}`
-    const res = await http.get<unknown, { items?: DigestRow[] }>(q)
+    const params = new URLSearchParams({
+      scope: 'plan',
+      limit: String(planPageSize.value),
+      offset: String((planPage.value - 1) * planPageSize.value),
+    })
+    if (planFilter.value) params.set('plan_id', String(planFilter.value))
+    const res = await http.get<unknown, { items?: DigestRow[]; total?: number }>(`/digests?${params}`)
     planRuns.value = res.items || []
+    planTotal.value = typeof res?.total === 'number' ? res.total : planRuns.value.length
+    if (!planRuns.value.length && planTotal.value > 0 && planPage.value > 1) {
+      planPage.value = Math.max(1, Math.ceil(planTotal.value / planPageSize.value))
+      return await loadPlanRunsFlat()
+    }
     planDataVersion.value += 1
-  } catch { planRuns.value = [] }
+  } catch {
+    planRuns.value = []
+    planTotal.value = 0
+  }
   finally { planLoading.value = false }
+}
+
+function onPlanPageSizeChange() {
+  planPage.value = 1
+  loadPlanRunsFlat()
 }
 
 async function loadPlanGroups() {
@@ -1105,6 +1186,10 @@ onMounted(() => {
 .group-expand-panel { padding:12px 16px 16px 48px;background:var(--c-soft-bg) }
 .group-expand-bar { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:12px;color:var(--c-text-sub) }
 .group-expand-panel .el-table { background:transparent }
+.delivery-failed { display:inline-flex;align-items:center;gap:4px;color:var(--c-danger);font-weight:600 }
+.delivery-failed .el-button.is-link { padding:0;height:22px;font-size:12px;font-weight:400 }
+.plan-pagination { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;flex-wrap:wrap }
+.plan-total { font-size:12px;color:var(--c-text-muted) }
 .type-tag { display:inline-block;height:24px;line-height:24px;padding:0 8px;border-radius: 0;font-size:12px;font-weight:400;letter-spacing:0.32px;vertical-align:top }
 .type-daily { background:var(--c-ok-soft);color:var(--c-ok-deep) }
 .type-weekly { background:var(--c-blue-soft);color:var(--c-blue-deep) }

@@ -3,9 +3,11 @@
 import json
 import logging
 import base64
+import re
 
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
+from fastapi.responses import Response, RedirectResponse
 from app.routers.auth import require_role
 from sqlalchemy.orm import Session
 
@@ -15,6 +17,7 @@ from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.models.models import MCPServer
 from app.schemas.schemas import MCPServerIn, MCPServerTestIn
 from app.config import settings
+from app.services.product_info import PRODUCT_DESCRIPTION, get_product_version
 from app.services.ai.digest import (
     DEFAULT_PROMPT_DIGEST_DAILY,
     DEFAULT_PROMPT_DIGEST_TREND,
@@ -92,6 +95,76 @@ DEFAULT_SETTINGS = {
 DIGEST_SCHEDULE_KEYS = ("digest_weekly_day", "digest_weekly_time",
                         "digest_monthly_day", "digest_monthly_time")
 
+LOGO_MAX_BYTES = 200 * 1024
+LOGO_ALLOWED_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/svg+xml": "svg",
+}
+LOGO_PUBLIC_PREFIX = "/api/v1/settings/logo"
+
+
+def _validate_logo_bytes(content_type: str, raw: bytes) -> None:
+    """校验图片内容与声明的 MIME 一致；SVG 额外拦截脚本/实体，避免同源 XSS。"""
+    if not raw:
+        raise HTTPException(status_code=400, detail="图片内容为空")
+    if content_type == "image/png":
+        ok = raw.startswith(b"\x89PNG\r\n\x1a\n")
+    elif content_type == "image/jpeg":
+        ok = raw.startswith(b"\xff\xd8\xff")
+    elif content_type == "image/gif":
+        ok = raw.startswith((b"GIF87a", b"GIF89a"))
+    elif content_type == "image/webp":
+        ok = raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    elif content_type == "image/svg+xml":
+        text = raw.decode("utf-8", errors="ignore").lower()
+        ok = "<svg" in text and "<script" not in text and "<!entity" not in text \
+            and "javascript:" not in text and re.search(r"\son[a-z]+\s*=", text) is None
+    else:
+        ok = False
+    if not ok:
+        raise HTTPException(status_code=400, detail="图片内容无效，请确认文件格式正确且未包含脚本")
+
+
+def _normalize_logo_value(value) -> str | None:
+    """规范化 logo_url；返回 None 表示前端回传了内部公开地址，应保持数据库原值不变。"""
+    raw = "" if value is None else str(value).strip()
+    if raw.startswith(LOGO_PUBLIC_PREFIX):
+        return None
+    if not raw:
+        return ""
+    if raw.startswith("data:"):
+        header, sep, encoded = raw.partition(",")
+        if not sep or ";base64" not in header:
+            raise HTTPException(status_code=400, detail="Logo 数据格式无效")
+        mime = header[5:].split(";", 1)[0].strip().lower()
+        if mime not in LOGO_ALLOWED_TYPES:
+            raise HTTPException(status_code=400, detail="不支持的图片格式，仅支持 PNG/JPG/GIF/WebP/SVG")
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Logo 数据格式无效")
+        if len(decoded) > LOGO_MAX_BYTES:
+            raise HTTPException(status_code=400, detail="图片过大，请控制在 200KB 以内")
+        _validate_logo_bytes(mime, decoded)
+        return f"data:{mime};base64," + base64.b64encode(decoded).decode("ascii")
+    if not raw.startswith(("http://", "https://", "/")):
+        raise HTTPException(status_code=400, detail="Logo 地址格式无效，请上传图片或填写 http(s) 图片 URL")
+    return raw
+
+
+def _logo_public_url(row: SystemSetting | None) -> str:
+    """将数据库中的 data URL 转为可缓存公开地址；外部 URL 原样返回。"""
+    if not row or not row.value:
+        return ""
+    value = row.value.strip()
+    if not value.startswith("data:"):
+        return value
+    rev = int(row.updated_at.timestamp() * 1000) if row.updated_at else 0
+    return f"{LOGO_PUBLIC_PREFIX}?v={rev}"
+
 
 def _validate_digest_schedule(settings: dict):
     """仅校验本次提交里出现的调度键，非法值直接 400（防止把调度写坏）。"""
@@ -117,10 +190,15 @@ async def get_settings(
 ):
     """获取所有系统设置"""
     rows = db.query(SystemSetting).all()
+    row_map = {r.key: r for r in rows}
     result = {r.key: r.value for r in rows}
     # 补充默认值
     for k, v in DEFAULT_SETTINGS.items():
         result.setdefault(k, v)
+    # 已上传的 data URL 不随设置接口下发（避免每次加载几百 KB JSON），改为可缓存的公开地址
+    logo_row = row_map.get("logo_url")
+    if logo_row and isinstance(logo_row.value, str) and logo_row.value.startswith("data:"):
+        result["logo_url"] = _logo_public_url(logo_row)
     # 脱敏密码/密钥类字段，避免明文外泄
     SENSITIVE_KEYS = {"zabbix_password", "smtp_password", "ai_api_key", "zabbix_api_token",
                        "wechat_webhook", "dingtalk_webhook"}  # webhook URL 查询串含 key，视同密钥脱敏
@@ -130,34 +208,68 @@ async def get_settings(
     return result
 
 
+@router.get("/branding")
+async def get_branding(db: Session = Depends(get_db)):
+    """公开品牌信息（登录页/ favicon 未登录时也需要读取 Logo）。"""
+    rows = {
+        r.key: r for r in db.query(SystemSetting)
+        .filter(SystemSetting.key.in_(["system_title", "logo_url"])).all()
+    }
+    title_row = rows.get("system_title")
+    title = title_row.value if title_row and title_row.value else DEFAULT_SETTINGS["system_title"]
+    return {
+        "system_title": title,
+        "logo_url": _logo_public_url(rows.get("logo_url")),
+        "app_version": get_product_version(),
+        "product_description": PRODUCT_DESCRIPTION,
+    }
+
+
+@router.get("/logo")
+async def get_logo(db: Session = Depends(get_db)):
+    """公开读取系统 Logo 图片；data URL 解码后直接返回，外部 URL 302 跳转。"""
+    row = db.query(SystemSetting).filter(SystemSetting.key == "logo_url").first()
+    if not row or not row.value:
+        raise HTTPException(status_code=404, detail="未设置 Logo")
+    value = row.value.strip()
+    if value.startswith("data:"):
+        header, sep, encoded = value.partition(",")
+        mime = header[5:].split(";", 1)[0].strip().lower()
+        if not sep or ";base64" not in header or mime not in LOGO_ALLOWED_TYPES:
+            raise HTTPException(status_code=404, detail="Logo 数据无效")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except Exception:
+            raise HTTPException(status_code=404, detail="Logo 数据无效")
+        return Response(
+            content=raw,
+            media_type=mime,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            },
+        )
+    if value.startswith(("http://", "https://")):
+        return RedirectResponse(value, status_code=302, headers={"Cache-Control": "no-cache"})
+    raise HTTPException(status_code=404, detail="Logo 地址无效")
+
+
 @router.post("/logo")
 async def upload_logo(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("admin")),
 ):
-    """上传系统 Logo：校验类型与大小后，转为 data URL 存入 logo_url 字段（兼容 URL 与 data URI）。"""
-    content_type = file.content_type or ""
-    allowed = {
-        "image/png": "png",
-        "image/jpeg": "jpg",
-        "image/gif": "gif",
-        "image/webp": "webp",
-        "image/svg+xml": "svg",
-    }
-    if content_type not in allowed:
+    """校验并转换 Logo 为 data URL；由「保存设置」统一落库，避免未保存即生效。"""
+    content_type = (file.content_type or "").lower()
+    if content_type not in LOGO_ALLOWED_TYPES:
         raise HTTPException(status_code=400, detail="不支持的图片格式，仅支持 PNG/JPG/GIF/WebP/SVG")
-    raw = await file.read()
-    if len(raw) > 200 * 1024:
+    raw = await file.read(LOGO_MAX_BYTES + 1)
+    if len(raw) > LOGO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="图片过大，请控制在 200KB 以内")
+    _validate_logo_bytes(content_type, raw)
     data_url = f"data:{content_type};base64," + base64.b64encode(raw).decode("ascii")
-    row = db.query(SystemSetting).filter(SystemSetting.key == "logo_url").first()
-    if row:
-        row.value = data_url
-    else:
-        db.add(SystemSetting(key="logo_url", value=data_url))
-    db.commit()
     return {"message": "Logo 已上传", "logo_url": data_url}
 
 
@@ -179,6 +291,11 @@ async def update_settings(
         # 密钥类字段：传空串或脱敏占位符「******」时视为「不修改」，避免误清空已存密码
         if key in SECRET_KEYS and (value is None or value == "" or value == "******"):
             continue
+        if key == "logo_url":
+            normalized = _normalize_logo_value(value)
+            if normalized is None:
+                continue
+            value = normalized
         from app.services.secret_box import encrypt_setting
         stored = encrypt_setting(key, str(value))
         row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
@@ -197,7 +314,8 @@ async def update_settings(
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning("全局报告调度重注册失败（重启后仍按新配置生效）: %s", e)
-    return {"message": "设置已保存"}
+    logo_row = db.query(SystemSetting).filter(SystemSetting.key == "logo_url").first()
+    return {"message": "设置已保存", "logo_url": _logo_public_url(logo_row)}
 
 
 @router.post("/setup-complete")

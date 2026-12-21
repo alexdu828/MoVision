@@ -13,6 +13,9 @@ from dataclasses import dataclass
 
 from app.models.models import InspectionTask, InspectionResult, Severity
 from app.services.report_style import PERIOD_LABEL
+from app.services.product_info import (
+    PRODUCT_DESCRIPTION, get_product_name, get_product_version,
+)
 
 
 def _host_score_hex(score: float) -> str:
@@ -114,7 +117,7 @@ def compute_report_alerts(results: list, generation_time: datetime) -> tuple[lis
 class ReportService:
     """巡检报告生成"""
 
-    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, duration_results: list | None = None, period: str | None = None) -> str:
+    def generate_html(self, task: InspectionTask, results: list[InspectionResult], zabbix_alerts: list | None = None, duration_results: list | None = None, period: str | None = None, system_title: str | None = None) -> str:
         """生成 HTML 巡检报告（含矩阵总览、TOP排名、告警列表、AI分析）"""
         # 与站内/综合报告一致的语义色（文本级取深一档保证白底可读）
         sev_color = {"healthy": "#525252", "warning": "#161616", "error": "#da1e28", "critical": "#da1e28", "unknown": "#8d8d8d"}
@@ -846,9 +849,14 @@ body {{
 /* ─── 页脚 ───────────────────────────────────────────── */
 .footer {{
   background: var(--soft); color: var(--muted); padding: 14px 36px;
-  font-size: 11px; display: flex; justify-content: space-between; gap: 12px;
+  font-size: 11px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
   border-top: 1px solid var(--line-soft);
 }}
+.footer-main {{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }}
+.footer-brand {{ display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; }}
+.footer-version {{ font-size: 10px; font-weight: 400; color: var(--muted); letter-spacing: 0.04em; }}
+.footer-desc {{ font-size: 10px; line-height: 1.6; color: var(--muted); }}
+.footer-time {{ flex-shrink: 0; white-space: nowrap; }}
 
 /* ─── 打印 / PDF ─────────────────────────────────────── */
 @media print {{
@@ -1012,8 +1020,14 @@ body {{
 
     <!-- Footer -->
     <div class="footer">
-        <span>Zabbix 智能巡检系统</span>
-        <span>{now_str}</span>
+        <div class="footer-main">
+            <div class="footer-brand">
+                <span>{escape(system_title.strip() if system_title and system_title.strip() else get_product_name())}</span>
+                <span class="footer-version mono">v{escape(get_product_version())}</span>
+            </div>
+            <div class="footer-desc">{escape(PRODUCT_DESCRIPTION)}</div>
+        </div>
+        <span class="footer-time">{now_str}</span>
     </div>
 </div>
 <script>

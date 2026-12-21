@@ -3,7 +3,14 @@
     <div class="login-panel">
       <header class="login-top">
         <a class="brand" href="#" @click.prevent="accountEl?.focus()" aria-label="Zabbix 智能巡检系统">
-          <svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0f62fe"/><path d="M16 6.2l7.4 4.3v8.9L16 23.8l-7.4-4.4v-8.9L16 6.2z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="2.6" fill="#fff"/></svg>
+          <span
+            v-if="branding.logo_url"
+            class="brand-logo-tile"
+            :class="{ 'is-dark-backdrop': branding.logo_backdrop === 'dark' }"
+          >
+            <img :src="branding.logo_url" alt="" class="brand-logo-img" />
+          </span>
+          <svg v-else class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0f62fe"/><path d="M16 6.2l7.4 4.3v8.9L16 23.8l-7.4-4.4v-8.9L16 6.2z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="2.6" fill="#fff"/></svg>
           <span class="brand-text"><strong>Zabbix 智能巡检系统</strong><span>ZABBIX OPS</span></span>
         </a>
         <div class="login-top-right">
@@ -116,8 +123,11 @@
       </div>
 
       <footer class="login-foot">
-        <span>© 2026 Zabbix 智能巡检系统</span>
-        <span class="mono">PATROL v1.11.4</span>
+        <div class="login-foot-head">
+          <span>© 2026 {{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
+          <span class="mono">v{{ branding.app_version }}</span>
+        </div>
+        <p class="login-foot-desc">{{ branding.product_description }}</p>
       </footer>
     </div>
 
@@ -134,6 +144,7 @@ import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { branding } from '@/composables/useBranding'
 import http from '@/api/http'
 import { errorMessage } from '@/utils/error'
 import { createLoginFilm } from '@/components/login/LoginFilm'
@@ -309,7 +320,6 @@ async function handleSubmit() {
 }
 
 onMounted(async () => {
-  document.title = '登录 · Zabbix 智能巡检系统'
   try {
     const res = await http.get<unknown, { available?: boolean; username?: string; password?: string }>('/auth/default-credentials')
     if (res?.available && res.username && res.password) defaultCred.value = { username: res.username, password: res.password }
@@ -326,7 +336,6 @@ onBeforeUnmount(() => {
   clearTimers()
   film?.destroy()
   film = null
-  document.title = 'Zabbix 智能巡检系统'
 })
 </script>
 
@@ -416,6 +425,9 @@ onBeforeUnmount(() => {
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--lv-ink); text-decoration: none; }
 .brand:hover { text-decoration: none; }
 .brand-logo { width: 28px; height: 28px; flex-shrink: 0; }
+.brand-logo-tile { width: 32px; height: 32px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 0; box-sizing: border-box; background: transparent; border: 0; }
+.brand-logo-tile.is-dark-backdrop { background: #161616; }
+.brand-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-text strong { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
 .brand-text span { margin-top: 3px; font-family: var(--lv-font-mono); font-size: 9px; letter-spacing: .14em; color: var(--lv-ink-muted); }
@@ -491,8 +503,10 @@ onBeforeUnmount(() => {
 .legal { margin: 22px 0 0; font-size: 12px; line-height: 1.65; color: var(--lv-ink-muted); }
 .legal a { color: var(--lv-ink-sub); text-decoration: underline; text-underline-offset: 2px; }
 .legal a:hover { color: var(--lv-accent); }
-.login-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 8px; font-size: 11px; line-height: 1.5; color: var(--lv-ink-muted); }
-.login-foot .mono { font-size: 10px; letter-spacing: .08em; color: var(--lv-ink-faint); }
+.login-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; font-size: 11px; line-height: 1.5; color: var(--lv-ink-muted); }
+.login-foot-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.login-foot .mono { font-size: 10px; letter-spacing: .08em; color: var(--lv-ink-faint); white-space: nowrap; }
+.login-foot-desc { margin: 0; font-size: 11px; line-height: 1.55; color: var(--lv-ink-faint); }
 
 /* ---------- Login visual ---------- */
 .visual-panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--lv-surface-2); border-left: 1px solid var(--lv-line-soft); }

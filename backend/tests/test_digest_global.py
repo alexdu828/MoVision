@@ -288,6 +288,47 @@ def test_list_digests_scope_and_daily_hidden(db):
     assert a["total"] == 2                                               # all 也隐藏全局日报行
 
 
+def test_list_digests_date_filter_uses_inclusive_report_window(db):
+    from app.routers.periodic_reports import list_digests
+    db.add_all([
+        DigestReport(
+            period_type="daily", plan_id=3, plan_name="日任务",
+            date_start=datetime(2026, 9, 8, 0, 0),
+            date_end=datetime(2026, 9, 9, 0, 0),
+            biz_date=date(2026, 9, 8), status="success",
+        ),
+        DigestReport(
+            period_type="weekly", plan_id=0, plan_name="",
+            date_start=datetime(2026, 9, 7, 0, 0),
+            date_end=datetime(2026, 9, 14, 0, 0),
+            biz_date=date(2026, 9, 7), status="success",
+        ),
+        DigestReport(
+            period_type="monthly", plan_id=0, plan_name="",
+            date_start=datetime(2026, 8, 1, 0, 0),
+            date_end=datetime(2026, 9, 1, 0, 0),
+            biz_date=date(2026, 8, 1), status="success",
+        ),
+    ])
+    db.commit()
+
+    def _types(start, end):
+        res = list_digests(
+            None, start, end, "all", None, 50, 0, db=db, _user=None)
+        return sorted(x["period_type"] for x in res["items"])
+
+    # 按报告包含末日（report day）过滤：周日命中周报，排他边界周一不命中。
+    assert _types("2026-09-13", "2026-09-13") == ["weekly"]
+    assert _types("2026-09-14", "2026-09-14") == []
+    assert _types("2026-09-07", "2026-09-13") == ["daily", "weekly"]
+    # 日报按 report day 命中，排他边界 09-09 不命中。
+    assert _types("2026-09-08", "2026-09-08") == ["daily"]
+    assert _types("2026-09-09", "2026-09-09") == []
+    # 月报覆盖 08-31，不覆盖 09-01。
+    assert _types("2026-08-31", "2026-08-31") == ["monthly"]
+    assert _types("2026-09-01", "2026-09-01") == []
+
+
 def test_list_digests_marks_chain_node_count(db):
     """业务链报告返回 chain + 节点数，列表列头/数值不再按模板覆盖数展示。"""
     from app.routers.periodic_reports import list_digests
@@ -411,6 +452,29 @@ def test_digests_overview_no_global_daily(db, monkeypatch):
     assert res["expected_today"][0]["sent"] is True
     assert res["sent_today"] == 1
     assert "global_daily" not in res              # 全局日报已下线，概览不再含该状态
+
+
+def test_digests_overview_marks_send_failed(db, monkeypatch):
+    from app.routers import periodic_reports
+    fixed = date(2026, 9, 9)
+    monkeypatch.setattr(periodic_reports, "_today", lambda: fixed)
+    plan = ReportPlan(
+        name="失败计划", template_ids=[1],
+        periods=[{"type": "daily", "send_time": "18:30", "days": []}],
+        enabled=True,
+    )
+    db.add(plan)
+    db.flush()
+    db.add(DigestReport(
+        period_type="daily", plan_id=plan.id,
+        date_start=datetime(2026, 9, 9), date_end=datetime(2026, 9, 10),
+        biz_date=fixed, status="send_failed",
+    ))
+    db.commit()
+    res = periodic_reports.digests_overview(db=db, _user=None)
+    assert res["expected_today"][0]["sent"] is False
+    assert res["expected_today"][0]["failed"] is True
+    assert res["sent_today"] == 0 and res["failed_today"] == 1
 
 
 def test_category_aggregation_unknown_and_threshold(db):

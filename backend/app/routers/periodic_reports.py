@@ -4,10 +4,12 @@ v1.5.0 双轨：本路由默认只看全局轨（scope=global）；计划报告�
 plan_id 参数查同一张表。历史 daily 行（plan_id=0）仅作存量保留：默认列表隐藏，
 显式 period_type=daily 过滤或详情/附件接口仍可访问（旧报告钻取用）。
 """
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from urllib.parse import quote
@@ -88,10 +90,24 @@ def list_digests(
             q = q.filter(~((DigestReport.plan_id == 0) & (DigestReport.period_type == "daily")))
     if period_type:
         q = q.filter(DigestReport.period_type == period_type)
+    # 报告窗口为半开 [date_start, date_end)：日报按 report day（date_start）匹配；
+    # 周/月报按包含末日（date_end - 1 天）匹配，使结束日筛选能命中当周/当月报告。
+    is_daily = DigestReport.period_type == "daily"
+    is_periodic = or_(DigestReport.period_type.is_(None), DigestReport.period_type != "daily")
     if start_date:
-        q = q.filter(func.date(DigestReport.date_end) >= start_date)
+        q = q.filter(or_(
+            and_(is_daily, func.date(DigestReport.date_start) >= start_date),
+            and_(is_periodic, func.date(DigestReport.date_end) > start_date),
+        ))
     if end_date:
-        q = q.filter(func.date(DigestReport.date_end) <= end_date)
+        try:
+            end_exclusive = (date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
+        except ValueError:
+            end_exclusive = end_date
+        q = q.filter(or_(
+            and_(is_daily, func.date(DigestReport.date_start) <= end_date),
+            and_(is_periodic, func.date(DigestReport.date_end) <= end_exclusive),
+        ))
     total = q.count()
     items = (
         q.order_by(DigestReport.id.desc())
@@ -222,22 +238,24 @@ def digests_overview(
 
     plans = db.query(ReportPlan).filter(ReportPlan.enabled == True).all()
     expected = [(p, times) for p in plans if (times := _times_today(p))]
-    sent_rows = (
-        db.query(DigestReport.plan_id)
+    report_rows = (
+        db.query(DigestReport.plan_id, DigestReport.status)
         .filter(DigestReport.plan_id > 0, DigestReport.biz_date == today)
-        .distinct().all()
+        .all()
     )
-    sent_ids = {r[0] for r in sent_rows}
+    delivered_ids = {pid for pid, status in report_rows if status != "send_failed"}
+    failed_ids = {pid for pid, _ in report_rows if pid not in delivered_ids}
     return {
         "date": today.isoformat(),
         "plans_enabled": len(plans),
         "jobs_enabled": db.query(ScheduleJob).filter(ScheduleJob.enabled == True).count(),
         "expected_today": [
             {"plan_id": p.id, "name": p.name, "time": "、".join(times),
-             "sent": p.id in sent_ids}
+             "sent": p.id in delivered_ids, "failed": p.id in failed_ids}
             for p, times in expected
         ],
-        "sent_today": len([p for p, _ in expected if p.id in sent_ids]),
+        "sent_today": len([p for p, _ in expected if p.id in delivered_ids]),
+        "failed_today": len([p for p, _ in expected if p.id in failed_ids]),
     }
 
 
@@ -276,12 +294,94 @@ def export_digest(
     if not d.report_html:
         raise HTTPException(status_code=404, detail="报告内容为空")
     label = digest_service.PERIOD_LABEL.get(d.period_type, d.period_type)
-    filename = f"综合巡检{label}_{d.date_end.strftime('%Y%m%d') if d.date_end else d.id}.html"
+    end_day = digest_service.report_end_date(d)
+    filename = f"综合巡检{label}_{end_day.strftime('%Y%m%d') if end_day else d.id}.html"
     return Response(
         content=d.report_html,
         media_type="text/html; charset=utf-8",
         headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
     )
+
+
+@router.get("/{digest_id}/export-detail")
+def export_digest_detail(
+    digest_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """导出任务报告合并明细 Excel（摘要/异常明细/全量明细/覆盖与未知）。"""
+    from app.services.report_detail_export_service import (
+        DetailExportUnavailable, XLSX_MEDIA_TYPE, build_digest_detail_workbook,
+        digest_detail_filename,
+    )
+    d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="综合报告不存在")
+    if not d.plan_id:
+        raise HTTPException(status_code=404, detail="仅任务报告支持导出明细 Excel")
+    try:
+        content = build_digest_detail_workbook(db, d)
+    except DetailExportUnavailable as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "任务报告明细 Excel 导出失败: digest=%s", digest_id)
+        raise HTTPException(status_code=500, detail="明细 Excel 生成失败，请查看服务端日志")
+    filename = digest_detail_filename(d)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
+    )
+
+
+@router.post("/{digest_id}/resend")
+async def resend_digest(
+    digest_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """手动重试发送投递失败的计划报告（仅 send_failed，复用自动补发逻辑）。"""
+    d = (
+        db.query(DigestReport)
+        .filter(DigestReport.id == digest_id)
+        .with_for_update()
+        .first()
+    )
+    if not d:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    if not d.plan_id:
+        raise HTTPException(status_code=400, detail="仅计划报告支持重试发送")
+    if d.status != "send_failed":
+        raise HTTPException(status_code=400, detail="仅发送失败的报告可重试发送")
+    plan = db.query(ReportPlan).filter(ReportPlan.id == d.plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=400, detail="关联计划已删除，无法重试发送")
+
+    from app.services.plan_report_service import resend_failed_plan_report
+    sent, failed = await resend_failed_plan_report(db, plan, d)
+    if not sent:
+        reasons = failed or ["未配置通知渠道"]
+        return {
+            "success": False,
+            "status": d.status,
+            "sent": [],
+            "failed": reasons,
+            "message": "重试发送失败：" + "；".join(reasons),
+        }
+
+    from app.services.audit_service import audit
+    audit(db, "digest_resend", user.sub, str(digest_id),
+          f"plan={plan.id} period={d.period_type} sent={len(sent)}", commit=True)
+    return {
+        "success": True,
+        "status": d.status,
+        "sent": sent,
+        "failed": failed,
+        "message": "重试发送成功" if not failed else "部分渠道重试发送成功",
+    }
 
 
 @router.get("/{digest_id}/attachment/{child_id}")

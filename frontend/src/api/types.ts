@@ -154,6 +154,7 @@ export interface HealthScoreData {
   total_hosts: number
   latest_task_id: number | null
   latest_time: string | null
+  template_count: number
   trend: { id?: number; date: string; score: number; template_name: string }[]
 }
 
@@ -472,6 +473,7 @@ export interface ReportPlan {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  attach_detail_excel: boolean
   enabled: boolean
   created_at?: string | null
   updated_at?: string | null
@@ -539,5 +541,6 @@ export interface ReportPlanForm {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  attach_detail_excel?: boolean
   enabled?: boolean
 }

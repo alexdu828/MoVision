@@ -92,7 +92,7 @@ class InspectionEngine:
     async def run(self, template: InspectionTemplate, db: Session,
                   trigger_type: str = "manual",
                   task: InspectionTask | None = None) -> InspectionTask:
-        """执行一次巡检。trigger_type=test 表示模板测试，不参与周期报告聚合。
+        """执行一次巡检。trigger_type=test 表示巡检预览，不参与周期报告聚合。
 
         M9：支持传入已落库的任务行（异步触发先返回 task_id 再后台执行）。
         """

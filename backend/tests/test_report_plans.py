@@ -143,6 +143,23 @@ def test_create_rejects_bad_input(db):
         _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
 
 
+def test_attach_detail_excel_default_and_update(db):
+    _mk_tpl(db, 1)
+    out = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    assert out["attach_detail_excel"] is True
+    upd = _call(rp.update_plan, out["id"],
+                ReportPlanUpdate(attach_detail_excel=False),
+                db=db, user=ADMIN, _r=ADMIN)
+    assert upd["attach_detail_excel"] is False
+    assert db.query(ReportPlan).filter(ReportPlan.id == out["id"]).one().attach_detail_excel is False
+    # 未传该字段时不会被其它更新重置
+    upd2 = _call(rp.update_plan, out["id"],
+                 ReportPlanUpdate(description="仅改描述"),
+                 db=db, user=ADMIN, _r=ADMIN)
+    assert upd2["attach_detail_excel"] is False
+    assert _create().attach_detail_excel is True
+
+
 def test_update_partial_fields(db):
     _mk_tpl(db, 1)
     _mk_tpl(db, 2, name="DB巡检")
@@ -182,11 +199,11 @@ def test_list_and_delete(db):
         _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
 
 
-# ─── 迁移链完整性（0001..0029 线性、可 import）──────────
+# ─── 迁移链完整性（0001..0031 线性、可 import）──────────
 # 链头哨兵：新增迁移文件后，必须同步把 head 断言推进到新的最大 revision
-# （另见 test_migration_smoke.py::test_chain_linear_head_0029 与 docs/生产部署手册.md §6）
+# （另见 test_migration_smoke.py::test_chain_linear_head_0031 与 docs/生产部署手册.md §6）
 
-def test_migration_chain_head_0029():
+def test_migration_chain_head_0031():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -198,7 +215,7 @@ def test_migration_chain_head_0029():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0029" and chain["0029"] == "0028", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
+    assert prev == "0031" and chain["0031"] == "0030", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

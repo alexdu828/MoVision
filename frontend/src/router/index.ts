@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
+import { applyBrandingTitle } from '@/composables/useBranding'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -150,6 +151,10 @@ router.beforeEach((to, _from, next) => {
     return
   }
   next()
+})
+
+router.afterEach(() => {
+  applyBrandingTitle()
 })
 
 export default router

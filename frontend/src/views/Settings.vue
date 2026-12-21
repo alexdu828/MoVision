@@ -69,14 +69,33 @@
                 </el-button>
               </el-upload>
               <span class="logo-sep">或</span>
-              <el-input v-if="!isDataUrl" v-model="form.logo_url" placeholder="填写图片 URL" style="flex: 1" clearable />
-              <el-tag v-else type="info" effect="plain">已上传本地图片（data URL）</el-tag>
+              <el-input v-if="!isUploadedLogo" v-model="form.logo_url" placeholder="填写图片 URL" style="flex: 1" clearable />
+              <el-tag v-else type="info" effect="plain">{{ isDataUrl ? '已选择本地图片（保存后生效）' : '已上传本地图片' }}</el-tag>
             </div>
             <div v-if="logoPreview" class="logo-preview">
-              <img :src="logoPreview" class="logo-preview-img" />
+              <div class="logo-preview-swatch is-light" aria-label="浅色主题预览">
+                <img
+                  :src="logoPreview"
+                  class="logo-preview-img"
+                  :class="{ 'is-dark-backdrop': logoBackdrop === 'dark' }"
+                  alt="Logo 预览"
+                />
+              </div>
+              <div class="logo-preview-swatch is-dark" aria-label="深色主题预览">
+                <img
+                  :src="logoPreview"
+                  class="logo-preview-img"
+                  :class="{ 'is-dark-backdrop': logoBackdrop === 'dark' }"
+                  alt="Logo 预览"
+                />
+              </div>
+              <span class="logo-preview-label">浅色 / 深色主题预览</span>
               <el-button link type="danger" size="small" @click="clearLogo">移除</el-button>
             </div>
-            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">支持上传本地图片（PNG/JPG/GIF/WebP/SVG，≤200KB），或直接填图片 URL；留空则使用默认蓝色圆点</div>
+            <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px; line-height: 1.6">
+              支持上传本地图片（PNG/JPG/GIF/WebP/SVG，≤200KB），上传后点击「保存设置」生效；也可直接填图片 URL。
+              Logo 将用于侧栏顶部、登录页品牌区与浏览器 favicon；会自动选择深浅底衬以适配明暗主题。留空则使用默认图标。
+            </div>
           </el-form-item>
 
           <el-divider />
@@ -304,6 +323,8 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Setting, Lock, Bell, MagicStick, UploadFilled, Connection } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRawFile } from 'element-plus'
 import http from '@/api/http'
+import { notifySettingsUpdated } from '@/utils/appEvents'
+import { analyzeLogo, type LogoBackdrop } from '@/utils/logo'
 import { isTestResult, type TestResult } from './SetupWizard.vue'
 import McpSettingsPanel from '@/components/McpSettingsPanel.vue'
 
@@ -381,8 +402,13 @@ const loadingLogs = ref(false)
 const loginLogs = ref<LoginLogRow[]>([])
 
 const uploadingLogo = ref(false)
+const logoBackdrop = ref<LogoBackdrop>('light')
 const isDataUrl = computed(() => typeof form.logo_url === 'string' && form.logo_url.startsWith('data:'))
-const logoPreview = computed(() => form.logo_url || '')
+const isUploadedLogo = computed(() =>
+  typeof form.logo_url === 'string'
+  && (form.logo_url.startsWith('data:') || form.logo_url.startsWith('/api/v1/settings/logo')),
+)
+const logoPreview = computed(() => (form.logo_url || '').trim())
 
 function beforeLogoUpload(file: UploadRawFile) {
   const okType = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'].includes(file.type)
@@ -398,7 +424,7 @@ async function uploadLogo(options: LogoUploadOptions) {
     fd.append('file', options.file)
     const res = await http.post<unknown, { logo_url?: string }>('/settings/logo', fd)
     form.logo_url = res.logo_url || ''
-    ElMessage.success('Logo 已上传')
+    ElMessage.success('Logo 已选择，请点击「保存设置」生效')
     options.onSuccess(res)
   } catch (e: unknown) {
     options.onError(e)
@@ -421,6 +447,18 @@ const form = reactive({
   system_title: 'Sentinel',
   logo_url: '',
 })
+
+let logoAnalyzeSeq = 0
+watch(logoPreview, (url) => {
+  const seq = ++logoAnalyzeSeq
+  if (!url) {
+    logoBackdrop.value = 'light'
+    return
+  }
+  analyzeLogo(url)
+    .then((res) => { if (seq === logoAnalyzeSeq) logoBackdrop.value = res.backdrop })
+    .catch(() => {})
+}, { immediate: true })
 
 const notify = reactive({
   wechat: '',
@@ -526,7 +564,7 @@ async function loadAllSettings() {
   if (res.zabbix_password) form.zabbix_password = res.zabbix_password
   if (res.zabbix_api_token) form.zabbix_api_token = res.zabbix_api_token
   if (res.system_title) form.system_title = res.system_title
-  if (res.logo_url) form.logo_url = res.logo_url
+  form.logo_url = res.logo_url || ''
   // 全局报告调度（GET /settings 已带默认值）
   for (const k of Object.keys(sched)) if (res[k]) (sched as Record<string, unknown>)[k] = String(res[k])
   if (res.ai_enabled) ai.ai_enabled = res.ai_enabled
@@ -674,7 +712,7 @@ function onPresetChange(preset: string) {
 async function saveConfig() {
   saving.value = true
   try {
-    await http.put('/settings', {
+    const res = await http.put<unknown, { logo_url?: string }>('/settings', {
       zabbix_api_url: form.zabbix_api_url,
       zabbix_api_timeout: String(form.zabbix_api_timeout),
       zabbix_verify_ssl: form.zabbix_verify_ssl,
@@ -684,6 +722,8 @@ async function saveConfig() {
       system_title: form.system_title,
       logo_url: form.logo_url,
     })
+    if (typeof res?.logo_url === 'string') form.logo_url = res.logo_url
+    notifySettingsUpdated()
     ElMessage.success('设置已保存')
   } finally { saving.value = false }
 }
@@ -704,6 +744,7 @@ async function saveAI() {
       ai_use_overview: ai.ai_use_overview,
       ai_use_suggestions: ai.ai_use_suggestions,
     })
+    notifySettingsUpdated()
     ElMessage.success('AI 设置已保存')
   } catch { /* 拦截器已统一提示 */ }
   finally { savingAI.value = false }
@@ -794,15 +835,30 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   margin-top: 8px;
+  flex-wrap: wrap;
 }
+.logo-preview-swatch {
+  width: 56px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-border);
+}
+.logo-preview-swatch.is-light { background: #f4f4f4; }
+.logo-preview-swatch.is-dark { background: #161616; }
 .logo-preview-img {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   border-radius: 0;
   object-fit: contain;
-  background: var(--c-soft-bg);
-  border: 1px solid var(--c-border);
-  padding: 2px;
+  background: transparent;
+  display: block;
+}
+.logo-preview-img.is-dark-backdrop { background: #161616; }
+.logo-preview-label {
+  color: var(--c-text-muted);
+  font-size: 12px;
 }
 
 /* 全局报告调度卡片（v1.7.0） */

@@ -6,22 +6,29 @@
  * 分级口径 A3：正常 ≥85 / 告警 60–84 / 严重 <60；阈值由后端配置下发。
  */
 
-let OK_THRESHOLD = 85
-let WARN_THRESHOLD = 60
+import { ref } from 'vue'
+
+const OK_THRESHOLD = ref(85)
+const WARN_THRESHOLD = ref(60)
 
 /** 启动时由 /settings/score-thresholds 注入；失败保持默认 85/60 */
 export function setScoreThresholds(ok: number, warn: number) {
   if (Number.isFinite(ok) && Number.isFinite(warn) && ok > warn && warn >= 0) {
-    OK_THRESHOLD = ok
-    WARN_THRESHOLD = warn
+    OK_THRESHOLD.value = ok
+    WARN_THRESHOLD.value = warn
   }
+}
+
+/** 当前生效阈值（供图表参考线/说明文案复用，避免与着色口径不一致） */
+export function getScoreThresholds() {
+  return { ok: OK_THRESHOLD.value, warn: WARN_THRESHOLD.value }
 }
 
 export function scoreBand(v: number | null | undefined): 'ok' | 'warn' | 'err' | 'none' {
   if (v == null || isNaN(Number(v))) return 'none'
   const n = Number(v)
-  if (n >= OK_THRESHOLD) return 'ok'
-  if (n >= WARN_THRESHOLD) return 'warn'
+  if (n >= OK_THRESHOLD.value) return 'ok'
+  if (n >= WARN_THRESHOLD.value) return 'warn'
   return 'err'
 }
 

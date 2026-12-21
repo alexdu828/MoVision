@@ -110,9 +110,6 @@
         </div>
       </div>
 
-      <el-alert v-if="!canvasFullscreen" type="info" :closable="false" show-icon style="margin-bottom:12px"
-        title="拖动节点调整布局，拖节点四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配端点/线型与样式；工具栏可添加注释框/分组框/文本/分隔线（仅画布展示，不参与巡检）；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边/组件在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
-
       <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }"
         @pointerdown.capture="onCanvasPointerDownCapture">
         <svg v-if="detail" ref="svgEl" :width="viewW" :height="viewH" class="biz-canvas"
@@ -366,6 +363,18 @@
             :class="{ active: canvasFullscreen }" @click="toggleCanvasFullscreen">
             {{ canvasFullscreen ? '退出全屏' : '全屏' }}
           </button>
+          <span class="toolbar-sep"></span>
+          <el-popover placement="bottom-end" :width="360" trigger="click">
+            <template #reference>
+              <button type="button" title="画布操作说明" aria-label="画布操作说明">操作说明</button>
+            </template>
+            <div style="font-size:12px; line-height:1.65; color:var(--c-text);">
+              <p style="margin:0 0 6px"><b>布局与依赖</b>：拖节点调整布局，拖四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边配置端点、线型和样式。</p>
+              <p style="margin:0 0 6px"><b>画布操作</b>：滚轮缩放；拖空白或空格+拖动平移；点节点/边/组件在右侧配置，点空白收起；Shift 点击加选，Shift 拖空白框选。</p>
+              <p style="margin:0 0 6px"><b>快捷键</b>：Ctrl/Cmd+C/V 复制粘贴；Ctrl/Cmd+Z 撤销，Shift+Ctrl/Cmd+Z 重做；Delete 删除；方向键移动（Shift 微调）；Esc 取消选中。</p>
+              <p style="margin:0"><b>画布元素</b>：工具栏可添加注释框、分组框、文本、分隔线，仅画布展示，不参与巡检。</p>
+            </div>
+          </el-popover>
         </div>
         <div v-if="detail && (nodes.length || annotations.length) && showMinimap" class="canvas-minimap" aria-label="画布小地图"
           title="点击跳转到对应区域" @pointerdown.stop="onMinimapPointerDown">

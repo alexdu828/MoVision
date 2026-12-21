@@ -335,6 +335,8 @@ export type BizEdgeSide = 'top' | 'right' | 'bottom' | 'left'
 export type BizEdgeShape = 'line' | 'curve' | 'ortho' | 'rounded' | 'arc'
 /** 边虚实：实线 / 虚线 / 点线 / 点划线 */
 export type BizEdgeDash = 'solid' | 'dashed' | 'dotted' | 'dashdot'
+/** 边两端端点样式；空 = 默认两端空心圆点 */
+export type BizEdgeEndpoint = 'hollow-circle' | 'solid-circle' | 'arrow' | 'none'
 /** 边线条样式：全部可选，空 = 回退语义默认（强依赖灰实线 / 弱依赖灰虚线 / 选中蓝加粗） */
 export interface BizEdgeStyle {
   shape?: BizEdgeShape
@@ -343,6 +345,8 @@ export interface BizEdgeStyle {
   rainbow?: boolean
   width?: number
   dash?: BizEdgeDash
+  source_endpoint?: BizEdgeEndpoint
+  target_endpoint?: BizEdgeEndpoint
 }
 
 export interface BizEdge {

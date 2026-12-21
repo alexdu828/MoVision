@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models.models import (
     InspectionTemplate, InspectionTask, ScheduleJob, ReportPlan,
 )
-from app.schemas.schemas import (
+from app.schemas.templates import (
     TemplateCreate, TemplateUpdate, TemplateOut,
     HostGroupOut, HostOut,
 )

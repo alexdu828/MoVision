@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException, UploadFile
 from starlette.datastructures import Headers
 
-from app.routers import reports as reports_router
+from app.routers.reports import ai as reports_router
 from app.services.ai import followup
 from app.services.ai.mcp import clear_mcp_clients
 

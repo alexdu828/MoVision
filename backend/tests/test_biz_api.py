@@ -22,7 +22,8 @@ from app.models.models import (
     InspectionTemplate, Severity, TaskStatus,
 )
 from app.routers import business as biz
-from app.schemas.schemas import BizChainCreate, BizChainSave
+from app.schemas.business import BizChainCreate, BizChainSave
+from app.services import chain_state as cs
 from app.services.biz_group import trigger_signature_token
 
 
@@ -41,6 +42,7 @@ def db():
         InspectionTemplate.__table__, InspectionTask.__table__, InspectionResult.__table__,
     ])
     s = sessionmaker(bind=engine)()
+    cs.invalidate_live_signals_cache()
     yield s
     s.close()
 
@@ -465,6 +467,55 @@ def test_no_signal_unknown(db):
     assert all(s["final"] == "unknown" for s in st["nodes"].values())
 
 
+def test_get_chain_without_status_skips_zabbix(db, monkeypatch):
+    detail = _two_node_chain(db)
+
+    async def boom(*a, **kw):
+        raise AssertionError("with_status=false 不应采集 Zabbix 实时状态")
+
+    monkeypatch.setattr(biz, "_live_signals", boom)
+    got = _call(biz.get_chain, detail["id"], with_status=False, db=db, user=VIEWER)
+    assert got["id"] == detail["id"]
+    assert len(got["nodes"]) == len(detail["nodes"])
+    assert len(got["edges"]) == len(detail["edges"])
+    root_id = detail["nodes"][0]["id"]
+    assert got["status"] == {"status": "unknown", "score": None,
+                             "blame_node_id": root_id, "blame_path": [root_id]}
+    assert all(n["state"]["base"] == "unknown" and n["state"]["final"] == "unknown"
+               and n["state"]["blame_path"] == [n["id"]]
+               for n in got["nodes"])
+
+
+def test_save_chain_without_status_skips_zabbix(db, monkeypatch):
+    detail = _two_node_chain(db)
+    app_node, dev_node = detail["nodes"]
+
+    async def boom(*a, **kw):
+        raise AssertionError("with_status=false 不应采集 Zabbix 实时状态")
+
+    monkeypatch.setattr(biz, "_live_signals", boom)
+    out = _call(
+        biz.save_chain,
+        detail["id"],
+        BizChainSave(name="支付服务V2", nodes=[
+            _node(app_node["id"], "支付网关", host_id=8, metrics=[dict(M_SVC)],
+                  triggers=[dict(T_SVC)]),
+            _node(dev_node["id"], "数据库主机", host_id=7, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)]),
+        ], edges=[_edge(app_node["id"], dev_node["id"])], root_node_ids=[app_node["id"]],
+            version=detail["version"]),
+        with_status=False,
+        db=db, user=ADMIN, _r=ADMIN,
+    )
+    assert out["name"] == "支付服务V2"
+    assert out["version"] == detail["version"] + 1
+    assert out["status"]["status"] == "unknown"
+    assert out["status"]["score"] is None
+    assert out["status"]["blame_node_id"] == app_node["id"]
+    assert all(n["state"]["base"] == "unknown" and n["state"]["final"] == "unknown"
+               for n in out["nodes"])
+
+
 def test_list_multiple_chains_batch_status(db, monkeypatch):
     d1 = _two_node_chain(db)
     c2 = _create_chain(db, name="物流服务", sort_order=1)
@@ -481,6 +532,133 @@ def test_list_multiple_chains_batch_status(db, monkeypatch):
     assert by_id[d1["id"]]["status"]["status"] == "critical"
     assert by_id[c2["id"]]["status"]["status"] == "healthy"
     assert by_id[c2["id"]]["node_count"] == 1
+
+
+def test_list_chains_batches_edge_query(db, monkeypatch):
+    """多链列表只做一次 patrol_biz_edges 查询，避免逐链 N+1。"""
+    d1 = _two_node_chain(db)
+    d2 = _two_node_chain(db)
+    _live(monkeypatch, triggers=[
+        {"triggerid": "9002", "value": "0", "priority": "4"},
+        {"triggerid": "9003", "value": "0", "priority": "4"},
+    ])
+    edge_selects: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        s = statement.lstrip().lower()
+        if s.startswith("select") and "patrol_biz_edges" in s:
+            edge_selects.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        lst = _call(biz.list_chains, db=db, user=VIEWER)
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+    assert {c["id"] for c in lst} == {d1["id"], d2["id"]}
+    assert len(edge_selects) == 1
+
+
+def test_status_cache_ttl_force_and_save_invalidation(db, monkeypatch):
+    """TTL 内复用采集；force 绕过；保存后定义变更立即失效。"""
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "DB", triggers=[dict(T_CPU)])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    node_id = detail["nodes"][0]["id"]
+    client = FakeZabbix(
+        triggers=[{"triggerid": "9001", "value": "1", "priority": "5"}],
+        problems=[{"objectid": "9001", "severity": 5}],
+    )
+    _patch_client(monkeypatch, client)
+    cs.invalidate_live_signals_cache()
+
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["status"] == "critical"
+    trigger_calls = lambda: sum(1 for m, _ in client.calls if m == "trigger.get")
+    assert trigger_calls() == 1
+
+    # TTL 内即使上游变化也返回缓存；force 立即绕过缓存取新值。
+    client.triggers = [{"triggerid": "9001", "value": "0", "priority": "5"}]
+    client.problems = []
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["status"] == "critical"
+    assert trigger_calls() == 1
+    st = _call(biz.get_chain_status, c["id"], force=True, db=db, user=VIEWER)
+    assert st["status"] == "healthy"
+    assert trigger_calls() == 2
+
+    # 保存定义后旧缓存失效；随后 /status 必须重新采集。
+    _call(
+        biz.save_chain, c["id"],
+        BizChainSave(
+            name="支付服务改名",
+            nodes=[_node(node_id, "DB", triggers=[dict(T_CPU)])],
+            edges=[], root_node_ids=[node_id], version=detail["version"],
+        ),
+        with_status=False, db=db, user=ADMIN, _r=ADMIN,
+    )
+    client.triggers = [{"triggerid": "9001", "value": "1", "priority": "5"}]
+    client.problems = [{"objectid": "9001", "severity": 5}]
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["status"] == "critical"
+    assert trigger_calls() == 3
+
+
+def test_status_failure_not_cached(db, monkeypatch):
+    """Zabbix 采集异常降级 unknown 但不缓存，恢复后下一次立即重采。"""
+    c = _create_chain(db)
+    _save(db, c["id"], {
+        "nodes": [_node(-1, "DB", triggers=[dict(T_CPU)])],
+        "edges": [], "root_node_ids": [-1],
+    })
+    client = FakeZabbix(error=RuntimeError("zabbix down"))
+    _patch_client(monkeypatch, client)
+    cs.invalidate_live_signals_cache()
+
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["status"] == "unknown"
+    client.error = None
+    client.triggers = [{"triggerid": "9001", "value": "1", "priority": "5"}]
+    client.problems = [{"objectid": "9001", "severity": 5}]
+    st = _call(biz.get_chain_status, c["id"], db=db, user=VIEWER)
+    assert st["status"] == "critical"
+    assert sum(1 for m, _ in client.calls if m == "trigger.get") == 2
+
+
+def test_live_signals_concurrent_single_flight(monkeypatch):
+    """同节点配置并发请求只触发一次 Zabbix 采集（含 force 并发）。"""
+    class SlowClient(FakeZabbix):
+        async def call(self, method, params=None):
+            await asyncio.sleep(0.03)
+            return await super().call(method, params)
+
+    client = SlowClient(triggers=[
+        {"triggerid": "9001", "value": "1", "priority": "5"}],
+        problems=[{"objectid": "9001", "severity": 5}])
+    factory_calls = 0
+
+    async def factory(user=None):
+        nonlocal factory_calls
+        factory_calls += 1
+        return client
+
+    node = BizNode(id=101, chain_id=1, target_type="host", host_id=7,
+                   metrics=[dict(M_CPU)], triggers=[dict(T_CPU)])
+    cs.invalidate_live_signals_cache()
+
+    async def _run():
+        return await asyncio.gather(
+            cs.live_signals_for_nodes([node], factory),
+            cs.live_signals_for_nodes([node], factory),
+            cs.live_signals_for_nodes([node], factory, force=True),
+        )
+
+    results = asyncio.run(_run())
+    assert factory_calls == 1
+    assert sum(1 for m, _ in client.calls if m == "trigger.get") == 1
+    assert all(r[101]["9001"] == "critical" for r in results)
 
 
 # ─── 监控项级关联 ─────────────────────────────────────────
@@ -615,7 +793,10 @@ def test_edge_advanced_style_roundtrip(db):
     })
     assert detail["edges"][0]["style"] == style
     nid, did, eid = detail["nodes"][0]["id"], detail["nodes"][1]["id"], detail["edges"][0]["id"]
-    style2 = {"shape": "rounded", "color": "#2563eb", "width": 1.5, "dash": "solid"}
+    style2 = {
+        "shape": "rounded", "color": "#2563eb", "width": 1.5, "dash": "solid",
+        "source_endpoint": "solid-circle", "target_endpoint": "arrow",
+    }
     out = _save(db, c["id"], {
         "nodes": [_node(nid, "应用", host_id=8), _node(did, "主机", host_id=7)],
         "edges": [dict(_edge(nid, did, eid=eid), style=style2)],

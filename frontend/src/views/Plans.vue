@@ -327,7 +327,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, WarningFilled, Search, Refresh, EditPen, MoreFilled, VideoPlay, Document, Bell } from '@element-plus/icons-vue'
 import http from '@/api/http'
-import { inspectionAPI, bizAPI } from '@/api'
+import { inspectionAPI } from '@/api/inspections'
+import { bizAPI } from '@/api/business'
 import type {
   BizChainListItem, ReportPlan, ReportPlanForm, PlanGroup, PlanTargetType,
   PeriodConfig, PlanPeriodType, InspectionTemplate, InspectionTask, ScheduleJob,

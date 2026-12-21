@@ -378,7 +378,7 @@ def test_generate_send_email_failure_not_blocking(db, monkeypatch):
 
 def test_schedule_out_exposes_plan_id():
     # 前端行内展开按 plan_id 分组，响应模型必须携带该字段
-    from app.schemas.schemas import ScheduleOut
+    from app.schemas.schedules import ScheduleOut
     assert "plan_id" in ScheduleOut.model_fields
 
 
@@ -411,7 +411,7 @@ def test_delete_plan_detaches_jobs(db):
 
 def test_digest_job_specs_default_and_custom():
     from app.services.scheduler_service import digest_job_specs
-    from app.routers.settings import DEFAULT_SETTINGS
+    from app.routers.settings.core import DEFAULT_SETTINGS
     base = {k: DEFAULT_SETTINGS[k] for k in
             ("digest_weekly_day", "digest_weekly_time",
              "digest_monthly_day", "digest_monthly_time")}
@@ -435,7 +435,7 @@ def test_digest_job_specs_default_and_custom():
 def test_digest_schedule_validation_on_put():
     import pytest as _pt
     from fastapi import HTTPException
-    from app.routers.settings import _validate_digest_schedule
+    from app.routers.settings.core import _validate_digest_schedule
     _validate_digest_schedule({"digest_weekly_time": "21:00"})          # ok
     with _pt.raises(HTTPException, match="HH:MM"):
         _validate_digest_schedule({"digest_weekly_time": "25:70"})

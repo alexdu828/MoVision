@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.models import ScheduleJob, InspectionTemplate
-from app.schemas.schemas import ScheduleCreate, ScheduleUpdate, ScheduleOut
+from app.schemas.schedules import ScheduleCreate, ScheduleUpdate, ScheduleOut
 from app.routers.auth import get_current_user, TokenPayload
 from app.services.scheduler_service import SchedulerService, validate_schedule_input
 

@@ -194,7 +194,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { Loading, Search } from '@element-plus/icons-vue'
-import { inspectionAPI } from '@/api'
+import { inspectionAPI } from '@/api/inspections'
 import type { CheckItem, InspectionResult, InspectionTask } from '@/api/types'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'

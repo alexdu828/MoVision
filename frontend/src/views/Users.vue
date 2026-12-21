@@ -121,7 +121,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { userAPI } from '@/api'
+import { userAPI } from '@/api/auth'
 import type { PatrolUser } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 

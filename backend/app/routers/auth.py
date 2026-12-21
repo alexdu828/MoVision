@@ -5,6 +5,7 @@ JWT 纯无状态（{sub, jti, role, pv, exp}），改密即踢通过 password_ve
 """
 
 import logging
+import time
 import uuid
 
 from datetime import datetime, timedelta
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models.models import LoginLog, PatrolUser
-from app.schemas.schemas import LoginRequest, LoginResponse, TokenPayload
+from app.schemas.auth import LoginRequest, LoginResponse, TokenPayload
 from app.security import verify_password, DISABLED_HASH
 from app.zabbix.client import ZabbixClient
 
@@ -35,6 +36,15 @@ LOGIN_LOCK_MINUTES = 5
 IP_FAIL_MAX = 10
 IP_WINDOW_MINUTES = 5
 LOGIN_FAIL_TTL_MINUTES = 60  # 局部失败记录 TTL 兜底（评审 P2#1），防随机用户名喷洒致字典无界增长
+
+# Zabbix 凭据健康校验短缓存：避免每次列表/详情/状态请求都重复 host.get / user.login。
+# 键含 URL、凭据与 SSL 校验配置；配置变更或成功校验失败时不命中。
+ZABBIX_CLIENT_CACHE_TTL_SECONDS = 30.0
+_ZABBIX_CHOSEN_CACHE: dict[tuple, tuple[str, float]] = {}
+
+
+def invalidate_zabbix_client_cache() -> None:
+    _ZABBIX_CHOSEN_CACHE.clear()
 
 
 def _is_locked(username: str) -> bool:
@@ -174,7 +184,7 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
     不再同步阻塞事件循环（慢 Zabbix 时其余请求保持响应）。
     `user` 参数仅为兼容既有调用点保留，内部不使用。
     """
-    from app.routers.settings import DEFAULT_SETTINGS
+    from app.routers.settings.core import DEFAULT_SETTINGS
 
     def _val(key: str, row):
         """DB 值优先；未配置时回退 DEFAULT_SETTINGS（与 get_settings 读取口径一致）。"""
@@ -214,44 +224,60 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
     from app.zabbix.client import normalize_api_url
     url = normalize_api_url(api_url)
 
-    async with httpx.AsyncClient(timeout=timeout, verify=verify) as hc:
-        async def _token_valid(tok: str) -> bool:
-            """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
-            if not tok or not url:
-                return False
-            try:
-                resp = await hc.post(
-                    url,
-                    json={"jsonrpc": "2.0", "method": "host.get",
-                          "params": {"output": ["hostid"], "limit": 1}, "id": 1},
-                    headers={"Content-Type": "application/json-rpc",
-                             "Authorization": f"Bearer {tok}"},
-                )
-                return "error" not in resp.json()
-            except Exception as e:
-                logger.warning("Zabbix 凭据健康校验失败: %s", e)
-                return False
+    cache_key = (url, (apitok or "").strip(), uname or "", pwd or "", bool(verify))
+    cached = _ZABBIX_CHOSEN_CACHE.get(cache_key)
+    chosen = None
+    if cached is not None:
+        if cached[1] > time.monotonic():
+            chosen = cached[0]
+        else:
+            _ZABBIX_CHOSEN_CACHE.pop(cache_key, None)
+    if not chosen:
+        async with httpx.AsyncClient(timeout=timeout, verify=verify) as hc:
+            async def _token_valid(tok: str) -> bool:
+                """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
+                if not tok or not url:
+                    return False
+                try:
+                    resp = await hc.post(
+                        url,
+                        json={"jsonrpc": "2.0", "method": "host.get",
+                              "params": {"output": ["hostid"], "limit": 1}, "id": 1},
+                        headers={"Content-Type": "application/json-rpc",
+                                 "Authorization": f"Bearer {tok}"},
+                    )
+                    return "error" not in resp.json()
+                except Exception as e:
+                    logger.warning("Zabbix 凭据健康校验失败: %s", e)
+                    return False
 
-        async def _login_userpass() -> str | None:
-            if not (uname and pwd):
-                return None
-            try:
-                resp = await hc.post(
-                    url,
-                    json={"jsonrpc": "2.0", "method": "user.login",
-                          "params": {"username": uname, "password": pwd}, "id": 1},
-                )
-                return resp.json().get("result")
-            except Exception as e:
-                logger.warning("动态登录 Zabbix 失败: %s", e)
-                return None
+            async def _login_userpass() -> str | None:
+                if not (uname and pwd):
+                    return None
+                try:
+                    resp = await hc.post(
+                        url,
+                        json={"jsonrpc": "2.0", "method": "user.login",
+                              "params": {"username": uname, "password": pwd}, "id": 1},
+                    )
+                    return resp.json().get("result")
+                except Exception as e:
+                    logger.warning("动态登录 Zabbix 失败: %s", e)
+                    return None
 
-        # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
-        chosen = None
-        if apitok and await _token_valid(apitok.strip()):
-            chosen = apitok.strip()
-        if not chosen:
-            chosen = await _login_userpass()
+            # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
+            if apitok and await _token_valid(apitok.strip()):
+                chosen = apitok.strip()
+            if not chosen:
+                chosen = await _login_userpass()
+        if chosen:
+            _ZABBIX_CHOSEN_CACHE[cache_key] = (
+                chosen, time.monotonic() + ZABBIX_CLIENT_CACHE_TTL_SECONDS)
+            if len(_ZABBIX_CHOSEN_CACHE) > 128:
+                now = time.monotonic()
+                for key, (_, exp) in list(_ZABBIX_CHOSEN_CACHE.items()):
+                    if exp <= now:
+                        _ZABBIX_CHOSEN_CACHE.pop(key, None)
     if not chosen:
         # 502 而非 401：这是「上游 Zabbix 凭据不可用」，不是本系统会话失效。
         # 401 会被前端拦截器当会话过期清 token 踢回登录页（点巡检报告即退登的根因）。

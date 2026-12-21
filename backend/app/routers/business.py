@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import BizChain, BizIcon, BizNode, BizEdge
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
-from app.schemas.schemas import (
+from app.schemas.business import (
     BizAnnotation, BizChainCreate, BizChainOut, BizChainSave, BizChainDetail, BizIconOut,
 )
 from app.zabbix.client import ItemService, TriggerService
@@ -38,15 +38,16 @@ def _get_chain_or_404(db: Session, chain_id: int, lock: bool = False) -> BizChai
     return chain
 
 
-def _live_signals(nodes: list[BizNode]) -> dict:
+def _live_signals(nodes: list[BizNode], force: bool = False) -> dict:
     """节点所选触发器的 Zabbix 实时状态（同主机多节点按节点隔离）。"""
-    return cs.live_signals_for_nodes(nodes, get_zabbix_client)
+    return cs.live_signals_for_nodes(nodes, get_zabbix_client, force=force)
 
 
 def _compute_chain(db: Session, chain: BizChain, nodes: list[BizNode],
-                   live_signals: dict | None = None) -> tuple[dict, dict[int, dict]]:
+                   live_signals: dict | None = None,
+                   edges: list[BizEdge] | None = None) -> tuple[dict, dict[int, dict]]:
     """返回 (链状态, 每节点状态 dict)。"""
-    return cs.evaluate_chain(db, chain, nodes, live_signals=live_signals)
+    return cs.evaluate_chain(db, chain, nodes, live_signals=live_signals, edges=edges)
 
 
 def _node_out(n: BizNode, state: dict) -> dict:
@@ -82,8 +83,10 @@ def _chain_out(chain: BizChain, node_count: int, status: dict,
 
 
 def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
-                node_states: dict[int, dict], status: dict) -> dict:
-    edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).order_by(BizEdge.id).all()
+                node_states: dict[int, dict], status: dict,
+                edges: list[BizEdge] | None = None) -> dict:
+    if edges is None:
+        edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).order_by(BizEdge.id).all()
     out = _chain_out(chain, len(nodes), status, nodes)
     out["nodes"] = [_node_out(n, node_states.get(n.id, {})) for n in nodes]
     out["edges"] = [{"id": e.id, "chain_id": e.chain_id, "source_id": e.source_id,
@@ -308,11 +311,18 @@ async def list_chains(
     nodes_by_chain: dict[int, list[BizNode]] = {}
     for n in nodes:
         nodes_by_chain.setdefault(n.chain_id, []).append(n)
+    # 一次批量加载全部边，避免每条链在 evaluate_chain 内单独查询造成 N+1。
+    edges = (db.query(BizEdge)
+             .filter(BizEdge.chain_id.in_([c.id for c in chains]))
+             .order_by(BizEdge.id).all())
+    edges_by_chain: dict[int, list[BizEdge]] = {}
+    for e in edges:
+        edges_by_chain.setdefault(e.chain_id, []).append(e)
     live = await _live_signals(nodes)
     out = []
     for c in chains:
         cnodes = nodes_by_chain.get(c.id, [])
-        status, _ = _compute_chain(db, c, cnodes, live)
+        status, _ = _compute_chain(db, c, cnodes, live, edges_by_chain.get(c.id, []))
         out.append(_chain_out(c, len(cnodes), status, cnodes))
     return out
 
@@ -336,21 +346,31 @@ async def create_chain(
 @router.get("/chains/{chain_id}", response_model=BizChainDetail)
 async def get_chain(
     chain_id: int,
+    with_status: bool = True,
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """链详情：定义 + 每节点现算状态。"""
+    """链详情：定义 + 每节点现算状态。
+
+    with_status=false 时跳过 Zabbix 实时采集，先返回定义层数据；调用方随后
+    通过 /chains/{id}/status 异步补齐状态。默认 true 保持原有接口行为。
+    """
     chain = _get_chain_or_404(db, chain_id)
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    live = await _live_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, live)
-    return _detail_out(db, chain, nodes, node_states, status)
+    edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
+    if with_status:
+        live = await _live_signals(nodes)
+        status, node_states = _compute_chain(db, chain, nodes, live, edges)
+    else:
+        status, node_states = _compute_chain(db, chain, nodes, live_signals={}, edges=edges)
+    return _detail_out(db, chain, nodes, node_states, status, edges)
 
 
 @router.put("/chains/{chain_id}", response_model=BizChainDetail)
 async def save_chain(
     chain_id: int,
     data: BizChainSave,
+    with_status: bool = True,
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
     _r: TokenPayload = Depends(require_role("operator")),
@@ -524,10 +544,16 @@ async def save_chain(
     chain.version = int(chain.version or 1) + 1
     db.commit()
     db.refresh(chain)
+    # 定义变更后立即清空实时状态缓存，避免随后的 /status 读到变更前结果。
+    cs.invalidate_live_signals_cache()
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
-    live = await _live_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, live)
-    return _detail_out(db, chain, nodes, node_states, status)
+    edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
+    if with_status:
+        live = await _live_signals(nodes, force=True)
+        status, node_states = _compute_chain(db, chain, nodes, live, edges)
+    else:
+        status, node_states = _compute_chain(db, chain, nodes, live_signals={}, edges=edges)
+    return _detail_out(db, chain, nodes, node_states, status, edges)
 
 
 @router.delete("/chains/{chain_id}")
@@ -543,20 +569,26 @@ async def delete_chain(
     db.query(BizNode).filter(BizNode.chain_id == chain_id).delete(synchronize_session=False)
     db.delete(chain)
     db.commit()
+    cs.invalidate_live_signals_cache()
     return {"ok": True}
 
 
 @router.get("/chains/{chain_id}/status")
 async def get_chain_status(
     chain_id: int,
+    force: bool = False,
     db: Session = Depends(get_db),
     user: TokenPayload = Depends(get_current_user),
 ):
-    """轻量状态刷新（画布轮询用）：链状态 + 每节点状态。"""
+    """轻量状态刷新（画布轮询用）：链状态 + 每节点状态。
+
+    force=true 跳过短 TTL 缓存（手动刷新/保存后）；普通轮询复用缓存。
+    """
     chain = _get_chain_or_404(db, chain_id)
-    nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).all()
-    live = await _live_signals(nodes)
-    status, node_states = _compute_chain(db, chain, nodes, live)
+    nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
+    edges = db.query(BizEdge).filter(BizEdge.chain_id == chain_id).order_by(BizEdge.id).all()
+    live = await _live_signals(nodes, force=force)
+    status, node_states = _compute_chain(db, chain, nodes, live, edges)
     return {**status, "nodes": node_states}
 
 
@@ -637,7 +669,7 @@ async def upload_biz_icon(
     _r: TokenPayload = Depends(require_role("operator")),
 ):
     """上传全局共享自定义图标（PNG/JPG/GIF/WebP/SVG，<=200KB）。"""
-    from app.routers.settings import LOGO_ALLOWED_TYPES, LOGO_MAX_BYTES, _validate_logo_bytes
+    from app.routers.settings.core import LOGO_ALLOWED_TYPES, LOGO_MAX_BYTES, _validate_logo_bytes
     content_type = (file.content_type or "").lower()
     if content_type not in LOGO_ALLOWED_TYPES:
         raise HTTPException(status_code=400, detail="不支持的图片格式，仅支持 PNG/JPG/GIF/WebP/SVG")

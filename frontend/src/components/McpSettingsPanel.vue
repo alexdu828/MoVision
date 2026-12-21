@@ -214,7 +214,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Delete, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { mcpAPI } from '@/api'
+import { mcpAPI } from '@/api/settings'
 import { useAuthStore } from '@/store/auth'
 import type { MCPServer, MCPServerPayload, MCPTestResult, MCPTransport } from '@/api/types'
 

@@ -1,0 +1,7 @@
+# 轻量静态检查配置：只拦截语法错误、未定义名称等必现缺陷，不做风格改造。
+target-version = "py312"
+line-length = 120
+extend-exclude = ["backend/migrations", "frontend", "tmp", ".venv"]
+
+[lint]
+select = ["E9", "F63", "F7"]

@@ -15,8 +15,8 @@ from app.database import get_db
 from app.models.models import BizChain, InspectionTemplate, PlanGroup, ReportPlan
 from app.routers.auth import get_current_user, require_role, TokenPayload
 from app.services import plan_service
-from app.schemas.schemas import (PeriodConfig, ReportPlanCreate, ReportPlanUpdate,
-                                 ReportPlanOut, check_periods_strict)
+from app.schemas.report_plans import (PeriodConfig, ReportPlanCreate, ReportPlanUpdate,
+                                      ReportPlanOut, check_periods_strict)
 
 router = APIRouter()
 

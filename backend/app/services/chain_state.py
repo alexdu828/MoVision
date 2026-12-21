@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 from app.models.models import BizEdge, BizNode, InspectionResult, Severity
 from app.services.biz_group import (
@@ -26,6 +28,13 @@ from app.services.biz_group import (
 from app.services.biz_propagation import SEV_RANK, chain_status, propagate
 
 logger = logging.getLogger(__name__)
+
+# 实时状态短 TTL 缓存：同一链/同一节点配置的列表、详情、轮询共享结果，降低 Zabbix 压力。
+# 失败结果不缓存；保存/删除或手动刷新时通过 force/失效绕开。
+LIVE_SIGNALS_CACHE_TTL_SECONDS = 8.0
+_LIVE_CACHE: dict[tuple, tuple[float, dict]] = {}
+_LIVE_INFLIGHT: dict[tuple, asyncio.Task] = {}
+_LIVE_CACHE_GENERATION = 0
 
 # 状态 → 展示分兜底（与 health_scorer.SEVERITY_SCORE 同口径）
 SEVERITY_SCORE_BY_STATUS = {"healthy": 100, "warning": 60, "error": 30, "critical": 0}
@@ -111,14 +120,19 @@ async def _fetch_group_live(client, group_nodes: list[BizNode]) -> dict[int, dic
     if not group_ids:
         return {}
 
-    hosts_by_group: dict[int, dict[int, str]] = {}
-    host_ids: set[int] = set()
-    for gid in group_ids:
-        rows = await client.call("host.get", {
+    started = time.monotonic()
+    async def _group_hosts(gid: int):
+        return gid, await client.call("host.get", {
             "output": ["hostid", "host", "name", "status"],
             "groupids": [gid],
             "sortfield": "host",
         })
+
+    # 多群组主机清单并发拉取，避免串行等待；单群组语义与原先一致。
+    rows_by_group = await asyncio.gather(*[_group_hosts(gid) for gid in group_ids])
+    hosts_by_group: dict[int, dict[int, str]] = {}
+    host_ids: set[int] = set()
+    for gid, rows in rows_by_group:
         hmap: dict[int, str] = {}
         for h in rows or []:
             try:
@@ -189,6 +203,13 @@ async def _fetch_group_live(client, group_nodes: list[BizNode]) -> dict[int, dic
                 "triggers": dict(host_token_sev.get(hid, {})),
             }
         out[n.id] = {"_group": True, "hosts": hosts_payload}
+    elapsed_ms = (time.monotonic() - started) * 1000
+    if elapsed_ms >= 1000:
+        logger.warning("[biz] 群组实时信号采集耗时 %.0fms groups=%d hosts=%d",
+                       elapsed_ms, len(group_ids), len(host_ids))
+    else:
+        logger.debug("[biz] 群组实时信号采集耗时 %.0fms groups=%d hosts=%d",
+                     elapsed_ms, len(group_ids), len(host_ids))
     return out
 
 
@@ -362,15 +383,45 @@ def _node_result_signal(rows: list[InspectionResult], node: BizNode | None = Non
     return {"severity": worst, "score": SEVERITY_SCORE_BY_STATUS.get(worst), "items": items}
 
 
-async def live_signals_for_nodes(nodes: list[BizNode], get_client) -> dict[int, dict]:
-    """业务画布入口：解析凭据、进入客户端并采集触发器实时信号；失败静默降级 {}。"""
-    if not any(n.triggers for n in nodes):
-        return {}
+def _live_cache_key(nodes: list[BizNode], get_client) -> tuple:
+    """按节点配置归一化缓存键；包含客户端解析函数，避免测试/不同凭据间串缓存。"""
+    node_keys = []
+    for n in sorted(nodes, key=lambda x: x.id or 0):
+        triggers = []
+        for t in (n.triggers or []):
+            if not isinstance(t, dict):
+                continue
+            triggers.append((
+                str(t.get("triggerid") or "").strip(),
+                str(t.get("description") or "").strip(),
+                tuple(sorted(normalize_item_keys(t.get("item_keys")))),
+                tuple(sorted(str(i) for i in (t.get("itemids") or []) if str(i).strip())),
+            ))
+        node_keys.append((
+            n.id,
+            getattr(n, "target_type", None),
+            getattr(n, "host_id", None),
+            getattr(n, "host_group_id", None),
+            tuple(sorted(triggers)),
+        ))
+    return (get_client, tuple(node_keys))
+
+
+def invalidate_live_signals_cache() -> None:
+    """清空实时信号缓存并递增代际，防止旧的在途采集回填过期结果。"""
+    global _LIVE_CACHE_GENERATION
+    _LIVE_CACHE_GENERATION += 1
+    _LIVE_CACHE.clear()
+    _LIVE_INFLIGHT.clear()
+
+
+async def _collect_live_signals(nodes: list[BizNode], get_client) -> dict[int, dict]:
+    """实际解析凭据并采集实时信号；失败上抛，由调用方决定是否缓存。"""
     try:
         client = await get_client()
     except Exception as e:
         logger.warning(f"[biz] 节点触发器实时信号凭据解析失败（已降级 unknown）: {e}")
-        return {}
+        raise
     try:
         if hasattr(client, "__aenter__"):
             async with client as entered:
@@ -378,7 +429,55 @@ async def live_signals_for_nodes(nodes: list[BizNode], get_client) -> dict[int, 
         return await fetch_live_trigger_signals(client, nodes)
     except Exception as e:
         logger.warning(f"[biz] 节点触发器实时信号采集失败（已降级 unknown）: {e}")
+        raise
+
+
+async def _fetch_live_and_cache(nodes: list[BizNode], get_client, cache_key: tuple,
+                                generation: int, inflight_key: tuple) -> dict[int, dict]:
+    started = time.monotonic()
+    try:
+        try:
+            result = await _collect_live_signals(nodes, get_client)
+        except Exception:
+            # 失败不缓存，避免 Zabbix 短暂故障后长时间显示 unknown。
+            return {}
+        if generation == _LIVE_CACHE_GENERATION:
+            _LIVE_CACHE[cache_key] = (
+                time.monotonic() + LIVE_SIGNALS_CACHE_TTL_SECONDS, result)
+        elapsed_ms = (time.monotonic() - started) * 1000
+        if elapsed_ms >= 1000:
+            logger.warning("[biz] 实时信号采集耗时 %.0fms nodes=%d", elapsed_ms, len(nodes))
+        else:
+            logger.debug("[biz] 实时信号采集耗时 %.0fms nodes=%d", elapsed_ms, len(nodes))
+        return result
+    finally:
+        if _LIVE_INFLIGHT.get(inflight_key) is asyncio.current_task():
+            _LIVE_INFLIGHT.pop(inflight_key, None)
+
+
+async def live_signals_for_nodes(nodes: list[BizNode], get_client,
+                                 *, force: bool = False) -> dict[int, dict]:
+    """业务画布入口：短 TTL 缓存 + 并发去重；失败静默降级 {} 且不缓存。
+
+    force=True 跳过缓存读取（手动刷新/保存后），但复用当前在途采集。
+    """
+    if not any(n.triggers for n in nodes):
         return {}
+    cache_key = _live_cache_key(nodes, get_client)
+    if not force:
+        hit = _LIVE_CACHE.get(cache_key)
+        if hit is not None:
+            if hit[0] > time.monotonic():
+                return hit[1]
+            _LIVE_CACHE.pop(cache_key, None)
+    generation = _LIVE_CACHE_GENERATION
+    inflight_key = (cache_key, generation)
+    task = _LIVE_INFLIGHT.get(inflight_key)
+    if task is None:
+        task = asyncio.create_task(_fetch_live_and_cache(
+            nodes, get_client, cache_key, generation, inflight_key))
+        _LIVE_INFLIGHT[inflight_key] = task
+    return await asyncio.shield(task)
 
 
 def build_signals(
@@ -424,14 +523,17 @@ def evaluate_chain(
     nodes: list[BizNode],
     live_signals: dict[int, dict] | None = None,
     node_results_by_node: dict[int, list[InspectionResult]] | None = None,
+    edges: list[BizEdge] | None = None,
 ) -> tuple[dict, dict[int, dict]]:
-    """返回 (链状态, 每节点状态 dict)。"""
+    """返回 (链状态, 每节点状态 dict)。edges 可传入批量查询结果，避免逐链 N+1。"""
     signals = build_signals(nodes, live_signals=live_signals,
                             node_results_by_node=node_results_by_node)
+    if edges is None:
+        edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).all()
     edge_dicts = [
         {"source_id": e.source_id, "target_id": e.target_id, "strength": e.strength,
          "item_links": e.item_links or []}
-        for e in db.query(BizEdge).filter(BizEdge.chain_id == chain.id).all()
+        for e in edges
     ]
     status, states = compute_states(nodes, edge_dicts, signals, chain.root_node_ids or [])
     node_states = {

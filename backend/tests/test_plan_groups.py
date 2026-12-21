@@ -15,8 +15,8 @@ from app.database import Base
 from app.models.models import InspectionTemplate, PlanGroup, ReportPlan
 from app.routers import plan_groups as pg
 from app.routers import report_plans as rp
-from app.schemas.schemas import (PlanGroupCreate, PlanGroupUpdate, ReportPlanCreate,
-                                 ReportPlanUpdate)
+from app.schemas.report_plans import (PlanGroupCreate, PlanGroupUpdate, ReportPlanCreate,
+                                      ReportPlanUpdate)
 
 
 @pytest.fixture()

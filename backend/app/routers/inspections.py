@@ -16,7 +16,7 @@ from app.models.models import (
     InspectionTemplate, InspectionTask, InspectionResult, SystemSetting,
     TaskStatus, ScheduleJob,
 )
-from app.schemas.schemas import (
+from app.schemas.inspections import (
     InspectionTaskOut, InspectionResultOut, InspectionDetailOut,
 )
 from app.routers.auth import (
@@ -291,7 +291,7 @@ async def test_send_task_report(
                 raise HTTPException(status_code=400, detail="请填写收件邮箱，或先在系统设置配置测试邮箱")
             if "@" not in to_addr:
                 raise HTTPException(status_code=400, detail="收件邮箱格式不正确")
-            from app.routers.reports import _render_inspection_html
+            from app.routers.reports.export import _render_inspection_html
             _, html = await _render_inspection_html(db, user, task_id)
             ok = await notify.send_mail(title, html, to_addr)
             msg = "预览邮件已发送" if ok else "邮件发送失败，请检查系统设置的 SMTP 配置"

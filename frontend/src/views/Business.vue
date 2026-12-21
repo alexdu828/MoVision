@@ -80,11 +80,11 @@
               title="定位故障传播路径（短板）" @click="focusBlamePath">定位</button>
           </span>
           <button v-if="statusError" type="button" class="status-locate status-retry"
-            title="重新刷新业务链状态" @click="refreshStatus()">状态刷新失败，重试</button>
+            title="重新刷新业务链状态" @click="refreshStatus(false, true)">状态刷新失败，重试</button>
           <el-tag v-if="dirty" size="small" type="warning">未保存</el-tag>
           <el-button size="small" @click="addNode()">+ 节点</el-button>
           <el-button size="small" @click="selectChain()">链设置</el-button>
-          <el-button size="small" :loading="statusLoading" @click="refreshStatus">刷新状态</el-button>
+          <el-button size="small" :loading="statusLoading" @click="refreshStatus(false, true)">刷新状态</el-button>
           <el-button size="small" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</el-button>
           <el-button size="small" @click="backToList">返回</el-button>
         </template>
@@ -106,7 +106,7 @@
       </div>
 
       <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-        title="拖动节点调整布局，拖节点四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型与样式；工具栏可添加注释框/分组框/文本/分隔线（仅画布展示，不参与巡检）；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边/组件在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
+        title="拖动节点调整布局，拖节点四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配端点/线型与样式；工具栏可添加注释框/分组框/文本/分隔线（仅画布展示，不参与巡检）；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边/组件在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
 
       <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }"
         @pointerdown.capture="onCanvasPointerDownCapture">
@@ -118,31 +118,31 @@
               :patternTransform="`translate(${view.tx} ${view.ty}) scale(${view.scale})`">
               <circle cx="1" cy="1" r="1" class="grid-dot" />
             </pattern>
-            <marker id="biz-arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-head" />
             </marker>
-            <marker id="biz-arrow-weak" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow-weak" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-weak" />
             </marker>
-            <marker id="biz-arrow-active" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow-active" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-active" />
             </marker>
-            <marker id="biz-arrow-fault" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow-fault" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-fault" />
             </marker>
-            <marker id="biz-arrow-invalid" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow-invalid" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" class="arrow-invalid" />
             </marker>
             <!-- 自定义色箭头：按去重颜色动态生成，与 edgeArrow 的 biz-arrow-c{i} 对应 -->
             <marker v-for="(c, ci) in customArrowColors" :id="`biz-arrow-c${ci}`"
-              markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" :style="{ fill: c }" />
             </marker>
             <!-- 彩虹边：箭头渐变 + 按边端点坐标生成线性渐变（userSpaceOnUse，兼容水平/垂直/折线/弧线） -->
             <linearGradient id="biz-arrow-rainbow-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop v-for="(s, si) in RAINBOW_STOPS" :key="si" :offset="s.offset" :style="{ stopColor: s.color }" />
             </linearGradient>
-            <marker id="biz-arrow-rainbow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+            <marker id="biz-arrow-rainbow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto-start-reverse">
               <path d="M0,0 L9,4.5 L0,9 z" fill="url(#biz-arrow-rainbow-gradient)" />
             </marker>
             <linearGradient v-for="g in rainbowEdgeGradients" :key="g.id" :id="g.id"
@@ -232,11 +232,20 @@
                 <path :d="edgePath(e)!.d" fill="none"
                   class="biz-edge"
                   :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e), 'dash-flow': showEdgeDashFlow(e) }"
-                  :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
+                  :style="edgeVisual(e)"
+                  :marker-start="edgeMarker(e, 'source')" :marker-end="edgeMarker(e, 'target')" />
                 <path v-if="showEdgeFlow(e)" :d="edgePath(e)!.d" fill="none"
                   class="edge-flow"
                   :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e), rainbow: !!e.style?.rainbow }"
                   :style="edgeFlowStyle(e)" />
+                <template v-for="side in EDGE_ENDPOINT_SIDES" :key="side">
+                  <circle v-if="edgeIsCircleEndpoint(e, side)"
+                    :cx="side === 'source' ? edgePath(e)!.sx : edgePath(e)!.tx"
+                    :cy="side === 'source' ? edgePath(e)!.sy : edgePath(e)!.ty"
+                    r="3.4" class="edge-cap"
+                    :class="[edgeEndpointKind(e, side), { active: isEdgeSelected(e), fault: isFaultPathEdge(e), weak: e.strength === 'weak' }]"
+                    :style="edgeEndpointVisual(e, side)" />
+                </template>
                 <path :d="edgePath(e)!.d" fill="none" class="edge-hover" />
                 <path :d="edgePath(e)!.d" fill="none"
                   stroke="transparent" stroke-width="14" class="edge-hit"
@@ -599,6 +608,22 @@
           <el-form-item label="线条样式">
             <div class="edge-style">
               <div class="edge-style-row">
+                <span class="edge-style-label">起点</span>
+                <el-select :model-value="edgeEndpointKind(selectedEdge, 'source')" style="width:150px"
+                  @change="(v: unknown) => setEdgeStyle('source_endpoint', v)">
+                  <el-option v-for="opt in EDGE_ENDPOINT_OPTIONS" :key="opt.value" :value="opt.value" :label="opt.label" />
+                </el-select>
+                <span class="drawer-tip">线段起点端点样式</span>
+              </div>
+              <div class="edge-style-row">
+                <span class="edge-style-label">终点</span>
+                <el-select :model-value="edgeEndpointKind(selectedEdge, 'target')" style="width:150px"
+                  @change="(v: unknown) => setEdgeStyle('target_endpoint', v)">
+                  <el-option v-for="opt in EDGE_ENDPOINT_OPTIONS" :key="opt.value" :value="opt.value" :label="opt.label" />
+                </el-select>
+                <span class="drawer-tip">默认两端均为空心圆点</span>
+              </div>
+              <div class="edge-style-row">
                 <span class="edge-style-label">线型</span>
                 <el-radio-group :model-value="selectedEdge.style?.shape || 'line'"
                   @change="(v: unknown) => setEdgeStyle('shape', v)">
@@ -781,360 +806,49 @@ import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } 
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
-import { bizAPI, hostAPI } from '@/api'
+import { bizAPI } from '@/api/business'
+import { hostAPI } from '@/api/hosts'
 import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizNodeStyle, BizEdge, BizEdgeStyle, BizEdgeSide,
   BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger,
   BizIcon, BizNodeTargetType, Host, HostGroup,
   BizAnnotation, BizAnnotationType, BizAnnotationColor, BizAnnotationAlign,
 } from '@/api/types'
-
-const NODE_W = 160
-const NODE_H = 64
-const NODE_MIN_W = 80
-const NODE_MIN_H = 48
-const NODE_MAX_W = 600
-const NODE_MAX_H = 320
-const NODE_ICON_X = 10
-const ANNOTATION_PAD = 10
-const ANNOTATION_MAX_W = 1200
-const ANNOTATION_MAX_H = 800
-const ANNOTATION_COLORS: { key: BizAnnotationColor; label: string; color: string; soft: string }[] = [
-  { key: 'blue', label: '蓝色', color: 'var(--c-blue)', soft: 'var(--c-blue-soft)' },
-  { key: 'amber', label: '黄色', color: 'var(--c-warning)', soft: 'var(--c-warn-soft)' },
-  { key: 'green', label: '绿色', color: 'var(--c-ok)', soft: 'var(--c-ok-soft)' },
-  { key: 'gray', label: '灰色', color: 'var(--c-text-muted)', soft: 'var(--c-soft-bg)' },
-  { key: 'red', label: '红色', color: 'var(--c-danger)', soft: 'var(--c-danger-soft)' },
-  { key: 'purple', label: '紫色', color: 'var(--c-purple)', soft: 'var(--c-purple-soft)' },
-]
-const ANNOTATION_COLOR_MAP = new Map(ANNOTATION_COLORS.map(c => [c.key, c]))
-const ANNOTATION_TYPE_LABELS: Record<BizAnnotationType, string> = {
-  note: '注释框', frame: '分组框', text: '文本标签', divider: '分隔线',
-}
-const ANNOTATION_DEFAULTS: Record<BizAnnotationType, { width: number; height: number; title: string; text: string }> = {
-  note: { width: 240, height: 130, title: '注释', text: '' },
-  frame: { width: 360, height: 240, title: '分组标题', text: '' },
-  text: { width: 200, height: 40, title: '', text: '文本标签' },
-  divider: { width: 240, height: 16, title: '', text: '' },
-}
-const ANNOTATION_MIN_DIM: Record<BizAnnotationType, { width: number; height: number }> = {
-  note: { width: 120, height: 60 },
-  frame: { width: 160, height: 80 },
-  text: { width: 60, height: 24 },
-  divider: { width: 40, height: 12 },
-}
-const RESIZE_CORNERS = [
-  { key: 'nw', fx: 0, fy: 0, cursor: 'nwse-resize' },
-  { key: 'ne', fx: 1, fy: 0, cursor: 'nesw-resize' },
-  { key: 'sw', fx: 0, fy: 1, cursor: 'nesw-resize' },
-  { key: 'se', fx: 1, fy: 1, cursor: 'nwse-resize' },
-] as const
-type ResizeCorner = typeof RESIZE_CORNERS[number]['key']
-
-/** 内置预设图标（24x24 线性 SVG，节点存 preset:<key>） */
-const ICON_PRESETS: { key: string; label: string; paths: string[] }[] = [
-  { key: 'server', label: '服务器', paths: ['M4 5h16v6H4z', 'M4 13h16v6H4z', 'M8 8h.01', 'M8 16h.01'] },
-  { key: 'database', label: '数据库', paths: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z', 'M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'] },
-  { key: 'cache', label: '缓存', paths: ['M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z', 'M4 7.5l8 4.5 8-4.5', 'M12 12v9'] },
-  { key: 'web', label: 'Web', paths: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M3 12h18', 'M12 3c2.5 2.5 4 5.6 4 9s-1.5 6.5-4 9c-2.5-2.5-4-5.6-4-9s1.5-6.5 4-9z'] },
-  { key: 'api', label: 'API', paths: ['M8 4L3 12l5 8', 'M16 4l5 8-5 8', 'M13.5 5l-3 14'] },
-  { key: 'queue', label: '队列', paths: ['M4 5h4v4H4z', 'M10 5h4v4h-4z', 'M16 5h4v4h-4z', 'M4 15h4v4H4z', 'M10 15h4v4h-4z', 'M16 15h4v4h-4z', 'M8 7h2', 'M14 7h2', 'M6 9v6', 'M12 9v6', 'M18 9v6'] },
-  { key: 'storage', label: '存储', paths: ['M3 6h18v5H3z', 'M3 13h18v5H3z', 'M6 8.5h.01', 'M6 15.5h.01', 'M12 8.5h5', 'M12 15.5h5'] },
-  { key: 'network', label: '网络', paths: ['M12 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M5 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M19 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M12 8v4', 'M12 12L6.5 16', 'M12 12l5.5 4'] },
-  { key: 'monitor', label: '监控', paths: ['M3 12h4l2-6 4 12 2-6h6'] },
-  { key: 'auth', label: '认证', paths: ['M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z', 'M9 12l2 2 4-4'] },
-  { key: 'worker', label: '任务', paths: ['M5 8h14v11H5z', 'M9 8V6a3 3 0 0 1 6 0v2', 'M9 12h6', 'M9 15h4'] },
-  { key: 'cloud', label: '云', paths: ['M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z'] },
-  { key: 'gateway', label: '网关', paths: ['M4 7h16v10H4z', 'M8 12h8', 'M12 9v6'] },
-  { key: 'alert', label: '告警', paths: ['M12 4l9 16H3L12 4z', 'M12 10v4', 'M12 17h.01'] },
-]
-const ICON_PRESET_MAP = new Map(ICON_PRESETS.map(p => [p.key, p]))
-const GRID = 20
-const MIN_SCALE = 0.25
-const MAX_SCALE = 2.5
-const DRAWER_MAX_W = 420
-const EDGE_ANIMATION_LIMIT = 200
-const HISTORY_LIMIT = 50
-const MINIMAP_W = 180
-const MINIMAP_H = 110
+import {
+  NODE_W, NODE_H, NODE_MIN_W, NODE_MIN_H, NODE_MAX_W, NODE_MAX_H, NODE_ICON_X,
+  EDGE_ENDPOINT_OPTIONS, ANNOTATION_PAD, ANNOTATION_MAX_W, ANNOTATION_MAX_H,
+  ANNOTATION_MIN_DIM,
+  ANNOTATION_COLORS, ANNOTATION_DEFAULTS, RESIZE_CORNERS, type ResizeCorner,
+  ICON_PRESETS, ICON_PRESET_MAP, GRID, MIN_SCALE, MAX_SCALE, DRAWER_MAX_W,
+  HISTORY_LIMIT, MINIMAP_W, MINIMAP_H,
+  SIDES, SIDE_N, type Side, nodeW, nodeH, nodeNameY, nodeSubY, nodeIconY, nodeDotY,
+  portLocal, portPoint, isSide, autoSides, priorityLabel, priorityTagType, sevText,
+  sevColor, sevTextColor, charUnits, textUnits, fitWidth, wrapUnits,
+  annotationMinW, annotationMinH, annotationColorMeta, annotationTypeLabel,
+  annotationUnitBox, annotationLabel, annotationClipPathId, annotationClipUrl,
+  annotationTextUnits, annotationTitleLines, annotationBodyLines,
+  annotationTitleY, annotationTitleLineHeight, annotationBodyY,
+  annotationLineHeight, annotationBodyStartY, annotationTextAnchor,
+  annotationTextX, resizeBox,
+} from './business/canvasGeometry'
+import { edgeGeometry, edgePathForGeometry } from './business/edgeGeometry'
+import { useBusinessChains } from './business/useBusinessChains'
+import { useBusinessHostCatalog } from './business/useBusinessHostCatalog'
+import { useBusinessEdgeVisuals } from './business/useBusinessEdgeVisuals'
+import { useBusinessHistory } from './business/useBusinessHistory'
 
 const route = useRoute()
 const router = useRouter()
 
-/** 四边连接点：手柄位置（节点局部坐标）与外法线（曲线控制点/箭头朝向用） */
-const SIDES = ['top', 'right', 'bottom', 'left'] as const
-type Side = BizEdgeSide
-const SIDE_N: Record<Side, [number, number]> = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] }
-
-function nodeW(n: BizNode) { return n.width || NODE_W }
-function nodeH(n: BizNode) { return n.height || NODE_H }
-function nodeNameY(n: BizNode) { return Math.max(20, Math.round(nodeH(n) / 2 - 7)) }
-function nodeSubY(n: BizNode) { return nodeNameY(n) + 21 }
-function nodeIconY(n: BizNode) { return Math.max(6, nodeNameY(n) - 15) }
-function nodeDotY(n: BizNode) { return n.icon ? nodeIconY(n) + 2 : nodeNameY(n) - 4 }
-function portLocal(n: BizNode, sd: Side) {
-  const w = nodeW(n)
-  const h = nodeH(n)
-  if (sd === 'top') return { x: w / 2, y: 0 }
-  if (sd === 'right') return { x: w, y: h / 2 }
-  if (sd === 'bottom') return { x: w / 2, y: h }
-  return { x: 0, y: h / 2 }
-}
-function portPoint(n: BizNode, sd: Side) {
-  const p = portLocal(n, sd)
-  return { x: n.pos_x + p.x, y: n.pos_y + p.y }
-}
-function isSide(v: unknown): v is Side {
-  return v === 'top' || v === 'right' || v === 'bottom' || v === 'left'
-}
-/** 未显式指定边时的自动选边：取中心偏移主导轴（兼容存量边，随节点拖动自适应） */
-function autoSides(s: BizNode, t: BizNode): [Side, Side] {
-  const dx = (t.pos_x + nodeW(t) / 2) - (s.pos_x + nodeW(s) / 2)
-  const dy = (t.pos_y + nodeH(t) / 2) - (s.pos_y + nodeH(s) / 2)
-  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right']
-  return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
-}
-
-const PRIORITY_TEXT: Record<number, string> = {
-  0: '未分类', 1: '信息', 2: '警告', 3: '一般严重', 4: '严重', 5: '灾难',
-}
-function priorityLabel(p: number) { return PRIORITY_TEXT[p] || '未分类' }
-function priorityTagType(p: number): 'info' | 'warning' | 'danger' {
-  if (p >= 4) return 'danger'
-  if (p >= 2) return 'warning'
-  return 'info'
-}
-const SEV_TEXT: Record<BizSeverity, string> = {
-  healthy: '健康', warning: '告警', error: '错误', critical: '严重', unknown: '未知',
-}
-
-function sevText(s: BizSeverity) { return SEV_TEXT[s] || s }
-function sevColor(s: BizSeverity) {
-  if (s === 'healthy') return 'var(--c-ok)'
-  if (s === 'warning') return 'var(--c-warning)'
-  if (s === 'error' || s === 'critical') return 'var(--c-danger)'
-  return 'var(--c-text-muted)'
-}
-/* 文字变体：节点分数文本在 --c-card 底上需 AA（指示点/描边保持亮语义色，OD「黄只用于指示件」） */
-function sevTextColor(s: BizSeverity) {
-  if (s === 'healthy') return 'var(--c-ok-deep)'
-  if (s === 'warning') return 'var(--c-warning-text)'
-  if (s === 'error' || s === 'critical') return 'var(--c-danger)'
-  return 'var(--c-text-muted)'
-}
-
-/** 文本显示宽度：ASCII 按 1、中文/全角按 2，用于按实际宽度截断节点文本 */
-function charUnits(ch: string) {
-  const cp = ch.codePointAt(0) || 0
-  return cp > 0xff ? 2 : 1
-}
-function textUnits(s: string) {
-  let n = 0
-  for (const ch of s) n += charUnits(ch)
-  return n
-}
-function fitWidth(s: string, maxUnits: number) {
-  if (maxUnits <= 0) return ''
-  if (textUnits(s) <= maxUnits) return s
-  let units = 0
-  let out = ''
-  const limit = maxUnits - charUnits('…')
-  for (const ch of s) {
-    const w = charUnits(ch)
-    if (units + w > limit) break
-    units += w
-    out += ch
-  }
-  return out + '…'
-}
-
-function wrapUnits(text: string, maxUnits: number, maxLines: number) {
-  const source = (text || '').split(/\r?\n/)
-  const lines: string[] = []
-  for (const para of source) {
-    if (!para) { lines.push(''); continue }
-    let line = ''
-    let units = 0
-    for (const ch of para) {
-      const w = charUnits(ch)
-      if (units + w > maxUnits && line) {
-        lines.push(line)
-        line = ''
-        units = 0
-      }
-      line += ch
-      units += w
-    }
-    if (line) lines.push(line)
-  }
-  if (lines.length <= maxLines) return lines
-  const out = lines.slice(0, maxLines)
-  const last = out[maxLines - 1] || ''
-  out[maxLines - 1] = fitWidth(last + '…', maxUnits)
-  return out
-}
-
-function annotationMinW(a: BizAnnotation) { return ANNOTATION_MIN_DIM[a.type]?.width || 20 }
-function annotationMinH(a: BizAnnotation) { return ANNOTATION_MIN_DIM[a.type]?.height || 12 }
-function annotationColorMeta(a: BizAnnotation) {
-  return ANNOTATION_COLOR_MAP.get(a.color) || ANNOTATION_COLORS[0]
-}
-function annotationTypeLabel(type: BizAnnotationType) {
-  return ANNOTATION_TYPE_LABELS[type] || '注释组件'
-}
-function annotationUnitBox(a: BizAnnotation) {
-  return { minW: annotationMinW(a), minH: annotationMinH(a), maxW: ANNOTATION_MAX_W, maxH: ANNOTATION_MAX_H }
-}
-function annotationLabel(a: BizAnnotation) {
-  const label = annotationTypeLabel(a.type)
-  const text = (a.title || a.text || '').trim()
-  return text ? `${label}：${text}` : label
-}
-function annotationClipPathId(a: BizAnnotation) {
-  return `biz-ann-clip-${a.id < 0 ? 'tmp' : 'id'}-${Math.abs(a.id)}`
-}
-function annotationClipUrl(a: BizAnnotation) {
-  return `url(#${annotationClipPathId(a)})`
-}
-function annotationTextUnits(a: BizAnnotation, fontSize: number) {
-  const usable = Math.max(20, a.width - ANNOTATION_PAD * 2)
-  return Math.max(2, Math.floor(usable / (fontSize * 0.56)))
-}
-function annotationTitleLines(a: BizAnnotation) {
-  if (!a.title) return []
-  const font = a.font_size + 1
-  const maxLines = a.type === 'frame' ? 1 : 2
-  return wrapUnits(a.title, annotationTextUnits(a, font), maxLines)
-}
-function annotationBodyLines(a: BizAnnotation) {
-  if (!a.text) return []
-  const font = a.font_size
-  const titleCount = annotationTitleLines(a).length
-  const lineH = Math.round(font * 1.45)
-  const usableH = Math.max(lineH, a.height - ANNOTATION_PAD * 2 - (titleCount ? titleCount * lineH + 6 : 0))
-  const maxLines = Math.max(1, Math.floor(usableH / lineH))
-  return wrapUnits(a.text, annotationTextUnits(a, font), maxLines)
-}
-function annotationTitleY(a: BizAnnotation) {
-  return ANNOTATION_PAD + a.font_size + 1
-}
-function annotationTitleLineHeight(a: BizAnnotation) {
-  return Math.round((a.font_size + 1) * 1.45) + 1
-}
-function annotationBodyY(a: BizAnnotation) {
-  const titles = annotationTitleLines(a).length
-  const lineH = Math.round(a.font_size * 1.45)
-  return titles
-    ? annotationTitleY(a) + titles * annotationTitleLineHeight(a) + 4
-    : annotationTitleY(a) + a.font_size - lineH + 2
-}
-function annotationLineHeight(a: BizAnnotation) {
-  return Math.round(a.font_size * 1.45)
-}
-function annotationBodyStartY(a: BizAnnotation) {
-  return a.type === 'text' ? ANNOTATION_PAD + a.font_size : annotationBodyY(a)
-}
-function annotationTextAnchor(a: BizAnnotation) {
-  if (a.type === 'frame') return 'start'
-  return a.align === 'center' ? 'middle' : a.align === 'right' ? 'end' : 'start'
-}
-function annotationTextX(a: BizAnnotation) {
-  if (a.type === 'frame') return ANNOTATION_PAD
-  if (a.align === 'center') return a.width / 2
-  if (a.align === 'right') return a.width - ANNOTATION_PAD
-  return ANNOTATION_PAD
-}
-/** 通用角点缩放：保持对角点不动，支持网格吸附与 Shift 等比。 */
-function resizeBox(orig: { x: number; y: number; width: number; height: number },
-  corner: ResizeCorner, dx: number, dy: number,
-  minW: number, minH: number, maxW: number, maxH: number,
-  snap: boolean, keepAspect: boolean) {
-  const snapValue = (v: number) => snap ? Math.round(v / GRID) * GRID : v
-  let left = orig.x
-  let top = orig.y
-  let right = orig.x + orig.width
-  let bottom = orig.y + orig.height
-  if (corner.includes('e')) right = snapValue(orig.x + orig.width + dx)
-  else left = snapValue(orig.x + dx)
-  if (corner.includes('s')) bottom = snapValue(orig.y + orig.height + dy)
-  else top = snapValue(orig.y + dy)
-  left = Math.max(0, left)
-  top = Math.max(0, top)
-  let width = Math.max(minW, right - left)
-  let height = Math.max(minH, bottom - top)
-  if (keepAspect && orig.width > 0 && orig.height > 0) {
-    const aspect = orig.width / orig.height
-    if (width / height > aspect) height = width / aspect
-    else width = height * aspect
-  }
-  width = Math.min(maxW, width)
-  height = Math.min(maxH, height)
-  if (corner.includes('w')) left = right - width
-  else right = left + width
-  if (corner.includes('n')) top = bottom - height
-  else bottom = top + height
-  if (left < 0) { left = 0; width = Math.min(maxW, right - left) }
-  if (top < 0) { top = 0; height = Math.min(maxH, bottom - top) }
-  return { x: Math.round(left), y: Math.round(top), width: Math.round(width), height: Math.round(height) }
-}
-
 // ==================== 链列表 ====================
-const mode = ref<'list' | 'canvas'>('list')
-const chains = ref<BizChainListItem[]>([])
-const listLoading = ref(false)
-
-async function loadChains() {
-  listLoading.value = true
-  try { chains.value = await bizAPI.list() } catch { /* 拦截器已提示 */ }
-  finally { listLoading.value = false }
-}
-
-function blameName(c: BizChainListItem) {
-  return c.blame_node_name || '未知节点'
-}
-
-function chainMore(cmd: string, row: BizChainListItem) {
-  if (cmd === 'remove') removeChain(row)
-}
-
-function confirmDiscard(message = '有未保存的修改，离开将丢弃。确定离开？') {
-  if (!dirty.value || mode.value !== 'canvas') return Promise.resolve(true)
-  return ElMessageBox.confirm(message, '未保存', { type: 'warning' })
-    .then(() => true)
-    .catch(() => false)
-}
-
-const createVisible = ref(false)
-const creating = ref(false)
-const createForm = ref({ name: '', description: '', critical: false, sort_order: 0 })
-
-function openCreate() {
-  createForm.value = { name: '', description: '', critical: false, sort_order: 0 }
-  createVisible.value = true
-}
-
-async function createChain() {
-  if (!createForm.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
-  creating.value = true
-  try {
-    const created = await bizAPI.create({ ...createForm.value, name: createForm.value.name.trim() })
-    createVisible.value = false
-    ElMessage.success('已创建，开始编辑依赖图')
-    await openCanvas(created.id)
-  } catch { /* 拦截器已提示 */ }
-  finally { creating.value = false }
-}
-
-async function removeChain(c: BizChainListItem) {
-  try {
-    await ElMessageBox.confirm(`删除业务链「${c.name}」？其节点与依赖边将一并删除，不影响巡检模板与计划。`, '删除业务链', { type: 'warning' })
-  } catch { return /* 取消 */ }
-  try {
-    await bizAPI.delete(c.id)
-    ElMessage.success('已删除')
-    await loadChains()
-  } catch { /* 拦截器已提示 */ }
-}
+const dirty = ref(false)
+const {
+  mode, chains, listLoading, createVisible, creating, createForm,
+  loadChains, blameName, chainMore, confirmDiscard, openCreate, createChain, removeChain,
+} = useBusinessChains({
+  isDirty: () => dirty.value,
+  openCanvas: (id) => openCanvas(id),
+})
 
 // ==================== 画布 ====================
 const chainId = ref<number | null>(null)
@@ -1147,7 +861,6 @@ const chainStatus = ref<BizChainStatus>({ status: 'unknown', score: null, blame_
 const canvasLoading = ref(false)
 const statusLoading = ref(false)
 const saving = ref(false)
-const dirty = ref(false)
 const canvasError = ref('')
 const statusError = ref('')
 const saveError = ref('')
@@ -1155,6 +868,21 @@ const saveConflict = ref(false)
 let tempId = -1
 let annotationTempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let statusSeq = 0
+let statusInFlight = false
+let statusQueuedForce = false
+const AUTOSAVE_DELAY = 900
+const AUTOSAVE_STATUS_DELAY = 1200
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let definitionSyncTimer: ReturnType<typeof setTimeout> | null = null
+let savedDefinitionKey = ''
+let observedDefinitionKey = ''
+let pendingRun: 'auto' | 'manual' | null = null
+let activeSaveId = 0
+let autoSaveBlocked = false
+const serverNodeIds = new Set<number>()
+const serverEdgeIds = new Set<number>()
 
 const hosts = ref<Host[]>([])
 const hostGroups = ref<HostGroup[]>([])
@@ -1164,15 +892,21 @@ const iconFileInput = ref<HTMLInputElement | null>(null)
 /** 单主机节点的前端群组筛选（仅本地 UI 状态，不落库） */
 const nodeHostGroupFilter = reactive<Record<number, string[]>>({})
 let refDataLoaded = false
+let refDataPromise: Promise<void> | null = null
 
 async function loadRefData() {
   if (refDataLoaded) return
-  try {
-    const [hostList, groupList] = await Promise.all([hostAPI.getHosts(), hostAPI.getGroups()])
-    hosts.value = Array.isArray(hostList) ? hostList : []
-    hostGroups.value = Array.isArray(groupList) ? groupList : []
-    refDataLoaded = true
-  } catch { /* 拦截器已提示 */ }
+  if (refDataPromise) return refDataPromise
+  const p = (async () => {
+    try {
+      const [hostList, groupList] = await Promise.all([hostAPI.getHosts(), hostAPI.getGroups()])
+      hosts.value = Array.isArray(hostList) ? hostList : []
+      hostGroups.value = Array.isArray(groupList) ? groupList : []
+      refDataLoaded = true
+    } catch { /* 拦截器已提示 */ }
+  })().finally(() => { refDataPromise = null })
+  refDataPromise = p
+  return p
 }
 
 async function loadCustomIcons() {
@@ -1200,6 +934,9 @@ function cloneNode(n: BizNode): BizNode {
     })),
     state: {
       ...(n.state || {}),
+      base: n.state?.base || 'unknown',
+      final: n.state?.final || 'unknown',
+      score: n.state?.score ?? null,
       blame_path: [...((n.state || {}).blame_path || [])],
       group_host_count: n.state?.group_host_count ?? null,
       group_abnormal_hosts: [...(n.state?.group_abnormal_hosts || [])],
@@ -1238,15 +975,23 @@ function nextAnnotationTempId() {
   return annotationTempId--
 }
 
+function rememberServerIds(d: BizChainDetail) {
+  serverNodeIds.clear()
+  for (const n of d.nodes || []) if (n.id > 0) serverNodeIds.add(n.id)
+  serverEdgeIds.clear()
+  for (const e of d.edges || []) if (e.id > 0) serverEdgeIds.add(e.id)
+}
+
 function cloneCanvas(d: BizChainDetail) {
   detail.value = d
   nodes.value = (d.nodes || []).map(cloneNode)
   edges.value = (d.edges || []).map(cloneEdge)
   annotations.value = (d.annotations || []).map(cloneAnnotation)
   rootIds.value = [...(d.root_node_ids || [])]
-  chainStatus.value = d.status
+  chainStatus.value = d.status || { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
   tempId = -1
   annotationTempId = Math.min(-1, ...annotations.value.map(a => a.id - 1))
+  rememberServerIds(d)
   dirty.value = false
   canvasError.value = ''
   statusError.value = ''
@@ -1254,9 +999,19 @@ function cloneCanvas(d: BizChainDetail) {
   saveConflict.value = false
   clearSelection()
   resetHistory()
+  resetSaveRuntime()
+  savedDefinitionKey = definitionFingerprint()
+  observedDefinitionKey = savedDefinitionKey
 }
 
 let openSeq = 0
+
+function invalidateStatusRequests() {
+  statusSeq++
+  statusInFlight = false
+  statusQueuedForce = false
+  statusLoading.value = false
+}
 
 function resetCanvas() {
   cancelDrag()
@@ -1273,6 +1028,8 @@ function resetCanvas() {
   chainStatus.value = { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
   tempId = -1
   annotationTempId = -1
+  serverNodeIds.clear()
+  serverEdgeIds.clear()
   dirty.value = false
   canvasError.value = ''
   statusError.value = ''
@@ -1280,7 +1037,8 @@ function resetCanvas() {
   saveConflict.value = false
   clearSelection()
   resetHistoryEmpty()
-  statusLoading.value = false
+  resetSaveRuntime()
+  invalidateStatusRequests()
   view.tx = 0
   view.ty = 0
   view.scale = 1
@@ -1297,13 +1055,16 @@ async function openCanvas(id: number, opts: { fromRoute?: boolean } = {}) {
     void router.push({ name: 'Business', params: { id: String(id) } })
   }
   try {
-    const [, , d] = await Promise.all([loadRefData(), loadCustomIcons(), bizAPI.get(id)])
+    // 首帧只等定义，实时状态与参考数据随后异步补齐，避免 Zabbix 采集阻塞画布渲染
+    const d = await bizAPI.get(id, false)
     if (seq !== openSeq) return
     cloneCanvas(d)
     await nextTick()
     if (seq !== openSeq) return
     measureCanvas()
     fitView()
+    void Promise.all([loadRefData(), loadCustomIcons()])
+    void refreshStatus(false)
     pollTimer = setInterval(() => {
       if (mode.value === 'canvas' && !saving.value && !dirty.value && !document.hidden) refreshStatus(true)
     }, 30000)
@@ -1847,138 +1608,19 @@ function addDependencyFromDrawer(n: BizNode) {
 }
 
 // ==================== 撤销 / 重做（画布快照） ====================
-interface CanvasSnapshot {
-  nodes: BizNode[]
-  edges: BizEdge[]
-  annotations: BizAnnotation[]
-  rootIds: number[]
-  name: string
-  description: string
-  critical: boolean
-  sort_order: number
-}
-
-const history = ref<CanvasSnapshot[]>([])
-const historyIndex = ref(0)
-const canUndo = computed(() => historyIndex.value > 0)
-const canRedo = computed(() => historyIndex.value < history.value.length - 1)
-let historyTimer: ReturnType<typeof setTimeout> | null = null
-let lastHistoryKey = ''
-let lastHistoryAt = 0
-
-function takeSnapshot(): CanvasSnapshot {
-  return {
-    nodes: nodes.value.map(cloneNode),
-    edges: edges.value.map(cloneEdge),
-    annotations: annotations.value.map(cloneAnnotation),
-    rootIds: [...rootIds.value],
-    name: detail.value?.name ?? '',
-    description: detail.value?.description ?? '',
-    critical: detail.value?.critical ?? false,
-    sort_order: detail.value?.sort_order ?? 0,
-  }
-}
-
-function resetHistoryEmpty() {
-  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
-  history.value = []
-  historyIndex.value = 0
-  lastHistoryKey = ''
-  lastHistoryAt = 0
-}
-
-function resetHistory() {
-  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
-  history.value = [takeSnapshot()]
-  historyIndex.value = 0
-  lastHistoryKey = ''
-  lastHistoryAt = 0
-}
-
-function commitHistory(key = '') {
-  if (mode.value !== 'canvas' || !detail.value) return
-  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
-  const snap = takeSnapshot()
-  const serialized = JSON.stringify(snap)
-  const top = history.value[historyIndex.value]
-  if (top && JSON.stringify(top) === serialized) return
-  const now = Date.now()
-  if (key && key === lastHistoryKey && now - lastHistoryAt < 800 && historyIndex.value === history.value.length - 1) {
-    history.value[historyIndex.value] = snap
-    lastHistoryAt = now
-    return
-  }
-  const next = history.value.slice(0, historyIndex.value + 1)
-  next.push(snap)
-  if (next.length > HISTORY_LIMIT) next.shift()
-  history.value = next
-  historyIndex.value = next.length - 1
-  lastHistoryKey = key
-  lastHistoryAt = now
-}
-
-function scheduleHistoryCommit(key = 'edit') {
-  if (mode.value !== 'canvas' || !detail.value) return
-  if (historyTimer) clearTimeout(historyTimer)
-  historyTimer = setTimeout(() => {
-    historyTimer = null
-    commitHistory(key)
-  }, 350)
-}
-
-function flushPendingHistory() {
-  if (!historyTimer) return
-  clearTimeout(historyTimer)
-  historyTimer = null
-  commitHistory()
-}
-
-function applySnapshot(snap: CanvasSnapshot) {
-  nodes.value = snap.nodes.map(cloneNode)
-  edges.value = snap.edges.map(cloneEdge)
-  annotations.value = snap.annotations.map(cloneAnnotation)
-  rootIds.value = [...snap.rootIds]
-  if (detail.value) {
-    detail.value.name = snap.name
-    detail.value.description = snap.description
-    detail.value.critical = snap.critical
-    detail.value.sort_order = snap.sort_order
-  }
-  selectedNodes.value = selectedNodes.value.filter(id => nodes.value.some(n => n.id === id))
-  selectedEdges.value = selectedEdges.value.filter(id => edges.value.some(e => e.id === id))
-  selectedAnnotationId.value = selectedAnnotationId.value != null && annotations.value.some(a => a.id === selectedAnnotationId.value)
-    ? selectedAnnotationId.value : null
-  chainSelected.value = chainSelected.value && !!detail.value
-  dirty.value = true
-}
-
-function undo() {
-  if (mode.value !== 'canvas' || !detail.value) return
-  flushPendingHistory()
-  if (!canUndo.value) return
-  historyIndex.value--
-  lastHistoryKey = ''
-  applySnapshot(history.value[historyIndex.value])
-}
-
-function redo() {
-  if (mode.value !== 'canvas' || !detail.value) return
-  if (!canRedo.value) return
-  historyIndex.value++
-  lastHistoryKey = ''
-  applySnapshot(history.value[historyIndex.value])
-}
-
-/** 抽屉内属性编辑与零散变更：防抖记录，连续输入合并为一步撤销 */
-watch(
-  [nodes, edges, annotations, rootIds, () => detail.value?.name, () => detail.value?.description, () => detail.value?.critical, () => detail.value?.sort_order],
-  () => {
-    if (mode.value !== 'canvas' || !detail.value) return
-    if (dragging.value || nodeResize.value || annotationDrag.value || linking.value || panning.value || marquee.value) return
-    scheduleHistoryCommit('edit')
-  },
-  { deep: true },
-)
+const {
+  canUndo, canRedo, resetHistoryEmpty, resetHistory, commitHistory,
+  scheduleHistoryCommit, flushPendingHistory, remapIds: remapHistoryIds, undo, redo,
+} = useBusinessHistory({
+  mode, detail, nodes, edges, annotations, rootIds,
+  selectedNodes, selectedEdges, selectedAnnotationId, chainSelected,
+  dirty, cloneNode, cloneEdge, cloneAnnotation,
+  isInteracting: () => !!(dragging.value || nodeResize.value || annotationDrag.value
+    || linking.value || panning.value || marquee.value),
+  isServerNodeId: id => serverNodeIds.has(id),
+  isServerEdgeId: id => serverEdgeIds.has(id),
+  nextTempId: () => tempId--,
+})
 
 // ==================== 复制 / 粘贴 ====================
 const clipboard = ref<{ nodes: BizNode[]; edges: BizEdge[]; annotation?: BizAnnotation } | null>(null)
@@ -2198,110 +1840,16 @@ function duplicateNode(n: BizNode) {
 }
 
 // ==================== 主机监控项 / 触发器清单 ====================
-const hostItemsCache = ref<Record<number, BizHostItem[]>>({})
-const hostItemsLoading = ref<Record<number, boolean>>({})
-const hostItemsError = ref<Record<number, string>>({})
-const hostTriggersCache = ref<Record<number, BizHostTrigger[]>>({})
-const hostTriggersLoading = ref<Record<number, boolean>>({})
-const hostTriggersError = ref<Record<number, string>>({})
-
-async function loadHostItems(hostId: number | null) {
-  if (hostId == null || hostItemsCache.value[hostId] || hostItemsLoading.value[hostId]) return
-  hostItemsError.value[hostId] = ''
-  hostItemsLoading.value[hostId] = true
-  try {
-    hostItemsCache.value[hostId] = (await bizAPI.hostItems(hostId)) || []
-  } catch {
-    hostItemsError.value[hostId] = '监控项清单加载失败'
-  } finally { hostItemsLoading.value[hostId] = false }
-}
-
-async function loadHostTriggers(hostId: number | null) {
-  if (hostId == null || hostTriggersCache.value[hostId] || hostTriggersLoading.value[hostId]) return
-  hostTriggersError.value[hostId] = ''
-  hostTriggersLoading.value[hostId] = true
-  try {
-    hostTriggersCache.value[hostId] = (await bizAPI.hostTriggers(hostId)) || []
-  } catch {
-    hostTriggersError.value[hostId] = '触发器清单加载失败'
-  } finally { hostTriggersLoading.value[hostId] = false }
-}
-
-function loadHostCatalog(hostId: number | null) {
-  if (hostId == null) return
-  void loadHostItems(hostId)
-  void loadHostTriggers(hostId)
-}
-
-function retryHostItems(hostId: number | null) { void loadHostItems(hostId) }
-function retryHostTriggers(hostId: number | null) { void loadHostTriggers(hostId) }
-function hostItemsLoadingFor(hostId: number | null) { return hostId != null && !!hostItemsLoading.value[hostId] }
-function hostTriggersLoadingFor(hostId: number | null) { return hostId != null && !!hostTriggersLoading.value[hostId] }
-function hostItemsErrorFor(hostId: number | null) { return hostId != null ? (hostItemsError.value[hostId] || '') : '' }
-function hostTriggersErrorFor(hostId: number | null) { return hostId != null ? (hostTriggersError.value[hostId] || '') : '' }
-
-function hostItemList(hostId: number | null): BizHostItem[] {
-  return hostId != null ? (hostItemsCache.value[hostId] || []) : []
-}
-
-function hostTriggerList(hostId: number | null): BizHostTrigger[] {
-  return hostId != null ? (hostTriggersCache.value[hostId] || []) : []
-}
-
-function hostItemOptions(n: BizNode): BizHostItem[] {
-  const out = hostItemList(n.host_id).map(it => ({ ...it }))
-  for (const m of n.metrics || []) {
-    if (!out.some(x => x.key_ === m.key_)) {
-      out.push({ itemid: m.itemid, key_: m.key_, name: m.name || m.key_, units: m.unit || '', lastvalue: '' })
-    }
-  }
-  return out
-}
-
-function triggerSignatureOf(t: { description?: string; item_keys?: string[]; signature?: string }) {
-  if (t.signature) return t.signature
-  const keys = Array.from(new Set((t.item_keys || []).map(k => String(k || '').trim()).filter(Boolean))).sort()
-  return JSON.stringify([String(t.description || '').trim(), keys])
-}
-
-function triggerOptionKey(n: BizNode, t: BizNodeTrigger) {
-  return isGroupNode(n) ? triggerSignatureOf(t) : t.triggerid
-}
-
-function selectedTriggerKeys(n: BizNode) {
-  return (n.triggers || []).map(t => triggerOptionKey(n, t))
-}
-
-function hostTriggerOptions(n: BizNode): (BizNodeTrigger & { value?: string })[] {
-  const out: (BizNodeTrigger & { value?: string })[] = []
-  const seen = new Set<string>()
-  const add = (t: BizNodeTrigger & { value?: string }) => {
-    const key = triggerOptionKey(n, t)
-    if (seen.has(key)) return
-    seen.add(key)
-    out.push(t)
-  }
-  for (const t of hostTriggerList(n.host_id)) {
-    add({
-      triggerid: t.triggerid,
-      description: t.description,
-      priority: t.priority,
-      itemids: [...(t.itemids || [])],
-      item_keys: [...(t.item_keys || [])],
-      signature: triggerSignatureOf(t),
-      value: t.value,
-    })
-  }
-  for (const t of n.triggers || []) {
-    add({
-      ...t,
-      itemids: [...(t.itemids || [])],
-      item_keys: [...(t.item_keys || [])],
-      signature: triggerSignatureOf(t),
-    })
-  }
-  return out
-}
+const {
+  hostItemsCache, hostItemsLoading, hostItemsError,
+  hostTriggersCache, hostTriggersLoading, hostTriggersError,
+  loadHostItems, loadHostTriggers, loadHostCatalog,
+  retryHostItems, retryHostTriggers,
+  hostItemsLoadingFor, hostTriggersLoadingFor, hostItemsErrorFor, hostTriggersErrorFor,
+  hostItemList, hostTriggerList,
+  triggerSignatureOf, triggerOptionKey, selectedTriggerKeys,
+  hostItemOptions, hostTriggerOptions,
+} = useBusinessHostCatalog({ isGroupNode })
 
 function onMetricsChange(n: BizNode, keys: string[]) {
   const list = hostItemList(n.host_id)
@@ -3425,346 +2973,47 @@ function cancelLink() {
 
 /** 边端点边侧：显式边侧仍朝目标方向时保留，否则按相对位置自动选边（节点移动后自动纠偏）；
  * 目标端点沿法线外偏 2px，箭头尖恰好落在节点边框上 */
-function effectiveSides(e: BizEdge, s: BizNode, t: BizNode): [Side, Side] {
-  const dx = t.pos_x - s.pos_x
-  const dy = t.pos_y - s.pos_y
-  const [aS, aT] = autoSides(s, t)
-  const pick = (stored: string | null | undefined, auto: Side, sign: 1 | -1): Side => {
-    if (!isSide(stored)) return auto
-    const [nx, ny] = SIDE_N[stored]
-    return (nx * dx + ny * dy) * sign > 0 ? stored : auto
-  }
-  return [pick(e.source_side, aS, 1), pick(e.target_side, aT, -1)]
-}
-
 function edgeEndpoints(e: BizEdge) {
   const s = nodes.value.find(n => n.id === e.source_id)
   const t = nodes.value.find(n => n.id === e.target_id)
   if (!s || !t) return null
-  const [ss, ts] = effectiveSides(e, s, t)
-  const p1 = portPoint(s, ss)
-  const p2 = portPoint(t, ts)
-  const [tnx, tny] = SIDE_N[ts]
-  return {
-    sx: p1.x, sy: p1.y, tx: p2.x, ty: p2.y,
-    x1: p1.x, y1: p1.y, nx1: SIDE_N[ss][0], ny1: SIDE_N[ss][1],
-    x2: p2.x + tnx * 2, y2: p2.y + tny * 2, nx2: tnx, ny2: tny,
-  }
+  return edgeGeometry(e, s, t)
 }
 
 const selectedEdgeEndpoints = computed(() =>
   selectedEdge.value ? edgeEndpoints(selectedEdge.value) : null)
 
-/** 自然曲线：切线交汇点作圆滑转角；平行端口按距离/间距收敛手柄，近距节点不过冲打结 */
-function edgeCurvePath(ep: EdgeGeometry) {
-  const dx = ep.x2 - ep.x1
-  const dy = ep.y2 - ep.y1
-  const dist = Math.hypot(dx, dy) || 1
-  const base = Math.min(120, dist * 0.35)
-  let h1 = base
-  let h2 = base
-  const det = ep.nx1 * (-ep.ny2) - ep.ny1 * (-ep.nx2)
-  if (Math.abs(det) > 1e-6) {
-    const t = (dx * (-ep.ny2) - dy * (-ep.nx2)) / det
-    const s = (ep.nx1 * dy - ep.ny1 * dx) / det
-    if (t > 0 && s > 0) {
-      h1 = Math.min(120, t * 2 / 3)
-      h2 = Math.min(120, s * 2 / 3)
-    }
-  } else if (ep.nx1 * ep.nx2 + ep.ny1 * ep.ny2 < -0.5) {
-    const sep1 = dx * ep.nx1 + dy * ep.ny1
-    const sep2 = -dx * ep.nx2 - dy * ep.ny2
-    h1 = Math.max(0, Math.min(base, sep1 * 0.5))
-    h2 = Math.max(0, Math.min(base, sep2 * 0.5))
-  }
-  const c1 = { x: ep.x1 + ep.nx1 * h1, y: ep.y1 + ep.ny1 * h1 }
-  const c2 = { x: ep.x2 + ep.nx2 * h2, y: ep.y2 + ep.ny2 * h2 }
-  return `M ${edgePathPoint({ x: ep.x1, y: ep.y1 })} C ${edgePathPoint(c1)}, ${edgePathPoint(c2)}, ${edgePathPoint({ x: ep.x2, y: ep.y2 })}`
-}
-
-/** 边端点坐标与端口外法线（与 edgeEndpoints 返回值一致） */
-type EdgeGeometry = {
-  sx: number; sy: number; tx: number; ty: number
-  x1: number; y1: number; x2: number; y2: number
-  nx1: number; ny1: number; nx2: number; ny2: number
-}
-type EdgePathPoint = { x: number; y: number }
-
-function edgePathPoint(p: EdgePathPoint) {
-  return `${Math.round(p.x * 100) / 100} ${Math.round(p.y * 100) / 100}`
-}
-
-function dedupePathPoints(points: EdgePathPoint[]) {
-  const out: EdgePathPoint[] = []
-  for (const p of points) {
-    const last = out[out.length - 1]
-    if (!last || Math.abs(last.x - p.x) > 0.01 || Math.abs(last.y - p.y) > 0.01) out.push(p)
-  }
-  return out
-}
-
-/** 合并正交折线中同向共线的中间点；反向折返必须保留，避免路径穿回端口 */
-function simplifyOrthoPoints(points: EdgePathPoint[]) {
-  const out: EdgePathPoint[] = []
-  for (const p of dedupePathPoints(points)) {
-    while (out.length >= 2) {
-      const a = out[out.length - 2]
-      const b = out[out.length - 1]
-      const cross = (b.x - a.x) * (p.y - b.y) - (b.y - a.y) * (p.x - b.x)
-      const dot = (b.x - a.x) * (p.x - b.x) + (b.y - a.y) * (p.y - b.y)
-      if (Math.abs(cross) < 0.01 && dot >= 0) out.pop()
-      else break
-    }
-    out.push(p)
-  }
-  return out
-}
-
-/** 正交路由：先沿源端口外法线出线，最后沿目标端口外法线反向入线 */
-function edgeOrthoPoints(ep: EdgeGeometry) {
-  const start: EdgePathPoint = { x: ep.x1, y: ep.y1 }
-  const end: EdgePathPoint = { x: ep.x2, y: ep.y2 }
-  const dist = Math.hypot(ep.x2 - ep.x1, ep.y2 - ep.y1)
-  const stub = Math.min(24, Math.max(10, dist * 0.25))
-  const sStub: EdgePathPoint = { x: ep.x1 + ep.nx1 * stub, y: ep.y1 + ep.ny1 * stub }
-  const tStub: EdgePathPoint = { x: ep.x2 + ep.nx2 * stub, y: ep.y2 + ep.ny2 * stub }
-  const n1Horizontal = Math.abs(ep.nx1) > 0.5
-  const n2Horizontal = Math.abs(ep.nx2) > 0.5
-  let middle: EdgePathPoint[]
-  if (n1Horizontal && n2Horizontal) {
-    if (Math.abs(sStub.y - tStub.y) < 0.01) {
-      middle = [sStub, tStub]
-    } else {
-      const midY = (sStub.y + tStub.y) / 2
-      middle = [sStub, { x: sStub.x, y: midY }, { x: tStub.x, y: midY }, tStub]
-    }
-  } else if (!n1Horizontal && !n2Horizontal) {
-    if (Math.abs(sStub.x - tStub.x) < 0.01) {
-      middle = [sStub, tStub]
-    } else {
-      const midX = (sStub.x + tStub.x) / 2
-      middle = [sStub, { x: midX, y: sStub.y }, { x: midX, y: tStub.y }, tStub]
-    }
-  } else if (n1Horizontal) {
-    middle = [sStub, { x: tStub.x, y: sStub.y }, tStub]
-  } else {
-    middle = [sStub, { x: sStub.x, y: tStub.y }, tStub]
-  }
-  return simplifyOrthoPoints([start, ...middle, end])
-}
-
-function edgeOrthoPath(points: EdgePathPoint[]) {
-  return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${edgePathPoint(p)}`).join(' ')
-}
-
-/** 圆角正交折线：在直角拐点用二次贝塞尔小圆角过渡 */
-function edgeRoundedPath(points: EdgePathPoint[]) {
-  if (points.length < 3) return edgeOrthoPath(points)
-  const parts: string[] = [`M ${edgePathPoint(points[0])}`]
-  for (let i = 1; i < points.length - 1; i++) {
-    const prev = points[i - 1]
-    const cur = points[i]
-    const next = points[i + 1]
-    const dPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y)
-    const dNext = Math.hypot(next.x - cur.x, next.y - cur.y)
-    const radius = Math.min(12, dPrev / 2, dNext / 2)
-    if (radius < 0.5) {
-      parts.push(`L ${edgePathPoint(cur)}`)
-      continue
-    }
-    const before = {
-      x: cur.x + (prev.x - cur.x) * radius / dPrev,
-      y: cur.y + (prev.y - cur.y) * radius / dPrev,
-    }
-    const after = {
-      x: cur.x + (next.x - cur.x) * radius / dNext,
-      y: cur.y + (next.y - cur.y) * radius / dNext,
-    }
-    parts.push(`L ${edgePathPoint(before)}`, `Q ${edgePathPoint(cur)} ${edgePathPoint(after)}`)
-  }
-  parts.push(`L ${edgePathPoint(points[points.length - 1])}`)
-  return parts.join(' ')
-}
-
-/** 弧线：优先取两侧端口外法线射线交汇点作二次控制点；平行/交点不可用时按弦法向鼓起 */
-function edgeArcPath(ep: EdgeGeometry) {
-  const dx = ep.x2 - ep.x1
-  const dy = ep.y2 - ep.y1
-  const dist = Math.hypot(dx, dy) || 1
-  const det = ep.nx1 * (-ep.ny2) - ep.ny1 * (-ep.nx2)
-  let ctrl: EdgePathPoint | null = null
-  if (Math.abs(det) > 1e-6) {
-    const t = (dx * (-ep.ny2) - dy * (-ep.nx2)) / det
-    const s = (ep.nx1 * dy - ep.ny1 * dx) / det
-    if (t > 0 && s > 0 && t <= 180 && s <= 180) {
-      ctrl = { x: ep.x1 + ep.nx1 * t, y: ep.y1 + ep.ny1 * t }
-    }
-  }
-  if (!ctrl) {
-    const bend = Math.min(90, Math.max(20, dist * 0.28))
-    const px = -dy / dist
-    const py = dx / dist
-    const cross = ep.nx1 * ep.ny2 - ep.ny1 * ep.nx2
-    const sign = cross < 0 ? -1 : 1
-    ctrl = { x: (ep.x1 + ep.x2) / 2 + px * bend * sign, y: (ep.y1 + ep.y2) / 2 + py * bend * sign }
-  }
-  return `M ${edgePathPoint({ x: ep.x1, y: ep.y1 })} Q ${edgePathPoint(ctrl)} ${edgePathPoint({ x: ep.x2, y: ep.y2 })}`
-}
-
 /** 渲染路径：直线/自然曲线/正交折线/圆角折线/弧线，全部由同一 d 驱动底边、流动层与命中区 */
 function edgePath(e: BizEdge) {
   const ep = edgeEndpoints(e)
   if (!ep) return null
-  const shape = e.style?.shape
-  if (shape === 'ortho' || shape === 'rounded') {
-    const points = edgeOrthoPoints(ep)
-    return { d: shape === 'rounded' ? edgeRoundedPath(points) : edgeOrthoPath(points) }
-  }
-  if (shape === 'arc') return { d: edgeArcPath(ep) }
-  if (shape === 'curve') return { d: edgeCurvePath(ep) }
-  return { d: `M ${ep.x1} ${ep.y1} L ${ep.x2} ${ep.y2}` }
+  const d = edgePathForGeometry(ep, e.style?.shape)
+  return { d, sx: ep.x1, sy: ep.y1, tx: ep.x2, ty: ep.y2 }
 }
 
-/** 故障传播路径：chainStatus.blame_path = [短板根节点, ..., 根因节点]，连续节点对对应 source -> target 边 */
-const faultPathEdgeIds = computed(() => {
-  const path = chainStatus.value.blame_path || []
-  const ids = new Set<number>()
-  if (path.length < 2) return ids
-  for (const e of edges.value) {
-    for (let i = 0; i + 1 < path.length; i++) {
-      if (e.source_id === path[i] && e.target_id === path[i + 1]) { ids.add(e.id); break }
-    }
-  }
-  return ids
+const {
+  isFaultPathEdge,
+  edgeTitle,
+  RAINBOW_STOPS,
+  rainbowEdgeGradients,
+  edgeVisual,
+  showEdgeFlow,
+  showEdgeDashFlow,
+  edgeFlowStyle,
+  customArrowColors,
+  EDGE_ENDPOINT_SIDES,
+  edgeEndpointKind,
+  edgeIsCircleEndpoint,
+  edgeMarker,
+  edgeEndpointVisual,
+  edgeArrow,
+} = useBusinessEdgeVisuals({
+  edges,
+  chainStatus,
+  edgeEndpoints,
+  isEdgeSelected,
+  nodeName,
 })
-
-function isFaultPathEdge(e: BizEdge) {
-  return faultPathEdgeIds.value.has(e.id)
-}
-
-function edgeTitle(e: BizEdge) {
-  const strength = e.strength === 'weak' ? '弱依赖' : '强依赖'
-  const fault = isFaultPathEdge(e) ? ' · 故障传播路径' : ''
-  return `${nodeName(e.source_id)} → 依赖 → ${nodeName(e.target_id)} · ${strength}${fault}`
-}
-
-const RAINBOW_STOPS = [
-  { offset: '0%', color: 'var(--c-blue)' },
-  { offset: '25%', color: 'var(--c-purple)' },
-  { offset: '50%', color: 'var(--c-danger)' },
-  { offset: '75%', color: 'var(--c-warning)' },
-  { offset: '100%', color: 'var(--c-ok)' },
-]
-
-function edgeRainbowGradientId(e: BizEdge) {
-  return `biz-edge-rainbow-${e.id < 0 ? `tmp-${Math.abs(e.id)}` : `id-${e.id}`}`
-}
-
-/** 彩虹边渐变：按端点世界坐标线性铺色，水平/垂直边都不退化 */
-const rainbowEdgeGradients = computed(() =>
-  edges.value
-    .filter(e => e.style?.rainbow)
-    .map(e => {
-      const ep = edgeEndpoints(e)
-      if (!ep) return null
-      let x2 = ep.x2
-      let y2 = ep.y2
-      if (Math.hypot(x2 - ep.x1, y2 - ep.y1) < 0.01) x2 = ep.x1 + 1
-      return { id: edgeRainbowGradientId(e), x1: ep.x1, y1: ep.y1, x2, y2 }
-    })
-    .filter((g): g is { id: string; x1: number; y1: number; x2: number; y2: number } => g !== null)
-)
-
-/** 实际虚线模式：选中/故障路径强制实线覆盖 */
-function edgeDashPattern(e: BizEdge) {
-  if (isEdgeSelected(e) || isFaultPathEdge(e)) return null
-  const dash = e.style?.dash
-  if (dash === 'solid') return null
-  if (dash === 'dashed') return '6 4'
-  if (dash === 'dotted') return '0.1 5'
-  if (dash === 'dashdot') return '10 4 2 4'
-  return e.strength === 'weak' ? '5 4' : null
-}
-
-/** 边内联视觉优先级：选中态 > 故障传播路径 > 彩虹/自定义样式 > 语义默认 */
-function edgeVisual(e: BizEdge): Record<string, string> {
-  const st = e.style || {}
-  const sel = isEdgeSelected(e)
-  const fault = isFaultPathEdge(e)
-  const weak = e.strength === 'weak'
-  let stroke: string
-  let width: number
-  if (sel) {
-    stroke = 'var(--c-blue)'
-    width = 2.4
-  } else if (fault) {
-    stroke = 'var(--c-danger)'
-    width = 2.4
-  } else {
-    stroke = st.rainbow ? `url(#${edgeRainbowGradientId(e)})` : (st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)'))
-    width = st.width ?? 1.6
-  }
-  const dash = edgeDashPattern(e)
-  const out: Record<string, string> = {
-    stroke,
-    strokeWidth: String(width),
-    // 内联显式写 none：覆盖 .weak class 的 dasharray，保证「实线」与高优先级路径生效
-    strokeDasharray: dash ?? 'none',
-  }
-  if (dash) {
-    const period = dash.split(' ').reduce((sum, part) => sum + Number(part), 0)
-    out['--edge-dash-period'] = String(period)
-  }
-  if (st.dash === 'dotted' && !sel && !fault) out.strokeLinecap = 'round'
-  return out
-}
-
-const edgeAnimationEnabled = computed(() => edges.value.length <= EDGE_ANIMATION_LIMIT)
-
-/** 所有边默认流动，超过 200 条边关闭动画；减少动态偏好由 CSS 隐藏/停用 */
-function showEdgeFlow(_e: BizEdge) {
-  return edgeAnimationEnabled.value
-}
-
-/** 虚线/点线/点划线底边同步行进；选中/故障实线不参与 */
-function showEdgeDashFlow(e: BizEdge) {
-  return edgeAnimationEnabled.value && !!edgeDashPattern(e)
-}
-
-/** 边流动动效：选中蓝、故障红、彩虹白、自定义色跟随；保留弱依赖更慢语义 */
-function edgeFlowStyle(e: BizEdge): Record<string, string> {
-  const sel = isEdgeSelected(e)
-  const fault = isFaultPathEdge(e) && !sel
-  const weak = e.strength === 'weak'
-  const st = e.style || {}
-  let stroke = 'var(--c-blue)'
-  if (fault) stroke = 'var(--c-danger)'
-  else if (!sel) {
-    if (st.rainbow) stroke = 'rgba(255,255,255,0.9)'
-    else if (st.color) stroke = st.color
-  }
-  const duration = sel ? '1.4s' : fault ? '1.1s' : weak ? '2.6s' : '1.8s'
-  return { stroke, animationDuration: duration }
-}
-
-/** 自定义色箭头 marker：去重索引，与 defs 中 biz-arrow-c{i} 对应；彩虹边不占用自定义色 */
-const customArrowColors = computed(() =>
-  [...new Set(edges.value
-    .filter(e => !e.style?.rainbow)
-    .map(e => e.style?.color)
-    .filter((c): c is string => !!c))])
-
-function edgeArrow(e: BizEdge) {
-  if (isEdgeSelected(e)) return 'url(#biz-arrow-active)'
-  if (isFaultPathEdge(e)) return 'url(#biz-arrow-fault)'
-  if (e.style?.rainbow) return 'url(#biz-arrow-rainbow)'
-  const c = e.style?.color
-  if (c) {
-    const i = customArrowColors.value.indexOf(c)
-    if (i >= 0) return `url(#biz-arrow-c${i})`
-  }
-  return e.strength === 'weak' ? 'url(#biz-arrow-weak)' : 'url(#biz-arrow)'
-}
 
 // ==================== 保存与状态刷新 ====================
 function apiErrorInfo(err: unknown): { status?: number; detail: string } {
@@ -3802,32 +3051,63 @@ async function reloadAfterConflict() {
   await openCanvas(chainId.value)
 }
 
-async function save() {
-  if (!detail.value || chainId.value == null) return
-  saveError.value = ''
-  saveConflict.value = false
-  if (!detail.value.name.trim()) { ElMessage.warning('请填写链名称'); return }
-  if (hasCycle()) { ElMessage.error('依赖关系存在环，请调整连线后再保存'); return }
+function clearAutosaveTimer() {
+  if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+}
+
+function clearStatusRefreshTimer() {
+  if (statusRefreshTimer) { clearTimeout(statusRefreshTimer); statusRefreshTimer = null }
+}
+
+function clearDefinitionSyncTimer() {
+  if (definitionSyncTimer) { clearTimeout(definitionSyncTimer); definitionSyncTimer = null }
+}
+
+function resetSaveRuntime() {
+  clearAutosaveTimer()
+  clearStatusRefreshTimer()
+  clearDefinitionSyncTimer()
+  activeSaveId++
+  pendingRun = null
+  autoSaveBlocked = false
+  saving.value = false
+  savedDefinitionKey = ''
+  observedDefinitionKey = ''
+}
+
+function isCanvasInteracting() {
+  return !!(dragging.value || nodeResize.value || annotationDrag.value
+    || linking.value || panning.value || marquee.value)
+}
+
+type SaveIssue = { level: 'warning' | 'error'; message: string }
+
+function validateCanvasForSave(): SaveIssue | null {
+  if (!detail.value) return null
+  if (!detail.value.name.trim()) return { level: 'warning', message: '请填写链名称' }
+  if (hasCycle()) return { level: 'error', message: '依赖关系存在环，请调整连线后再保存' }
   for (const n of nodes.value) {
     const label = n.name.trim() || '未命名节点'
-    if (!n.name.trim()) { ElMessage.warning('节点名称不能为空'); return }
+    if (!n.name.trim()) return { level: 'warning', message: '节点名称不能为空' }
     if (isGroupNode(n)) {
-      if (n.host_group_id == null) { ElMessage.warning(`节点「${label}」未选择主机群组`); return }
-      if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择基准主机`); return }
-    } else if (n.host_id == null) { ElMessage.warning(`节点「${label}」未选择主机`); return }
-    if (!(n.metrics || []).length) { ElMessage.warning(`节点「${label}」未选择监控项`); return }
-    if (!(n.triggers || []).length) { ElMessage.warning(`节点「${label}」未选择健康触发器`); return }
+      if (n.host_group_id == null) return { level: 'warning', message: `节点「${label}」未选择主机群组` }
+      if (n.host_id == null) return { level: 'warning', message: `节点「${label}」未选择基准主机` }
+    } else if (n.host_id == null) {
+      return { level: 'warning', message: `节点「${label}」未选择主机` }
+    }
+    if (!(n.metrics || []).length) return { level: 'warning', message: `节点「${label}」未选择监控项` }
+    if (!(n.triggers || []).length) return { level: 'warning', message: `节点「${label}」未选择健康触发器` }
   }
   const seenEdgePairs = new Set<string>()
   for (const e of edges.value) {
     const edgePair = `${e.source_id}->${e.target_id}`
     if (seenEdgePairs.has(edgePair)) {
-      ElMessage.error('依赖关系重复：同一对节点之间只能有一条依赖边'); return
+      return { level: 'error', message: '依赖关系重复：同一对节点之间只能有一条依赖边' }
     }
     seenEdgePairs.add(edgePair)
     const links = e.item_links || []
     if (links.some(l => !(l.source_key || '').trim() || !(l.target_key || '').trim())) {
-      ElMessage.warning('监控项级关联存在未填写的行，请补全或删除'); return
+      return { level: 'warning', message: '监控项级关联存在未填写的行，请补全或删除' }
     }
     const srcKeys = nodeLinkKeys(e.source_id)
     const tgtKeys = nodeLinkKeys(e.target_id)
@@ -3839,26 +3119,36 @@ async function save() {
       const tk = (l.target_key || '').trim()
       if (!srcKeys.has(sk)) {
         const skName = srcNode?.metrics?.find(m => (m.key_ || '').trim() === sk)?.name || '所选监控项'
-        ElMessage.warning(`监控项级关联的源监控项「${skName}」不属于节点「${srcNode?.name || '未知节点'}」`); return
+        return {
+          level: 'warning',
+          message: `监控项级关联的源监控项「${skName}」不属于节点「${srcNode?.name || '未知节点'}」`,
+        }
       }
       if (!tgtKeys.has(tk)) {
         const tkName = tgtNode?.metrics?.find(m => (m.key_ || '').trim() === tk)?.name || '所选监控项'
-        ElMessage.warning(`监控项级关联的目标监控项「${tkName}」不属于节点「${tgtNode?.name || '未知节点'}」`); return
+        return {
+          level: 'warning',
+          message: `监控项级关联的目标监控项「${tkName}」不属于节点「${tgtNode?.name || '未知节点'}」`,
+        }
       }
       const pairKey = `${sk}->${tk}`
       if (seenLinks.has(pairKey)) {
-        ElMessage.warning('监控项级关联存在重复项，请删除重复行'); return
+        return { level: 'warning', message: '监控项级关联存在重复项，请删除重复行' }
       }
       seenLinks.add(pairKey)
     }
   }
-  const payload: BizChainSavePayload = {
-    name: detail.value.name.trim(),
-    description: detail.value.description,
-    critical: detail.value.critical,
-    sort_order: detail.value.sort_order,
-    root_node_ids: rootIds.value,
-    version: detail.value.version,
+  return null
+}
+
+function buildSavePayload(): BizChainSavePayload {
+  return {
+    name: detail.value?.name.trim() ?? '',
+    description: detail.value?.description ?? '',
+    critical: detail.value?.critical ?? false,
+    sort_order: detail.value?.sort_order ?? 0,
+    root_node_ids: [...rootIds.value],
+    version: detail.value?.version ?? 1,
     nodes: nodes.value.map(n => ({
       id: n.id,
       name: n.name,
@@ -3908,30 +3198,299 @@ async function save() {
       source_side: e.source_side ?? null, target_side: e.target_side ?? null, style: e.style ?? null,
     })),
   }
+}
+
+/** 定义指纹不包含版本、服务端 ID 与实时状态，用于判断本地是否有未保存修改 */
+function definitionFingerprint(payload: BizChainSavePayload = buildSavePayload()): string {
+  const nodeIndex = new Map<number, number>()
+  payload.nodes.forEach((n, i) => { if (n.id != null) nodeIndex.set(n.id, i) })
+  return JSON.stringify({
+    name: payload.name ?? '',
+    description: payload.description ?? '',
+    critical: payload.critical ?? false,
+    sort_order: payload.sort_order ?? 0,
+    root_node_ids: (payload.root_node_ids || []).map(id => nodeIndex.get(id) ?? id),
+    nodes: payload.nodes.map(n => ({ ...n, id: undefined })),
+    edges: payload.edges.map(e => ({
+      ...e,
+      id: undefined,
+      source_id: nodeIndex.get(e.source_id) ?? e.source_id,
+      target_id: nodeIndex.get(e.target_id) ?? e.target_id,
+    })),
+    annotations: (payload.annotations || []).map(a => ({ ...a, id: undefined })),
+  })
+}
+
+function applySaveResult(res: BizChainDetail, payload: BizChainSavePayload) {
+  rememberServerIds(res)
+  const nodeMap = new Map<number, number>()
+  const existingNodeIds = new Set(payload.nodes
+    .map(n => n.id)
+    .filter((id): id is number => id != null && id > 0))
+  const newRespNodes = res.nodes
+    .filter(n => !existingNodeIds.has(n.id))
+    .sort((a, b) => a.id - b.id)
+  const sentNewNodes = payload.nodes.filter(n => n.id != null && n.id <= 0)
+  sentNewNodes.forEach((n, i) => {
+    const created = newRespNodes[i]
+    if (created && n.id != null) nodeMap.set(n.id, created.id)
+  })
+
+  const edgeMap = new Map<number, number>()
+  const existingEdgeIds = new Set(payload.edges
+    .map(e => e.id)
+    .filter((id): id is number => id != null && id > 0))
+  const newRespEdges = res.edges
+    .filter(e => !existingEdgeIds.has(e.id))
+    .sort((a, b) => a.id - b.id)
+  const sentNewEdges = payload.edges.filter(e => e.id != null && e.id <= 0)
+  sentNewEdges.forEach((e, i) => {
+    const created = newRespEdges[i]
+    if (created && e.id != null) edgeMap.set(e.id, created.id)
+  })
+
+  const annotationMap = new Map<number, number>()
+  ;(payload.annotations || []).forEach((a, i) => {
+    const saved = res.annotations?.[i]
+    if (saved && a.id != null && saved.id !== a.id) annotationMap.set(a.id, saved.id)
+  })
+
+  if (nodeMap.size) {
+    for (const n of nodes.value) {
+      const mapped = nodeMap.get(n.id)
+      if (mapped != null) n.id = mapped
+      n.chain_id = chainId.value ?? n.chain_id
+    }
+    for (const e of edges.value) {
+      const source = nodeMap.get(e.source_id)
+      const target = nodeMap.get(e.target_id)
+      if (source != null) e.source_id = source
+      if (target != null) e.target_id = target
+    }
+    rootIds.value = rootIds.value.map(id => nodeMap.get(id) ?? id)
+    selectedNodes.value = selectedNodes.value.map(id => nodeMap.get(id) ?? id)
+    if (linkTargetPick.value != null) linkTargetPick.value = nodeMap.get(linkTargetPick.value) ?? linkTargetPick.value
+    for (const [oldId, newId] of nodeMap) {
+      if (oldId === newId) continue
+      if (nodeHostGroupFilter[oldId]?.length) nodeHostGroupFilter[newId] = nodeHostGroupFilter[oldId]
+      delete nodeHostGroupFilter[oldId]
+    }
+    if (dragging.value) {
+      dragging.value.id = nodeMap.get(dragging.value.id) ?? dragging.value.id
+      for (const origin of dragging.value.origins) origin.id = nodeMap.get(origin.id) ?? origin.id
+    }
+    if (nodeResize.value) nodeResize.value.id = nodeMap.get(nodeResize.value.id) ?? nodeResize.value.id
+    if (linking.value) {
+      if (linking.value.sourceId != null) linking.value.sourceId = nodeMap.get(linking.value.sourceId) ?? linking.value.sourceId
+      if (linking.value.fixedNodeId != null) linking.value.fixedNodeId = nodeMap.get(linking.value.fixedNodeId) ?? linking.value.fixedNodeId
+    }
+    if (linkTarget.value) linkTarget.value.nodeId = nodeMap.get(linkTarget.value.nodeId) ?? linkTarget.value.nodeId
+    if (clipboard.value) {
+      for (const n of clipboard.value.nodes) n.id = nodeMap.get(n.id) ?? n.id
+      for (const e of clipboard.value.edges) {
+        e.source_id = nodeMap.get(e.source_id) ?? e.source_id
+        e.target_id = nodeMap.get(e.target_id) ?? e.target_id
+      }
+    }
+  }
+  if (edgeMap.size) {
+    for (const e of edges.value) {
+      const mapped = edgeMap.get(e.id)
+      if (mapped != null) e.id = mapped
+    }
+    selectedEdges.value = selectedEdges.value.map(id => edgeMap.get(id) ?? id)
+    if (linking.value?.edgeId != null) linking.value.edgeId = edgeMap.get(linking.value.edgeId) ?? linking.value.edgeId
+    if (clipboard.value) {
+      for (const e of clipboard.value.edges) e.id = edgeMap.get(e.id) ?? e.id
+    }
+  }
+  if (annotationMap.size) {
+    for (const a of annotations.value) {
+      const mapped = annotationMap.get(a.id)
+      if (mapped != null) a.id = mapped
+    }
+    if (selectedAnnotationId.value != null) {
+      selectedAnnotationId.value = annotationMap.get(selectedAnnotationId.value) ?? selectedAnnotationId.value
+    }
+    if (annotationDrag.value) annotationDrag.value.id = annotationMap.get(annotationDrag.value.id) ?? annotationDrag.value.id
+    if (clipboard.value?.annotation) {
+      clipboard.value.annotation.id = annotationMap.get(clipboard.value.annotation.id) ?? clipboard.value.annotation.id
+    }
+  }
+  remapHistoryIds(nodeMap, edgeMap, annotationMap)
+  if (detail.value && res.version != null) detail.value.version = res.version
+}
+
+function scheduleAutosave(delay = AUTOSAVE_DELAY) {
+  if (mode.value !== 'canvas' || !detail.value || chainId.value == null || autoSaveBlocked) return
+  clearAutosaveTimer()
+  autosaveTimer = setTimeout(() => {
+    autosaveTimer = null
+    if (mode.value !== 'canvas' || !detail.value || chainId.value == null) return
+    if (isCanvasInteracting()) { scheduleAutosave(200); return }
+    void requestSave(false)
+  }, delay)
+}
+
+function scheduleStatusRefresh() {
+  clearStatusRefreshTimer()
   const cid = chainId.value
+  if (cid == null) return
+  statusRefreshTimer = setTimeout(() => {
+    statusRefreshTimer = null
+    if (mode.value !== 'canvas' || chainId.value !== cid || dirty.value) return
+    void refreshStatus(true, true)
+  }, AUTOSAVE_STATUS_DELAY)
+}
+
+async function save() {
+  await requestSave(true)
+}
+
+async function requestSave(manual: boolean) {
+  if (!detail.value || chainId.value == null || mode.value !== 'canvas') return
+  if (saving.value) {
+    if (manual) pendingRun = 'manual'
+    else if (pendingRun !== 'manual') pendingRun = 'auto'
+    return
+  }
+  clearAutosaveTimer()
+  if (manual) {
+    saveError.value = ''
+    saveConflict.value = false
+    autoSaveBlocked = false
+  } else {
+    if (autoSaveBlocked) return
+    if (definitionFingerprint() === savedDefinitionKey) {
+      dirty.value = false
+      return
+    }
+  }
+  const issue = validateCanvasForSave()
+  if (issue) {
+    if (manual) ElMessage[issue.level](issue.message)
+    return
+  }
+  const payload = buildSavePayload()
+  const sentKey = definitionFingerprint(payload)
+  if (!manual && sentKey === savedDefinitionKey) {
+    dirty.value = false
+    observedDefinitionKey = sentKey
+    return
+  }
+  const cid = chainId.value
+  const sid = ++activeSaveId
   saving.value = true
+  pendingRun = null
+  if (!manual) {
+    saveError.value = ''
+    saveConflict.value = false
+  }
+  clearStatusRefreshTimer()
+  invalidateStatusRequests()
+  let failed = false
   try {
-    const res = await bizAPI.save(cid, payload)
-    if (chainId.value !== cid) return
-    cloneCanvas(res)
-    ElMessage.success('已保存')
+    // 保存响应不等待实时采集；状态保留旧值并由 /status 异步刷新
+    const res = await bizAPI.save(cid, payload, false)
+    if (chainId.value !== cid || sid !== activeSaveId) return
+    applySaveResult(res, payload)
+    savedDefinitionKey = sentKey
+    const currentKey = definitionFingerprint()
+    dirty.value = currentKey !== sentKey
+    observedDefinitionKey = currentKey
+    saveError.value = ''
+    saveConflict.value = false
+    autoSaveBlocked = false
+    if (manual) {
+      ElMessage.success('已保存')
+      void refreshStatus(false, true)
+    } else {
+      scheduleStatusRefresh()
+    }
   } catch (err) {
-    if (chainId.value !== cid) return
+    if (chainId.value !== cid || sid !== activeSaveId) return
+    failed = true
     const info = apiErrorInfo(err)
     saveConflict.value = info.status === 409
     saveError.value = info.detail || '保存失败，请重试'
+    if (info.status === 409) autoSaveBlocked = true
+  } finally {
+    if (sid === activeSaveId) {
+      saving.value = false
+      const next = pendingRun
+      pendingRun = null
+      if (next === 'manual') {
+        if (dirty.value || definitionFingerprint() !== savedDefinitionKey) void requestSave(true)
+        else ElMessage.success('已保存')
+      } else if (!failed && mode.value === 'canvas' && detail.value
+        && chainId.value === cid && !autoSaveBlocked && !saveConflict.value) {
+        const changed = dirty.value && definitionFingerprint() !== savedDefinitionKey
+        if (next === 'auto' || changed) scheduleAutosave(next === 'auto' ? 0 : AUTOSAVE_DELAY)
+      }
+    }
   }
-  finally { saving.value = false }
 }
 
-async function refreshStatus(silent = false) {
+function syncDefinitionDirty() {
+  if (mode.value !== 'canvas' || !detail.value || canvasLoading.value) return
+  const key = definitionFingerprint()
+  if (key === savedDefinitionKey) {
+    observedDefinitionKey = key
+    if (!saving.value) {
+      clearAutosaveTimer()
+      dirty.value = false
+    }
+    return
+  }
+  if (key === observedDefinitionKey) return
+  observedDefinitionKey = key
+  dirty.value = true
+  if (!autoSaveBlocked) scheduleAutosave()
+}
+
+function scheduleDefinitionSync(delay = 0) {
+  clearDefinitionSyncTimer()
+  definitionSyncTimer = setTimeout(() => {
+    definitionSyncTimer = null
+    syncDefinitionDirty()
+  }, delay)
+}
+
+watch(
+  [nodes, edges, annotations, rootIds, () => detail.value?.name, () => detail.value?.description,
+    () => detail.value?.critical, () => detail.value?.sort_order],
+  () => {
+    if (mode.value !== 'canvas' || !detail.value || canvasLoading.value) return
+    // 拖拽/缩放/连线期间每帧都序列化完整定义代价过高，先标记未保存，交互结束后再计算指纹
+    if (isCanvasInteracting()) {
+      if (!dirty.value) dirty.value = true
+      scheduleDefinitionSync(120)
+      return
+    }
+    scheduleDefinitionSync(0)
+  },
+  { deep: true },
+)
+
+async function refreshStatus(silent = false, force = false) {
   const cid = chainId.value
-  if (cid == null) return
+  if (cid == null || mode.value !== 'canvas') return
+  if (statusInFlight) {
+    if (force) statusQueuedForce = true
+    return
+  }
+  statusInFlight = true
+  const seq = ++statusSeq
   if (!silent) statusLoading.value = true
   try {
-    const res = await bizAPI.status(cid, silent)
-    if (chainId.value !== cid || mode.value !== 'canvas') return
-    chainStatus.value = { status: res.status, score: res.score, blame_node_id: res.blame_node_id, blame_path: res.blame_path }
+    const res = await bizAPI.status(cid, silent, force)
+    if (seq !== statusSeq || chainId.value !== cid || mode.value !== 'canvas') return
+    chainStatus.value = {
+      status: res.status,
+      score: res.score,
+      blame_node_id: res.blame_node_id,
+      blame_path: res.blame_path || [],
+    }
     for (const n of nodes.value) {
       const st = res.nodes?.[n.id]
       if (st) {
@@ -3946,10 +3505,19 @@ async function refreshStatus(silent = false) {
     }
     statusError.value = ''
   } catch (err) {
-    if (chainId.value !== cid || mode.value !== 'canvas') return
+    if (seq !== statusSeq || chainId.value !== cid || mode.value !== 'canvas') return
     statusError.value = apiErrorInfo(err).detail || '状态刷新失败'
   }
-  finally { if (!silent && chainId.value === cid) statusLoading.value = false }
+  finally {
+    if (seq === statusSeq) {
+      statusInFlight = false
+      if (!silent) statusLoading.value = false
+      if (statusQueuedForce) {
+        statusQueuedForce = false
+        if (mode.value === 'canvas' && chainId.value === cid) void refreshStatus(true, true)
+      }
+    }
+  }
 }
 
 // ==================== 深链与编辑态保护 ====================
@@ -4003,7 +3571,8 @@ function onBeforeUnload(ev: BeforeUnloadEvent) {
 }
 
 onMounted(() => {
-  loadChains()
+  // 直链进入画布时由路由 watcher 打开画布，无需再拉列表（列表自身带实时状态）
+  if (mode.value === 'list') loadChains()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)
@@ -4012,6 +3581,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   openSeq++
   stopPoll()
+  resetSaveRuntime()
   resizeObs?.disconnect()
   resizeObs = null
   window.removeEventListener('keydown', onKeyDown)
@@ -4202,6 +3772,7 @@ onBeforeUnmount(() => {
 }
 .biz-edge-group:hover .edge-hover { opacity: 0.14; }
 .edge-hit { cursor: pointer; }
+.edge-cap { pointer-events: none; }
 .edge-flow {
   stroke-width: 2.2;
   stroke-linecap: round;

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 
 /**
  * 巡检计划页任务 E2E（Plans 页 / 报告页计划段 / 执行任务明细页）
@@ -100,7 +100,12 @@ async function login(page: Page) {
   await page.waitForURL('**/dashboard')
 }
 
-test('PL1 任务列表：模板标签/分组标签/周期/发送/自动执行时刻/共享提示图标', async ({ page }) => {
+async function openPlanReportAction(page: Page, row: Locator, action: string) {
+  await row.getByRole('button', { name: '更多操作' }).click()
+  await page.locator('.el-dropdown-menu:visible').getByText(action, { exact: true }).click()
+}
+
+test('PL1 任务列表：模板标签/分组标签/执行任务列/周期与通知', async ({ page }) => {
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
@@ -110,9 +115,10 @@ test('PL1 任务列表：模板标签/分组标签/周期/发送/自动执行时
   await expect(row.getByText('交易巡检')).toBeVisible()
   await expect(row.getByText('DB巡检')).toBeVisible()
   await expect(row.getByText('核心组')).toBeVisible()          // v1.11.0 分组名标签
-  await expect(row.getByText('每日 18:30')).toBeVisible()      // 周期文案含发送时刻
-  // 发送 18:30 - 提前 60min，两模板错峰 → 17:30 / 17:32
-  await expect(row.getByText('17:30 / 17:32')).toBeVisible()
+  await expect(row.getByText('1 个执行任务')).toBeVisible()
+  await expect(row.getByText('日报 18:30 发送')).toBeVisible()  // 周期文案含类型与发送时刻
+  await expect(row.getByText('提前 60 分钟执行巡检')).toBeVisible()
+  await expect(row.getByText(/通知 邮件/)).toBeVisible()
   // 分组过滤 chips：全部/未分组/核心组
   await expect(page.locator('.group-chips').getByText('未分组')).toBeVisible()
   await expect(page.locator('.group-chips').getByText('核心组')).toBeVisible()
@@ -144,12 +150,12 @@ test('PL3 报告页计划段：计划名/得分渲染，?plan= 筛选透传', as
   await expect(row.locator('.type-daily')).toBeVisible()
 })
 
-test('PL5 发送日多选：每周三、五 09:00 渲染', async ({ page }) => {
+test('PL5 发送日多选：周报 三、五 09:00 渲染', async ({ page }) => {
   await mockApi(page, {})
   await login(page)
   await page.goto('/plans')
   const row = page.locator('.el-table__row', { hasText: '基础平台周报' })
-  await expect(row.getByText('每周三、五 09:00')).toBeVisible()
+  await expect(row.getByText('周报 三、五 09:00 发送')).toBeVisible()
 })
 
 test('PL4 旧路由重定向：/schedules 兼容跳转计划页', async ({ page }) => {
@@ -160,7 +166,7 @@ test('PL4 旧路由重定向：/schedules 兼容跳转计划页', async ({ page 
   await expect(page).toHaveURL(/\/plans/)
 })
 
-test('PL7 计划报告：按计划分组展示历史标签、展开近期报告、切换平铺并排序筛选', async ({ page }) => {
+test('PL7 计划报告：按计划分组展示历史标签、展开近期报告、切换全部历史并排序筛选', async ({ page }) => {
   await mockApi(page, {})
   const CURRENT_RUN = {
     id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
@@ -220,8 +226,8 @@ test('PL7 计划报告：按计划分组展示历史标签、展开近期报告�
   await page.getByText('隐藏历史计划').click()
   await expect(groupRows).toHaveCount(2)
 
-  // 切换平铺列表：表头支持排序与筛选
-  await page.getByText('平铺列表', { exact: true }).click()
+  // 切换「全部历史」：表头支持排序与筛选
+  await page.locator('.el-radio-button', { hasText: '全部历史' }).click()
   const rows = table.locator('.el-table__body-wrapper .el-table__row')
   await expect(rows).toHaveCount(2)
   await expect(table.getByText('已归档历史任务')).toBeVisible()
@@ -284,11 +290,11 @@ test('PL8 计划报告清理：单个删除与批量选中删除', async ({ page
   await login(page)
   await page.goto('/reports')
 
-  // 单个删除：展开分组，在子表点击「删除」并在确认框确认
+  // 单个删除：展开分组，在子表「更多操作 → 删除报告」并在确认框确认
   await page.locator('tr.plan-group-row', { hasText: '核心交易日报' }).click()
   const panel = page.locator('.group-expand-panel')
   await expect(panel.locator('.el-table__row')).toHaveCount(3)
-  await panel.locator('.el-table__row').first().getByRole('button', { name: '删除' }).click()
+  await openPlanReportAction(page, panel.locator('.el-table__row').first(), '删除报告')
   const singleBox = page.locator('.el-message-box').filter({ hasText: '删除计划报告' })
   await expect(singleBox).toContainText('删除后不可恢复')
   await singleBox.getByRole('button', { name: '删除', exact: true }).click()
@@ -296,8 +302,8 @@ test('PL8 计划报告清理：单个删除与批量选中删除', async ({ page
   await expect(page.getByText('计划报告已删除')).toBeVisible()
   await expect(panel.locator('.el-table__row')).toHaveCount(2)
 
-  // 批量删除：切到平铺列表，全选两条并确认批量删除
-  await page.getByText('平铺列表', { exact: true }).click()
+  // 批量删除：切到「全部历史」，全选两条并确认批量删除
+  await page.locator('.el-radio-button', { hasText: '全部历史' }).click()
   const table = page.locator('.el-table').first()
   const rows = table.locator('.el-table__body-wrapper .el-table__row')
   await expect(rows).toHaveCount(2)
@@ -315,7 +321,7 @@ test('PL8 计划报告清理：单个删除与批量选中删除', async ({ page
   await expect(rows).toHaveCount(0)
 })
 
-test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单次报告', async ({ page }) => {
+test('PL6 报告↔记录钻取：计划轨快照行 + 缺失模板反推', async ({ page }) => {
   await mockApi(page, {})
   // 计划报告详情：trend_json 只覆盖 交易巡检，计划模板集含 DB巡检 → 应反推缺失
   await page.route(/\/api\/v1\/digests\/21$/, (route) =>
@@ -328,11 +334,13 @@ test('PL6 报告↔记录钻取：计划轨快照行 + 缺失反推 + 直达单�
   )
   await login(page)
   await page.goto('/reports')
-  await page.locator('.el-table__row', { hasText: '核心交易日报' }).first()
-    .getByRole('button', { name: '记录' }).click()
-  const drawer = page.locator('.el-drawer').filter({ hasText: '原始巡检记录 · 核心交易日报' })
+  // 展开计划分组，在子报告行「更多操作 → 记录」打开数据明细抽屉
+  await page.locator('tr.plan-group-row', { hasText: '核心交易日报' }).click()
+  const childRow = page.locator('.group-expand-panel .el-table__row').first()
+  await expect(childRow).toBeVisible()
+  await openPlanReportAction(page, childRow, '记录')
+  const drawer = page.locator('.el-drawer').filter({ hasText: '计划报告数据明细 · 核心交易日报' })
+  await expect(drawer).toBeVisible()
   await expect(drawer.locator('.el-table__row', { hasText: '交易巡检' })).toBeVisible()
-  await expect(drawer.getByText(/DB巡检/)).toBeVisible()      // 缺失反推警示
-  await drawer.locator('.el-table__row', { hasText: '交易巡检' }).click()
-  await expect(page).toHaveURL(/\/tasks\/99/)                 // 直达单次报告
+  await expect(drawer.getByText(/本期缺失模板.*DB巡检/)).toBeVisible()
 })

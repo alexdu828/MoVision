@@ -26,7 +26,7 @@ def _load_digest_settings() -> dict:
 
     v1.9.0：全局日报已下线，仅周报/月报可调度。
     """
-    from app.routers.settings import DEFAULT_SETTINGS
+    from app.routers.settings.core import DEFAULT_SETTINGS
     cfg = {k: DEFAULT_SETTINGS[k] for k in
            ("digest_weekly_day", "digest_weekly_time",
             "digest_monthly_day", "digest_monthly_time")}

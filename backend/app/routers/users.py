@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import PatrolUser, AuditLog
 from app.routers.auth import get_current_user, require_role, create_jwt
-from app.schemas.schemas import (
+from app.schemas.auth import (
     TokenPayload, UserCreate, UserOut, UserRoleUpdate,
     UserResetPassword, UserChangePassword, ChangePasswordResponse,
 )

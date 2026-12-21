@@ -19,7 +19,8 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.models import BizChain, InspectionTemplate, ReportPlan
 from app.routers.auth import get_current_user
-from app.schemas.schemas import ReportPlanCreate, TokenPayload
+from app.schemas.report_plans import ReportPlanCreate
+from app.schemas.auth import TokenPayload
 
 
 @pytest.fixture()

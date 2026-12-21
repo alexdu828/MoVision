@@ -18,7 +18,7 @@ from app.models.models import (
     InspectionTemplate, ReportPlan, ScheduleJob, Severity, SystemSetting, TaskStatus,
 )
 from app.routers.inspections import list_tasks
-from app.routers.reports import get_health_score
+from app.routers.reports.export import get_health_score
 from app.services import digest_service as ds
 from app.services.issue_service import build_recent_issues
 from app.services.plan_report_service import _latest_tasks

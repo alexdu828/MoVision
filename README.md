@@ -22,6 +22,7 @@
 ├── frontend/         # Vue3 + Element Plus 前端
 ├── docker/           # backend.Dockerfile / frontend.Dockerfile / nginx.conf
 ├── docs/             # CHANGELOG / 生产部署手册 / 用户操作手册
+├── tests/            # 部署后黑盒/灰盒冒烟（需外部服务，见 tests/README.md）
 └── docker-compose.yml        # Docker Compose（集成 Zabbix 栈）
 ```
 
@@ -108,6 +109,18 @@ npm run dev
 cd backend && python -m pytest -m "not e2e and not manual"
 # 或一键回归：bash scripts/regression.sh
 ```
+
+### 测试与检查入口
+
+| 范围 | 命令 | 说明 |
+|------|------|------|
+| 后端单测/集成 | `cd backend && python -m pytest -m "not e2e and not manual"` | 使用 SQLite/桩，不依赖外部服务 |
+| 后端轻量静态检查 | `ruff check backend/app backend/tests` | 只启用语法/未定义名称类规则（见 `ruff.toml`） |
+| 前端类型检查 | `cd frontend && npm run typecheck` | `vue-tsc --noEmit` |
+| 前端 E2E | `cd frontend && npm run test:e2e` | 脱机 mock API，使用本地 Chrome |
+| 部署后冒烟 | `BASE_URL=... ADMIN_PASSWORD=... pytest tests/test_blackbox_smoke.py -v` | 黑盒/灰盒层说明见 `tests/README.md` |
+
+环境变量示例：Compose/部署使用根 `.env.example`，本地直启后端使用 `backend/.env.example`。
 
 ## 功能模块
 

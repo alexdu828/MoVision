@@ -97,8 +97,8 @@ def test_0016_downgrade_restores_cascade():
 
 
 # 链头哨兵：新增迁移文件后，必须同步把 head 断言推进到新的最大 revision
-# （另见 test_report_plans.py::test_migration_chain_head_0029 与 docs/生产部署手册.md §6）
-def test_chain_linear_head_0029():
+# （另见 test_report_plans.py::test_migration_chain_head_0031 与 docs/生产部署手册.md §6）
+def test_chain_linear_head_0031():
     prev = None
     for f in sorted(VERSIONS.glob("0*.py")):
         spec = importlib.util.spec_from_file_location(f.stem, f)
@@ -106,7 +106,12 @@ def test_chain_linear_head_0029():
         spec.loader.exec_module(mod)
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0029", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_report_plans.py 同名哨兵）"
+    assert prev == "0031", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_report_plans.py 同名哨兵）"
+
+
+def test_0031_settings_value_text():
+    stmts = _run("0031_settings_value_text.py", "upgrade")
+    assert "ALTER TABLE public.patrol_settings ALTER COLUMN value TYPE TEXT" in stmts
 
 
 def test_0017_biz_date_not_null():

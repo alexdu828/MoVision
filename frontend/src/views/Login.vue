@@ -3,7 +3,14 @@
     <div class="login-panel">
       <header class="login-top">
         <a class="brand" href="#" @click.prevent="accountEl?.focus()" aria-label="Zabbix 智能巡检系统">
-          <svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0f62fe"/><path d="M16 6.2l7.4 4.3v8.9L16 23.8l-7.4-4.4v-8.9L16 6.2z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="2.6" fill="#fff"/></svg>
+          <span
+            v-if="branding.logo_url"
+            class="brand-logo-tile"
+            :class="{ 'is-dark-backdrop': branding.logo_backdrop === 'dark' }"
+          >
+            <img :src="branding.logo_url" alt="" class="brand-logo-img" />
+          </span>
+          <svg v-else class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0f62fe"/><path d="M16 6.2l7.4 4.3v8.9L16 23.8l-7.4-4.4v-8.9L16 6.2z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="2.6" fill="#fff"/></svg>
           <span class="brand-text"><strong>Zabbix 智能巡检系统</strong><span>ZABBIX OPS</span></span>
         </a>
         <div class="login-top-right">
@@ -134,6 +141,7 @@ import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { branding } from '@/composables/useBranding'
 import http from '@/api/http'
 import { errorMessage } from '@/utils/error'
 import { createLoginFilm } from '@/components/login/LoginFilm'
@@ -416,6 +424,9 @@ onBeforeUnmount(() => {
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--lv-ink); text-decoration: none; }
 .brand:hover { text-decoration: none; }
 .brand-logo { width: 28px; height: 28px; flex-shrink: 0; }
+.brand-logo-tile { width: 32px; height: 32px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 2px; box-sizing: border-box; background: #fff; border: 1px solid var(--lv-line); }
+.brand-logo-tile.is-dark-backdrop { background: #161616; }
+.brand-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-text strong { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
 .brand-text span { margin-top: 3px; font-family: var(--lv-font-mono); font-size: 9px; letter-spacing: .14em; color: var(--lv-ink-muted); }

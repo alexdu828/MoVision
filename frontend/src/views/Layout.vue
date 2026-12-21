@@ -3,8 +3,12 @@
     <!-- 左侧深色图标导航栏（参考稿风格） -->
     <aside class="rail">
       <router-link to="/dashboard" class="rail-logo" aria-label="巡检概览">
-        <span class="rail-logo-tile">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <span
+          class="rail-logo-tile"
+          :class="{ 'has-logo': !!branding.logo_url, 'is-dark-backdrop': branding.logo_backdrop === 'dark' }"
+        >
+          <img v-if="branding.logo_url" :src="branding.logo_url" alt="" class="rail-logo-img" />
+          <svg v-else width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <rect x="1" y="1" width="6" height="6" fill="#0F62FE"/>
             <rect x="9" y="1" width="6" height="6" fill="#78A9FF"/>
             <rect x="1" y="9" width="6" height="6" fill="#78A9FF"/>
@@ -190,13 +194,13 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { userAPI } from '@/api'
 import { useTheme } from '@/composables/useTheme'
+import { branding } from '@/composables/useBranding'
 import http from '@/api/http'
 import { errorMessage } from '@/utils/error'
 import { SETTINGS_UPDATED_EVENT } from '@/utils/appEvents'
 
 interface SettingsLite {
   system_title?: string
-  logo_url?: string
   ai_enabled?: string | boolean
   ai_provider_preset?: string
   ai_model?: string
@@ -214,7 +218,6 @@ const isCollapsed = ref(false)
 const clock = ref('')
 const zabbixInfo = ref<ZabbixInfo | null>(null)
 const systemTitle = ref('Sentinel')
-const logoSrc = ref('')
 
 // 管理性菜单（巡检模板/巡检计划）按角色过滤：viewer 无权访问，隐藏避免被守卫弹回首页
 const canManageInspection = computed(() => ['admin', 'operator'].includes(authStore.userRole))
@@ -251,8 +254,7 @@ function updateClock() {
 async function fetchSettings() {
   try {
     const res = await http.get<unknown, SettingsLite>('/settings')
-    if (res.system_title) systemTitle.value = res.system_title
-    if (res.logo_url) logoSrc.value = res.logo_url
+    systemTitle.value = res.system_title || 'Sentinel'
     aiEnabled.value = res.ai_enabled === 'true' || res.ai_enabled === true
     aiProviderPreset.value = res.ai_provider_preset || 'deepseek'
     aiModel.value = res.ai_model || ''
@@ -365,6 +367,9 @@ async function handleCommand(command: string) {
   background: #FFFFFF;
   border-radius: 0;
 }
+.rail-logo-tile.has-logo { padding: 2px; box-sizing: border-box; }
+.rail-logo-tile.is-dark-backdrop { background: #161616; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.rail-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }
 .rail-foot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .rail-item {

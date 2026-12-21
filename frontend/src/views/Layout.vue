@@ -161,6 +161,13 @@
           type="info" :closable="false" show-icon class="readonly-banner"
           title="当前为只读视图：可查看巡检与报告，操作类功能请由 operator / admin 账号处理" />
         <router-view />
+        <footer class="app-footer">
+          <div class="app-footer-head">
+            <span class="app-footer-name">{{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
+            <span class="app-footer-version">v{{ branding.app_version }}</span>
+          </div>
+          <p class="app-footer-desc">产品说明：{{ branding.product_description }}</p>
+        </footer>
       </main>
     </div>
 
@@ -450,8 +457,21 @@ async function handleCommand(command: string) {
 .user-name { font-size: 13px; color: var(--c-text-sub); }
 .user-caret { color: var(--c-text-muted); }
 
-.main-content { flex: 1; overflow-y: auto; overflow-x: hidden; }
+.main-content { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
 .readonly-banner { margin: 16px 28px 0; width: auto; }
+.app-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  padding: 16px 28px 20px;
+  border-top: 1px solid var(--c-border);
+  color: var(--c-text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.app-footer-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.app-footer-name { color: var(--c-text); font-weight: 600; }
+.app-footer-version { font-family: 'IBM Plex Mono', Menlo, Consolas, monospace; font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
+.app-footer-desc { margin: 3px 0 0; font-size: 11px; line-height: 1.6; color: var(--c-text-muted); }
 
 @media (max-width: 900px) {
   .topbar { padding: 0 16px; gap: 8px; }
@@ -462,5 +482,6 @@ async function handleCommand(command: string) {
   .header-clock { display: none; }
   .rail { width: 52px; }
   .rail-item { width: 34px; height: 34px; }
+  .app-footer { padding: 14px 16px 18px; }
 }
 </style>

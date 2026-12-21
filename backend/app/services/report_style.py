@@ -19,6 +19,10 @@
 
 from html import escape
 
+from app.services.product_info import (
+    PRODUCT_DESCRIPTION, get_product_name, get_product_version,
+)
+
 # ─── 品牌与语义色（Carbon token；email 常量，勿用 CSS 变量） ───
 BRAND = "#0f62fe"        # Blue 60 — 唯一品牌/交互色
 BRAND_DEEP = "#0043ce"   # Blue 70 — hover/深色
@@ -188,14 +192,33 @@ def body_open(width: int = 720) -> str:
     )
 
 
-def body_close(footer_note: str = "") -> str:
-    """白色主体结束 + 页脚（Gray 10 底 + Gray 70 小字）。"""
+def body_close(footer_note: str = "", *, system_title: str = "") -> str:
+    """白色主体结束 + 页脚（Gray 10 底：产品名称/版本/说明 + 报告上下文说明）。"""
+    product_name = escape(
+        system_title.strip() if system_title and system_title.strip()
+        else get_product_name()
+    )
+    version = escape(get_product_version())
+    description = escape(PRODUCT_DESCRIPTION)
+    note = footer_note or "本报告由 Zabbix 智能巡检平台自动生成。"
     f = (
         '<tr><td class="rpt-pad" style="padding:14px 24px;background:#f4f4f4;border-top:1px solid #e0e0e0;">'
         '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
         '<tr>'
-        '<td style="font-size:12px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
-        f'{footer_note or "本报告由 Zabbix 智能巡检平台自动生成。"}'
+        '<td style="font-size:12px;color:#161616;line-height:1.6;letter-spacing:0.32px;font-weight:600;">'
+        f'{product_name}'
+        f'<span style="margin-left:8px;font-family:{MONO};font-size:10px;'
+        f'font-weight:400;color:#525252;letter-spacing:0.32px;">v{version}</span>'
+        '</td>'
+        '</tr>'
+        '<tr>'
+        '<td style="padding-top:4px;font-size:11px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
+        f'<span style="color:#161616;font-weight:500;">产品说明：</span>{description}'
+        '</td>'
+        '</tr>'
+        '<tr>'
+        '<td style="padding-top:6px;font-size:11px;color:#525252;line-height:1.6;letter-spacing:0.32px;">'
+        f'{note}'
         '</td>'
         '</tr>'
         '</table>'

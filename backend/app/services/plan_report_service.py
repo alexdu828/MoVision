@@ -24,6 +24,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 from app.services import report_style as rst
+from app.services.product_info import get_product_name
 from app.services.chain_state import (
     SEVERITY_SCORE_BY_STATUS, build_signals, compute_states, sev_str as _sev_str,
 )
@@ -596,7 +597,8 @@ def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
 # ─── 渲染（精简骨架：概览卡 + 模板表 + 异常明细 + AI，无附件）───
 
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
-                      top_issues: List[dict], capacity_forecasts: List[dict] | None = None) -> str:
+                      top_issues: List[dict], capacity_forecasts: List[dict] | None = None,
+                      system_title: str | None = None) -> str:
     """渲染计划报告 HTML（邮件正文），按周期呈现不同视角。
 
     - 日报：当班结论 + 分类 + 模板快照 + 异常明细；
@@ -916,7 +918,8 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 计划{label}。")
     head = rst.email_head(title)
-    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
+    return head + rst.body_open(680) + pieces + rst.body_close(
+        footer_note, system_title=system_title or get_product_name())
 
 
 # ─── 发送 ───────────────────────────────────────────────
@@ -1193,7 +1196,8 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         category_json=categories or None,
     )
     digest.report_html = _render_plan_html(plan, digest, snap, top_issues,
-                                           capacity_forecasts)
+                                           capacity_forecasts,
+                                           system_title=get_product_name(db))
     # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
     from sqlalchemy.exc import IntegrityError
     db.add(digest)
@@ -1337,7 +1341,8 @@ def _chain_status_banner(status: dict) -> str:
     )
 
 
-def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) -> str:
+def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
+                            system_title: str | None = None) -> str:
     """业务链计划报告 HTML：判定条 + AI + KPI + 节点明细 + 根因路径 + 影响面 + 异常明细。"""
     chain = data["chain"]
     t = data["totals"]
@@ -1447,7 +1452,8 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict) 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
     head = rst.email_head(title)
-    return head + rst.body_open(680) + pieces + rst.body_close(footer_note)
+    return head + rst.body_open(680) + pieces + rst.body_close(
+        footer_note, system_title=system_title or get_product_name())
 
 
 def _chain_fallback_overview(data: dict, reason: str = "") -> str:
@@ -1553,7 +1559,8 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         status="success",
         category_json=None,
     )
-    digest.report_html = _render_chain_plan_html(plan, digest, data)
+    digest.report_html = _render_chain_plan_html(
+        plan, digest, data, system_title=get_product_name(db))
     from sqlalchemy.exc import IntegrityError
     db.add(digest)
     try:

@@ -8,13 +8,19 @@ import { analyzeLogo, type LogoBackdrop } from '@/utils/logo'
 interface BrandingResponse {
   system_title?: string
   logo_url?: string
+  app_version?: string
+  product_description?: string
 }
 
 const DEFAULT_SYSTEM_TITLE = 'Zabbix 智能巡检系统'
+const DEFAULT_APP_VERSION = '1.11.4'
+const DEFAULT_PRODUCT_DESCRIPTION = '面向 Zabbix 的日报与故障分析平台。把噪声收束成判断，让每一次异常都有清晰的落点。'
 
 export const branding = reactive({
   system_title: '',
   logo_url: '',
+  app_version: DEFAULT_APP_VERSION,
+  product_description: DEFAULT_PRODUCT_DESCRIPTION,
   /** Logo 需要浅色还是深色底衬（由图片亮度自动判断） */
   logo_backdrop: 'light' as LogoBackdrop,
 })
@@ -69,6 +75,8 @@ export function loadBranding(force = false): Promise<void> {
       if (seq !== requestSeq) return
       loaded = true
       branding.system_title = (res?.system_title || '').trim()
+      branding.app_version = (res?.app_version || '').trim() || DEFAULT_APP_VERSION
+      branding.product_description = (res?.product_description || '').trim() || DEFAULT_PRODUCT_DESCRIPTION
       applyBrandingTitle()
       await applyLogo(res?.logo_url || '')
     })

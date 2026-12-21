@@ -123,8 +123,11 @@
       </div>
 
       <footer class="login-foot">
-        <span>© 2026 Zabbix 智能巡检系统</span>
-        <span class="mono">PATROL v1.11.4</span>
+        <div class="login-foot-head">
+          <span>© 2026 {{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
+          <span class="mono">v{{ branding.app_version }}</span>
+        </div>
+        <p class="login-foot-desc">产品说明：{{ branding.product_description }}</p>
       </footer>
     </div>
 
@@ -500,8 +503,10 @@ onBeforeUnmount(() => {
 .legal { margin: 22px 0 0; font-size: 12px; line-height: 1.65; color: var(--lv-ink-muted); }
 .legal a { color: var(--lv-ink-sub); text-decoration: underline; text-underline-offset: 2px; }
 .legal a:hover { color: var(--lv-accent); }
-.login-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 8px; font-size: 11px; line-height: 1.5; color: var(--lv-ink-muted); }
-.login-foot .mono { font-size: 10px; letter-spacing: .08em; color: var(--lv-ink-faint); }
+.login-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; font-size: 11px; line-height: 1.5; color: var(--lv-ink-muted); }
+.login-foot-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.login-foot .mono { font-size: 10px; letter-spacing: .08em; color: var(--lv-ink-faint); white-space: nowrap; }
+.login-foot-desc { margin: 0; font-size: 11px; line-height: 1.55; color: var(--lv-ink-faint); }
 
 /* ---------- Login visual ---------- */
 .visual-panel { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--lv-surface-2); border-left: 1px solid var(--lv-line-soft); }

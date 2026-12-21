@@ -23,6 +23,7 @@ from app.routers.auth import (
 )
 from app.services.thresholds import get_health_score_level
 from app.services.report_service import ReportService
+from app.services.product_info import get_product_name
 from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator
 from app.services.ai.mcp import get_mcp_clients
 from app.services.ai.followup import (
@@ -176,7 +177,8 @@ async def _render_inspection_html(db: Session, user, task_id: int):
         raise HTTPException(status_code=404, detail="任务不存在")
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
     zabbix_alerts = await _build_zabbix_alerts(results, user)
-    html = report_service.generate_html(task, results, zabbix_alerts)
+    html = report_service.generate_html(
+        task, results, zabbix_alerts, system_title=get_product_name(db))
     return task, html
 
 
@@ -354,7 +356,8 @@ async def export_report(
         return Response(content=data, media_type="application/json",
                         headers={"Content-Disposition": _content_disposition("attachment", base, "json")})
 
-    html = report_service.generate_html(task, results, zabbix_alerts)
+    html = report_service.generate_html(
+        task, results, zabbix_alerts, system_title=get_product_name(db))
 
     if fmt == "pdf":
         pdf_bytes = await asyncio.to_thread(_html_to_pdf, html)

@@ -31,6 +31,7 @@ from app.models.models import (
 )
 from app.services.ai import digest as ai_digest
 from app.services import report_style as rst
+from app.services.product_info import get_product_name
 from app.services.report_scope import device_task_conditions
 
 logger = logging.getLogger(__name__)
@@ -354,7 +355,8 @@ def _window_str(digest: DigestReport) -> str:
 
 
 def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict],
-                        capacity_forecasts: List[dict] | None = None) -> str:
+                        capacity_forecasts: List[dict] | None = None,
+                        system_title: str | None = None) -> str:
     """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
 
     结构与配色与「计划报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
@@ -492,7 +494,8 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"
                    "各团队计划报告由对应计划另行单独发送。")
     head = rst.email_head(title)
-    return head + rst.body_open(720) + pieces + rst.body_close(footer_note)
+    return head + rst.body_open(720) + pieces + rst.body_close(
+        footer_note, system_title=system_title or get_product_name())
 
 
 # ─── 邮件发送 ────────────────────────────────────────────────────────
@@ -680,7 +683,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         category_json=categories or None,
     )
     digest.report_html = _render_digest_html(
-        digest, ai_input, [], capacity_forecasts)
+        digest, ai_input, [], capacity_forecasts,
+        system_title=get_product_name(db))
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

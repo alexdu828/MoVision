@@ -17,6 +17,7 @@ from app.routers.auth import get_current_user, TokenPayload, get_zabbix_client
 from app.models.models import MCPServer
 from app.schemas.schemas import MCPServerIn, MCPServerTestIn
 from app.config import settings
+from app.services.product_info import PRODUCT_DESCRIPTION, get_product_version
 from app.services.ai.digest import (
     DEFAULT_PROMPT_DIGEST_DAILY,
     DEFAULT_PROMPT_DIGEST_TREND,
@@ -216,7 +217,12 @@ async def get_branding(db: Session = Depends(get_db)):
     }
     title_row = rows.get("system_title")
     title = title_row.value if title_row and title_row.value else DEFAULT_SETTINGS["system_title"]
-    return {"system_title": title, "logo_url": _logo_public_url(rows.get("logo_url"))}
+    return {
+        "system_title": title,
+        "logo_url": _logo_public_url(rows.get("logo_url")),
+        "app_version": get_product_version(),
+        "product_description": PRODUCT_DESCRIPTION,
+    }
 
 
 @router.get("/logo")

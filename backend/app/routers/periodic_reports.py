@@ -284,6 +284,54 @@ def export_digest(
     )
 
 
+@router.post("/{digest_id}/resend")
+async def resend_digest(
+    digest_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """手动重试发送投递失败的计划报告（仅 send_failed，复用自动补发逻辑）。"""
+    d = (
+        db.query(DigestReport)
+        .filter(DigestReport.id == digest_id)
+        .with_for_update()
+        .first()
+    )
+    if not d:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    if not d.plan_id:
+        raise HTTPException(status_code=400, detail="仅计划报告支持重试发送")
+    if d.status != "send_failed":
+        raise HTTPException(status_code=400, detail="仅发送失败的报告可重试发送")
+    plan = db.query(ReportPlan).filter(ReportPlan.id == d.plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=400, detail="关联计划已删除，无法重试发送")
+
+    from app.services.plan_report_service import resend_failed_plan_report
+    sent, failed = await resend_failed_plan_report(db, plan, d)
+    if not sent:
+        reasons = failed or ["未配置通知渠道"]
+        return {
+            "success": False,
+            "status": d.status,
+            "sent": [],
+            "failed": reasons,
+            "message": "重试发送失败：" + "；".join(reasons),
+        }
+
+    from app.services.audit_service import audit
+    audit(db, "digest_resend", user.sub, str(digest_id),
+          f"plan={plan.id} period={d.period_type} sent={len(sent)}", commit=True)
+    return {
+        "success": True,
+        "status": d.status,
+        "sent": sent,
+        "failed": failed,
+        "message": "重试发送成功" if not failed else "部分渠道重试发送成功",
+    }
+
+
 @router.get("/{digest_id}/attachment/{child_id}")
 def download_child(
     digest_id: int,

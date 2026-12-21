@@ -1009,17 +1009,47 @@ def _chain_resend_data(plan: ReportPlan, digest: DigestReport) -> dict:
     }
 
 
-async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
-    """评审 M3② 方案1：计划下次触发时补发全部历史 send_failed 期。
+async def resend_failed_plan_report(db: Session, plan: ReportPlan,
+                                    digest: DigestReport) -> tuple[List[str], List[str]]:
+    """补发单份 send_failed 计划报告，成功回写触达快照与状态，返回 (sent, failed)。
 
-    复用全局轨自愈语义（digest_service 以 notify_snapshot 为空判据重发），但这里
-    只补发通知、不重新生成内容——report_html 已落库，补发保持原期数据。
-    使用当前渠道配置（收件人改对后，补发即发到新收件人）；成功回写 snapshot 并
-    清除标记；仍失败 → 保持 send_failed 等下次触发，不重复告警（原始失败已按
-    M3① 告警过，防止刷屏）。chain 计划按业务链节点快照重建 IM 摘要，
-    邮件正文仍为原落库 HTML。
+    只补发通知、不重新生成内容——report_html 已落库，补发保持原期数据；
+    使用当前渠道配置（收件人改对后，补发即发到新收件人）；仍失败保持
+    send_failed 且不重复告警（原始失败已按 M3① 告警过，防止刷屏）。
+    chain 计划按业务链节点快照重建 IM 摘要，邮件正文仍为原落库 HTML。
     """
     is_chain = getattr(plan, "target_type", "templates") == "chain"
+    if is_chain:
+        sent, failed = await _send_chain_plan_report(
+            db, plan, digest, _chain_resend_data(plan, digest))
+    else:
+        snap = {
+            "totals": {
+                "avg_score": digest.overall_avg_score,
+                "covered": digest.total_reports or 0,
+                "template_count": len(plan.template_ids or []),
+                "total_hosts": digest.total_hosts or 0,
+                "total_issues": digest.total_issues or 0,
+            },
+            "missing": [],           # 原期缺失清单未持久化，补发摘要不含
+            "task_ids": [],
+            "rows": digest.trend_json or [],
+        }
+        sent, failed = await _send_plan_report(db, plan, digest, snap)
+    if sent:
+        digest.notify_snapshot = sent
+        digest.status = "success"
+        logger.warning("[plan] 计划 %s 期 %s 补发成功（原 send_failed）: %s",
+                       plan.name, digest.biz_date, sent)
+        db.commit()
+    else:
+        logger.warning("[plan] 计划 %s 期 %s 补发仍失败，保持 send_failed: %s",
+                       plan.name, digest.biz_date, failed)
+    return sent, failed
+
+
+async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
+    """评审 M3② 方案1：计划下次触发时补发全部历史 send_failed 期（按业务日期升序）。"""
     failed_rows = (
         db.query(DigestReport)
         .filter(DigestReport.plan_id == plan.id,
@@ -1028,32 +1058,7 @@ async def _resend_failed_reports(db: Session, plan: ReportPlan) -> None:
         .all()
     )
     for digest in failed_rows:
-        if is_chain:
-            sent, failed = await _send_chain_plan_report(
-                db, plan, digest, _chain_resend_data(plan, digest))
-        else:
-            snap = {
-                "totals": {
-                    "avg_score": digest.overall_avg_score,
-                    "covered": digest.total_reports or 0,
-                    "template_count": len(plan.template_ids or []),
-                    "total_hosts": digest.total_hosts or 0,
-                    "total_issues": digest.total_issues or 0,
-                },
-                "missing": [],           # 原期缺失清单未持久化，补发摘要不含
-                "task_ids": [],
-                "rows": digest.trend_json or [],
-            }
-            sent, failed = await _send_plan_report(db, plan, digest, snap)
-        if sent:
-            digest.notify_snapshot = sent
-            digest.status = "success"
-            logger.warning("[plan] 计划 %s 期 %s 补发成功（原 send_failed）: %s",
-                           plan.name, digest.biz_date, sent)
-        else:
-            logger.warning("[plan] 计划 %s 期 %s 补发仍失败，保持 send_failed: %s",
-                           plan.name, digest.biz_date, failed)
-        db.commit()
+        await resend_failed_plan_report(db, plan, digest)
 
 
 def _deliver_plan_email(subject: str, body: str, sys_title: str, host: str,

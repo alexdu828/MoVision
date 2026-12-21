@@ -10,8 +10,12 @@
       </PageHeader>
 
       <el-alert v-if="digest.status === 'send_failed'" class="send-alert" type="error"
-        :closable="false" show-icon title="报告发送失败"
-        description="报告已生成并保存，但通知渠道均未送达；请检查通知配置后在报告列表重试发送。" />
+        :closable="false" show-icon title="报告发送失败">
+        <span class="send-alert-desc">
+          <span>报告已生成并保存，但通知渠道均未送达；请检查通知配置后重试发送，系统也会在下次定时触发时自动补发。</span>
+          <el-button v-if="canRetrySend" size="small" type="danger" plain :loading="resending" @click="retrySend">重试发送</el-button>
+        </span>
+      </el-alert>
 
       <!-- 报告正文：结构化详情由后端 HTML 渲染器统一产出，Web 与导出/邮件完全同源 -->
       <section v-if="reportSrcDoc" class="report-document" aria-label="报告正文">
@@ -114,11 +118,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import http from '@/api/http'
 import { previewWithAuth, downloadWithAuth } from '@/utils/download'
 import { sanitizeHtml } from '@/utils/sanitize'
 import { useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
+import { useAuthStore } from '@/store/auth'
 import CategoryAnalysis from '@/components/CategoryAnalysis.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import type { CategoryStat } from '@/components/CategoryAnalysis.vue'
@@ -155,13 +161,22 @@ interface DigestDetail {
   total_issues?: number
 }
 interface TrendEntry { date: string; avg_score?: number; total_issues?: number }
+interface ResendResult {
+  success?: boolean
+  status?: string
+  sent?: string[]
+  failed?: string[]
+  message?: string
+}
 
 const route = useRoute()
 const digestId = Number(route.params.id)
 const { scoreColor } = useScoreColor()
 const { formatFull, formatRange } = useTimeFormat()
+const authStore = useAuthStore()
 const loading = ref(false)
 const digest = ref<DigestDetail | null>(null)
+const resending = ref(false)
 const reportFrame = ref<HTMLIFrameElement | null>(null)
 let resizeTimer: number | undefined
 
@@ -196,6 +211,10 @@ const headDesc = computed(() => {
 // v1.9.0 全局周/月报：plan_id=0/缺失；trend_json 为逐日直聚序列（字段 date/avg_score/...）
 const isGlobalDigest = computed(() => !digest.value?.plan_id)
 const isChainDigest = computed(() => digest.value?.target_type === 'chain')
+const canRetrySend = computed(() =>
+  !!digest.value?.plan_id
+  && digest.value.status === 'send_failed'
+  && ['admin', 'operator'].includes(authStore.userRole))
 const coverCount = computed(() => {
   const d = digest.value
   if (!d) return 0
@@ -241,6 +260,21 @@ function exportHTML() {
 function openSubReport(row: DigestChild) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')
 }
+async function retrySend() {
+  if (!digest.value || resending.value) return
+  resending.value = true
+  try {
+    const res = await http.post<unknown, ResendResult>(`/digests/${digestId}/resend`)
+    if (res?.success) {
+      digest.value.status = res.status || 'success'
+      if (res.failed?.length) ElMessage.warning(`已送达部分渠道，其余失败：${res.failed.join('；')}`)
+      else ElMessage.success('重试发送成功')
+    } else {
+      ElMessage.error(res?.message || '重试发送失败')
+    }
+  } catch { /* 拦截器已统一提示 */ }
+  finally { resending.value = false }
+}
 
 onMounted(async () => {
   window.addEventListener('resize', onWindowResize)
@@ -264,6 +298,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .send-alert { margin-bottom: 16px; }
+.send-alert-desc { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .report-document { border: 1px solid var(--c-border); border-radius: 0; background: var(--c-bg); overflow: hidden; }
 .report-document-bar { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px; background: var(--c-card); border-bottom: 1px solid var(--c-border); }
 .report-document-title { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--c-heading); }

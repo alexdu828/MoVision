@@ -285,7 +285,28 @@ export interface BizNode {
   triggers: BizNodeTrigger[]
   pos_x: number
   pos_y: number
+  width: number
+  height: number
   state: BizNodeState
+}
+
+export type BizAnnotationType = 'note' | 'frame' | 'text' | 'divider'
+export type BizAnnotationColor = 'blue' | 'amber' | 'green' | 'gray' | 'red' | 'purple'
+export type BizAnnotationAlign = 'left' | 'center' | 'right'
+
+/** 画布注释/装饰组件：仅展示，不参与依赖传播、链状态、巡检或报告计算 */
+export interface BizAnnotation {
+  id: number
+  type: BizAnnotationType
+  x: number
+  y: number
+  width: number
+  height: number
+  title: string
+  text: string
+  color: BizAnnotationColor
+  font_size: number
+  align: BizAnnotationAlign
 }
 
 /** 业务画布全局共享自定义图标 */
@@ -325,6 +346,21 @@ export interface BizEdge {
 export interface BizChainDetail extends BizChainListItem {
   nodes: BizNode[]
   edges: BizEdge[]
+  annotations: BizAnnotation[]
+}
+
+export interface BizAnnotationSave {
+  id?: number
+  type: BizAnnotationType
+  x: number
+  y: number
+  width: number
+  height: number
+  title?: string
+  text?: string
+  color?: BizAnnotationColor
+  font_size?: number
+  align?: BizAnnotationAlign
 }
 
 /** PUT 整体保存载荷：新建节点用负数临时 id，边引用同批负 id，后端映射真实 id */
@@ -341,6 +377,8 @@ export interface BizNodeSave {
   triggers?: BizNodeTrigger[]
   pos_x: number
   pos_y: number
+  width?: number
+  height?: number
 }
 
 export interface BizEdgeSave {
@@ -362,6 +400,7 @@ export interface BizChainSavePayload {
   root_node_ids?: number[]
   nodes: BizNodeSave[]
   edges: BizEdgeSave[]
+  annotations?: BizAnnotationSave[]
   /** 加载时的乐观锁版本；服务端不一致返回 409，防止覆盖他人修改 */
   version: number
 }

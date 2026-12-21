@@ -657,6 +657,8 @@ class BizNodeIn(BaseModel):
     triggers: list[dict] = Field(default_factory=list)  # [{triggerid,description,priority,itemids,item_keys}]
     pos_x: float = 0.0
     pos_y: float = 0.0
+    width: float = Field(default=160, ge=80, le=600)
+    height: float = Field(default=64, ge=48, le=320)
 
     @field_validator("name")
     @classmethod
@@ -665,6 +667,21 @@ class BizNodeIn(BaseModel):
         if not v:
             raise ValueError("节点名称不能为空")
         return v
+
+
+class BizAnnotation(BaseModel):
+    """画布注释/装饰组件：仅展示，不参与依赖传播、链状态、巡检或报告计算。"""
+    id: int | None = None
+    type: str = Field(default="note", pattern="^(note|frame|text|divider)$")
+    x: float = 0.0
+    y: float = 0.0
+    width: float = Field(default=240, ge=20, le=1200)
+    height: float = Field(default=120, ge=12, le=800)
+    title: str = Field(default="", max_length=100)
+    text: str = Field(default="", max_length=2000)
+    color: str = Field(default="blue", pattern="^(blue|amber|green|gray|red|purple)$")
+    font_size: int = Field(default=14, ge=10, le=32)
+    align: str = Field(default="left", pattern="^(left|center|right)$")
 
 
 class BizEdgeIn(BaseModel):
@@ -686,6 +703,7 @@ class BizChainSave(BaseModel):
     critical: bool | None = None
     sort_order: int | None = None
     root_node_ids: list[int] | None = None
+    annotations: list[BizAnnotation] | None = None
     nodes: list[BizNodeIn] = Field(default_factory=list)
     edges: list[BizEdgeIn] = Field(default_factory=list)
     version: int | None = Field(default=None, ge=1, description="客户端加载时的乐观锁版本；不一致返回 409")
@@ -735,6 +753,8 @@ class BizNodeOut(BaseModel):
     triggers: list[dict] = Field(default_factory=list)
     pos_x: float = 0.0
     pos_y: float = 0.0
+    width: float = 160
+    height: float = 64
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
 
 
@@ -777,9 +797,10 @@ class BizChainOut(BaseModel):
 
 
 class BizChainDetail(BizChainOut):
-    """链详情出参：列表字段 + 节点/边全量"""
+    """链详情出参：列表字段 + 节点/边/注释组件全量"""
     nodes: list[BizNodeOut] = Field(default_factory=list)
     edges: list[BizEdgeOut] = Field(default_factory=list)
+    annotations: list[BizAnnotation] = Field(default_factory=list)
 
 # ─── MCP 服务配置 ─────────────────────────────────────────
 

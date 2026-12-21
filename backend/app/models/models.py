@@ -436,6 +436,8 @@ class BizChain(Base):
     description = Column(String(500), default="", comment="业务描述")
     critical = Column(Boolean, default=False, comment="核心业务标记（报告红标/排序优先）")
     root_node_ids = Column(JSON, default=list, comment="根节点 id 列表（服务状态取根）")
+    annotations = Column(JSON, default=list,
+                         comment="画布注释/装饰组件列表（不参与依赖传播与巡检）")
     sort_order = Column(Integer, default=0, comment="展示顺序")
     version = Column(Integer, nullable=False, default=1, server_default="1",
                      comment="乐观锁版本（每次整体保存 +1）")
@@ -470,6 +472,8 @@ class BizNode(Base):
                       comment="健康触发器 [{triggerid,description,priority,itemids,item_keys}]")
     pos_x = Column(Float, default=0, comment="画布坐标 X")
     pos_y = Column(Float, default=0, comment="画布坐标 Y")
+    width = Column(Float, nullable=False, default=160, server_default="160", comment="节点宽度")
+    height = Column(Float, nullable=False, default=64, server_default="64", comment="节点高度")
 
 
 class BizIcon(Base):

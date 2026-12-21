@@ -605,6 +605,132 @@ def test_edge_sides_and_style_roundtrip(db):
             {"source_id": 1, "target_id": 2, "source_side": "middle"}]})
 
 
+# ─── 节点尺寸 / 注释组件 ─────────────────────────────────
+
+def test_node_size_defaults_and_roundtrip(db):
+    detail = _two_node_chain(db)
+    assert all((n["width"], n["height"]) == (160.0, 64.0) for n in detail["nodes"])
+    cid = detail["id"]
+    app, dev = detail["nodes"]
+    edge = detail["edges"][0]
+    out = _save(db, cid, {
+        "nodes": [
+            _node(app["id"], "支付网关", host_id=8, metrics=[dict(M_SVC)],
+                  triggers=[dict(T_SVC)], width=320, height=180),
+            _node(dev["id"], "数据库主机", host_id=7, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)], width=80, height=48),
+            _node(-3, "缓存主机", host_id=9),
+        ],
+        "edges": [_edge(app["id"], dev["id"], eid=edge["id"]), _edge(app["id"], -3)],
+        "root_node_ids": [app["id"]],
+    })
+    sizes = {n["name"]: (n["width"], n["height"]) for n in out["nodes"]}
+    assert sizes["支付网关"] == (320.0, 180.0)
+    assert sizes["数据库主机"] == (80.0, 48.0)
+    assert sizes["缓存主机"] == (160.0, 64.0)
+    got = _call(biz.get_chain, cid, db=db, user=VIEWER)
+    assert {n["name"]: (n["width"], n["height"]) for n in got["nodes"]} == sizes
+    assert db.query(BizNode).filter(BizNode.chain_id == cid).count() == 3
+
+
+def test_node_size_validation_bounds():
+    for width, height in [(80, 48), (600, 320)]:
+        node = BizChainSave(nodes=[_node(-1, "A", width=width, height=height)],
+                            edges=[]).nodes[0]
+        assert (node.width, node.height) == (width, height)
+    for bad in ({"width": 79}, {"width": 601}, {"height": 47}, {"height": 321}):
+        with pytest.raises(ValidationError):
+            BizChainSave(nodes=[_node(-1, "A", **bad)], edges=[])
+
+
+def test_annotations_save_load_and_id_normalization(db):
+    c = _create_chain(db)
+    anns = [
+        {"id": -1, "type": "note", "x": 12, "y": 24, "width": 260, "height": 140,
+         "title": "说明", "text": "只展示不参与巡检", "color": "amber",
+         "font_size": 16, "align": "center"},
+        {"id": 7, "type": "frame", "x": 0, "y": 0, "width": 500, "height": 300,
+         "title": "分组", "text": "", "color": "blue", "font_size": 14, "align": "left"},
+        {"id": 7, "type": "divider", "x": 40, "y": 360, "width": 220, "height": 16,
+         "title": "", "text": "", "color": "gray", "font_size": 14, "align": "left"},
+        {"id": 0, "type": "text", "x": 300, "y": 40, "width": 180, "height": 40,
+         "title": "", "text": "右侧说明", "color": "green", "font_size": 14, "align": "right"},
+    ]
+    out = _save(db, c["id"], {"annotations": anns, "nodes": [], "edges": []})
+    saved = out["annotations"]
+    assert len(saved) == 4
+    ids = [a["id"] for a in saved]
+    assert all(isinstance(i, int) and i > 0 for i in ids)
+    assert len(set(ids)) == 4
+    assert saved[1]["id"] == 7
+    assert saved[0]["type"] == "note" and saved[0]["title"] == "说明"
+    assert saved[0]["text"] == "只展示不参与巡检" and saved[0]["align"] == "center"
+    assert saved[1]["type"] == "frame" and saved[2]["type"] == "divider"
+    assert saved[3]["type"] == "text" and saved[3]["color"] == "green"
+
+    got = _call(biz.get_chain, c["id"], db=db, user=VIEWER)
+    assert got["annotations"] == saved
+
+    # 再次保存保留已有正整数 id；显式空列表清空；不传则保持已有注释
+    resaved = _save(db, c["id"], {"annotations": saved, "nodes": [], "edges": []})
+    assert resaved["annotations"] == saved
+    preserved = _save(db, c["id"], {"nodes": [], "edges": []})
+    assert preserved["annotations"] == saved
+    cleared = _save(db, c["id"], {"annotations": [], "nodes": [], "edges": []})
+    assert cleared["annotations"] == []
+    assert db.query(BizChain).filter(BizChain.id == c["id"]).first().annotations == []
+
+
+def test_annotation_validation_bounds():
+    base = {"type": "note", "x": 0, "y": 0, "width": 200, "height": 100}
+    for good in ({"width": 20, "height": 12}, {"width": 1200, "height": 800},
+                 {"font_size": 10}, {"font_size": 32}):
+        annotated = BizChainSave(annotations=[dict(base, **good)], nodes=[], edges=[])
+        assert len(annotated.annotations) == 1
+    for bad in ({"type": "bad"}, {"color": "pink"}, {"align": "justify"},
+                {"width": 19}, {"width": 1201}, {"height": 11}, {"height": 801},
+                {"font_size": 9}, {"font_size": 33}):
+        with pytest.raises(ValidationError):
+            BizChainSave(annotations=[dict(base, **bad)], nodes=[], edges=[])
+
+
+def test_annotations_do_not_affect_propagation_or_status(db, monkeypatch):
+    detail = _two_node_chain(db)
+    cid = detail["id"]
+    app, dev = detail["nodes"]
+    edge = detail["edges"][0]
+    _live(monkeypatch, triggers=[
+        {"triggerid": "9002", "value": "1", "priority": "4"},
+        {"triggerid": "9003", "value": "0", "priority": "4"},
+    ], problems=[{"objectid": "9002", "severity": 4}])
+    before = _call(biz.get_chain, cid, db=db, user=VIEWER)
+    assert before["status"]["status"] == "critical"
+    assert before["status"]["blame_path"] == [app["id"], dev["id"]]
+
+    out = _save(db, cid, {
+        "nodes": [
+            _node(app["id"], app["name"], host_id=app["host_id"],
+                  metrics=app["metrics"], triggers=app["triggers"],
+                  pos_x=app["pos_x"], pos_y=app["pos_y"],
+                  width=app["width"], height=app["height"]),
+            _node(dev["id"], dev["name"], host_id=dev["host_id"],
+                  metrics=dev["metrics"], triggers=dev["triggers"],
+                  pos_x=dev["pos_x"], pos_y=dev["pos_y"],
+                  width=dev["width"], height=dev["height"]),
+        ],
+        "edges": [{"id": edge["id"], "source_id": edge["source_id"],
+                   "target_id": edge["target_id"], "strength": edge["strength"]}],
+        "root_node_ids": before["root_node_ids"],
+        "annotations": [{"type": "frame", "x": -100, "y": -100,
+                         "width": 600, "height": 400, "title": "注释框"}],
+    })
+    assert len(out["annotations"]) == 1
+    assert out["status"] == before["status"]
+    assert out["blame_node_name"] == before["blame_node_name"]
+    assert out["nodes"] == before["nodes"]
+    assert out["edges"] == before["edges"]
+
+
 # ─── host-items / host-triggers 端点 ─────────────────────
 
 def test_host_items_returns_selector_fields(db, monkeypatch):

@@ -106,9 +106,10 @@
       </div>
 
       <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-        title="拖动节点调整布局；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型与样式；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
+        title="拖动节点调整布局，拖节点四角手柄缩放；从节点四边圆点拖到另一节点建立依赖（source 依赖 target）；点边可配线型与样式；工具栏可添加注释框/分组框/文本/分隔线（仅画布展示，不参与巡检）；滚轮缩放，拖空白平移，空格+拖动平移；点节点/边/组件在右侧配置，点空白收起面板；Shift 点击加选、Shift 拖空白框选；Ctrl/Cmd+C/V 复制粘贴、Ctrl/Cmd+Z 撤销、Shift+Ctrl/Cmd+Z 重做；选中后 Delete 删除、方向键（Shift 微调）移动、Esc 取消选中。" />
 
-      <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }">
+      <div ref="wrapEl" v-loading="canvasLoading" class="canvas-wrap" :class="{ 'has-drawer': selection !== null }"
+        @pointerdown.capture="onCanvasPointerDownCapture">
         <svg v-if="detail" ref="svgEl" :width="viewW" :height="viewH" class="biz-canvas"
           role="group" aria-label="业务依赖关系画布"
           :class="{ 'space-pan': spaceDown || panning }" @wheel.prevent="onWheel" @pointerdown="onCanvasPointerDown">
@@ -142,6 +143,74 @@
           <rect :width="viewW" :height="viewH" class="canvas-bg" :fill="showGrid ? 'url(#biz-grid)' : 'none'" />
 
           <g class="canvas-world" :transform="`translate(${view.tx} ${view.ty}) scale(${view.scale})`">
+            <!-- 分组框：画布底层装饰，不参与依赖传播 -->
+            <g v-for="a in backgroundAnnotations" :key="'ann-bg' + a.id"
+              :transform="`translate(${a.x}, ${a.y})`"
+              class="biz-annotation annotation-frame" :class="{ selected: isAnnotationSelected(a) }"
+              tabindex="0" role="button" :aria-label="annotationLabel(a)" :aria-pressed="isAnnotationSelected(a)"
+              @pointerdown.stop="onAnnotationPointerDown(a, $event)"
+              @keydown.enter.prevent.stop="selectAnnotation(a)" @keydown.space.prevent.stop="selectAnnotation(a)">
+              <title>{{ annotationLabel(a) }}</title>
+              <defs>
+                <clipPath :id="annotationClipPathId(a)">
+                  <rect :width="a.width" :height="a.height" />
+                </clipPath>
+              </defs>
+              <rect :width="a.width" :height="a.height" rx="2" class="annotation-frame-box"
+                :style="{ stroke: annotationColorMeta(a).color, fill: annotationColorMeta(a).soft }" />
+              <g :clip-path="annotationClipUrl(a)">
+                <text v-for="(line, li) in annotationTitleLines(a)" :key="li"
+                  :x="annotationTextX(a)" :y="annotationTitleY(a) + li * annotationTitleLineHeight(a)"
+                  :text-anchor="annotationTextAnchor(a)" :font-size="a.font_size + 1"
+                  class="annotation-title" :style="{ fill: annotationColorMeta(a).color }">{{ line }}</text>
+              </g>
+            </g>
+
+            <!-- 注释 / 文本 / 分隔线：位于节点和依赖边之下 -->
+            <g v-for="a in foregroundAnnotations" :key="'ann-fg' + a.id"
+              :transform="`translate(${a.x}, ${a.y})`"
+              class="biz-annotation" :class="['annotation-' + a.type, { selected: isAnnotationSelected(a) }]"
+              tabindex="0" role="button" :aria-label="annotationLabel(a)" :aria-pressed="isAnnotationSelected(a)"
+              @pointerdown.stop="onAnnotationPointerDown(a, $event)"
+              @keydown.enter.prevent.stop="selectAnnotation(a)" @keydown.space.prevent.stop="selectAnnotation(a)">
+              <title>{{ annotationLabel(a) }}</title>
+              <defs v-if="a.type === 'note' || a.type === 'text'">
+                <clipPath :id="annotationClipPathId(a)">
+                  <rect :width="a.width" :height="a.height" />
+                </clipPath>
+              </defs>
+              <template v-if="a.type === 'note'">
+                <rect :width="a.width" :height="a.height" rx="3" class="annotation-note-box"
+                  :style="{ stroke: annotationColorMeta(a).color, fill: annotationColorMeta(a).soft }" />
+                <rect :width="a.width" height="4" class="annotation-note-accent"
+                  :style="{ fill: annotationColorMeta(a).color }" />
+                <g :clip-path="annotationClipUrl(a)">
+                  <text v-for="(line, li) in annotationTitleLines(a)" :key="'t' + li"
+                    :x="annotationTextX(a)" :y="annotationTitleY(a) + li * annotationTitleLineHeight(a)"
+                    :text-anchor="annotationTextAnchor(a)" :font-size="a.font_size + 1"
+                    class="annotation-title" :style="{ fill: annotationColorMeta(a).color }">{{ line }}</text>
+                  <text v-for="(line, li) in annotationBodyLines(a)" :key="'b' + li"
+                    :x="annotationTextX(a)" :y="annotationBodyY(a) + li * annotationLineHeight(a)"
+                    :text-anchor="annotationTextAnchor(a)" :font-size="a.font_size"
+                    class="annotation-body">{{ line }}</text>
+                </g>
+              </template>
+              <template v-else-if="a.type === 'text'">
+                <rect :width="a.width" :height="a.height" class="annotation-hit-box" />
+                <g :clip-path="annotationClipUrl(a)">
+                  <text v-for="(line, li) in annotationBodyLines(a)" :key="'b' + li"
+                    :x="annotationTextX(a)" :y="annotationBodyStartY(a) + li * annotationLineHeight(a)"
+                    :text-anchor="annotationTextAnchor(a)" :font-size="a.font_size"
+                    class="annotation-body annotation-text-body">{{ line }}</text>
+                </g>
+              </template>
+              <template v-else-if="a.type === 'divider'">
+                <rect :width="a.width" :height="a.height" class="annotation-hit-box" />
+                <line x1="0" :x2="a.width" :y1="a.height / 2" :y2="a.height / 2"
+                  class="annotation-divider-line" :style="{ stroke: annotationColorMeta(a).color }" />
+              </template>
+            </g>
+
             <!-- 依赖边：path 渲染（直线/自然曲线），内联样式优先于 class -->
             <g v-for="e in edges" :key="'e' + e.id" class="biz-edge-group"
               :class="{ active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
@@ -178,38 +247,61 @@
               @pointerdown.stop="onNodePointerDown(n, $event)"
               @keydown.enter.prevent.stop="selectSingleNode(n.id)" @keydown.space.prevent.stop="selectSingleNode(n.id)">
               <title>{{ nodeTooltip(n) }}</title>
-              <rect :width="NODE_W" :height="NODE_H" rx="0" class="node-box"
+              <rect :width="nodeW(n)" :height="nodeH(n)" rx="0" class="node-box"
                 :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
-              <circle :cx="n.icon ? 11 : 16" :cy="n.icon ? 12 : 21" :r="n.icon ? 3.5 : 4.5"
+              <circle :cx="n.icon ? 11 : 16" :cy="nodeDotY(n)" :r="n.icon ? 3.5 : 4.5"
                 class="node-status-dot" :style="{ fill: sevColor(n.state.final) }" />
-              <g v-if="n.icon" class="node-icon" :transform="`translate(${NODE_ICON_X}, 10)`">
+              <g v-if="n.icon" class="node-icon" :transform="`translate(${NODE_ICON_X}, ${nodeIconY(n)})`">
                 <template v-if="presetPathsFor(n.icon).length">
                   <path v-for="(d, i) in presetPathsFor(n.icon)" :key="i" :d="d" />
                 </template>
                 <image v-else-if="n.icon.startsWith('custom:')" :href="customIconUrl(n.icon)"
                   width="20" height="20" preserveAspectRatio="xMidYMid meet" />
               </g>
-              <text :x="nodeTextX(n)" y="25" class="node-name">{{ nodeNameText(n) }}</text>
-              <text v-if="n.state.score != null" :x="NODE_W - 12" y="25" text-anchor="end" class="node-score"
+              <text :x="nodeTextX(n)" :y="nodeNameY(n)" class="node-name">{{ nodeNameText(n) }}</text>
+              <text v-if="n.state.score != null" :x="nodeW(n) - 12" :y="nodeNameY(n)" text-anchor="end" class="node-score"
                 :style="{ fill: sevTextColor(n.state.final) }">{{ Math.round(n.state.score) }}</text>
-              <text :x="nodeTextX(n)" y="46" class="node-sub">{{ nodeSub(n) }}</text>
-              <text v-if="rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-root">根</text>
+              <text :x="nodeTextX(n)" :y="nodeSubY(n)" class="node-sub">{{ nodeSub(n) }}</text>
+              <text v-if="rootIds.includes(n.id)" :x="nodeW(n) - 12" :y="nodeSubY(n)" text-anchor="end" class="node-root">根</text>
               <!-- 连线目标反馈：合法蓝框 / 非法红框 -->
-              <rect v-if="isLinkTarget(n)" :width="NODE_W" :height="NODE_H" rx="0"
+              <rect v-if="isLinkTarget(n)" :width="nodeW(n)" :height="nodeH(n)" rx="0"
                 class="node-link-ring" :class="{ invalid: linkTarget && !linkTarget.valid }" />
               <!-- 连线手柄：四边各一个（12px 命中区 + 5px 可视圆点） -->
-              <text v-if="isGroupNode(n) && !rootIds.includes(n.id)" :x="NODE_W - 12" y="46" text-anchor="end" class="node-group-mark">组</text>
+              <text v-if="isGroupNode(n) && !rootIds.includes(n.id)" :x="nodeW(n) - 12" :y="nodeSubY(n)" text-anchor="end" class="node-group-mark">组</text>
               <g v-for="sd in SIDES" :key="sd" class="link-handle-g"
                 @pointerdown.stop="startLink(n, sd, $event)">
-                <circle :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="12" class="link-handle-hit" />
-                <circle :cx="portLocal(sd).x" :cy="portLocal(sd).y" r="5" class="link-handle" />
+                <circle :cx="portLocal(n, sd).x" :cy="portLocal(n, sd).y" r="12" class="link-handle-hit" />
+                <circle :cx="portLocal(n, sd).x" :cy="portLocal(n, sd).y" r="5" class="link-handle" />
                 <title>拖到另一节点建立依赖</title>
+              </g>
+              <!-- 选中节点四角缩放 -->
+              <g v-if="isNodeSingleSelected(n)" class="node-resize-handles">
+                <circle v-for="corner in RESIZE_CORNERS" :key="corner.key"
+                  :cx="corner.fx * nodeW(n)" :cy="corner.fy * nodeH(n)" r="6"
+                  class="resize-handle node-resize-handle" :style="{ cursor: corner.cursor }"
+                  @pointerdown.stop="onNodeResizeDown(n, corner.key, $event)">
+                  <title>拖拽调整节点大小（Shift 等比）</title>
+                </circle>
               </g>
             </g>
 
             <!-- 框选矩形（Shift+拖空白） -->
             <rect v-if="marquee" :x="marquee.x" :y="marquee.y" :width="marquee.w" :height="marquee.h"
               class="canvas-marquee" />
+
+            <!-- 选中注释组件的缩放手柄 -->
+            <g v-if="selectedAnnotation" class="annotation-selection-overlay">
+              <rect :x="selectedAnnotation.x" :y="selectedAnnotation.y"
+                :width="selectedAnnotation.width" :height="selectedAnnotation.height"
+                class="annotation-selection-ring" />
+              <circle v-for="corner in RESIZE_CORNERS" :key="corner.key"
+                :cx="selectedAnnotation.x + corner.fx * selectedAnnotation.width"
+                :cy="selectedAnnotation.y + corner.fy * selectedAnnotation.height"
+                r="6" class="resize-handle annotation-resize-handle" :style="{ cursor: corner.cursor }"
+                @pointerdown.stop="onAnnotationResizeDown(selectedAnnotation!, corner.key, $event)">
+                <title>拖拽调整组件大小（Shift 等比）</title>
+              </circle>
+            </g>
 
             <!-- 选中边的端点手柄：拖动改接依赖端点/边侧 -->
             <g v-if="selectedEdge && selectedEdgeEndpoints" class="edge-endpoints">
@@ -230,6 +322,11 @@
           <button type="button" title="拖拽时吸附到网格" :aria-pressed="snapGrid" :class="{ active: snapGrid }" @click="toggleSnap">吸附</button>
           <button type="button" title="显示/隐藏小地图" :aria-pressed="showMinimap" :class="{ active: showMinimap }" @click="toggleMinimap">小地图</button>
           <span class="toolbar-sep"></span>
+          <button type="button" title="添加注释框（仅画布展示）" @click="addAnnotation('note')">+注释</button>
+          <button type="button" title="添加分组框（仅画布展示）" @click="addAnnotation('frame')">+分组框</button>
+          <button type="button" title="添加文本标签（仅画布展示）" @click="addAnnotation('text')">+文本</button>
+          <button type="button" title="添加分隔线（仅画布展示）" @click="addAnnotation('divider')">+分隔线</button>
+          <span class="toolbar-sep"></span>
           <button type="button" title="撤销 (Ctrl+Z)" :disabled="!canUndo" @click="undo">撤销</button>
           <button type="button" title="重做 (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo">重做</button>
           <span class="toolbar-sep"></span>
@@ -239,10 +336,12 @@
           <button type="button" title="重置为 100%" @click="resetZoom">100%</button>
           <button type="button" title="适应画布" @click="fitView">适应</button>
         </div>
-        <div v-if="detail && nodes.length && showMinimap" class="canvas-minimap" aria-label="画布小地图"
+        <div v-if="detail && (nodes.length || annotations.length) && showMinimap" class="canvas-minimap" aria-label="画布小地图"
           title="点击跳转到对应区域" @pointerdown.stop="onMinimapPointerDown">
           <svg :viewBox="minimapViewBox" preserveAspectRatio="none" aria-hidden="true">
-            <rect v-for="n in nodes" :key="'mm' + n.id" :x="n.pos_x" :y="n.pos_y" :width="NODE_W" :height="NODE_H"
+            <rect v-for="a in annotations" :key="'mma' + a.id" :x="a.x" :y="a.y" :width="a.width" :height="a.height"
+              class="minimap-annotation" :style="{ fill: annotationColorMeta(a).soft, stroke: annotationColorMeta(a).color }" />
+            <rect v-for="n in nodes" :key="'mm' + n.id" :x="n.pos_x" :y="n.pos_y" :width="nodeW(n)" :height="nodeH(n)"
               class="minimap-node" :style="{ fill: sevColor(n.state.final) }" />
             <rect :x="minimapViewport.x" :y="minimapViewport.y" :width="minimapViewport.w" :height="minimapViewport.h"
               class="minimap-viewport" />
@@ -259,7 +358,8 @@
           <span class="lg-item"><i class="lg-line weak"></i>弱依赖</span>
           <span class="lg-item"><i class="lg-line fault"></i>故障传播路径</span>
         </div>
-        <el-empty v-if="detail && !nodes.length" :image-size="60" description="空画布：点上方「+ 节点」添加业务节点" class="canvas-empty" />
+        <el-empty v-if="detail && !nodes.length && !annotations.length" :image-size="60"
+          description="空画布：点上方「+ 节点」添加业务节点，或点工具栏添加注释组件" class="canvas-empty" />
         <div v-if="canvasError && !detail" class="canvas-error-panel" role="alert">
           <el-empty :image-size="60" :description="`加载业务链失败：${canvasError}`">
             <el-button type="primary" @click="retryLoadCanvas">重试</el-button>
@@ -310,6 +410,19 @@
           </el-form-item>
           <el-form-item label="名称" required>
             <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item label="尺寸">
+            <div class="size-row">
+              <el-input-number :model-value="Math.round(nodeW(selectedNode))" :min="NODE_MIN_W" :max="NODE_MAX_W" :step="10"
+                :controls="false" style="width:84px"
+                @change="(v: number | undefined) => setNodeSize(selectedNode!, v, nodeH(selectedNode!))" />
+              <span class="size-sep">×</span>
+              <el-input-number :model-value="Math.round(nodeH(selectedNode))" :min="NODE_MIN_H" :max="NODE_MAX_H" :step="8"
+                :controls="false" style="width:84px"
+                @change="(v: number | undefined) => setNodeSize(selectedNode!, nodeW(selectedNode!), v)" />
+              <el-button size="small" @click="resetNodeSize(selectedNode!)">重置</el-button>
+            </div>
+            <div class="drawer-tip drawer-hint">也可拖拽选中节点四角缩放；按住 Shift 等比缩放</div>
           </el-form-item>
           <el-form-item label="目标类型">
             <el-radio-group v-model="selectedNode.target_type" @change="onTargetTypeChange(selectedNode!)">
@@ -516,6 +629,65 @@
         </el-form>
       </template>
 
+      <!-- 注释 / 装饰组件配置 -->
+      <template v-else-if="selectedAnnotation">
+        <el-form label-width="90px" label-position="left">
+          <el-form-item label="组件类型">
+            <el-tag size="small">{{ annotationTypeLabel(selectedAnnotation.type) }}</el-tag>
+            <span class="drawer-tip annotation-tip">仅画布展示，不参与依赖传播、巡检与报告</span>
+          </el-form-item>
+          <el-form-item v-if="selectedAnnotation.type === 'note' || selectedAnnotation.type === 'frame'" label="标题">
+            <el-input v-model="selectedAnnotation.title" maxlength="100" placeholder="输入标题" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item v-if="selectedAnnotation.type === 'note' || selectedAnnotation.type === 'text'" label="文本内容">
+            <el-input v-model="selectedAnnotation.text" type="textarea" :rows="4" maxlength="2000"
+              placeholder="输入注释或标签文本" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item label="颜色">
+            <div class="annotation-colors">
+              <button v-for="c in ANNOTATION_COLORS" :key="c.key" type="button"
+                class="annotation-color-btn" :class="{ active: selectedAnnotation.color === c.key }"
+                :title="c.label" :style="{ background: c.color }"
+                @click="onAnnotationColorChange(selectedAnnotation!, c.key)"></button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="selectedAnnotation.type !== 'divider'" label="字号">
+            <el-input-number v-model="selectedAnnotation.font_size" :min="10" :max="32" :step="1"
+              size="small" @change="dirty = true" />
+            <span class="drawer-tip">px</span>
+          </el-form-item>
+          <el-form-item v-if="selectedAnnotation.type === 'note' || selectedAnnotation.type === 'text'" label="对齐">
+            <el-radio-group :model-value="selectedAnnotation.align"
+              @change="(v: unknown) => setAnnotationAlign(selectedAnnotation!, v as BizAnnotationAlign)">
+              <el-radio-button value="left">左对齐</el-radio-button>
+              <el-radio-button value="center">居中</el-radio-button>
+              <el-radio-button value="right">右对齐</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="尺寸">
+            <div class="size-row">
+              <el-input-number :model-value="Math.round(selectedAnnotation.width)"
+                :min="annotationMinW(selectedAnnotation)" :max="ANNOTATION_MAX_W" :step="10"
+                :controls="false" style="width:84px"
+                @change="(v: number | undefined) => setAnnotationSize(selectedAnnotation!, v, selectedAnnotation!.height)" />
+              <span class="size-sep">×</span>
+              <el-input-number :model-value="Math.round(selectedAnnotation.height)"
+                :min="annotationMinH(selectedAnnotation)" :max="ANNOTATION_MAX_H" :step="10"
+                :controls="false" style="width:84px"
+                @change="(v: number | undefined) => setAnnotationSize(selectedAnnotation!, selectedAnnotation!.width, v)" />
+            </div>
+            <div class="drawer-tip drawer-hint">也可拖拽四角手柄缩放；按住 Shift 等比缩放</div>
+          </el-form-item>
+          <el-form-item label="操作">
+            <div class="align-actions">
+              <el-button size="small" @click="copySelection()">复制</el-button>
+              <el-button size="small" :disabled="!clipboard" @click="pasteClipboard()">粘贴</el-button>
+              <el-button size="small" type="danger" plain @click="removeAnnotation(selectedAnnotation!)">删除组件</el-button>
+            </div>
+          </el-form-item>
+        </el-form>
+      </template>
+
       <!-- 链设置 -->
       <template v-else-if="selection?.kind === 'chain' && detail">
         <el-form label-width="90px" label-position="left">
@@ -575,11 +747,50 @@ import type {
   BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
   BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger,
   BizIcon, BizNodeTargetType, Host, HostGroup,
+  BizAnnotation, BizAnnotationType, BizAnnotationColor, BizAnnotationAlign,
 } from '@/api/types'
 
 const NODE_W = 160
 const NODE_H = 64
+const NODE_MIN_W = 80
+const NODE_MIN_H = 48
+const NODE_MAX_W = 600
+const NODE_MAX_H = 320
 const NODE_ICON_X = 10
+const ANNOTATION_PAD = 10
+const ANNOTATION_MAX_W = 1200
+const ANNOTATION_MAX_H = 800
+const ANNOTATION_COLORS: { key: BizAnnotationColor; label: string; color: string; soft: string }[] = [
+  { key: 'blue', label: '蓝色', color: 'var(--c-blue)', soft: 'var(--c-blue-soft)' },
+  { key: 'amber', label: '黄色', color: 'var(--c-warning)', soft: 'var(--c-warn-soft)' },
+  { key: 'green', label: '绿色', color: 'var(--c-ok)', soft: 'var(--c-ok-soft)' },
+  { key: 'gray', label: '灰色', color: 'var(--c-text-muted)', soft: 'var(--c-soft-bg)' },
+  { key: 'red', label: '红色', color: 'var(--c-danger)', soft: 'var(--c-danger-soft)' },
+  { key: 'purple', label: '紫色', color: 'var(--c-purple)', soft: 'var(--c-purple-soft)' },
+]
+const ANNOTATION_COLOR_MAP = new Map(ANNOTATION_COLORS.map(c => [c.key, c]))
+const ANNOTATION_TYPE_LABELS: Record<BizAnnotationType, string> = {
+  note: '注释框', frame: '分组框', text: '文本标签', divider: '分隔线',
+}
+const ANNOTATION_DEFAULTS: Record<BizAnnotationType, { width: number; height: number; title: string; text: string }> = {
+  note: { width: 240, height: 130, title: '注释', text: '' },
+  frame: { width: 360, height: 240, title: '分组标题', text: '' },
+  text: { width: 200, height: 40, title: '', text: '文本标签' },
+  divider: { width: 240, height: 16, title: '', text: '' },
+}
+const ANNOTATION_MIN_DIM: Record<BizAnnotationType, { width: number; height: number }> = {
+  note: { width: 120, height: 60 },
+  frame: { width: 160, height: 80 },
+  text: { width: 60, height: 24 },
+  divider: { width: 40, height: 12 },
+}
+const RESIZE_CORNERS = [
+  { key: 'nw', fx: 0, fy: 0, cursor: 'nwse-resize' },
+  { key: 'ne', fx: 1, fy: 0, cursor: 'nesw-resize' },
+  { key: 'sw', fx: 0, fy: 1, cursor: 'nesw-resize' },
+  { key: 'se', fx: 1, fy: 1, cursor: 'nwse-resize' },
+] as const
+type ResizeCorner = typeof RESIZE_CORNERS[number]['key']
 
 /** 内置预设图标（24x24 线性 SVG，节点存 preset:<key>） */
 const ICON_PRESETS: { key: string; label: string; paths: string[] }[] = [
@@ -616,14 +827,22 @@ const SIDES = ['top', 'right', 'bottom', 'left'] as const
 type Side = BizEdgeSide
 const SIDE_N: Record<Side, [number, number]> = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] }
 
-function portLocal(sd: Side) {
-  if (sd === 'top') return { x: NODE_W / 2, y: 0 }
-  if (sd === 'right') return { x: NODE_W, y: NODE_H / 2 }
-  if (sd === 'bottom') return { x: NODE_W / 2, y: NODE_H }
-  return { x: 0, y: NODE_H / 2 }
+function nodeW(n: BizNode) { return n.width || NODE_W }
+function nodeH(n: BizNode) { return n.height || NODE_H }
+function nodeNameY(n: BizNode) { return Math.max(20, Math.round(nodeH(n) / 2 - 7)) }
+function nodeSubY(n: BizNode) { return nodeNameY(n) + 21 }
+function nodeIconY(n: BizNode) { return Math.max(6, nodeNameY(n) - 15) }
+function nodeDotY(n: BizNode) { return n.icon ? nodeIconY(n) + 2 : nodeNameY(n) - 4 }
+function portLocal(n: BizNode, sd: Side) {
+  const w = nodeW(n)
+  const h = nodeH(n)
+  if (sd === 'top') return { x: w / 2, y: 0 }
+  if (sd === 'right') return { x: w, y: h / 2 }
+  if (sd === 'bottom') return { x: w / 2, y: h }
+  return { x: 0, y: h / 2 }
 }
 function portPoint(n: BizNode, sd: Side) {
-  const p = portLocal(sd)
+  const p = portLocal(n, sd)
   return { x: n.pos_x + p.x, y: n.pos_y + p.y }
 }
 function isSide(v: unknown): v is Side {
@@ -631,8 +850,8 @@ function isSide(v: unknown): v is Side {
 }
 /** 未显式指定边时的自动选边：取中心偏移主导轴（兼容存量边，随节点拖动自适应） */
 function autoSides(s: BizNode, t: BizNode): [Side, Side] {
-  const dx = t.pos_x - s.pos_x
-  const dy = t.pos_y - s.pos_y
+  const dx = (t.pos_x + nodeW(t) / 2) - (s.pos_x + nodeW(s) / 2)
+  const dy = (t.pos_y + nodeH(t) / 2) - (s.pos_y + nodeH(s) / 2)
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right']
   return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
 }
@@ -688,6 +907,136 @@ function fitWidth(s: string, maxUnits: number) {
     out += ch
   }
   return out + '…'
+}
+
+function wrapUnits(text: string, maxUnits: number, maxLines: number) {
+  const source = (text || '').split(/\r?\n/)
+  const lines: string[] = []
+  for (const para of source) {
+    if (!para) { lines.push(''); continue }
+    let line = ''
+    let units = 0
+    for (const ch of para) {
+      const w = charUnits(ch)
+      if (units + w > maxUnits && line) {
+        lines.push(line)
+        line = ''
+        units = 0
+      }
+      line += ch
+      units += w
+    }
+    if (line) lines.push(line)
+  }
+  if (lines.length <= maxLines) return lines
+  const out = lines.slice(0, maxLines)
+  const last = out[maxLines - 1] || ''
+  out[maxLines - 1] = fitWidth(last + '…', maxUnits)
+  return out
+}
+
+function annotationMinW(a: BizAnnotation) { return ANNOTATION_MIN_DIM[a.type]?.width || 20 }
+function annotationMinH(a: BizAnnotation) { return ANNOTATION_MIN_DIM[a.type]?.height || 12 }
+function annotationColorMeta(a: BizAnnotation) {
+  return ANNOTATION_COLOR_MAP.get(a.color) || ANNOTATION_COLORS[0]
+}
+function annotationTypeLabel(type: BizAnnotationType) {
+  return ANNOTATION_TYPE_LABELS[type] || '注释组件'
+}
+function annotationUnitBox(a: BizAnnotation) {
+  return { minW: annotationMinW(a), minH: annotationMinH(a), maxW: ANNOTATION_MAX_W, maxH: ANNOTATION_MAX_H }
+}
+function annotationLabel(a: BizAnnotation) {
+  const label = annotationTypeLabel(a.type)
+  const text = (a.title || a.text || '').trim()
+  return text ? `${label}：${text}` : label
+}
+function annotationClipPathId(a: BizAnnotation) {
+  return `biz-ann-clip-${a.id < 0 ? 'tmp' : 'id'}-${Math.abs(a.id)}`
+}
+function annotationClipUrl(a: BizAnnotation) {
+  return `url(#${annotationClipPathId(a)})`
+}
+function annotationTextUnits(a: BizAnnotation, fontSize: number) {
+  const usable = Math.max(20, a.width - ANNOTATION_PAD * 2)
+  return Math.max(2, Math.floor(usable / (fontSize * 0.56)))
+}
+function annotationTitleLines(a: BizAnnotation) {
+  if (!a.title) return []
+  const font = a.font_size + 1
+  const maxLines = a.type === 'frame' ? 1 : 2
+  return wrapUnits(a.title, annotationTextUnits(a, font), maxLines)
+}
+function annotationBodyLines(a: BizAnnotation) {
+  if (!a.text) return []
+  const font = a.font_size
+  const titleCount = annotationTitleLines(a).length
+  const lineH = Math.round(font * 1.45)
+  const usableH = Math.max(lineH, a.height - ANNOTATION_PAD * 2 - (titleCount ? titleCount * lineH + 6 : 0))
+  const maxLines = Math.max(1, Math.floor(usableH / lineH))
+  return wrapUnits(a.text, annotationTextUnits(a, font), maxLines)
+}
+function annotationTitleY(a: BizAnnotation) {
+  return ANNOTATION_PAD + a.font_size + 1
+}
+function annotationTitleLineHeight(a: BizAnnotation) {
+  return Math.round((a.font_size + 1) * 1.45) + 1
+}
+function annotationBodyY(a: BizAnnotation) {
+  const titles = annotationTitleLines(a).length
+  const lineH = Math.round(a.font_size * 1.45)
+  return titles
+    ? annotationTitleY(a) + titles * annotationTitleLineHeight(a) + 4
+    : annotationTitleY(a) + a.font_size - lineH + 2
+}
+function annotationLineHeight(a: BizAnnotation) {
+  return Math.round(a.font_size * 1.45)
+}
+function annotationBodyStartY(a: BizAnnotation) {
+  return a.type === 'text' ? ANNOTATION_PAD + a.font_size : annotationBodyY(a)
+}
+function annotationTextAnchor(a: BizAnnotation) {
+  if (a.type === 'frame') return 'start'
+  return a.align === 'center' ? 'middle' : a.align === 'right' ? 'end' : 'start'
+}
+function annotationTextX(a: BizAnnotation) {
+  if (a.type === 'frame') return ANNOTATION_PAD
+  if (a.align === 'center') return a.width / 2
+  if (a.align === 'right') return a.width - ANNOTATION_PAD
+  return ANNOTATION_PAD
+}
+/** 通用角点缩放：保持对角点不动，支持网格吸附与 Shift 等比。 */
+function resizeBox(orig: { x: number; y: number; width: number; height: number },
+  corner: ResizeCorner, dx: number, dy: number,
+  minW: number, minH: number, maxW: number, maxH: number,
+  snap: boolean, keepAspect: boolean) {
+  const snapValue = (v: number) => snap ? Math.round(v / GRID) * GRID : v
+  let left = orig.x
+  let top = orig.y
+  let right = orig.x + orig.width
+  let bottom = orig.y + orig.height
+  if (corner.includes('e')) right = snapValue(orig.x + orig.width + dx)
+  else left = snapValue(orig.x + dx)
+  if (corner.includes('s')) bottom = snapValue(orig.y + orig.height + dy)
+  else top = snapValue(orig.y + dy)
+  left = Math.max(0, left)
+  top = Math.max(0, top)
+  let width = Math.max(minW, right - left)
+  let height = Math.max(minH, bottom - top)
+  if (keepAspect && orig.width > 0 && orig.height > 0) {
+    const aspect = orig.width / orig.height
+    if (width / height > aspect) height = width / aspect
+    else width = height * aspect
+  }
+  width = Math.min(maxW, width)
+  height = Math.min(maxH, height)
+  if (corner.includes('w')) left = right - width
+  else right = left + width
+  if (corner.includes('n')) top = bottom - height
+  else bottom = top + height
+  if (left < 0) { left = 0; width = Math.min(maxW, right - left) }
+  if (top < 0) { top = 0; height = Math.min(maxH, bottom - top) }
+  return { x: Math.round(left), y: Math.round(top), width: Math.round(width), height: Math.round(height) }
 }
 
 // ==================== 链列表 ====================
@@ -753,6 +1102,7 @@ const chainId = ref<number | null>(null)
 const detail = ref<BizChainDetail | null>(null)
 const nodes = ref<BizNode[]>([])
 const edges = ref<BizEdge[]>([])
+const annotations = ref<BizAnnotation[]>([])
 const rootIds = ref<number[]>([])
 const chainStatus = ref<BizChainStatus>({ status: 'unknown', score: null, blame_node_id: null, blame_path: [] })
 const canvasLoading = ref(false)
@@ -764,6 +1114,7 @@ const statusError = ref('')
 const saveError = ref('')
 const saveConflict = ref(false)
 let tempId = -1
+let annotationTempId = -1
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const hosts = ref<Host[]>([])
@@ -799,6 +1150,8 @@ function cloneNode(n: BizNode): BizNode {
     host_group_id: n.host_group_id ?? null,
     host_group_name: n.host_group_name || '',
     icon: n.icon || '',
+    width: n.width || NODE_W,
+    height: n.height || NODE_H,
     metrics: (n.metrics || []).map(m => ({ ...m })),
     triggers: (n.triggers || []).map(t => ({
       ...t,
@@ -823,13 +1176,37 @@ function cloneEdge(e: BizEdge): BizEdge {
   }
 }
 
+function cloneAnnotation(a: BizAnnotation): BizAnnotation {
+  return {
+    id: a.id,
+    type: a.type,
+    x: a.x || 0,
+    y: a.y || 0,
+    width: a.width || ANNOTATION_DEFAULTS[a.type]?.width || 200,
+    height: a.height || ANNOTATION_DEFAULTS[a.type]?.height || 80,
+    title: a.title || '',
+    text: a.text || '',
+    color: a.color || 'blue',
+    font_size: a.font_size || 14,
+    align: a.align || 'left',
+  }
+}
+
+function nextAnnotationTempId() {
+  const minId = annotations.value.reduce((m, a) => Math.min(m, a.id), 0)
+  annotationTempId = Math.min(annotationTempId, minId - 1, -1)
+  return annotationTempId--
+}
+
 function cloneCanvas(d: BizChainDetail) {
   detail.value = d
-  nodes.value = d.nodes.map(cloneNode)
-  edges.value = d.edges.map(cloneEdge)
+  nodes.value = (d.nodes || []).map(cloneNode)
+  edges.value = (d.edges || []).map(cloneEdge)
+  annotations.value = (d.annotations || []).map(cloneAnnotation)
   rootIds.value = [...(d.root_node_ids || [])]
   chainStatus.value = d.status
   tempId = -1
+  annotationTempId = Math.min(-1, ...annotations.value.map(a => a.id - 1))
   dirty.value = false
   canvasError.value = ''
   statusError.value = ''
@@ -843,15 +1220,19 @@ let openSeq = 0
 
 function resetCanvas() {
   cancelDrag()
+  cancelNodeResize()
+  cancelAnnotationDrag()
   cancelLink()
   cancelPan()
   spaceDown.value = false
   detail.value = null
   nodes.value = []
   edges.value = []
+  annotations.value = []
   rootIds.value = []
   chainStatus.value = { status: 'unknown', score: null, blame_node_id: null, blame_path: [] }
   tempId = -1
+  annotationTempId = -1
   dirty.value = false
   canvasError.value = ''
   statusError.value = ''
@@ -977,9 +1358,9 @@ function drawerReserveWidth() {
   return Math.min(DRAWER_MAX_W, viewW.value * 0.94)
 }
 
-function fitNodes(list: BizNode[], maxScale = 1) {
+function fitNodes(list: BizNode[], maxScale = 1, extra: { x: number; y: number; width: number; height: number }[] = []) {
   measureCanvas()
-  if (!list.length) {
+  if (!list.length && !extra.length) {
     view.tx = 0
     view.ty = 0
     view.scale = 1
@@ -989,8 +1370,14 @@ function fitNodes(list: BizNode[], maxScale = 1) {
   for (const n of list) {
     minX = Math.min(minX, n.pos_x)
     minY = Math.min(minY, n.pos_y)
-    maxX = Math.max(maxX, n.pos_x + NODE_W)
-    maxY = Math.max(maxY, n.pos_y + NODE_H)
+    maxX = Math.max(maxX, n.pos_x + nodeW(n))
+    maxY = Math.max(maxY, n.pos_y + nodeH(n))
+  }
+  for (const a of extra) {
+    minX = Math.min(minX, a.x)
+    minY = Math.min(minY, a.y)
+    maxX = Math.max(maxX, a.x + a.width)
+    maxY = Math.max(maxY, a.y + a.height)
   }
   const pad = 60
   const reserve = drawerReserveWidth()
@@ -1005,7 +1392,7 @@ function fitNodes(list: BizNode[], maxScale = 1) {
 }
 
 function fitView() {
-  fitNodes(nodes.value)
+  fitNodes(nodes.value, 1, annotations.value.map(a => ({ x: a.x, y: a.y, width: a.width, height: a.height })))
 }
 
 function ensureBoundsVisible(minX: number, minY: number, maxX: number, maxY: number, reserveRight = drawerReserveWidth()) {
@@ -1022,11 +1409,19 @@ function ensureBoundsVisible(minX: number, minY: number, maxX: number, maxY: num
 }
 
 function ensureNodeVisible(n: BizNode, reserveRight = drawerReserveWidth()) {
-  ensureBoundsVisible(n.pos_x, n.pos_y, n.pos_x + NODE_W, n.pos_y + NODE_H, reserveRight)
+  ensureBoundsVisible(n.pos_x, n.pos_y, n.pos_x + nodeW(n), n.pos_y + nodeH(n), reserveRight)
+}
+
+function ensureAnnotationVisible(a: BizAnnotation, reserveRight = drawerReserveWidth()) {
+  ensureBoundsVisible(a.x, a.y, a.x + a.width, a.y + a.height, reserveRight)
 }
 
 function ensureSelectionVisible() {
   if (!selection.value || !detail.value || mode.value !== 'canvas') return
+  if (selectedAnnotation.value) {
+    ensureAnnotationVisible(selectedAnnotation.value)
+    return
+  }
   const picked = nodes.value.filter(n => selectedNodes.value.includes(n.id))
   if (picked.length === 1) {
     ensureNodeVisible(picked[0])
@@ -1035,7 +1430,7 @@ function ensureSelectionVisible() {
   if (picked.length > 1) {
     ensureBoundsVisible(
       Math.min(...picked.map(n => n.pos_x)), Math.min(...picked.map(n => n.pos_y)),
-      Math.max(...picked.map(n => n.pos_x)) + NODE_W, Math.max(...picked.map(n => n.pos_y)) + NODE_H,
+      Math.max(...picked.map(n => n.pos_x + nodeW(n))), Math.max(...picked.map(n => n.pos_y + nodeH(n))),
     )
     return
   }
@@ -1046,7 +1441,7 @@ function ensureSelectionVisible() {
     if (!s || !t) return
     ensureBoundsVisible(
       Math.min(s.pos_x, t.pos_x), Math.min(s.pos_y, t.pos_y),
-      Math.max(s.pos_x, t.pos_x) + NODE_W, Math.max(s.pos_y, t.pos_y) + NODE_H,
+      Math.max(s.pos_x + nodeW(s), t.pos_x + nodeW(t)), Math.max(s.pos_y + nodeH(s), t.pos_y + nodeH(t)),
     )
   }
 }
@@ -1073,8 +1468,19 @@ function isDrawerControlTarget(target: EventTarget | null) {
   return !!target.closest('button, a, input, textarea, select, .el-select, .el-color-picker, .el-input-number, .el-radio-group, .el-switch')
 }
 
+/** 画布指针操作前：释放抽屉控件焦点，并把尚未落盘的防抖属性编辑先记为独立历史步骤 */
+function onCanvasPointerDownCapture() {
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active.closest('.biz-drawer')) active.blur()
+  flushPendingHistory()
+}
+
 async function deleteSelection() {
   if (!detail.value) return
+  if (selectedAnnotation.value) {
+    removeAnnotation(selectedAnnotation.value)
+    return
+  }
   const pickedNodes = nodes.value.filter(n => selectedNodes.value.includes(n.id))
   const pickedEdges = edges.value.filter(e => selectedEdges.value.includes(e.id))
   if (!pickedNodes.length && !pickedEdges.length) return
@@ -1114,6 +1520,15 @@ async function deleteSelection() {
 }
 
 function nudgeSelection(dx: number, dy: number) {
+  const a = selectedAnnotation.value
+  if (a) {
+    a.x = Math.max(0, Math.round(a.x + dx))
+    a.y = Math.max(0, Math.round(a.y + dy))
+    dirty.value = true
+    commitHistory('nudge')
+    ensureSelectionVisible()
+    return true
+  }
   const picked = nodes.value.filter(n => selectedNodes.value.includes(n.id))
   if (!picked.length) return false
   const minX = Math.min(...picked.map(n => n.pos_x))
@@ -1133,6 +1548,8 @@ function nudgeSelection(dx: number, dy: number) {
 function onKeyDown(ev: KeyboardEvent) {
   if (ev.key === 'Escape' && mode.value === 'canvas') {
     if (marquee.value) cancelMarquee()
+    else if (nodeResize.value) cancelNodeResize()
+    else if (annotationDrag.value) cancelAnnotationDrag()
     else if (dragging.value) cancelDrag()
     else if (linking.value) cancelLink()
     else if (panning.value) cancelPan()
@@ -1140,12 +1557,13 @@ function onKeyDown(ev: KeyboardEvent) {
     return
   }
   if (isTypingTarget(ev.target) || isDrawerControlTarget(ev.target)) return
+  flushPendingHistory()
   const mod = ev.metaKey || ev.ctrlKey
   if (mod && mode.value === 'canvas' && detail.value) {
     const key = ev.key.toLowerCase()
     if (key === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return }
     if (key === 'y') { ev.preventDefault(); redo(); return }
-    if (key === 'c') { if (selectedNodes.value.length || selectedEdges.value.length) { ev.preventDefault(); copySelection() } return }
+    if (key === 'c') { if (selectedNodes.value.length || selectedEdges.value.length || selectedAnnotation.value) { ev.preventDefault(); copySelection() } return }
     if (key === 'v') { if (clipboard.value) { ev.preventDefault(); pasteClipboard() } return }
     if (key === 'a') { ev.preventDefault(); selectAllNodes(); return }
   }
@@ -1154,7 +1572,7 @@ function onKeyDown(ev: KeyboardEvent) {
     ev.preventDefault()
     return
   }
-  if (mode.value !== 'canvas' || !detail.value || dragging.value || linking.value || panning.value || marquee.value) return
+  if (mode.value !== 'canvas' || !detail.value || dragging.value || nodeResize.value || annotationDrag.value || linking.value || panning.value || marquee.value) return
   if (ev.key === 'Delete' || ev.key === 'Backspace') {
     if (selection.value) {
       ev.preventDefault()
@@ -1162,7 +1580,7 @@ function onKeyDown(ev: KeyboardEvent) {
     }
     return
   }
-  if (selectedNodes.value.length) {
+  if (selectedNodes.value.length || selectedAnnotation.value) {
     const step = ev.shiftKey ? (snapGrid.value ? GRID / 4 : 1) : (snapGrid.value ? GRID : 5)
     let dx = 0, dy = 0
     if (ev.key === 'ArrowLeft') dx = -step
@@ -1182,6 +1600,8 @@ function onKeyUp(ev: KeyboardEvent) {
 function onWindowBlur() {
   spaceDown.value = false
   if (marquee.value) cancelMarquee()
+  if (nodeResize.value) cancelNodeResize()
+  if (annotationDrag.value) cancelAnnotationDrag()
   if (dragging.value) cancelDrag()
   if (linking.value) cancelLink()
   if (panning.value) cancelPan()
@@ -1231,13 +1651,13 @@ function nodeSubFull(n: BizNode) {
 
 function nodeSub(n: BizNode) {
   const reserve = rootIds.value.includes(n.id) ? 26 : (isGroupNode(n) ? 18 : 0)
-  const px = NODE_W - nodeTextX(n) - 12 - reserve
+  const px = nodeW(n) - nodeTextX(n) - 12 - reserve
   return fitWidth(nodeSubFull(n), Math.max(4, Math.floor(px / 6.2)))
 }
 
 function nodeNameText(n: BizNode) {
   const reserve = n.state.score != null ? 38 : 0
-  const px = NODE_W - nodeTextX(n) - 12 - reserve
+  const px = nodeW(n) - nodeTextX(n) - 12 - reserve
   return fitWidth(n.name, Math.max(4, Math.floor(px / 6.5)))
 }
 
@@ -1261,14 +1681,21 @@ function nodeName(id: number) {
 }
 
 // ==================== 选择与抽屉 ====================
-type CanvasSelection = { kind: 'node' | 'edge' | 'chain'; id: number } | { kind: 'multi' }
+type CanvasSelection = { kind: 'node' | 'edge' | 'chain' | 'annotation'; id: number } | { kind: 'multi' }
 
 const selectedNodes = ref<number[]>([])
 const selectedEdges = ref<number[]>([])
+const selectedAnnotationId = ref<number | null>(null)
 const chainSelected = ref(false)
+
+const selectedAnnotation = computed<BizAnnotation | null>(() => {
+  if (selectedAnnotationId.value == null) return null
+  return annotations.value.find(a => a.id === selectedAnnotationId.value) || null
+})
 
 const selection = computed<CanvasSelection | null>(() => {
   if (chainSelected.value) return { kind: 'chain', id: chainId.value ?? 0 }
+  if (selectedAnnotation.value) return { kind: 'annotation', id: selectedAnnotation.value.id }
   if (!selectedNodes.value.length && !selectedEdges.value.length) return null
   if (selectedNodes.value.length === 1 && !selectedEdges.value.length) return { kind: 'node', id: selectedNodes.value[0] }
   if (selectedEdges.value.length === 1 && !selectedNodes.value.length) return { kind: 'edge', id: selectedEdges.value[0] }
@@ -1279,43 +1706,61 @@ const drawerOpen = computed({
   set: (v: boolean) => { if (!v) clearSelection() },
 })
 const selectedNode = computed(() => {
-  if (selectedNodes.value.length !== 1 || selectedEdges.value.length || chainSelected.value) return null
+  if (selectedNodes.value.length !== 1 || selectedEdges.value.length || chainSelected.value || selectedAnnotation.value) return null
   return nodes.value.find(n => n.id === selectedNodes.value[0]) || null
 })
 const selectedEdge = computed(() => {
-  if (selectedEdges.value.length !== 1 || selectedNodes.value.length || chainSelected.value) return null
+  if (selectedEdges.value.length !== 1 || selectedNodes.value.length || chainSelected.value || selectedAnnotation.value) return null
   return edges.value.find(e => e.id === selectedEdges.value[0]) || null
 })
+const backgroundAnnotations = computed(() => annotations.value.filter(a => a.type === 'frame'))
+const foregroundAnnotations = computed(() => annotations.value.filter(a => a.type !== 'frame'))
 const drawerTitle = computed(() => {
   if (selection.value?.kind === 'multi') return `多选（${selectedNodes.value.length + selectedEdges.value.length} 项）`
   if (selection.value?.kind === 'node') return '节点配置'
   if (selection.value?.kind === 'edge') return '依赖边配置'
+  if (selection.value?.kind === 'annotation' && selectedAnnotation.value) {
+    return `${annotationTypeLabel(selectedAnnotation.value.type)}设置`
+  }
   return '链设置'
 })
 function isNodeSelected(n: BizNode) { return selectedNodes.value.includes(n.id) }
+function isNodeSingleSelected(n: BizNode) { return selectedNodes.value.length === 1 && selectedNodes.value[0] === n.id && !selectedAnnotation.value }
 function isEdgeSelected(e: BizEdge) { return selectedEdges.value.includes(e.id) }
+function isAnnotationSelected(a: BizAnnotation) { return selectedAnnotationId.value === a.id }
 
 function clearSelection() {
   selectedNodes.value = []
   selectedEdges.value = []
+  selectedAnnotationId.value = null
   chainSelected.value = false
 }
 
 function selectSingleNode(id: number) {
+  selectedAnnotationId.value = null
   selectedEdges.value = []
   chainSelected.value = false
   selectedNodes.value = [id]
 }
 
+function selectAnnotation(a: BizAnnotation) {
+  selectedNodes.value = []
+  selectedEdges.value = []
+  chainSelected.value = false
+  selectedAnnotationId.value = a.id
+}
+
 function selectChain() {
   selectedNodes.value = []
   selectedEdges.value = []
+  selectedAnnotationId.value = null
   chainSelected.value = true
 }
 
 function selectEdge(e: BizEdge) {
-  if (selectedEdges.value.includes(e.id) && selectedEdges.value.length === 1 && !selectedNodes.value.length) return
+  if (selectedEdges.value.includes(e.id) && selectedEdges.value.length === 1 && !selectedNodes.value.length && !selectedAnnotation.value) return
   selectedNodes.value = []
+  selectedAnnotationId.value = null
   chainSelected.value = false
   selectedEdges.value = [e.id]
 }
@@ -1323,6 +1768,7 @@ function selectEdge(e: BizEdge) {
 function toggleNodeSelection(id: number) {
   chainSelected.value = false
   selectedEdges.value = []
+  selectedAnnotationId.value = null
   if (selectedNodes.value.includes(id)) {
     selectedNodes.value = selectedNodes.value.filter(x => x !== id)
   } else {
@@ -1333,6 +1779,7 @@ function toggleNodeSelection(id: number) {
 function selectAllNodes() {
   chainSelected.value = false
   selectedEdges.value = []
+  selectedAnnotationId.value = null
   selectedNodes.value = nodes.value.map(n => n.id)
 }
 
@@ -1354,6 +1801,7 @@ function addDependencyFromDrawer(n: BizNode) {
 interface CanvasSnapshot {
   nodes: BizNode[]
   edges: BizEdge[]
+  annotations: BizAnnotation[]
   rootIds: number[]
   name: string
   description: string
@@ -1373,6 +1821,7 @@ function takeSnapshot(): CanvasSnapshot {
   return {
     nodes: nodes.value.map(cloneNode),
     edges: edges.value.map(cloneEdge),
+    annotations: annotations.value.map(cloneAnnotation),
     rootIds: [...rootIds.value],
     name: detail.value?.name ?? '',
     description: detail.value?.description ?? '',
@@ -1428,9 +1877,17 @@ function scheduleHistoryCommit(key = 'edit') {
   }, 350)
 }
 
+function flushPendingHistory() {
+  if (!historyTimer) return
+  clearTimeout(historyTimer)
+  historyTimer = null
+  commitHistory()
+}
+
 function applySnapshot(snap: CanvasSnapshot) {
   nodes.value = snap.nodes.map(cloneNode)
   edges.value = snap.edges.map(cloneEdge)
+  annotations.value = snap.annotations.map(cloneAnnotation)
   rootIds.value = [...snap.rootIds]
   if (detail.value) {
     detail.value.name = snap.name
@@ -1440,13 +1897,15 @@ function applySnapshot(snap: CanvasSnapshot) {
   }
   selectedNodes.value = selectedNodes.value.filter(id => nodes.value.some(n => n.id === id))
   selectedEdges.value = selectedEdges.value.filter(id => edges.value.some(e => e.id === id))
+  selectedAnnotationId.value = selectedAnnotationId.value != null && annotations.value.some(a => a.id === selectedAnnotationId.value)
+    ? selectedAnnotationId.value : null
   chainSelected.value = chainSelected.value && !!detail.value
   dirty.value = true
 }
 
 function undo() {
   if (mode.value !== 'canvas' || !detail.value) return
-  if (historyTimer) { clearTimeout(historyTimer); historyTimer = null; commitHistory() }
+  flushPendingHistory()
   if (!canUndo.value) return
   historyIndex.value--
   lastHistoryKey = ''
@@ -1463,19 +1922,24 @@ function redo() {
 
 /** 抽屉内属性编辑与零散变更：防抖记录，连续输入合并为一步撤销 */
 watch(
-  [nodes, edges, rootIds, () => detail.value?.name, () => detail.value?.description, () => detail.value?.critical, () => detail.value?.sort_order],
+  [nodes, edges, annotations, rootIds, () => detail.value?.name, () => detail.value?.description, () => detail.value?.critical, () => detail.value?.sort_order],
   () => {
     if (mode.value !== 'canvas' || !detail.value) return
-    if (dragging.value || linking.value || panning.value || marquee.value) return
+    if (dragging.value || nodeResize.value || annotationDrag.value || linking.value || panning.value || marquee.value) return
     scheduleHistoryCommit('edit')
   },
   { deep: true },
 )
 
 // ==================== 复制 / 粘贴 ====================
-const clipboard = ref<{ nodes: BizNode[]; edges: BizEdge[] } | null>(null)
+const clipboard = ref<{ nodes: BizNode[]; edges: BizEdge[]; annotation?: BizAnnotation } | null>(null)
 
 function copySelection() {
+  if (selectedAnnotation.value) {
+    clipboard.value = { nodes: [], edges: [], annotation: cloneAnnotation(selectedAnnotation.value) }
+    ElMessage.success(`已复制${annotationTypeLabel(selectedAnnotation.value.type)}`)
+    return
+  }
   const ids = new Set(selectedNodes.value)
   const copiedNodes = nodes.value.filter(n => ids.has(n.id)).map(cloneNode)
   const copiedEdges = copiedNodes.length
@@ -1489,6 +1953,18 @@ function copySelection() {
 function pasteClipboard(offset = 60) {
   const clip = clipboard.value
   if (!clip || !detail.value || chainId.value == null) return
+  if (clip.annotation) {
+    const a = cloneAnnotation(clip.annotation)
+    a.id = nextAnnotationTempId()
+    a.x = Math.round(a.x + offset)
+    a.y = Math.round(a.y + offset)
+    annotations.value.push(a)
+    selectAnnotation(a)
+    dirty.value = true
+    commitHistory()
+    ensureSelectionVisible()
+    return
+  }
   const idMap = new Map<number, number>()
   const newNodes: BizNode[] = clip.nodes.map(src => {
     const id = tempId--
@@ -1524,6 +2000,7 @@ function pasteClipboard(offset = 60) {
   nodes.value.push(...newNodes)
   edges.value.push(...newEdges)
   chainSelected.value = false
+  selectedAnnotationId.value = null
   selectedNodes.value = newNodes.map(n => n.id)
   selectedEdges.value = newNodes.length ? [] : newEdges.map(e => e.id)
   dirty.value = true
@@ -1651,7 +2128,7 @@ function duplicateNode(n: BizNode) {
   copy.chain_id = chainId.value
   let x = n.pos_x + 60
   let y = n.pos_y + 60
-  if (spotOccupied(x, y)) {
+  if (spotOccupied(x, y, nodeW(copy), nodeH(copy))) {
     const spot = findFreeSpot()
     x = spot.x
     y = spot.y
@@ -1663,6 +2140,7 @@ function duplicateNode(n: BizNode) {
   }
   nodes.value.push(copy)
   chainSelected.value = false
+  selectedAnnotationId.value = null
   selectedEdges.value = []
   selectedNodes.value = [copy.id]
   dirty.value = true
@@ -1862,11 +2340,11 @@ function toggleRoot(id: number, on: boolean) {
 
 // ==================== 节点/边增删 ====================
 /** 节点占位检测（含 24px 间距）与最近空闲网格位查找 */
-function spotOccupied(x: number, y: number) {
+function spotOccupied(x: number, y: number, width = NODE_W, height = NODE_H) {
   const pad = 24
   return nodes.value.some(n =>
-    x < n.pos_x + NODE_W + pad && x + NODE_W + pad > n.pos_x &&
-    y < n.pos_y + NODE_H + pad && y + NODE_H + pad > n.pos_y)
+    x < n.pos_x + nodeW(n) + pad && x + width + pad > n.pos_x &&
+    y < n.pos_y + nodeH(n) + pad && y + height + pad > n.pos_y)
 }
 
 function findFreeSpot() {
@@ -1888,7 +2366,7 @@ function findFreeSpot() {
       }
     }
   }
-  const maxX = nodes.value.reduce((m, n) => Math.max(m, n.pos_x + NODE_W + 40), 60)
+  const maxX = nodes.value.reduce((m, n) => Math.max(m, n.pos_x + nodeW(n) + 40), 60)
   return { x: Math.round(maxX / GRID) * GRID, y: 60 }
 }
 
@@ -1900,6 +2378,7 @@ function addNode() {
     id, chain_id: chainId.value!, name: `节点 ${idx + 1}`,
     target_type: 'host', host_id: null, host_name: '',
     host_group_id: null, host_group_name: '', icon: '',
+    width: NODE_W, height: NODE_H,
     metrics: [], triggers: [],
     pos_x: spot.x, pos_y: spot.y,
     state: {
@@ -1913,13 +2392,106 @@ function addNode() {
   ensureNodeVisible(nodes.value[nodes.value.length - 1])
 }
 
+function setNodeSize(n: BizNode, width?: number, height?: number) {
+  const w = Math.round(width ?? nodeW(n))
+  const h = Math.round(height ?? nodeH(n))
+  const clampedW = Math.min(NODE_MAX_W, Math.max(NODE_MIN_W, Number.isFinite(w) ? w : NODE_W))
+  const clampedH = Math.min(NODE_MAX_H, Math.max(NODE_MIN_H, Number.isFinite(h) ? h : NODE_H))
+  if (clampedW === nodeW(n) && clampedH === nodeH(n)) return
+  n.width = clampedW
+  n.height = clampedH
+  dirty.value = true
+  scheduleHistoryCommit('node-size')
+  nextTick(() => ensureSelectionVisible())
+}
+
+function resetNodeSize(n: BizNode) {
+  if (nodeW(n) === NODE_W && nodeH(n) === NODE_H) return
+  n.width = NODE_W
+  n.height = NODE_H
+  dirty.value = true
+  scheduleHistoryCommit('node-size')
+  nextTick(() => ensureSelectionVisible())
+}
+
+function annotationSpot(width: number, height: number) {
+  measureCanvas()
+  const reserve = drawerReserveWidth()
+  const cx = ((viewW.value - reserve) / 2 - view.tx) / view.scale - width / 2
+  const cy = (viewH.value / 2 - view.ty) / view.scale - height / 2
+  let x = Math.max(0, Math.round(Math.max(0, cx) / GRID) * GRID)
+  let y = Math.max(0, Math.round(Math.max(0, cy) / GRID) * GRID)
+  const occupied = (px: number, py: number) => annotations.value.some(a =>
+    px < a.x + a.width + 16 && px + width + 16 > a.x &&
+    py < a.y + a.height + 16 && py + height + 16 > a.y)
+  for (let i = 0; i < 24 && occupied(x, y); i++) {
+    x = Math.round((x + 24) / GRID) * GRID
+    y = Math.round((y + 24) / GRID) * GRID
+  }
+  return { x, y }
+}
+
+function addAnnotation(type: BizAnnotationType) {
+  const def = ANNOTATION_DEFAULTS[type]
+  const spot = annotationSpot(def.width, def.height)
+  const a: BizAnnotation = {
+    id: nextAnnotationTempId(),
+    type,
+    x: spot.x,
+    y: spot.y,
+    width: def.width,
+    height: def.height,
+    title: def.title,
+    text: def.text,
+    color: type === 'divider' ? 'gray' : type === 'frame' ? 'purple' : 'blue',
+    font_size: 14,
+    align: 'left',
+  }
+  annotations.value.push(a)
+  selectAnnotation(a)
+  dirty.value = true
+  commitHistory()
+  nextTick(() => ensureSelectionVisible())
+}
+
+function removeAnnotation(a: BizAnnotation) {
+  annotations.value = annotations.value.filter(x => x.id !== a.id)
+  if (selectedAnnotationId.value === a.id) selectedAnnotationId.value = null
+  dirty.value = true
+  commitHistory()
+}
+
+function setAnnotationSize(a: BizAnnotation, width?: number, height?: number) {
+  const min = ANNOTATION_MIN_DIM[a.type]
+  const w = Math.round(width ?? a.width)
+  const h = Math.round(height ?? a.height)
+  a.width = Math.min(ANNOTATION_MAX_W, Math.max(min.width, Number.isFinite(w) ? w : a.width))
+  a.height = Math.min(ANNOTATION_MAX_H, Math.max(min.height, Number.isFinite(h) ? h : a.height))
+  dirty.value = true
+  scheduleHistoryCommit('annotation-size')
+  nextTick(() => ensureSelectionVisible())
+}
+
+function onAnnotationColorChange(a: BizAnnotation, color: BizAnnotationColor) {
+  a.color = color
+  dirty.value = true
+  scheduleHistoryCommit('annotation-style')
+}
+
+function setAnnotationAlign(a: BizAnnotation, align: BizAnnotationAlign) {
+  if (a.align === align) return
+  a.align = align
+  dirty.value = true
+  scheduleHistoryCommit('annotation-style')
+}
+
 function removeNode(n: BizNode) {
   nodes.value = nodes.value.filter(x => x.id !== n.id)
   edges.value = edges.value.filter(e => e.source_id !== n.id && e.target_id !== n.id)
   rootIds.value = rootIds.value.filter(x => x !== n.id)
   selectedNodes.value = selectedNodes.value.filter(id => id !== n.id)
   selectedEdges.value = selectedEdges.value.filter(id => edges.value.some(e => e.id === id))
-  if (!selectedNodes.value.length && !selectedEdges.value.length) clearSelection()
+  if (!selectedNodes.value.length && !selectedEdges.value.length && !selectedAnnotation.value) clearSelection()
   dirty.value = true
   commitHistory()
 }
@@ -1927,7 +2499,7 @@ function removeNode(n: BizNode) {
 function removeEdge(e: BizEdge) {
   edges.value = edges.value.filter(x => x.id !== e.id)
   selectedEdges.value = selectedEdges.value.filter(id => id !== e.id)
-  if (!selectedNodes.value.length && !selectedEdges.value.length) clearSelection()
+  if (!selectedNodes.value.length && !selectedEdges.value.length && !selectedAnnotation.value) clearSelection()
   dirty.value = true
   commitHistory()
 }
@@ -2009,6 +2581,16 @@ const dragging = ref<{
   origins: Array<{ id: number; x: number; y: number }>
   moved: boolean; dirtyBefore: boolean
 } | null>(null)
+const nodeResize = ref<{
+  id: number; pointerId: number; corner: ResizeCorner
+  startX: number; startY: number; origX: number; origY: number; origWidth: number; origHeight: number
+  moved: boolean; dirtyBefore: boolean
+} | null>(null)
+const annotationDrag = ref<{
+  id: number; pointerId: number; mode: 'move' | 'resize'; corner?: ResizeCorner
+  startX: number; startY: number; origX: number; origY: number; origWidth: number; origHeight: number
+  moved: boolean; dirtyBefore: boolean
+} | null>(null)
 
 type LinkMode = 'create' | 'rewire-source' | 'rewire-target'
 interface LinkTarget { nodeId: number; side: Side; valid: boolean; reason?: string }
@@ -2044,7 +2626,7 @@ function removePanListeners() {
 }
 
 function beginPan(ev: PointerEvent, clearOnClick: boolean) {
-  if (panning.value || dragging.value || linking.value) return
+  if (panning.value || dragging.value || nodeResize.value || annotationDrag.value || linking.value) return
   ev.preventDefault()
   measureCanvas()
   panning.value = {
@@ -2127,7 +2709,7 @@ function onNodePointerDown(n: BizNode, ev: PointerEvent) {
     beginPan(ev, false)
     return
   }
-  if (ev.button !== 0 || panning.value || linking.value) return
+  if (ev.button !== 0 || panning.value || linking.value || nodeResize.value || annotationDrag.value) return
   ev.preventDefault()
   if (ev.shiftKey) {
     toggleNodeSelection(n.id)
@@ -2207,6 +2789,215 @@ function cancelDrag() {
   if (d && selectedNodes.value.includes(d.id)) ensureSelectionVisible()
 }
 
+// ─── 节点缩放（角点手柄） ───
+function attachNodeResizeListeners() {
+  window.addEventListener('pointermove', onNodeResizeMove)
+  window.addEventListener('pointerup', onNodeResizeUp)
+  window.addEventListener('pointercancel', onNodeResizeCancel)
+  window.addEventListener('blur', onNodeResizeBlur)
+}
+
+function removeNodeResizeListeners() {
+  window.removeEventListener('pointermove', onNodeResizeMove)
+  window.removeEventListener('pointerup', onNodeResizeUp)
+  window.removeEventListener('pointercancel', onNodeResizeCancel)
+  window.removeEventListener('blur', onNodeResizeBlur)
+}
+
+function onNodeResizeDown(n: BizNode, corner: ResizeCorner, ev: PointerEvent) {
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || panning.value || linking.value || dragging.value || annotationDrag.value || nodeResize.value) return
+  ev.preventDefault()
+  ev.stopPropagation()
+  if (!isNodeSelected(n)) selectSingleNode(n.id)
+  nodeResize.value = {
+    id: n.id, pointerId: ev.pointerId, corner,
+    startX: ev.clientX, startY: ev.clientY,
+    origX: n.pos_x, origY: n.pos_y, origWidth: nodeW(n), origHeight: nodeH(n),
+    moved: false, dirtyBefore: dirty.value,
+  }
+  attachNodeResizeListeners()
+}
+
+function onNodeResizeMove(ev: PointerEvent) {
+  const r = nodeResize.value
+  if (!r || ev.pointerId !== r.pointerId) return
+  const screenDx = ev.clientX - r.startX
+  const screenDy = ev.clientY - r.startY
+  if (Math.abs(screenDx) > 2 || Math.abs(screenDy) > 2) r.moved = true
+  if (!r.moved) return
+  const n = nodes.value.find(x => x.id === r.id)
+  if (!n) return
+  const box = resizeBox(
+    { x: r.origX, y: r.origY, width: r.origWidth, height: r.origHeight },
+    r.corner, screenDx / view.scale, screenDy / view.scale,
+    NODE_MIN_W, NODE_MIN_H, NODE_MAX_W, NODE_MAX_H,
+    snapGrid.value && !ev.altKey, ev.shiftKey,
+  )
+  n.pos_x = box.x
+  n.pos_y = box.y
+  n.width = box.width
+  n.height = box.height
+  if (!dirty.value) dirty.value = true
+}
+
+function onNodeResizeUp(ev: PointerEvent) {
+  const r = nodeResize.value
+  if (!r || ev.pointerId !== r.pointerId) return
+  removeNodeResizeListeners()
+  nodeResize.value = null
+  if (r.moved) commitHistory('node-resize')
+  ensureSelectionVisible()
+}
+
+function onNodeResizeCancel(ev: PointerEvent) {
+  const r = nodeResize.value
+  if (!r || ev.pointerId !== r.pointerId) return
+  cancelNodeResize()
+}
+
+function onNodeResizeBlur() { cancelNodeResize() }
+
+function cancelNodeResize() {
+  const r = nodeResize.value
+  removeNodeResizeListeners()
+  if (r && r.moved) {
+    const n = nodes.value.find(x => x.id === r.id)
+    if (n) {
+      n.pos_x = r.origX
+      n.pos_y = r.origY
+      n.width = r.origWidth
+      n.height = r.origHeight
+    }
+    dirty.value = r.dirtyBefore
+  }
+  nodeResize.value = null
+  if (r && selectedNodes.value.includes(r.id)) ensureSelectionVisible()
+}
+
+// ─── 注释组件拖拽 / 缩放 ───
+function attachAnnotationListeners() {
+  window.addEventListener('pointermove', onAnnotationMove)
+  window.addEventListener('pointerup', onAnnotationUp)
+  window.addEventListener('pointercancel', onAnnotationCancel)
+  window.addEventListener('blur', onAnnotationBlur)
+}
+
+function removeAnnotationListeners() {
+  window.removeEventListener('pointermove', onAnnotationMove)
+  window.removeEventListener('pointerup', onAnnotationUp)
+  window.removeEventListener('pointercancel', onAnnotationCancel)
+  window.removeEventListener('blur', onAnnotationBlur)
+}
+
+function onAnnotationPointerDown(a: BizAnnotation, ev: PointerEvent) {
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || panning.value || linking.value || dragging.value || nodeResize.value || annotationDrag.value) return
+  ev.preventDefault()
+  ev.stopPropagation()
+  selectAnnotation(a)
+  annotationDrag.value = {
+    id: a.id, pointerId: ev.pointerId, mode: 'move',
+    startX: ev.clientX, startY: ev.clientY,
+    origX: a.x, origY: a.y, origWidth: a.width, origHeight: a.height,
+    moved: false, dirtyBefore: dirty.value,
+  }
+  attachAnnotationListeners()
+}
+
+function onAnnotationResizeDown(a: BizAnnotation, corner: ResizeCorner, ev: PointerEvent) {
+  if (ev.button === 1 || (ev.button === 0 && spaceDown.value)) {
+    beginPan(ev, false)
+    return
+  }
+  if (ev.button !== 0 || panning.value || linking.value || dragging.value || nodeResize.value || annotationDrag.value) return
+  ev.preventDefault()
+  ev.stopPropagation()
+  selectAnnotation(a)
+  annotationDrag.value = {
+    id: a.id, pointerId: ev.pointerId, mode: 'resize', corner,
+    startX: ev.clientX, startY: ev.clientY,
+    origX: a.x, origY: a.y, origWidth: a.width, origHeight: a.height,
+    moved: false, dirtyBefore: dirty.value,
+  }
+  attachAnnotationListeners()
+}
+
+function onAnnotationMove(ev: PointerEvent) {
+  const d = annotationDrag.value
+  if (!d || ev.pointerId !== d.pointerId) return
+  const screenDx = ev.clientX - d.startX
+  const screenDy = ev.clientY - d.startY
+  if (Math.abs(screenDx) > 2 || Math.abs(screenDy) > 2) d.moved = true
+  if (!d.moved) return
+  const a = annotations.value.find(x => x.id === d.id)
+  if (!a) return
+  let dx = screenDx / view.scale
+  let dy = screenDy / view.scale
+  if (d.mode === 'move') {
+    if (snapGrid.value && !ev.altKey) {
+      dx = Math.round((d.origX + dx) / GRID) * GRID - d.origX
+      dy = Math.round((d.origY + dy) / GRID) * GRID - d.origY
+    }
+    a.x = Math.max(0, Math.round(d.origX + dx))
+    a.y = Math.max(0, Math.round(d.origY + dy))
+  } else if (d.corner) {
+    const min = ANNOTATION_MIN_DIM[a.type]
+    const box = resizeBox(
+      { x: d.origX, y: d.origY, width: d.origWidth, height: d.origHeight },
+      d.corner, dx, dy, min.width, min.height, ANNOTATION_MAX_W, ANNOTATION_MAX_H,
+      snapGrid.value && !ev.altKey, ev.shiftKey,
+    )
+    a.x = box.x
+    a.y = box.y
+    a.width = box.width
+    a.height = box.height
+  }
+  if (!dirty.value) dirty.value = true
+}
+
+function onAnnotationUp(ev: PointerEvent) {
+  const d = annotationDrag.value
+  if (!d || ev.pointerId !== d.pointerId) return
+  removeAnnotationListeners()
+  annotationDrag.value = null
+  const a = annotations.value.find(x => x.id === d.id)
+  if (d.moved) commitHistory(d.mode === 'move' ? 'annotation-move' : 'annotation-resize')
+  else if (a) selectAnnotation(a)
+  ensureSelectionVisible()
+}
+
+function onAnnotationCancel(ev: PointerEvent) {
+  const d = annotationDrag.value
+  if (!d || ev.pointerId !== d.pointerId) return
+  cancelAnnotationDrag()
+}
+
+function onAnnotationBlur() { cancelAnnotationDrag() }
+
+function cancelAnnotationDrag() {
+  const d = annotationDrag.value
+  removeAnnotationListeners()
+  if (d && d.moved) {
+    const a = annotations.value.find(x => x.id === d.id)
+    if (a) {
+      a.x = d.origX
+      a.y = d.origY
+      a.width = d.origWidth
+      a.height = d.origHeight
+    }
+    dirty.value = d.dirtyBefore
+  }
+  annotationDrag.value = null
+  if (d && selectedAnnotationId.value === d.id) ensureSelectionVisible()
+}
+
 // ─── 框选（Shift + 拖空白） ───
 const marquee = ref<{
   pointerId: number; startX: number; startY: number; x: number; y: number; w: number; h: number; moved: boolean
@@ -2227,7 +3018,7 @@ function removeMarqueeListeners() {
 }
 
 function beginMarquee(ev: PointerEvent) {
-  if (marquee.value || panning.value || dragging.value || linking.value) return
+  if (marquee.value || panning.value || dragging.value || nodeResize.value || annotationDrag.value || linking.value) return
   ev.preventDefault()
   measureCanvas()
   const p = svgPoint(ev)
@@ -2261,11 +3052,12 @@ function onMarqueeUp(ev: PointerEvent) {
   const x2 = m.x + m.w
   const y2 = m.y + m.h
   const hitNodes = nodes.value.filter(n =>
-    n.pos_x < x2 && n.pos_x + NODE_W > m.x && n.pos_y < y2 && n.pos_y + NODE_H > m.y)
+    n.pos_x < x2 && n.pos_x + nodeW(n) > m.x && n.pos_y < y2 && n.pos_y + nodeH(n) > m.y)
   if (!hitNodes.length) { clearSelection(); return }
   const hitIds = new Set(hitNodes.map(n => n.id))
   const hitEdges = edges.value.filter(e => hitIds.has(e.source_id) && hitIds.has(e.target_id))
   chainSelected.value = false
+  selectedAnnotationId.value = null
   selectedNodes.value = hitNodes.map(n => n.id)
   selectedEdges.value = hitEdges.map(e => e.id)
 }
@@ -2298,7 +3090,8 @@ const minimapBounds = computed(() => {
     minX = Math.min(minX, x); minY = Math.min(minY, y)
     maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h)
   }
-  for (const n of nodes.value) add(n.pos_x, n.pos_y, NODE_W, NODE_H)
+  for (const n of nodes.value) add(n.pos_x, n.pos_y, nodeW(n), nodeH(n))
+  for (const a of annotations.value) add(a.x, a.y, a.width, a.height)
   add(-view.tx / view.scale, -view.ty / view.scale, viewW.value / view.scale, viewH.value / view.scale)
   if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 800, maxY: 500, w: 800, h: 500 }
   const pad = 60
@@ -2356,8 +3149,8 @@ function autoLayout() {
     }
   }
   const rows = new Map<number, number>()
-  const colGap = NODE_W + 80
-  const rowGap = NODE_H + 56
+  const colGap = Math.max(NODE_W, ...nodes.value.map(nodeW)) + 80
+  const rowGap = Math.max(NODE_H, ...nodes.value.map(nodeH)) + 56
   const sorted = [...nodes.value].sort((a, b) => a.pos_y - b.pos_y || a.pos_x - b.pos_x || a.id - b.id)
   for (const n of sorted) {
     const l = layer.get(n.id) || 0
@@ -2411,8 +3204,8 @@ function nodeAtPoint(p: { x: number; y: number }, radius: number) {
   let best: BizNode | null = null
   let bestD = radius
   for (const n of nodes.value) {
-    const cx = Math.max(n.pos_x, Math.min(p.x, n.pos_x + NODE_W))
-    const cy = Math.max(n.pos_y, Math.min(p.y, n.pos_y + NODE_H))
+    const cx = Math.max(n.pos_x, Math.min(p.x, n.pos_x + nodeW(n)))
+    const cy = Math.max(n.pos_y, Math.min(p.y, n.pos_y + nodeH(n)))
     const d = Math.hypot(p.x - cx, p.y - cy)
     if (d <= bestD) { bestD = d; best = n }
   }
@@ -2486,7 +3279,7 @@ function startLink(n: BizNode, sd: Side, ev: PointerEvent) {
     beginPan(ev, false)
     return
   }
-  if (ev.button !== 0 || panning.value || dragging.value) return
+  if (ev.button !== 0 || panning.value || dragging.value || nodeResize.value || annotationDrag.value) return
   ev.preventDefault()
   const p = svgPoint(ev)
   const port = portPoint(n, sd)
@@ -2500,7 +3293,7 @@ function startLink(n: BizNode, sd: Side, ev: PointerEvent) {
 }
 
 function startRewire(e: BizEdge, end: 'source' | 'target', ev: PointerEvent) {
-  if (ev.button !== 0 || spaceDown.value || panning.value || dragging.value || linking.value) return
+  if (ev.button !== 0 || spaceDown.value || panning.value || dragging.value || linking.value || nodeResize.value || annotationDrag.value) return
   ev.preventDefault()
   const ep = edgeEndpoints(e)
   if (!ep) return
@@ -2818,6 +3611,21 @@ async function save() {
       }),
       pos_x: n.pos_x,
       pos_y: n.pos_y,
+      width: nodeW(n),
+      height: nodeH(n),
+    })),
+    annotations: annotations.value.map(a => ({
+      id: a.id,
+      type: a.type,
+      x: a.x,
+      y: a.y,
+      width: a.width,
+      height: a.height,
+      title: a.title,
+      text: a.text,
+      color: a.color,
+      font_size: a.font_size,
+      align: a.align,
     })),
     edges: edges.value.map(e => ({
       id: e.id, source_id: e.source_id, target_id: e.target_id, strength: e.strength,
@@ -3003,7 +3811,8 @@ onBeforeUnmount(() => {
 .grid-dot { fill: var(--c-text-muted); opacity: 0.38; }
 .canvas-toolbar {
   position: absolute; top: 10px; right: 10px; z-index: 5;
-  display: flex; align-items: center; gap: 4px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  max-width: calc(100% - 20px);
   padding: 4px 6px;
   background: var(--c-card);
   border: 1px solid var(--c-border);
@@ -3030,6 +3839,7 @@ onBeforeUnmount(() => {
 }
 .canvas-minimap svg { display: block; width: 100%; height: 100%; }
 .minimap-node { opacity: .55; }
+.minimap-annotation { opacity: .35; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .minimap-viewport { fill: var(--c-canvas-viewport-fill); stroke: var(--c-blue); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .canvas-marquee {
   fill: var(--c-canvas-marquee-fill); stroke: var(--c-blue); stroke-width: 1.2;
@@ -3056,6 +3866,26 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; justify-content: center;
   background: var(--c-canvas-bg);
 }
+.biz-annotation { cursor: grab; touch-action: none; }
+.biz-annotation:active { cursor: grabbing; }
+.biz-annotation:focus { outline: none; }
+.biz-annotation.selected .annotation-note-box,
+.biz-annotation.selected .annotation-frame-box { stroke-width: 2.4; }
+.biz-annotation:focus-visible .annotation-note-box,
+.biz-annotation:focus-visible .annotation-frame-box { stroke-width: 2.4; }
+.annotation-frame-box { stroke-width: 1.4; stroke-dasharray: 6 4; }
+.annotation-note-box { stroke-width: 1.2; filter: var(--c-canvas-node-shadow); }
+.annotation-note-accent { pointer-events: none; }
+.annotation-hit-box { fill: transparent; pointer-events: all; }
+.annotation-title { font-weight: 600; pointer-events: none; }
+.annotation-body { fill: var(--c-text-sub); pointer-events: none; }
+.annotation-text-body { fill: var(--c-text); }
+.annotation-divider-line { stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+.annotation-selection-ring { fill: none; stroke: var(--c-blue); stroke-width: 1.6; stroke-dasharray: 4 3; pointer-events: none; }
+.resize-handle { fill: var(--c-card); stroke: var(--c-blue); stroke-width: 1.8; touch-action: none; }
+.resize-handle:hover { fill: var(--c-blue-soft); }
+.node-resize-handles { pointer-events: none; }
+.node-resize-handles .resize-handle { pointer-events: all; }
 .biz-node { cursor: grab; touch-action: none; }
 .biz-node:active { cursor: grabbing; }
 .node-box { fill: var(--c-card); stroke-width: 1.6; filter: var(--c-canvas-node-shadow); transition: stroke-width .12s, filter .12s; }
@@ -3154,6 +3984,16 @@ onBeforeUnmount(() => {
 .multi-summary .drawer-tip { margin: 6px 0 0; line-height: 1.5; }
 .align-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .align-actions .el-button + .el-button { margin-left: 0; }
+.size-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.size-sep { font-size: 12px; color: var(--c-text-muted); }
+.annotation-colors { display: flex; align-items: center; gap: 8px; }
+.annotation-color-btn {
+  width: 20px; height: 20px; padding: 0; border-radius: 50%;
+  border: 2px solid transparent; cursor: pointer;
+  box-shadow: 0 0 0 1px var(--c-border);
+}
+.annotation-color-btn.active { border-color: var(--c-card); box-shadow: 0 0 0 2px var(--c-blue); }
+.annotation-tip { margin-left: 8px; }
 .link-quick { display: flex; align-items: center; gap: 6px; width: 100%; }
 .link-quick + .drawer-tip { margin-left: 0; margin-top: 4px; }
 .edge-rel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

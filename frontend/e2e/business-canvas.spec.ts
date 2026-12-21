@@ -1124,3 +1124,197 @@ test('业务画布 P2：自动布局/网格吸附/小地图/键盘可达性与�
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(page.locator('.edge-flow').first()).toHaveCSS('display', 'none')
 })
+
+test('业务画布：节点角点缩放、抽屉尺寸重置与持久化', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  const node = page.locator('.biz-node').nth(0)
+  const box = node.locator('.node-box')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(box).toHaveAttribute('width', '160')
+  await expect(box).toHaveAttribute('height', '64')
+
+  await node.click()
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
+  await expect(node.locator('.node-resize-handle')).toHaveCount(4)
+
+  // 拖右下角缩放；松手后只生成一步历史，可撤销/重做
+  const handle = node.locator('.node-resize-handle').nth(3)
+  const hb = await handle.boundingBox()
+  expect(hb).toBeTruthy()
+  const hx = hb!.x + hb!.width / 2
+  const hy = hb!.y + hb!.height / 2
+  await page.mouse.move(hx, hy)
+  await page.mouse.down()
+  await page.mouse.move(hx + 80, hy + 48, { steps: 6 })
+  await page.mouse.up()
+  const resizedW = Number(await box.getAttribute('width'))
+  const resizedH = Number(await box.getAttribute('height'))
+  expect(resizedW).toBeGreaterThan(160)
+  expect(resizedH).toBeGreaterThan(64)
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+
+  await page.keyboard.press('Control+z')
+  await expect(box).toHaveAttribute('width', '160')
+  await expect(box).toHaveAttribute('height', '64')
+  await page.keyboard.press('Control+Shift+z')
+  await expect(box).toHaveAttribute('width', String(resizedW))
+  await expect(box).toHaveAttribute('height', String(resizedH))
+
+  // 抽屉精确输入与重置
+  const size = page.locator('.biz-drawer .el-form-item').filter({ hasText: '尺寸' })
+  const inputs = size.locator('input')
+  await inputs.nth(0).fill('320')
+  await inputs.nth(0).press('Tab')
+  await inputs.nth(1).fill('180')
+  await inputs.nth(1).press('Tab')
+  await expect(box).toHaveAttribute('width', '320')
+  await expect(box).toHaveAttribute('height', '180')
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(box).toHaveAttribute('width', '160')
+  await expect(box).toHaveAttribute('height', '64')
+
+  // 保存载荷携带尺寸，刷新后从已保存数据恢复
+  await inputs.nth(0).fill('320')
+  await inputs.nth(0).press('Tab')
+  await inputs.nth(1).fill('180')
+  await inputs.nth(1).press('Tab')
+  await expect(box).toHaveAttribute('width', '320')
+  await expect(box).toHaveAttribute('height', '180')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  const savedNode = (putBodies[0].nodes as any[]).find(n => n.id === 1)
+  expect(savedNode.width).toBe(320)
+  expect(savedNode.height).toBe(180)
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-node').nth(0).locator('.node-box')).toHaveAttribute('width', '320')
+  await expect(page.locator('.biz-node').nth(0).locator('.node-box')).toHaveAttribute('height', '180')
+})
+
+test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const drawer = page.locator('.biz-drawer')
+  const note = page.locator('.biz-annotation.annotation-note')
+  await page.getByRole('button', { name: '+注释', exact: true }).click()
+  await expect(note).toHaveCount(1)
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('注释框设置')
+
+  // 编辑标题/正文/颜色/对齐/字号
+  const titleInput = drawer.locator('.el-form-item').filter({ hasText: '标题' }).locator('input')
+  await titleInput.fill('发布窗口')
+  const textArea = drawer.locator('.el-form-item').filter({ hasText: '文本内容' }).locator('textarea')
+  await textArea.fill('仅工作日变更')
+  await drawer.locator('.annotation-color-btn[title="黄色"]').click()
+  await drawer.locator('.el-radio-button').filter({ hasText: '居中' }).click()
+  const fontInput = drawer.locator('.el-form-item').filter({ hasText: '字号' }).locator('input')
+  await fontInput.fill('18')
+  await fontInput.press('Tab')
+  await expect(note.locator('.annotation-title').first()).toHaveText('发布窗口')
+  await expect(note.locator('.annotation-title').first()).toHaveAttribute('text-anchor', 'middle')
+  await expect(note.locator('.annotation-body').first()).toHaveText('仅工作日变更')
+  await expect(note.locator('.annotation-note-box')).toHaveAttribute('style', /--c-warning/)
+
+  // 编辑后直接点击画布组件，键盘微调与撤销仍可用
+  const beforeNudge = await note.getAttribute('transform')
+  await note.click({ position: { x: 24, y: 20 } })
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => note.getAttribute('transform')).not.toBe(beforeNudge)
+  await page.keyboard.press('Control+z')
+  await expect(note).toHaveAttribute('transform', beforeNudge!)
+
+  // 其余三种装饰组件均可创建，且不影响节点/边数量
+  await page.getByRole('button', { name: '+分组框', exact: true }).click()
+  await expect(page.locator('.biz-annotation.annotation-frame')).toHaveCount(1)
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('分组框设置')
+  await page.getByRole('button', { name: '+文本', exact: true }).click()
+  await expect(page.locator('.biz-annotation.annotation-text')).toHaveCount(1)
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('文本标签设置')
+  await page.getByRole('button', { name: '+分隔线', exact: true }).click()
+  await expect(page.locator('.biz-annotation.annotation-divider')).toHaveCount(1)
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('分隔线设置')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+  await expect(page.locator('.minimap-annotation')).toHaveCount(4)
+
+  // 适应画布后选中注释，拖拽移动并撤销
+  await page.getByRole('button', { name: '适应', exact: true }).click()
+  await note.click({ position: { x: 24, y: 20 } })
+  await expect(drawer.locator('.el-drawer__title')).toHaveText('注释框设置')
+  const beforeDrag = await note.getAttribute('transform')
+  const nb = await note.boundingBox()
+  expect(nb).toBeTruthy()
+  await page.mouse.move(nb!.x + 28, nb!.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(nb!.x + 68, nb!.y + 40, { steps: 5 })
+  await page.mouse.up()
+  const afterDrag = await note.getAttribute('transform')
+  expect(afterDrag).not.toBe(beforeDrag)
+  await page.keyboard.press('Control+z')
+  await expect(note).toHaveAttribute('transform', beforeDrag!)
+
+  // 拖右下角手柄缩放注释
+  const noteBox = note.locator('.annotation-note-box')
+  const beforeW = Number(await noteBox.getAttribute('width'))
+  const beforeH = Number(await noteBox.getAttribute('height'))
+  const handle = page.locator('.annotation-selection-overlay .annotation-resize-handle').nth(3)
+  const hb = await handle.boundingBox()
+  expect(hb).toBeTruthy()
+  await page.mouse.move(hb!.x + hb!.width / 2, hb!.y + hb!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(hb!.x + hb!.width / 2 + 50, hb!.y + hb!.height / 2 + 30, { steps: 5 })
+  await page.mouse.up()
+  expect(Number(await noteBox.getAttribute('width'))).toBeGreaterThan(beforeW)
+  expect(Number(await noteBox.getAttribute('height'))).toBeGreaterThan(beforeH)
+
+  // 复制粘贴、删除与撤销
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  await expect(note).toHaveCount(2)
+  await page.keyboard.press('Delete')
+  await expect(note).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(note).toHaveCount(2)
+  await note.nth(1).click({ position: { x: 20, y: 20 } })
+  await page.keyboard.press('Delete')
+  await expect(note).toHaveCount(1)
+
+  // 保存载荷包含四个装饰组件，节点与边保持不变
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  const body = putBodies[0]
+  const annotations = body.annotations as any[]
+  expect(annotations).toHaveLength(4)
+  expect(annotations.map(a => a.type).sort()).toEqual(['divider', 'frame', 'note', 'text'])
+  const savedNote = annotations.find(a => a.type === 'note')
+  expect(savedNote).toMatchObject({
+    title: '发布窗口', text: '仅工作日变更', color: 'amber', align: 'center', font_size: 18,
+  })
+  expect(savedNote.width).toBeGreaterThan(beforeW)
+  expect(savedNote.height).toBeGreaterThan(beforeH)
+  expect(body.nodes).toHaveLength(2)
+  expect(body.edges).toHaveLength(1)
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+
+  // 刷新后从已保存数据恢复装饰组件
+  await page.reload()
+  await expect(page.locator('.biz-annotation')).toHaveCount(4)
+  await expect(page.locator('.biz-annotation.annotation-note .annotation-title').first()).toHaveText('发布窗口')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(page.locator('.biz-edge-group')).toHaveCount(1)
+})

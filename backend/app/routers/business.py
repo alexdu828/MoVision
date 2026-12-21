@@ -15,7 +15,7 @@ from app.database import get_db
 from app.models.models import BizChain, BizIcon, BizNode, BizEdge
 from app.routers.auth import get_current_user, require_role, get_zabbix_client, TokenPayload
 from app.schemas.schemas import (
-    BizChainCreate, BizChainOut, BizChainSave, BizChainDetail, BizIconOut,
+    BizAnnotation, BizChainCreate, BizChainOut, BizChainSave, BizChainDetail, BizIconOut,
 )
 from app.zabbix.client import ItemService, TriggerService
 from app.services import chain_state as cs
@@ -58,7 +58,9 @@ def _node_out(n: BizNode, state: dict) -> dict:
         "host_group_name": n.host_group_name or "",
         "icon": n.icon or "",
         "metrics": n.metrics or [], "triggers": n.triggers or [],
-        "pos_x": n.pos_x or 0.0, "pos_y": n.pos_y or 0.0, "state": state,
+        "pos_x": n.pos_x or 0.0, "pos_y": n.pos_y or 0.0,
+        "width": float(n.width or 160), "height": float(n.height or 64),
+        "state": state,
     }
 
 
@@ -88,6 +90,26 @@ def _detail_out(db: Session, chain: BizChain, nodes: list[BizNode],
                      "item_links": e.item_links or [],
                      "source_side": e.source_side, "target_side": e.target_side,
                      "style": e.style} for e in edges]
+    out["annotations"] = list(chain.annotations or [])
+    return out
+
+
+def _clean_annotations(raw: list[BizAnnotation]) -> list[dict]:
+    """规范化注释组件：保留已有正整数 id，临时/重复 id 分配新的唯一正整数。"""
+    out: list[dict] = []
+    used = {a.id for a in raw if a.id is not None and a.id > 0}
+    next_id = max(used, default=0) + 1
+    for a in raw:
+        d = a.model_dump()
+        aid = d.get("id")
+        if aid is None or aid <= 0 or sum(1 for x in out if x["id"] == aid):
+            while next_id in used:
+                next_id += 1
+            aid = next_id
+            used.add(aid)
+            next_id += 1
+            d["id"] = aid
+        out.append(d)
     return out
 
 
@@ -353,6 +375,8 @@ async def save_chain(
         chain.critical = data.critical
     if data.sort_order is not None:
         chain.sort_order = data.sort_order
+    if data.annotations is not None:
+        chain.annotations = _clean_annotations(data.annotations)
 
     old_nodes = {n.id: n for n in db.query(BizNode).filter(BizNode.chain_id == chain_id).all()}
     old_edges = {e.id: e for e in db.query(BizEdge).filter(BizEdge.chain_id == chain_id).all()}
@@ -405,6 +429,8 @@ async def save_chain(
             node.triggers = triggers
             node.pos_x = nd.pos_x
             node.pos_y = nd.pos_y
+            node.width = nd.width
+            node.height = nd.height
             id_map[nd.id] = nd.id
         else:
             node = BizNode(chain_id=chain_id, name=nd.name,
@@ -413,7 +439,8 @@ async def save_chain(
                            host_group_id=group_id, host_group_name=group_name,
                            icon=icon,
                            metrics=metrics, triggers=triggers,
-                           pos_x=nd.pos_x, pos_y=nd.pos_y)
+                           pos_x=nd.pos_x, pos_y=nd.pos_y,
+                           width=nd.width, height=nd.height)
             db.add(node)
             db.flush()
             if nd.id is not None:

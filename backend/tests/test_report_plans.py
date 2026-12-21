@@ -199,11 +199,11 @@ def test_list_and_delete(db):
         _call(rp.delete_plan, out["id"], db=db, user=ADMIN, _r=ADMIN)
 
 
-# ─── 迁移链完整性（0001..0034 线性、可 import）──────────
+# ─── 迁移链完整性（0001..0035 线性、可 import）──────────
 # 链头哨兵：新增迁移文件后，必须同步把 head 断言推进到新的最大 revision
-# （另见 test_migration_smoke.py::test_chain_linear_head_0034 与 docs/生产部署手册.md §6）
+# （另见 test_migration_smoke.py::test_chain_linear_head_0035 与 docs/生产部署手册.md §6）
 
-def test_migration_chain_head_0034():
+def test_migration_chain_head_0035():
     import importlib.util
     from pathlib import Path
     vs = sorted(Path(__file__).resolve().parents[1].joinpath("migrations/versions").glob("0*.py"))
@@ -215,7 +215,7 @@ def test_migration_chain_head_0034():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0034" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
+    assert prev == "0035" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033" and chain["0035"] == "0034", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

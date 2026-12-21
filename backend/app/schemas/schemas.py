@@ -659,6 +659,7 @@ class BizNodeIn(BaseModel):
     pos_y: float = 0.0
     width: float = Field(default=160, ge=80, le=600)
     height: float = Field(default=64, ge=48, le=320)
+    style: dict | None = None  # 节点框样式 {fill, stroke}；空=默认
 
     @field_validator("name")
     @classmethod
@@ -693,7 +694,7 @@ class BizEdgeIn(BaseModel):
     item_links: list[dict] = Field(default_factory=list)  # [{source_key,target_key}]；空=节点级关联
     source_side: str | None = Field(default=None, pattern="^(top|right|bottom|left)$")  # 连接点边；空=自动
     target_side: str | None = Field(default=None, pattern="^(top|right|bottom|left)$")
-    style: dict | None = None  # 线条样式 {shape,color,width,dash}；空=默认
+    style: dict | None = None  # 线条样式 {shape,color,rainbow,width,dash}；空=默认
 
 
 class BizChainSave(BaseModel):
@@ -755,6 +756,7 @@ class BizNodeOut(BaseModel):
     pos_y: float = 0.0
     width: float = 160
     height: float = 64
+    style: dict | None = None
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
 
 

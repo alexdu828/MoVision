@@ -474,6 +474,8 @@ class BizNode(Base):
     pos_y = Column(Float, default=0, comment="画布坐标 Y")
     width = Column(Float, nullable=False, default=160, server_default="160", comment="节点宽度")
     height = Column(Float, nullable=False, default=64, server_default="64", comment="节点高度")
+    style = Column(JSON, nullable=True,
+                   comment="节点框样式 {fill, stroke}；空=默认")
 
 
 class BizIcon(Base):

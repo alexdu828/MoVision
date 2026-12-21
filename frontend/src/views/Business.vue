@@ -138,6 +138,17 @@
               markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
               <path d="M0,0 L9,4.5 L0,9 z" :style="{ fill: c }" />
             </marker>
+            <!-- 彩虹边：箭头渐变 + 按边端点坐标生成线性渐变（userSpaceOnUse，兼容水平/垂直/折线/弧线） -->
+            <linearGradient id="biz-arrow-rainbow-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop v-for="(s, si) in RAINBOW_STOPS" :key="si" :offset="s.offset" :style="{ stopColor: s.color }" />
+            </linearGradient>
+            <marker id="biz-arrow-rainbow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="url(#biz-arrow-rainbow-gradient)" />
+            </marker>
+            <linearGradient v-for="g in rainbowEdgeGradients" :key="g.id" :id="g.id"
+              gradientUnits="userSpaceOnUse" :x1="g.x1" :y1="g.y1" :x2="g.x2" :y2="g.y2">
+              <stop v-for="(s, si) in RAINBOW_STOPS" :key="si" :offset="s.offset" :style="{ stopColor: s.color }" />
+            </linearGradient>
           </defs>
           <!-- 空白背景：点空白收起面板，拖空白平移画布；Shift+拖空白框选 -->
           <rect :width="viewW" :height="viewH" class="canvas-bg" :fill="showGrid ? 'url(#biz-grid)' : 'none'" />
@@ -220,11 +231,11 @@
                 <title>{{ edgeTitle(e) }}</title>
                 <path :d="edgePath(e)!.d" fill="none"
                   class="biz-edge"
-                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
+                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e), 'dash-flow': showEdgeDashFlow(e) }"
                   :style="edgeVisual(e)" :marker-end="edgeArrow(e)" />
                 <path v-if="showEdgeFlow(e)" :d="edgePath(e)!.d" fill="none"
                   class="edge-flow"
-                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e) }"
+                  :class="{ weak: e.strength === 'weak', active: isEdgeSelected(e), fault: isFaultPathEdge(e), rainbow: !!e.style?.rainbow }"
                   :style="edgeFlowStyle(e)" />
                 <path :d="edgePath(e)!.d" fill="none" class="edge-hover" />
                 <path :d="edgePath(e)!.d" fill="none"
@@ -248,7 +259,7 @@
               @keydown.enter.prevent.stop="selectSingleNode(n.id)" @keydown.space.prevent.stop="selectSingleNode(n.id)">
               <title>{{ nodeTooltip(n) }}</title>
               <rect :width="nodeW(n)" :height="nodeH(n)" rx="0" class="node-box"
-                :style="{ stroke: isNodeSelected(n) ? 'var(--c-blue)' : sevColor(n.state.final) }" />
+                :style="nodeBoxStyle(n)" />
               <circle :cx="n.icon ? 11 : 16" :cy="nodeDotY(n)" :r="n.icon ? 3.5 : 4.5"
                 class="node-status-dot" :style="{ fill: sevColor(n.state.final) }" />
               <g v-if="n.icon" class="node-icon" :transform="`translate(${NODE_ICON_X}, ${nodeIconY(n)})`">
@@ -410,6 +421,23 @@
           </el-form-item>
           <el-form-item label="名称" required>
             <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
+          </el-form-item>
+          <el-form-item label="节点框色">
+            <div class="node-style">
+              <div class="node-style-row">
+                <span class="edge-style-label">背景</span>
+                <el-color-picker :model-value="selectedNode.style?.fill"
+                  @change="(v: unknown) => setNodeStyle('fill', v)" />
+                <el-button link size="small" :disabled="!selectedNode.style?.fill"
+                  @click="setNodeStyle('fill', null)">恢复背景</el-button>
+                <span class="edge-style-label">边框</span>
+                <el-color-picker :model-value="selectedNode.style?.stroke"
+                  @change="(v: unknown) => setNodeStyle('stroke', v)" />
+                <el-button link size="small" :disabled="!selectedNode.style?.stroke"
+                  @click="setNodeStyle('stroke', null)">恢复边框</el-button>
+              </div>
+              <div class="drawer-tip node-style-tip">背景默认卡片色，边框默认按健康状态着色；选中时边框显示蓝色</div>
+            </div>
           </el-form-item>
           <el-form-item label="尺寸">
             <div class="size-row">
@@ -576,6 +604,9 @@
                   @change="(v: unknown) => setEdgeStyle('shape', v)">
                   <el-radio value="line">直线</el-radio>
                   <el-radio value="curve">自然曲线</el-radio>
+                  <el-radio value="ortho">正交折线</el-radio>
+                  <el-radio value="rounded">圆角折线</el-radio>
+                  <el-radio value="arc">弧线</el-radio>
                 </el-radio-group>
               </div>
               <div class="edge-style-row">
@@ -586,13 +617,21 @@
                   <el-option value="solid" label="实线" />
                   <el-option value="dashed" label="虚线" />
                   <el-option value="dotted" label="点线" />
+                  <el-option value="dashdot" label="点划线" />
                 </el-select>
               </div>
               <div class="edge-style-row">
                 <span class="edge-style-label">颜色</span>
                 <el-color-picker :model-value="selectedEdge.style?.color"
+                  :disabled="!!selectedEdge.style?.rainbow"
                   @change="(v: unknown) => setEdgeStyle('color', v)" />
-                <span class="drawer-tip">空 = 按强度/选中态</span>
+                <span class="drawer-tip">空 = 按强度/选中态；彩虹开启时忽略</span>
+              </div>
+              <div class="edge-style-row">
+                <span class="edge-style-label">彩虹</span>
+                <el-switch :model-value="!!selectedEdge.style?.rainbow"
+                  @change="(v: unknown) => setEdgeStyle('rainbow', v)" />
+                <span class="drawer-tip">彩虹渐变；选中/故障路径仍优先语义色</span>
               </div>
               <div class="edge-style-row">
                 <span class="edge-style-label">粗细</span>
@@ -744,7 +783,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { bizAPI, hostAPI } from '@/api'
 import type {
-  BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizEdge, BizEdgeStyle, BizEdgeSide,
+  BizChainListItem, BizChainDetail, BizChainStatus, BizNode, BizNodeStyle, BizEdge, BizEdgeStyle, BizEdgeSide,
   BizSeverity, BizChainSavePayload, BizHostItem, BizHostTrigger, BizNodeMetric, BizNodeTrigger,
   BizIcon, BizNodeTargetType, Host, HostGroup,
   BizAnnotation, BizAnnotationType, BizAnnotationColor, BizAnnotationAlign,
@@ -1152,6 +1191,7 @@ function cloneNode(n: BizNode): BizNode {
     icon: n.icon || '',
     width: n.width || NODE_W,
     height: n.height || NODE_H,
+    style: n.style ? { ...n.style } : (n.style ?? null),
     metrics: (n.metrics || []).map(m => ({ ...m })),
     triggers: (n.triggers || []).map(t => ({
       ...t,
@@ -1725,6 +1765,15 @@ const drawerTitle = computed(() => {
   return '链设置'
 })
 function isNodeSelected(n: BizNode) { return selectedNodes.value.includes(n.id) }
+
+/** 节点框视觉：选中蓝优先；自定义边框 > 健康状态色；背景自定义 > 卡片默认 */
+function nodeBoxStyle(n: BizNode): Record<string, string> {
+  const st = n.style || {}
+  return {
+    fill: st.fill || 'var(--c-card)',
+    stroke: isNodeSelected(n) ? 'var(--c-blue)' : (st.stroke || sevColor(n.state.final)),
+  }
+}
 function isNodeSingleSelected(n: BizNode) { return selectedNodes.value.length === 1 && selectedNodes.value[0] === n.id && !selectedAnnotation.value }
 function isEdgeSelected(e: BizEdge) { return selectedEdges.value.includes(e.id) }
 function isAnnotationSelected(a: BizAnnotation) { return selectedAnnotationId.value === a.id }
@@ -2378,7 +2427,7 @@ function addNode() {
     id, chain_id: chainId.value!, name: `节点 ${idx + 1}`,
     target_type: 'host', host_id: null, host_name: '',
     host_group_id: null, host_group_name: '', icon: '',
-    width: NODE_W, height: NODE_H,
+    width: NODE_W, height: NODE_H, style: null,
     metrics: [], triggers: [],
     pos_x: spot.x, pos_y: spot.y,
     state: {
@@ -2504,16 +2553,30 @@ function removeEdge(e: BizEdge) {
   commitHistory()
 }
 
-/** 写入边线条样式：null/undefined/空串/'default' = 删除该项（回退语义默认） */
+/** 写入边线条样式：null/undefined/空串/'default'/false = 删除该项；rainbow 与 color 互斥 */
 function setEdgeStyle(key: keyof BizEdgeStyle, val: unknown) {
   const e = selectedEdge.value
   if (!e) return
   const st: Record<string, unknown> = { ...(e.style || {}) }
-  if (val == null || val === '' || val === 'default') delete st[key]
+  if (val == null || val === '' || val === 'default' || val === false) delete st[key]
   else st[key] = val
+  if (key === 'rainbow' && val) delete st.color
+  if (key === 'color' && val) delete st.rainbow
   e.style = Object.keys(st).length ? (st as BizEdgeStyle) : null
   dirty.value = true
   scheduleHistoryCommit('edge-style')
+}
+
+/** 写入节点框样式：null/空串 = 删除该项回退默认 */
+function setNodeStyle(key: keyof BizNodeStyle, val: unknown) {
+  const n = selectedNode.value
+  if (!n) return
+  const st: Record<string, string> = { ...(n.style || {}) }
+  if (val == null || val === '') delete st[key]
+  else st[key] = String(val)
+  n.style = Object.keys(st).length ? (st as BizNodeStyle) : null
+  dirty.value = true
+  scheduleHistoryCommit('node-style')
 }
 
 /** Kahn 拓扑环检测（与后端 detect_cycle 同口径）：返回是否有环 */
@@ -3392,18 +3455,174 @@ function edgeEndpoints(e: BizEdge) {
 const selectedEdgeEndpoints = computed(() =>
   selectedEdge.value ? edgeEndpoints(selectedEdge.value) : null)
 
-/** 渲染路径：直线 M..L..，或自然曲线 = 控制点沿两侧外法线外伸的三次贝塞尔 */
+/** 自然曲线：切线交汇点作圆滑转角；平行端口按距离/间距收敛手柄，近距节点不过冲打结 */
+function edgeCurvePath(ep: EdgeGeometry) {
+  const dx = ep.x2 - ep.x1
+  const dy = ep.y2 - ep.y1
+  const dist = Math.hypot(dx, dy) || 1
+  const base = Math.min(120, dist * 0.35)
+  let h1 = base
+  let h2 = base
+  const det = ep.nx1 * (-ep.ny2) - ep.ny1 * (-ep.nx2)
+  if (Math.abs(det) > 1e-6) {
+    const t = (dx * (-ep.ny2) - dy * (-ep.nx2)) / det
+    const s = (ep.nx1 * dy - ep.ny1 * dx) / det
+    if (t > 0 && s > 0) {
+      h1 = Math.min(120, t * 2 / 3)
+      h2 = Math.min(120, s * 2 / 3)
+    }
+  } else if (ep.nx1 * ep.nx2 + ep.ny1 * ep.ny2 < -0.5) {
+    const sep1 = dx * ep.nx1 + dy * ep.ny1
+    const sep2 = -dx * ep.nx2 - dy * ep.ny2
+    h1 = Math.max(0, Math.min(base, sep1 * 0.5))
+    h2 = Math.max(0, Math.min(base, sep2 * 0.5))
+  }
+  const c1 = { x: ep.x1 + ep.nx1 * h1, y: ep.y1 + ep.ny1 * h1 }
+  const c2 = { x: ep.x2 + ep.nx2 * h2, y: ep.y2 + ep.ny2 * h2 }
+  return `M ${edgePathPoint({ x: ep.x1, y: ep.y1 })} C ${edgePathPoint(c1)}, ${edgePathPoint(c2)}, ${edgePathPoint({ x: ep.x2, y: ep.y2 })}`
+}
+
+/** 边端点坐标与端口外法线（与 edgeEndpoints 返回值一致） */
+type EdgeGeometry = {
+  sx: number; sy: number; tx: number; ty: number
+  x1: number; y1: number; x2: number; y2: number
+  nx1: number; ny1: number; nx2: number; ny2: number
+}
+type EdgePathPoint = { x: number; y: number }
+
+function edgePathPoint(p: EdgePathPoint) {
+  return `${Math.round(p.x * 100) / 100} ${Math.round(p.y * 100) / 100}`
+}
+
+function dedupePathPoints(points: EdgePathPoint[]) {
+  const out: EdgePathPoint[] = []
+  for (const p of points) {
+    const last = out[out.length - 1]
+    if (!last || Math.abs(last.x - p.x) > 0.01 || Math.abs(last.y - p.y) > 0.01) out.push(p)
+  }
+  return out
+}
+
+/** 合并正交折线中同向共线的中间点；反向折返必须保留，避免路径穿回端口 */
+function simplifyOrthoPoints(points: EdgePathPoint[]) {
+  const out: EdgePathPoint[] = []
+  for (const p of dedupePathPoints(points)) {
+    while (out.length >= 2) {
+      const a = out[out.length - 2]
+      const b = out[out.length - 1]
+      const cross = (b.x - a.x) * (p.y - b.y) - (b.y - a.y) * (p.x - b.x)
+      const dot = (b.x - a.x) * (p.x - b.x) + (b.y - a.y) * (p.y - b.y)
+      if (Math.abs(cross) < 0.01 && dot >= 0) out.pop()
+      else break
+    }
+    out.push(p)
+  }
+  return out
+}
+
+/** 正交路由：先沿源端口外法线出线，最后沿目标端口外法线反向入线 */
+function edgeOrthoPoints(ep: EdgeGeometry) {
+  const start: EdgePathPoint = { x: ep.x1, y: ep.y1 }
+  const end: EdgePathPoint = { x: ep.x2, y: ep.y2 }
+  const dist = Math.hypot(ep.x2 - ep.x1, ep.y2 - ep.y1)
+  const stub = Math.min(24, Math.max(10, dist * 0.25))
+  const sStub: EdgePathPoint = { x: ep.x1 + ep.nx1 * stub, y: ep.y1 + ep.ny1 * stub }
+  const tStub: EdgePathPoint = { x: ep.x2 + ep.nx2 * stub, y: ep.y2 + ep.ny2 * stub }
+  const n1Horizontal = Math.abs(ep.nx1) > 0.5
+  const n2Horizontal = Math.abs(ep.nx2) > 0.5
+  let middle: EdgePathPoint[]
+  if (n1Horizontal && n2Horizontal) {
+    if (Math.abs(sStub.y - tStub.y) < 0.01) {
+      middle = [sStub, tStub]
+    } else {
+      const midY = (sStub.y + tStub.y) / 2
+      middle = [sStub, { x: sStub.x, y: midY }, { x: tStub.x, y: midY }, tStub]
+    }
+  } else if (!n1Horizontal && !n2Horizontal) {
+    if (Math.abs(sStub.x - tStub.x) < 0.01) {
+      middle = [sStub, tStub]
+    } else {
+      const midX = (sStub.x + tStub.x) / 2
+      middle = [sStub, { x: midX, y: sStub.y }, { x: midX, y: tStub.y }, tStub]
+    }
+  } else if (n1Horizontal) {
+    middle = [sStub, { x: tStub.x, y: sStub.y }, tStub]
+  } else {
+    middle = [sStub, { x: sStub.x, y: tStub.y }, tStub]
+  }
+  return simplifyOrthoPoints([start, ...middle, end])
+}
+
+function edgeOrthoPath(points: EdgePathPoint[]) {
+  return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${edgePathPoint(p)}`).join(' ')
+}
+
+/** 圆角正交折线：在直角拐点用二次贝塞尔小圆角过渡 */
+function edgeRoundedPath(points: EdgePathPoint[]) {
+  if (points.length < 3) return edgeOrthoPath(points)
+  const parts: string[] = [`M ${edgePathPoint(points[0])}`]
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1]
+    const cur = points[i]
+    const next = points[i + 1]
+    const dPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y)
+    const dNext = Math.hypot(next.x - cur.x, next.y - cur.y)
+    const radius = Math.min(12, dPrev / 2, dNext / 2)
+    if (radius < 0.5) {
+      parts.push(`L ${edgePathPoint(cur)}`)
+      continue
+    }
+    const before = {
+      x: cur.x + (prev.x - cur.x) * radius / dPrev,
+      y: cur.y + (prev.y - cur.y) * radius / dPrev,
+    }
+    const after = {
+      x: cur.x + (next.x - cur.x) * radius / dNext,
+      y: cur.y + (next.y - cur.y) * radius / dNext,
+    }
+    parts.push(`L ${edgePathPoint(before)}`, `Q ${edgePathPoint(cur)} ${edgePathPoint(after)}`)
+  }
+  parts.push(`L ${edgePathPoint(points[points.length - 1])}`)
+  return parts.join(' ')
+}
+
+/** 弧线：优先取两侧端口外法线射线交汇点作二次控制点；平行/交点不可用时按弦法向鼓起 */
+function edgeArcPath(ep: EdgeGeometry) {
+  const dx = ep.x2 - ep.x1
+  const dy = ep.y2 - ep.y1
+  const dist = Math.hypot(dx, dy) || 1
+  const det = ep.nx1 * (-ep.ny2) - ep.ny1 * (-ep.nx2)
+  let ctrl: EdgePathPoint | null = null
+  if (Math.abs(det) > 1e-6) {
+    const t = (dx * (-ep.ny2) - dy * (-ep.nx2)) / det
+    const s = (ep.nx1 * dy - ep.ny1 * dx) / det
+    if (t > 0 && s > 0 && t <= 180 && s <= 180) {
+      ctrl = { x: ep.x1 + ep.nx1 * t, y: ep.y1 + ep.ny1 * t }
+    }
+  }
+  if (!ctrl) {
+    const bend = Math.min(90, Math.max(20, dist * 0.28))
+    const px = -dy / dist
+    const py = dx / dist
+    const cross = ep.nx1 * ep.ny2 - ep.ny1 * ep.nx2
+    const sign = cross < 0 ? -1 : 1
+    ctrl = { x: (ep.x1 + ep.x2) / 2 + px * bend * sign, y: (ep.y1 + ep.y2) / 2 + py * bend * sign }
+  }
+  return `M ${edgePathPoint({ x: ep.x1, y: ep.y1 })} Q ${edgePathPoint(ctrl)} ${edgePathPoint({ x: ep.x2, y: ep.y2 })}`
+}
+
+/** 渲染路径：直线/自然曲线/正交折线/圆角折线/弧线，全部由同一 d 驱动底边、流动层与命中区 */
 function edgePath(e: BizEdge) {
   const ep = edgeEndpoints(e)
   if (!ep) return null
-  if (e.style?.shape !== 'curve') return { d: `M ${ep.x1} ${ep.y1} L ${ep.x2} ${ep.y2}` }
-  const dist = Math.hypot(ep.x2 - ep.x1, ep.y2 - ep.y1)
-  const k = Math.min(140, Math.max(36, dist / 2))
-  const c1x = ep.x1 + ep.nx1 * k
-  const c1y = ep.y1 + ep.ny1 * k
-  const c2x = ep.x2 + ep.nx2 * k
-  const c2y = ep.y2 + ep.ny2 * k
-  return { d: `M ${ep.x1} ${ep.y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ep.x2} ${ep.y2}` }
+  const shape = e.style?.shape
+  if (shape === 'ortho' || shape === 'rounded') {
+    const points = edgeOrthoPoints(ep)
+    return { d: shape === 'rounded' ? edgeRoundedPath(points) : edgeOrthoPath(points) }
+  }
+  if (shape === 'arc') return { d: edgeArcPath(ep) }
+  if (shape === 'curve') return { d: edgeCurvePath(ep) }
+  return { d: `M ${ep.x1} ${ep.y1} L ${ep.x2} ${ep.y2}` }
 }
 
 /** 故障传播路径：chainStatus.blame_path = [短板根节点, ..., 根因节点]，连续节点对对应 source -> target 边 */
@@ -3429,7 +3648,45 @@ function edgeTitle(e: BizEdge) {
   return `${nodeName(e.source_id)} → 依赖 → ${nodeName(e.target_id)} · ${strength}${fault}`
 }
 
-/** 边内联视觉优先级：选中态 > 故障传播路径 > 自定义样式 > 语义默认 */
+const RAINBOW_STOPS = [
+  { offset: '0%', color: 'var(--c-blue)' },
+  { offset: '25%', color: 'var(--c-purple)' },
+  { offset: '50%', color: 'var(--c-danger)' },
+  { offset: '75%', color: 'var(--c-warning)' },
+  { offset: '100%', color: 'var(--c-ok)' },
+]
+
+function edgeRainbowGradientId(e: BizEdge) {
+  return `biz-edge-rainbow-${e.id < 0 ? `tmp-${Math.abs(e.id)}` : `id-${e.id}`}`
+}
+
+/** 彩虹边渐变：按端点世界坐标线性铺色，水平/垂直边都不退化 */
+const rainbowEdgeGradients = computed(() =>
+  edges.value
+    .filter(e => e.style?.rainbow)
+    .map(e => {
+      const ep = edgeEndpoints(e)
+      if (!ep) return null
+      let x2 = ep.x2
+      let y2 = ep.y2
+      if (Math.hypot(x2 - ep.x1, y2 - ep.y1) < 0.01) x2 = ep.x1 + 1
+      return { id: edgeRainbowGradientId(e), x1: ep.x1, y1: ep.y1, x2, y2 }
+    })
+    .filter((g): g is { id: string; x1: number; y1: number; x2: number; y2: number } => g !== null)
+)
+
+/** 实际虚线模式：选中/故障路径强制实线覆盖 */
+function edgeDashPattern(e: BizEdge) {
+  if (isEdgeSelected(e) || isFaultPathEdge(e)) return null
+  const dash = e.style?.dash
+  if (dash === 'solid') return null
+  if (dash === 'dashed') return '6 4'
+  if (dash === 'dotted') return '0.1 5'
+  if (dash === 'dashdot') return '10 4 2 4'
+  return e.strength === 'weak' ? '5 4' : null
+}
+
+/** 边内联视觉优先级：选中态 > 故障传播路径 > 彩虹/自定义样式 > 语义默认 */
 function edgeVisual(e: BizEdge): Record<string, string> {
   const st = e.style || {}
   const sel = isEdgeSelected(e)
@@ -3437,28 +3694,26 @@ function edgeVisual(e: BizEdge): Record<string, string> {
   const weak = e.strength === 'weak'
   let stroke: string
   let width: number
-  let dash: string | null
   if (sel) {
     stroke = 'var(--c-blue)'
     width = 2.4
-    dash = null
   } else if (fault) {
     stroke = 'var(--c-danger)'
     width = 2.4
-    dash = null
   } else {
-    stroke = st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)')
+    stroke = st.rainbow ? `url(#${edgeRainbowGradientId(e)})` : (st.color || (weak ? 'var(--c-text-muted)' : 'var(--c-text-sub)'))
     width = st.width ?? 1.6
-    if (st.dash === 'solid') dash = null
-    else if (st.dash === 'dashed') dash = '6 4'
-    else if (st.dash === 'dotted') dash = '0.1 5'
-    else dash = weak ? '5 4' : null
   }
+  const dash = edgeDashPattern(e)
   const out: Record<string, string> = {
     stroke,
     strokeWidth: String(width),
     // 内联显式写 none：覆盖 .weak class 的 dasharray，保证「实线」与高优先级路径生效
     strokeDasharray: dash ?? 'none',
+  }
+  if (dash) {
+    const period = dash.split(' ').reduce((sum, part) => sum + Number(part), 0)
+    out['--edge-dash-period'] = String(period)
   }
   if (st.dash === 'dotted' && !sel && !fault) out.strokeLinecap = 'round'
   return out
@@ -3466,27 +3721,43 @@ function edgeVisual(e: BizEdge): Record<string, string> {
 
 const edgeAnimationEnabled = computed(() => edges.value.length <= EDGE_ANIMATION_LIMIT)
 
-/** 仅传播路径/选中边出现流动光点；边数过多时关闭动画避免性能误导 */
-function showEdgeFlow(e: BizEdge) {
-  return edgeAnimationEnabled.value && (isEdgeSelected(e) || isFaultPathEdge(e))
+/** 所有边默认流动，超过 200 条边关闭动画；减少动态偏好由 CSS 隐藏/停用 */
+function showEdgeFlow(_e: BizEdge) {
+  return edgeAnimationEnabled.value
 }
 
-/** 边流动动效：故障路径红、选中蓝；保留弱依赖更慢语义 */
+/** 虚线/点线/点划线底边同步行进；选中/故障实线不参与 */
+function showEdgeDashFlow(e: BizEdge) {
+  return edgeAnimationEnabled.value && !!edgeDashPattern(e)
+}
+
+/** 边流动动效：选中蓝、故障红、彩虹白、自定义色跟随；保留弱依赖更慢语义 */
 function edgeFlowStyle(e: BizEdge): Record<string, string> {
-  const fault = isFaultPathEdge(e) && !isEdgeSelected(e)
-  return {
-    stroke: fault ? 'var(--c-danger)' : 'var(--c-blue)',
-    animationDuration: fault ? '1.1s' : (e.strength === 'weak' ? '2.2s' : '1.4s'),
+  const sel = isEdgeSelected(e)
+  const fault = isFaultPathEdge(e) && !sel
+  const weak = e.strength === 'weak'
+  const st = e.style || {}
+  let stroke = 'var(--c-blue)'
+  if (fault) stroke = 'var(--c-danger)'
+  else if (!sel) {
+    if (st.rainbow) stroke = 'rgba(255,255,255,0.9)'
+    else if (st.color) stroke = st.color
   }
+  const duration = sel ? '1.4s' : fault ? '1.1s' : weak ? '2.6s' : '1.8s'
+  return { stroke, animationDuration: duration }
 }
 
-/** 自定义色箭头 marker：去重索引，与 defs 中 biz-arrow-c{i} 对应 */
+/** 自定义色箭头 marker：去重索引，与 defs 中 biz-arrow-c{i} 对应；彩虹边不占用自定义色 */
 const customArrowColors = computed(() =>
-  [...new Set(edges.value.map(e => e.style?.color).filter((c): c is string => !!c))])
+  [...new Set(edges.value
+    .filter(e => !e.style?.rainbow)
+    .map(e => e.style?.color)
+    .filter((c): c is string => !!c))])
 
 function edgeArrow(e: BizEdge) {
   if (isEdgeSelected(e)) return 'url(#biz-arrow-active)'
   if (isFaultPathEdge(e)) return 'url(#biz-arrow-fault)'
+  if (e.style?.rainbow) return 'url(#biz-arrow-rainbow)'
   const c = e.style?.color
   if (c) {
     const i = customArrowColors.value.indexOf(c)
@@ -3613,6 +3884,7 @@ async function save() {
       pos_y: n.pos_y,
       width: nodeW(n),
       height: nodeH(n),
+      style: n.style ?? null,
     })),
     annotations: annotations.value.map(a => ({
       id: a.id,
@@ -3894,7 +4166,7 @@ onBeforeUnmount(() => {
 .biz-node:hover .link-handle { fill: var(--c-blue-mid); }
 .biz-node.selected .node-box { stroke-width: 2.4; }
 .biz-node:focus { outline: none; }
-.biz-node:focus-visible .node-box { stroke: var(--c-blue); stroke-width: 2.8; filter: var(--c-canvas-node-focus-shadow); }
+.biz-node:focus-visible .node-box { stroke: var(--c-blue) !important; stroke-width: 2.8; filter: var(--c-canvas-node-focus-shadow); }
 .biz-edge-group:focus { outline: none; }
 .biz-edge-group:focus-visible .edge-hover { opacity: 0.35; }
 .biz-edge-group:focus-visible .biz-edge { stroke-width: 2.4; }
@@ -3922,6 +4194,8 @@ onBeforeUnmount(() => {
 .biz-edge.active.fault { stroke: var(--c-blue); }
 .biz-edge.linking { stroke: var(--c-blue); stroke-dasharray: 4 3; pointer-events: none; }
 .biz-edge.linking.invalid { stroke: var(--c-danger); }
+.biz-edge.dash-flow { animation: edge-dash-flow 1.2s linear infinite; }
+.biz-edge.weak.dash-flow { animation-duration: 1.8s; }
 .edge-hover {
   fill: none; stroke: var(--c-blue); stroke-width: 6;
   opacity: 0; pointer-events: none; transition: opacity .12s;
@@ -3929,23 +4203,30 @@ onBeforeUnmount(() => {
 .biz-edge-group:hover .edge-hover { opacity: 0.14; }
 .edge-hit { cursor: pointer; }
 .edge-flow {
-  stroke-width: 3.2;
+  stroke-width: 2.2;
   stroke-linecap: round;
-  stroke-dasharray: 0.1 14;
-  opacity: 0.9;
+  stroke-dasharray: 2 12;
+  opacity: 0.42;
   pointer-events: none;
-  animation: edge-flow 1.4s linear infinite;
+  animation: edge-flow 1.8s linear infinite;
 }
-.edge-flow.weak { stroke-width: 2.6; opacity: 0.6; }
-.edge-flow.active { stroke-width: 3.8; opacity: 1; }
-.edge-flow.fault { stroke-width: 3.8; opacity: 1; }
+.edge-flow.weak { stroke-width: 1.9; opacity: 0.26; }
+.edge-flow.rainbow { stroke-width: 2.4; opacity: 0.7; }
+.edge-flow.rainbow.weak { opacity: 0.45; }
+.edge-flow.active { stroke-width: 3.8; opacity: 1; stroke-dasharray: 3 11; }
+.edge-flow.fault { stroke-width: 3.8; opacity: 1; stroke-dasharray: 3 11; }
 .edge-flow.active.fault { stroke: var(--c-blue); }
 @keyframes edge-flow {
-  from { stroke-dashoffset: 14.1; }
+  from { stroke-dashoffset: 14; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes edge-dash-flow {
+  from { stroke-dashoffset: var(--edge-dash-period, 14); }
   to { stroke-dashoffset: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .edge-flow { animation: none; display: none; }
+  .biz-edge.dash-flow { animation: none; }
   .node-box, .edge-hover { transition: none; }
 }
 .arrow-head { fill: var(--c-text-sub); }
@@ -4008,6 +4289,9 @@ onBeforeUnmount(() => {
 .edge-style { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .edge-style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .edge-style-label { width: 30px; flex: none; font-size: 12px; color: var(--c-text-sub); }
+.node-style { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.node-style-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.node-style-tip { margin-left: 0; line-height: 1.5; }
 /* Dify 式：无遮罩侧弹（:modal=false），画布保留可见可交互：
    Element Plus 的根容器固定铺满全屏，这里透传画布区域事件，仅抽屉面板本身可交互 */
 :global(.el-modal-drawer:has(> .biz-drawer)) { pointer-events: none; }

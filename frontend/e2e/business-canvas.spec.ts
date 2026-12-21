@@ -435,9 +435,9 @@ test('业务画布 P1：长文本截断与原生提示、故障传播路径高�
   await expect(page.locator('.biz-edge.fault[marker-end="url(#biz-arrow-fault)"]')).toHaveCount(2)
   await expect(page.locator('.biz-edge-group.fault > title')).toHaveCount(2)
   await expect(page.locator('.biz-edge-group.fault > title').first()).toContainText('故障传播路径')
-  await expect(page.locator('.edge-flow')).toHaveCount(2)
+  await expect(page.locator('.edge-flow')).toHaveCount(3)
   await expect(page.locator('.edge-flow.fault')).toHaveCount(2)
-  await expect(page.locator('.biz-edge-group:not(.fault) .edge-flow')).toHaveCount(0)
+  await expect(page.locator('.biz-edge-group:not(.fault) .edge-flow')).toHaveCount(1)
   await expect(page.locator('.canvas-legend')).toContainText('故障传播路径')
   await expect(page.locator('.canvas-legend')).toContainText('根节点')
   await expect(page.locator('.page-head-actions')).toContainText('短板：数据库节点')
@@ -458,7 +458,7 @@ test('业务画布 P1：长文本截断与原生提示、故障传播路径高�
   await expect(page.locator('.edge-flow.active.fault')).toHaveCount(1)
   await page.keyboard.press('Escape')
   await expect(page.locator('.biz-node.selected, .biz-edge.active')).toHaveCount(0)
-  await expect(page.locator('.edge-flow')).toHaveCount(2)
+  await expect(page.locator('.edge-flow')).toHaveCount(3)
 })
 
 test('业务画布 P1：hover 反馈、拖拽即选抽屉避让、键盘微调与删除', async ({ page }) => {
@@ -1197,6 +1197,210 @@ test('业务画布：节点角点缩放、抽屉尺寸重置与持久化', async
   await expect(page.locator('.biz-node')).toHaveCount(2)
   await expect(page.locator('.biz-node').nth(0).locator('.node-box')).toHaveAttribute('width', '320')
   await expect(page.locator('.biz-node').nth(0).locator('.node-box')).toHaveAttribute('height', '180')
+})
+
+test('业务画布：节点框背景/边框色设置、重置、选中优先级与保存恢复', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  await mockCustomApi(page, SAVE_DETAIL)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+
+  const node = page.locator('.biz-node').nth(0)
+  const box = node.locator('.node-box')
+  const css = (prop: 'fill' | 'stroke') => box.evaluate((el, p) => getComputedStyle(el)[p], prop)
+  const defaultFill = await css('fill')
+  const defaultStroke = await css('stroke')
+  await node.click()
+  await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('节点配置')
+  const selectedStroke = await css('stroke')
+  expect(selectedStroke).not.toBe(defaultStroke)
+
+  const setColor = async (index: number, hex: string) => {
+    const picker = page.locator('.biz-drawer .node-style-row .el-color-picker').nth(index)
+    await picker.locator('.el-color-picker__trigger').click()
+    const panel = page.locator('.el-color-picker__panel:visible')
+    await panel.locator('.el-color-picker-panel__footer input').fill(hex)
+    await panel.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(panel).toBeHidden()
+  }
+  const closeDrawer = async () => {
+    await page.locator('.biz-drawer .el-drawer__close-btn').click()
+    await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
+  }
+  await setColor(0, '#fef3c7')
+  await setColor(1, '#16a34a')
+  await expect.poll(() => css('fill')).toBe('rgb(254, 243, 199)')
+  // 选中态蓝色边框优先于自定义边框色
+  await expect.poll(() => css('stroke')).toBe(selectedStroke)
+
+  await closeDrawer()
+  await expect.poll(() => css('fill')).toBe('rgb(254, 243, 199)')
+  await expect.poll(() => css('stroke')).toBe('rgb(22, 163, 74)')
+
+  // 分别恢复默认背景/边框
+  await node.click()
+  await page.getByRole('button', { name: '恢复背景', exact: true }).click()
+  await page.getByRole('button', { name: '恢复边框', exact: true }).click()
+  await closeDrawer()
+  await expect.poll(() => css('fill')).toBe(defaultFill)
+  await expect.poll(() => css('stroke')).toBe(defaultStroke)
+
+  // 保存并刷新恢复
+  await node.click()
+  await setColor(0, '#fef3c7')
+  await setColor(1, '#16a34a')
+  await closeDrawer()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  const savedNode = (putBodies[0].nodes as any[]).find(n => n.id === 1)
+  expect(savedNode.style).toEqual({ fill: '#fef3c7', stroke: '#16a34a' })
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+
+  await page.reload()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect.poll(() => css('fill')).toBe('rgb(254, 243, 199)')
+  await expect.poll(() => css('stroke')).toBe('rgb(22, 163, 74)')
+})
+
+test('业务画布：近距离节点自然曲线平滑无过冲', async ({ page }) => {
+  const detail = {
+    ...SAVE_DETAIL,
+    nodes: SAVE_DETAIL.nodes.map((n, i) => ({ ...n, pos_x: i === 0 ? 120 : 300, pos_y: i === 0 ? 140 : 156 })),
+    edges: SAVE_DETAIL.edges.map(e => ({ ...e, style: { shape: 'curve' } })),
+  }
+  await mockCustomApi(page, detail)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  const base = page.locator('.biz-edge')
+  await expect(base).toHaveCount(1)
+  const d = await base.getAttribute('d')
+  expect(d).toBeTruthy()
+  const nums = d!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+  expect(nums).toHaveLength(8)
+  const [x1, y1, c1x, c1y, c2x, c2y, x2, y2] = nums
+  expect(x1).toBeLessThan(x2)
+  expect(c1x).toBeGreaterThanOrEqual(x1 - 0.01)
+  expect(c1x).toBeLessThanOrEqual(x2 + 0.01)
+  expect(c2x).toBeGreaterThanOrEqual(x1 - 0.01)
+  expect(c2x).toBeLessThanOrEqual(x2 + 0.01)
+  expect(c1x).toBeLessThanOrEqual(c2x + 0.01)
+  expect(c1y).toBeCloseTo(y1, 1)
+  expect(c2y).toBeCloseTo(y2, 1)
+})
+
+test('业务画布：边线型/点划线/彩虹样式保存恢复与流动动画', async ({ page }) => {
+  const putBodies: Record<string, any>[] = []
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().includes('/business/chains/1')) putBodies.push(req.postDataJSON())
+  })
+  const detail = {
+    ...SAVE_DETAIL,
+    nodes: SAVE_DETAIL.nodes.map((n, i) => ({ ...n, pos_y: i === 0 ? 120 : 280 })),
+    edges: SAVE_DETAIL.edges.map(e => ({ ...e })),
+  }
+  await mockCustomApi(page, detail)
+  await login(page)
+  await page.goto('/business/1')
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  const base = page.locator('.biz-edge')
+  const flow = page.locator('.edge-flow')
+  await expect(base).toHaveCount(1)
+  await expect(flow).toHaveCount(1)
+  await expect(flow).toHaveCSS('animation-name', /^edge-flow/)
+  await expect(flow).toHaveCSS('animation-duration', '1.8s')
+
+  const openEdgeDrawer = async () => {
+    const mid = await edgeMidpoint(page, page.locator('.edge-hit').first())
+    await page.mouse.click(mid.x, mid.y)
+    await expect(page.locator('.biz-drawer .el-drawer__title')).toHaveText('依赖边配置')
+  }
+  await openEdgeDrawer()
+  for (const label of ['正交折线', '圆角折线', '弧线']) {
+    await expect(page.locator('.biz-drawer .el-radio').filter({ hasText: label })).toBeVisible()
+  }
+
+  const pickShape = async (label: string) => {
+    await page.locator('.biz-drawer .el-radio').filter({ hasText: label }).click()
+    const d = await base.getAttribute('d')
+    expect(d).toBeTruthy()
+    return d!
+  }
+  const orthoD = await pickShape('正交折线')
+  expect(orthoD).toContain('L')
+  expect(orthoD).not.toMatch(/[CQ]/)
+  expect(orthoD.split('L')).toHaveLength(6)
+  const roundedD = await pickShape('圆角折线')
+  expect(roundedD).toContain('Q')
+  expect(roundedD).toContain('L')
+  const arcD = await pickShape('弧线')
+  expect(arcD).toMatch(/^M .+ Q .+ .+$/)
+  expect(arcD).not.toContain('L')
+  const curveD = await pickShape('自然曲线')
+  expect(curveD).toContain('C')
+  const lineD = await pickShape('直线')
+  expect(lineD).toMatch(/^M .+ L .+$/)
+
+  // 最终保留圆角折线 + 点划线 + 彩虹
+  await pickShape('圆角折线')
+  await page.locator('.edge-style-row').filter({ hasText: '虚实' }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '点划线' }).click()
+  await page.locator('.edge-style-row').filter({ hasText: '彩虹' }).locator('.el-switch').click()
+  // 选中态优先于彩虹/点划线
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  expect(await base.getAttribute('style')).not.toContain('biz-edge-rainbow')
+
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.biz-drawer:visible')).toHaveCount(0)
+  await expect(base).toHaveAttribute('d', roundedD)
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-rainbow)')
+  await expect(base).toHaveClass(/dash-flow/)
+  await expect(base).toHaveCSS('animation-name', /^edge-dash-flow/)
+  await expect(base).toHaveCSS('animation-duration', '1.2s')
+  const dash = await base.evaluate(el => getComputedStyle(el).strokeDasharray)
+  expect(dash).toContain('10px')
+  expect(dash).toContain('2px')
+  const gradient = page.locator('#biz-edge-rainbow-id-21')
+  await expect(gradient).toHaveCount(1)
+  await expect(gradient).toHaveAttribute('gradientUnits', 'userSpaceOnUse')
+  await expect(gradient.locator('stop')).toHaveCount(5)
+  const stopColors = await gradient.locator('stop').evaluateAll(els => els.map(el => getComputedStyle(el).stopColor))
+  expect(stopColors.every(c => !!c && c !== 'none')).toBe(true)
+  expect(new Set(stopColors).size).toBeGreaterThan(1)
+  const stroke = await base.evaluate(el => getComputedStyle(el).stroke)
+  expect(stroke).toContain('biz-edge-rainbow-id-21')
+  await expect(flow).toHaveClass(/rainbow/)
+  const flowStroke = await flow.evaluate(el => getComputedStyle(el).stroke)
+  expect(flowStroke).toMatch(/rgba?\(255, 255, 255/)
+
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => putBodies.length).toBe(1)
+  expect(putBodies[0].edges[0].style).toEqual({ shape: 'rounded', dash: 'dashdot', rainbow: true })
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+
+  await page.reload()
+  await expect(page.locator('.biz-node')).toHaveCount(2)
+  await expect(base).toHaveAttribute('d', roundedD)
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-rainbow)')
+  await expect(page.locator('#biz-edge-rainbow-id-21 stop')).toHaveCount(5)
+  const dashAfter = await base.evaluate(el => getComputedStyle(el).strokeDasharray)
+  expect(dashAfter).toContain('10px')
+  await expect(page.locator('.edge-flow.rainbow')).toHaveCount(1)
+
+  // 刷新后选中态仍覆盖彩虹：箭头/描边回到蓝色
+  await openEdgeDrawer()
+  await expect(base).toHaveAttribute('marker-end', 'url(#biz-arrow-active)')
+  expect(await base.getAttribute('style')).not.toContain('biz-edge-rainbow')
+  await page.keyboard.press('Escape')
+
+  // 减少动态偏好同时停用流动层与虚线底边动画
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(flow).toHaveCSS('display', 'none')
+  await expect(base).toHaveCSS('animation-name', 'none')
 })
 
 test('业务画布：注释组件编辑/拖拽缩放/复制删除与保存恢复', async ({ page }) => {

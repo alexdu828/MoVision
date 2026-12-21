@@ -605,7 +605,42 @@ def test_edge_sides_and_style_roundtrip(db):
             {"source_id": 1, "target_id": 2, "source_side": "middle"}]})
 
 
+def test_edge_advanced_style_roundtrip(db):
+    c = _create_chain(db)
+    style = {"shape": "ortho", "width": 2.5, "dash": "dashdot", "rainbow": True}
+    detail = _save(db, c["id"], {
+        "nodes": [_node(-1, "应用", host_id=8), _node(-2, "主机", host_id=7)],
+        "edges": [dict(_edge(-1, -2), style=style)],
+        "root_node_ids": [-1],
+    })
+    assert detail["edges"][0]["style"] == style
+    nid, did, eid = detail["nodes"][0]["id"], detail["nodes"][1]["id"], detail["edges"][0]["id"]
+    style2 = {"shape": "rounded", "color": "#2563eb", "width": 1.5, "dash": "solid"}
+    out = _save(db, c["id"], {
+        "nodes": [_node(nid, "应用", host_id=8), _node(did, "主机", host_id=7)],
+        "edges": [dict(_edge(nid, did, eid=eid), style=style2)],
+        "root_node_ids": [nid],
+    })
+    assert out["edges"][0]["style"] == style2
+
+
 # ─── 节点尺寸 / 注释组件 ─────────────────────────────────
+
+def test_node_style_roundtrip(db):
+    c = _create_chain(db)
+    style = {"fill": "#fff7ed", "stroke": "#2563eb"}
+    detail = _save(db, c["id"], {
+        "nodes": [dict(_node(-1, "应用", host_id=8), style=style)],
+        "edges": [], "root_node_ids": [-1],
+    })
+    assert detail["nodes"][0]["style"] == style
+    nid = detail["nodes"][0]["id"]
+    out = _save(db, c["id"], {
+        "nodes": [_node(nid, "应用", host_id=8)],
+        "edges": [], "root_node_ids": [nid],
+    })
+    assert out["nodes"][0]["style"] is None
+
 
 def test_node_size_defaults_and_roundtrip(db):
     detail = _two_node_chain(db)

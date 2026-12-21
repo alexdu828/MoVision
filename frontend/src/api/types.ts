@@ -271,6 +271,13 @@ export interface BizNodeState {
   group_unknown_hosts?: string[]
 }
 
+export interface BizNodeStyle {
+  /** 节点框背景色；空 = 卡片默认色 */
+  fill?: string
+  /** 节点框边框色；空 = 按健康状态着色 */
+  stroke?: string
+}
+
 export interface BizNode {
   id: number
   chain_id: number
@@ -287,6 +294,7 @@ export interface BizNode {
   pos_y: number
   width: number
   height: number
+  style?: BizNodeStyle | null
   state: BizNodeState
 }
 
@@ -323,12 +331,18 @@ export interface BizIcon {
 /** 连接点边：节点上/右/下/左四向锚点 */
 export type BizEdgeSide = 'top' | 'right' | 'bottom' | 'left'
 
+/** 边形状：直线 / 自然曲线 / 正交折线 / 圆角折线 / 弧线 */
+export type BizEdgeShape = 'line' | 'curve' | 'ortho' | 'rounded' | 'arc'
+/** 边虚实：实线 / 虚线 / 点线 / 点划线 */
+export type BizEdgeDash = 'solid' | 'dashed' | 'dotted' | 'dashdot'
 /** 边线条样式：全部可选，空 = 回退语义默认（强依赖灰实线 / 弱依赖灰虚线 / 选中蓝加粗） */
 export interface BizEdgeStyle {
-  shape?: 'line' | 'curve'
+  shape?: BizEdgeShape
   color?: string
+  /** 彩虹渐变；开启后优先于 color，选中/故障路径仍覆盖 */
+  rainbow?: boolean
   width?: number
-  dash?: 'solid' | 'dashed' | 'dotted'
+  dash?: BizEdgeDash
 }
 
 export interface BizEdge {
@@ -379,6 +393,7 @@ export interface BizNodeSave {
   pos_y: number
   width?: number
   height?: number
+  style?: BizNodeStyle | null
 }
 
 export interface BizEdgeSave {

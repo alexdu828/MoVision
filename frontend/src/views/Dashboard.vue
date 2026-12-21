@@ -9,7 +9,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="汇总模板巡检结果、健康度趋势与当前活跃问题；右侧展示今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
+      title="汇总最新巡检结果、健康度趋势与巡检问题；右侧展示今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
 
     <!-- KPI 指标卡（Carbon tile：语义色顶条 + 大数字 + 浅底标签） -->
     <div class="kpi-grid">
@@ -46,15 +46,15 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">健康度趋势</div>
-              <div class="panel-sub">近 7 日综合评分 · 参考线：正常 ≥80 / 告警 ≥60</div>
+              <div class="panel-sub">近 7 日综合评分 · 参考线：正常 ≥{{ scoreThresholds.ok }} / 告警 ≥{{ scoreThresholds.warn }}</div>
             </div>
           </div>
           <div class="panel-body">
             <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
             <div class="trend-legend" v-if="scoreData.trend?.length">
               <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
-              <span class="lg"><i class="lg-line lg-ok" />健康线 ≥80</span>
-              <span class="lg"><i class="lg-line lg-warn" />告警线 ≥60</span>
+              <span class="lg"><i class="lg-line lg-ok" />健康线 ≥{{ scoreThresholds.ok }}</span>
+              <span class="lg"><i class="lg-line lg-warn" />告警线 ≥{{ scoreThresholds.warn }}</span>
             </div>
           </div>
         </div>
@@ -63,7 +63,7 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">问题数量</div>
-              <div class="panel-sub">当前活跃问题 · 按严重度计数</div>
+              <div class="panel-sub">最新巡检问题 · 按严重度计数（告警/错误/严重）</div>
             </div>
           </div>
           <div class="panel-body issue-body">
@@ -183,7 +183,7 @@ import { reportAPI } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
-import { useScoreColor } from '@/composables/useScoreColor'
+import { getScoreThresholds, useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 import type { HealthScoreData } from '@/api/types'
 
@@ -221,7 +221,8 @@ interface PieParam { name?: string; value?: string | number; axisValue?: string 
 
 const router = useRouter()
 const { isDark } = useTheme()
-const { scoreHex, scoreColor, scoreLevel, scoreCls } = useScoreColor()
+const { scoreHex, scoreColor, scoreLevel, scoreCls, scoreBand } = useScoreColor()
+const scoreThresholds = computed(() => getScoreThresholds())
 const { formatDate } = useTimeFormat()
 // Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
 const KPI_LABELS = { ok: '正常', none: '暂无' } as const
@@ -234,38 +235,58 @@ const overview = ref<DigestOverview | null>(null)
 const scoreData = ref<HealthScoreData>({
   overall_score: null, level: '暂无数据',
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
-  total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null, trend: [],
+  total_checks: 0, total_hosts: 0, latest_task_id: null, latest_time: null,
+  template_count: 0, trend: [],
 })
 
 const issueTotal = computed(() => (scoreData.value.warning_count || 0) + (scoreData.value.error_count || 0) + (scoreData.value.critical_count || 0))
+const hasChecks = computed(() => (scoreData.value.total_checks || 0) > 0)
+const unknownCount = computed(() => {
+  const s = scoreData.value
+  return Math.max(0, (s.total_checks || 0) - (s.healthy_count || 0) - (s.warning_count || 0) - (s.error_count || 0) - (s.critical_count || 0))
+})
 const kpi1 = computed(() => ({
   cls: scoreCls(scoreData.value.overall_score),
   label: '综合健康度',
   text: scoreData.value.overall_score ?? '—',
   badge: scoreLevel(scoreData.value.overall_score, KPI_LABELS),
-  sub: '本次巡检综合评分',
+  sub: scoreData.value.template_count
+    ? `全部模板最新巡检 · ${scoreData.value.template_count} 个模板`
+    : '暂无模板巡检记录',
 }))
-const kpi2 = computed(() => ({
-  cls: 'kpi-ok',
-  label: '健康项',
-  text: String(scoreData.value.healthy_count ?? 0),
-  badge: '正常',
-  sub: '状态正常主机数量',
-}))
-const kpi3 = computed(() => ({
-  cls: 'kpi-warn',
-  label: '告警触发',
-  text: String(scoreData.value.warning_count ?? 0),
-  badge: '告警',
-  sub: '当前活跃告警数量',
-}))
-const kpi4 = computed(() => ({
-  cls: issueTotal.value ? 'kpi-err' : 'kpi-ok',
-  label: '发现问题',
-  text: String(issueTotal.value),
-  badge: issueTotal.value ? '严重' : '正常',
-  sub: '需关注的异常指标',
-}))
+const kpi2 = computed(() => {
+  const healthy = scoreData.value.healthy_count || 0
+  const total = scoreData.value.total_checks || 0
+  return {
+    cls: healthy ? 'kpi-ok' : total ? 'kpi-err' : 'kpi-muted',
+    label: '健康项',
+    text: String(healthy),
+    badge: healthy ? '正常' : total ? '异常' : '暂无',
+    sub: total ? `正常检查项 · 共 ${total} 项` : '暂无巡检检查项',
+  }
+})
+const kpi3 = computed(() => {
+  const warning = scoreData.value.warning_count || 0
+  return {
+    cls: !hasChecks.value ? 'kpi-muted' : warning ? 'kpi-warn' : 'kpi-ok',
+    label: '告警项',
+    text: String(warning),
+    badge: !hasChecks.value ? '暂无' : warning ? '告警' : '正常',
+    sub: '最新巡检告警检查项',
+  }
+})
+const kpi4 = computed(() => {
+  const critical = scoreData.value.critical_count || 0
+  const error = scoreData.value.error_count || 0
+  const warning = scoreData.value.warning_count || 0
+  return {
+    cls: !hasChecks.value ? 'kpi-muted' : critical || error ? 'kpi-err' : warning ? 'kpi-warn' : 'kpi-ok',
+    label: '发现问题',
+    text: String(issueTotal.value),
+    badge: !hasChecks.value ? '暂无' : critical ? '严重' : error ? '错误' : warning ? '告警' : '正常',
+    sub: unknownCount.value ? `告警/错误/严重检查项 · 未知 ${unknownCount.value} 项` : '告警/错误/严重检查项',
+  }
+})
 
 async function loadData() {
   loading.value = true
@@ -313,6 +334,7 @@ function initTrendChart() {
   const lineColor = dark ? '#4589FF' : '#0F62FE'
   const areaTop = dark ? 'rgba(69,137,255,0.16)' : 'rgba(15,98,254,0.08)'
   const scores = scoreData.value.trend.map((t) => t.score)
+  const { ok: okThreshold, warn: warnThreshold } = scoreThresholds.value
   trendChart.setOption({
     tooltip: {
       trigger: 'axis',
@@ -326,8 +348,9 @@ function initTrendChart() {
         const p = (Array.isArray(ps) ? ps[0] : ps) as PieParam | undefined
         if (!p) return ''
         const v = Number(p.value ?? 0)
-        const c = v >= 80 ? (dark ? '#42BE65' : '#24A148') : v >= 60 ? (dark ? '#F1C21B' : '#8E6A00') : (dark ? '#FA4D56' : '#DA1E28')
-        const lv = v >= 80 ? '正常' : v >= 60 ? '告警' : '严重'
+        const band = scoreBand(v)
+        const c = band === 'ok' ? (dark ? '#42BE65' : '#24A148') : band === 'warn' ? (dark ? '#F1C21B' : '#8E6A00') : (dark ? '#FA4D56' : '#DA1E28')
+        const lv = scoreLevel(v, KPI_LABELS)
         const color = dark ? '#C6C6C6' : '#525252'
         return `<div style="font-size:12px;color:${color};margin-bottom:4px">${p.axisValue}</div>` +
           `<div style="font-size:13px;font-weight:600;color:${dark ? '#F4F4F4' : '#161616'}">健康度 ` +
@@ -376,8 +399,8 @@ function initTrendChart() {
         symbol: 'none',
         lineStyle: { type: 'dashed', width: 1 },
         data: [
-          { yAxis: 80, label: { formatter: '正常 ≥80', position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
-          { yAxis: 60, label: { formatter: '告警 ≥60', position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
+          { yAxis: okThreshold, label: { formatter: `正常 ≥${okThreshold}`, position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
+          { yAxis: warnThreshold, label: { formatter: `告警 ≥${warnThreshold}`, position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
         ],
       },
     }],

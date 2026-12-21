@@ -154,6 +154,7 @@ export interface HealthScoreData {
   total_hosts: number
   latest_task_id: number | null
   latest_time: string | null
+  template_count: number
   trend: { id?: number; date: string; score: number; template_name: string }[]
 }
 

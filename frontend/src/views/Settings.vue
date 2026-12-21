@@ -304,6 +304,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Setting, Lock, Bell, MagicStick, UploadFilled, Connection } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRawFile } from 'element-plus'
 import http from '@/api/http'
+import { notifySettingsUpdated } from '@/utils/appEvents'
 import { isTestResult, type TestResult } from './SetupWizard.vue'
 import McpSettingsPanel from '@/components/McpSettingsPanel.vue'
 
@@ -684,6 +685,7 @@ async function saveConfig() {
       system_title: form.system_title,
       logo_url: form.logo_url,
     })
+    notifySettingsUpdated()
     ElMessage.success('设置已保存')
   } finally { saving.value = false }
 }
@@ -704,6 +706,7 @@ async function saveAI() {
       ai_use_overview: ai.ai_use_overview,
       ai_use_suggestions: ai.ai_use_suggestions,
     })
+    notifySettingsUpdated()
     ElMessage.success('AI 设置已保存')
   } catch { /* 拦截器已统一提示 */ }
   finally { savingAI.value = false }

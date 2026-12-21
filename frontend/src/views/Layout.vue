@@ -104,8 +104,6 @@
               :class="zabbixConnected ? 'is-ok' : 'is-err'"
               :title="zabbixConnected ? 'Zabbix 服务连接正常' : 'Zabbix 服务未连接'"
             >
-              <span class="h-pill-dot" aria-hidden="true" />
-              <span class="h-pill-name">Zabbix</span>
               <span class="h-pill-value">{{ zabbixConnected ? '运行正常' : '未连接' }}</span>
             </span>
             <span
@@ -120,10 +118,7 @@
               <span class="h-pill-name">AI</span>
               <span class="h-pill-value h-pill-ai-value">
                 <span>{{ aiProviderName }}</span>
-                <template v-if="aiModel">
-                  <span class="h-pill-sep" aria-hidden="true">·</span>
-                  <span class="h-pill-model" :title="aiModel">{{ aiModel }}</span>
-                </template>
+                <span v-if="aiModel" class="h-pill-model" :title="aiModel">{{ aiModel }}</span>
               </span>
             </span>
             <span v-else class="h-pill h-pill-ai is-off" title="AI 分析未启用">
@@ -197,6 +192,7 @@ import { userAPI } from '@/api'
 import { useTheme } from '@/composables/useTheme'
 import http from '@/api/http'
 import { errorMessage } from '@/utils/error'
+import { SETTINGS_UPDATED_EVENT } from '@/utils/appEvents'
 
 interface SettingsLite {
   system_title?: string
@@ -236,7 +232,7 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
 }
 const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] || aiProviderPreset.value)
 const zabbixConnected = computed(() => zabbixInfo.value?.server_status === 'connected')
-const aiTitle = computed(() => `AI 分析已启用：${aiProviderName.value}${aiModel.value ? ` · ${aiModel.value}` : ''}`)
+const aiTitle = computed(() => `AI 分析已启用：${aiProviderName.value}${aiModel.value ? ` ${aiModel.value}` : ''}`)
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let narrowMq: MediaQueryList | null = null
 
@@ -268,11 +264,16 @@ async function fetchZabbixInfo() {
   catch { }
 }
 
+function handleSettingsUpdated() {
+  fetchSettings()
+}
+
 onMounted(() => {
   updateClock()
   clockTimer = setInterval(updateClock, 1000)
   fetchSettings()
   fetchZabbixInfo()
+  window.addEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
   narrowMq = window.matchMedia('(max-width: 900px)')
   applyNarrowCollapse()
   narrowMq.addEventListener?.('change', applyNarrowCollapse)
@@ -280,6 +281,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
+  window.removeEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
   narrowMq?.removeEventListener?.('change', applyNarrowCollapse)
 })
 
@@ -417,15 +419,12 @@ async function handleCommand(command: string) {
 }
 .h-pill-name { font-weight: 500; opacity: 0.78; letter-spacing: 0.1px; }
 .h-pill-value { font-weight: 500; }
-.h-pill-dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.h-pill-dot::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; background: currentColor; opacity: 0.16; }
 .h-pill-zabbix.is-ok { background: var(--c-ok-soft); border-color: var(--c-tag-ok-border); color: var(--c-ok-deep); }
 .h-pill-zabbix.is-err { background: var(--c-danger-soft); border-color: var(--c-tag-danger-border); color: var(--c-danger); }
 .h-pill-ai { background: var(--c-purple-soft); color: var(--c-purple); }
 .h-pill-ai-icon { width: 13px; height: 13px; flex-shrink: 0; }
 .h-pill-ai.is-off { background: var(--c-soft-bg); border-color: var(--c-border); color: var(--c-text-muted); }
-.h-pill-ai-value { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-.h-pill-sep { opacity: 0.45; }
+.h-pill-ai-value { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .h-pill-model {
   max-width: 240px;
   overflow: hidden;

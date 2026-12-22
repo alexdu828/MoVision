@@ -11,6 +11,7 @@
 #   BACKUP_DIR（默认 /opt/patrol-backups）  BACKUP_RETENTION_DAYS（默认 30）
 #   PATROL_PG_CONTAINER（默认 patrol-postgres；仅 PATROL_DB_HOST=patrol-postgres 且容器存在时走 docker exec）
 #   PATROL_BACKUP_NETWORK（外部库备份客户端所在 Docker 网络，默认 PATROL_ZABBIX_NETWORK 或 zabbix74-net）
+#   PATROL_BACKUP_PG_IMAGE（外部库备份客户端镜像，默认 postgres:17-alpine）
 #
 # 输出：
 #   patrol_full_YYYY-MM-DD_HH-MM-SS.dump.gz   全量（schema + data）
@@ -84,21 +85,33 @@ if [ "$USE_CONTAINER" = "1" ]; then
   docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
     pg_dump -U "$DB_USER" -d "$DB_NAME" "${DUMP_ARGS[@]}" \
     | gzip -9 > "$TMP"
-elif command -v docker >/dev/null 2>&1 \
-     && docker network inspect "${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}" >/dev/null 2>&1 \
-     && docker image inspect postgres:16.4-alpine >/dev/null 2>&1; then
-  # 外部库常只放通容器网段（pg_hba 拒绝宿主机源 IP）：在应用同网络内起 pg_dump 客户端。
-  docker run --rm --network "${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}" \
-    -e PGPASSWORD="$DB_PASS" postgres:16.4-alpine \
-    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
-elif command -v pg_dump >/dev/null 2>&1; then
-  export PGPASSWORD="$DB_PASS"
-  pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
 else
-  echo "无法执行备份：未找到 pg_dump，且无可用 postgres:16.4-alpine 镜像。" >&2
-  exit 1
+  # 外部库常只放通容器网段（pg_hba 拒绝宿主机源 IP），且 pg_dump 主版本不能低于服务端。
+  # 优先在应用同网络内用 PostgreSQL 17 客户端；宿主机未装匹配客户端时也不会因 16 vs 17 失败。
+  BACKUP_NETWORK="${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}"
+  PG_IMAGE="${PATROL_BACKUP_PG_IMAGE:-postgres:17-alpine}"
+  if command -v docker >/dev/null 2>&1 \
+     && docker network inspect "$BACKUP_NETWORK" >/dev/null 2>&1 \
+     && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+    docker run --rm --network "$BACKUP_NETWORK" \
+      -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+      pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+      "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+  elif command -v docker >/dev/null 2>&1 \
+       && docker network inspect "$BACKUP_NETWORK" >/dev/null 2>&1 \
+       && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'zabbix74-postgres'; then
+    # 复用旧 Zabbix 容器内的同版本 pg_dump（走 TCP 连接外部库，不碰容器本地库）。
+    docker exec -e PGPASSWORD="$DB_PASS" zabbix74-postgres \
+      pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+      "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+  elif command -v pg_dump >/dev/null 2>&1; then
+    export PGPASSWORD="$DB_PASS"
+    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+      "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+  else
+    echo "无法执行备份：未找到匹配的 pg_dump，且无可用 ${PG_IMAGE} 镜像。" >&2
+    exit 1
+  fi
 fi
 
 # 完整性最小校验：非空且 gzip 可读

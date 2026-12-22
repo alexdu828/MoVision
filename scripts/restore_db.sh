@@ -30,7 +30,7 @@ if [ "$DB_HOST" = "patrol-postgres" ] && command -v docker >/dev/null 2>&1 \
    && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$PG_CONTAINER"; then
   USE_CONTAINER=1
 fi
-PG_IMAGE="postgres:16.4-alpine"
+PG_IMAGE="${PATROL_BACKUP_PG_IMAGE:-postgres:17-alpine}"
 PG_NETWORK="${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}"
 
 MODE="${1:-}"

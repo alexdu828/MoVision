@@ -24,6 +24,14 @@ DB_NAME="${PATROL_DB_NAME:-patrol}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/patrol-backups}"
 PG_CONTAINER="${PATROL_PG_CONTAINER:-patrol-postgres}"
 
+# 仅专用 compose 服务且容器在运行时走 docker exec；外部库按 PATROL_DB_* 走 TCP。
+USE_CONTAINER=0
+if [ "$DB_HOST" = "patrol-postgres" ] && command -v docker >/dev/null 2>&1 \
+   && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$PG_CONTAINER"; then
+  USE_CONTAINER=1
+fi
+PG_IMAGE="postgres:16.4-alpine"
+
 MODE="${1:-}"
 FULL_FILE=""
 TARGET_DB=""
@@ -42,7 +50,7 @@ done
 run_pg() {
   # $1 = database, 其余为命令
   local db="$1"; shift
-  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  if [ "$USE_CONTAINER" = "1" ]; then
     docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" "$@"
   else
     PGPASSWORD="$DB_PASS" "$@"
@@ -51,21 +59,27 @@ run_pg() {
 
 psql_cmd() {
   local db="$1"; shift
-  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  if [ "$USE_CONTAINER" = "1" ]; then
     docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" psql -U "$DB_USER" -d "$db" "$@"
-  else
+  elif command -v psql >/dev/null 2>&1; then
     PGPASSWORD="$DB_PASS" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" "$@"
+  else
+    docker run --rm --network host -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+      psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" "$@"
   fi
 }
 
 pg_restore_pipe() {
   local db="$1" file="$2"; shift 2
-  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  if [ "$USE_CONTAINER" = "1" ]; then
     gunzip -c "$file" | docker exec -i -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
       pg_restore -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
-  else
+  elif command -v pg_restore >/dev/null 2>&1; then
     gunzip -c "$file" | PGPASSWORD="$DB_PASS" pg_restore -h "$DB_HOST" -p "$DB_PORT" \
       -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
+  else
+    gunzip -c "$file" | docker run --rm --network host -i -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+      pg_restore -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
   fi
 }
 

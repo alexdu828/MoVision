@@ -92,11 +92,14 @@ jobs:
           cd "$PATROL_WORKDIR/repo"
           mkdir -p /opt/patrol-backups
           STAMP=$(date +%Y%m%d-%H%M%S)
-          if docker ps --format '{{.Names}}' | grep -q '^patrol-postgres$'; then
+          if [ -f .env ] || docker ps --format '{{.Names}}' | grep -q '^patrol-postgres$'; then
+            # backup_db.sh 自行区分专用库与外部库（PATROL_DB_HOST != patrol-postgres 走 TCP）
             BACKUP_DIR=/opt/patrol-backups bash scripts/backup_db.sh
           elif docker ps --format '{{.Names}}' | grep -q '^zabbix74-postgres$'; then
-            # 兼容首次从旧共享库部署的过渡场景：先保留旧库快照
-            docker exec zabbix74-postgres pg_dump -U zabbix zabbix \
+            # 兼容首次从旧共享库部署的过渡场景：使用容器实际 POSTGRES_USER/POSTGRES_DB
+            CU=$(docker exec zabbix74-postgres printenv POSTGRES_USER 2>/dev/null || echo zabbix)
+            CD=$(docker exec zabbix74-postgres printenv POSTGRES_DB 2>/dev/null || echo zabbix)
+            docker exec zabbix74-postgres pg_dump -U "$CU" "$CD" \
               > "/opt/patrol-backups/patrol-db-${STAMP}.sql"
             echo "备份完成: /opt/patrol-backups/patrol-db-${STAMP}.sql"
             ls -1t /opt/patrol-backups/patrol-db-*.sql | tail -n +11 | xargs -r rm -f

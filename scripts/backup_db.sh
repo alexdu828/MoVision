@@ -9,7 +9,7 @@
 # 环境变量（均可用 .env）：
 #   PATROL_DB_HOST / PATROL_DB_PORT / PATROL_DB_USER / PATROL_DB_PASSWORD / PATROL_DB_NAME
 #   BACKUP_DIR（默认 /opt/patrol-backups）  BACKUP_RETENTION_DAYS（默认 30）
-#   PATROL_PG_CONTAINER（默认 patrol-postgres，容器存在时优先走 docker exec）
+#   PATROL_PG_CONTAINER（默认 patrol-postgres；仅 PATROL_DB_HOST=patrol-postgres 且容器存在时走 docker exec）
 #
 # 输出：
 #   patrol_full_YYYY-MM-DD_HH-MM-SS.dump.gz   全量（schema + data）
@@ -65,21 +65,36 @@ fi
 TMP="${OUT}.part"
 trap 'rm -f "$TMP"' EXIT
 
- if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
-   # 以容器内 POSTGRES_USER/POSTGRES_DB 为准，避免旧 .env 中的共享库配置导致备份错库。
-   CONTAINER_USER=$(docker exec "$PG_CONTAINER" printenv POSTGRES_USER 2>/dev/null || true)
-   CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
-   CONTAINER_PASS=$(docker exec "$PG_CONTAINER" printenv POSTGRES_PASSWORD 2>/dev/null || true)
-   DB_USER="${CONTAINER_USER:-$DB_USER}"
-   DB_NAME="${CONTAINER_DB:-$DB_NAME}"
-   DB_PASS="${CONTAINER_PASS:-$DB_PASS}"
-   docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
-     pg_dump -U "$DB_USER" -d "$DB_NAME" "${DUMP_ARGS[@]}" \
-     | gzip -9 > "$TMP"
-else
+# 仅当 PATROL_DB_HOST 指向专用 compose 服务时才能走容器；
+# 外部库（如 172.18.0.1）必须按 PATROL_DB_* 走 TCP，不能误备空/旧的 patrol-postgres 容器。
+USE_CONTAINER=0
+if [ "$DB_HOST" = "patrol-postgres" ] && command -v docker >/dev/null 2>&1 \
+   && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$PG_CONTAINER"; then
+  USE_CONTAINER=1
+fi
+if [ "$USE_CONTAINER" = "1" ]; then
+  # 以容器内 POSTGRES_USER/POSTGRES_DB 为准，避免旧 .env 中的共享库配置导致备份错库。
+  CONTAINER_USER=$(docker exec "$PG_CONTAINER" printenv POSTGRES_USER 2>/dev/null || true)
+  CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
+  CONTAINER_PASS=$(docker exec "$PG_CONTAINER" printenv POSTGRES_PASSWORD 2>/dev/null || true)
+  DB_USER="${CONTAINER_USER:-$DB_USER}"
+  DB_NAME="${CONTAINER_DB:-$DB_NAME}"
+  DB_PASS="${CONTAINER_PASS:-$DB_PASS}"
+  docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
+    pg_dump -U "$DB_USER" -d "$DB_NAME" "${DUMP_ARGS[@]}" \
+    | gzip -9 > "$TMP"
+elif command -v pg_dump >/dev/null 2>&1; then
   export PGPASSWORD="$DB_PASS"
   pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
     "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+elif command -v docker >/dev/null 2>&1 && docker image inspect postgres:16.4-alpine >/dev/null 2>&1; then
+  # 宿主机未安装 PostgreSQL 客户端时，复用部署镜像做 TCP 备份。
+  docker run --rm --network host -e PGPASSWORD="$DB_PASS" postgres:16.4-alpine \
+    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+else
+  echo "无法执行备份：未找到 pg_dump，且无可用 postgres:16.4-alpine 镜像。" >&2
+  exit 1
 fi
 
 # 完整性最小校验：非空且 gzip 可读

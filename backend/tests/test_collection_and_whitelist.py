@@ -67,6 +67,19 @@ def test_login_allowed_and_read_methods_cover_services():
             "forecast.get", "timeleft.get"} <= READ_ONLY_METHODS
 
 
+def test_public_apiinfo_version_omits_bearer_auth():
+    client = ZabbixClient(url="https://z.example/api_jsonrpc.php")
+    http = _FakeHTTP()
+    client._client = http
+    client._auth_token = "secret-token"
+
+    asyncio.run(client.call("apiinfo.version", {}))
+    assert "Authorization" not in http.calls[-1][2]
+
+    asyncio.run(client.call("host.get", {"output": ["hostid"]}))
+    assert http.calls[-1][2]["Authorization"] == "Bearer secret-token"
+
+
 def test_collect_incremental_skips_fresh_cursor_and_full_recollects(monkeypatch):
     db = _session()
     try:

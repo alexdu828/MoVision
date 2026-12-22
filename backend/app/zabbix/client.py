@@ -85,10 +85,10 @@ class ZabbixClient:
         if self._client:
             await self._client.aclose()
 
-    @property
-    def _headers(self) -> dict:
+    def _headers_for(self, method: str) -> dict:
         headers = {"Content-Type": "application/json-rpc"}
-        if self._auth_token:
+        # apiinfo.version 是公开方法；Zabbix 7.0 对带鉴权的该请求返回 -32602 Invalid params
+        if self._auth_token and method != "apiinfo.version":
             headers["Authorization"] = f"Bearer {self._auth_token}"
         return headers
 
@@ -111,7 +111,7 @@ class ZabbixClient:
         # Zabbix 7.4 使用 HTTP Bearer Token 认证，不再使用 JSON body 中的 auth 字段
 
         try:
-            resp = await self._client.post(self.url, json=payload, headers=self._headers)
+            resp = await self._client.post(self.url, json=payload, headers=self._headers_for(method))
             resp.raise_for_status()
             data = resp.json()
         except httpx.TimeoutException:

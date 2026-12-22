@@ -91,19 +91,36 @@ else
   BACKUP_NETWORK="${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}"
   PG_IMAGE="${PATROL_BACKUP_PG_IMAGE:-postgres:17-alpine}"
   if command -v docker >/dev/null 2>&1 \
-     && docker network inspect "$BACKUP_NETWORK" >/dev/null 2>&1 \
-     && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
-    docker run --rm --network "$BACKUP_NETWORK" \
-      -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+     && docker network inspect "$BACKUP_NETWORK" >/dev/null 2>&1; then
+    if ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+      for cand in postgres:17 postgres:17-alpine; do
+        if docker image inspect "$cand" >/dev/null 2>&1; then PG_IMAGE="$cand"; break; fi
+      done
+    fi
+    if ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+      # 首次部署时尝试拉取匹配服务端的客户端镜像；无外网则失败并回退。
+      timeout 45 docker pull "$PG_IMAGE" >/dev/null 2>&1 || true
+    fi
+    if docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+      docker run --rm --network "$BACKUP_NETWORK" \
+        -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+        pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+        "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+    elif docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'zabbix74-postgres'; then
+      # 复用旧 Zabbix 容器内的同版本 pg_dump（走 TCP 连接外部库，不碰容器本地库）。
+      docker exec -e PGPASSWORD="$DB_PASS" zabbix74-postgres \
+        pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+        "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+    elif command -v pg_dump >/dev/null 2>&1; then
+      echo "外部库备份：未找到 PG17 客户端镜像/旧库容器，回退宿主机 pg_dump" >&2
+      docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^postgres:' >&2 || true
+      export PGPASSWORD="$DB_PASS"
       pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-      "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
-  elif command -v docker >/dev/null 2>&1 \
-       && docker network inspect "$BACKUP_NETWORK" >/dev/null 2>&1 \
-       && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'zabbix74-postgres'; then
-    # 复用旧 Zabbix 容器内的同版本 pg_dump（走 TCP 连接外部库，不碰容器本地库）。
-    docker exec -e PGPASSWORD="$DB_PASS" zabbix74-postgres \
-      pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-      "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+        "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+    else
+      echo "无法执行备份：未找到匹配的 pg_dump，且无可用 ${PG_IMAGE} 镜像。" >&2
+      exit 1
+    fi
   elif command -v pg_dump >/dev/null 2>&1; then
     export PGPASSWORD="$DB_PASS"
     pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \

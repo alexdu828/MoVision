@@ -16,7 +16,7 @@ class PeriodConfig(BaseModel):
     入参侧 check_periods_strict（Create 校验器与 Update 路由共用）执行。
     """
     type: str = Field(..., description="周期类型：daily/weekly/monthly")
-    send_time: str = "18:30"
+    send_time: str = "08:00"
     days: list[int] = Field(default_factory=list,
                             description="发送日：weekly=0~6（0=周一）、monthly=1~28；daily 恒空")
 
@@ -78,7 +78,7 @@ class ReportPlanBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
     template_ids: list[int] = Field(default_factory=list, description="关联模板ID（target_type=templates 时至少 1 个）")
-    target_type: str = Field(default="templates", pattern="^(templates|chain)$", description="巡检对象：templates=设备模板组 / chain=业务链")
+    target_type: str = Field(default="templates", pattern="^(templates|chain|all)$", description="巡检对象：templates=设备模板组 / chain=业务链 / all=全部启用模板")
     chain_id: int | None = Field(default=None, gt=0, description="业务链ID（target_type=chain 时必填）")
     group_id: int | None = Field(default=None, gt=0, description="所属任务分组ID（NULL=未分组；纯组织概念）")
     periods: list[PeriodConfig] = Field(default_factory=list,
@@ -120,7 +120,7 @@ class ReportPlanCreate(ReportPlanBase):
         if self.target_type == "chain":
             if not self.chain_id:
                 raise ValueError("target_type=chain 时 chain_id 必填")
-        elif not self.template_ids:
+        elif self.target_type == "templates" and not self.template_ids:
             raise ValueError("target_type=templates 时 template_ids 至少 1 个")
         return self
 
@@ -136,7 +136,7 @@ class ReportPlanUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = None
     template_ids: list[int] | None = None
-    target_type: str | None = Field(default=None, pattern="^(templates|chain)$")
+    target_type: str | None = Field(default=None, pattern="^(templates|chain|all)$")
     chain_id: int | None = Field(default=None, gt=0)
     group_id: int | None = Field(default=None, gt=0)   # 传入即替换（显式 null = 移出分组）
     periods: list[PeriodConfig] | None = None          # 传入即整体替换；强校验在路由层转 400

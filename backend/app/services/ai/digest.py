@@ -27,8 +27,10 @@ logger = logging.getLogger(__name__)
 
 # ── 计划日报：单日快照 + 当班处置 ─────────────────────────────
 DEFAULT_PROMPT_DIGEST_DAILY = """你是资深 IT 运维专家。以下是某个巡检计划/业务链上一自然日的汇总（JSON：
-totals 为当日模板最近一次巡检汇总，categories 为分类聚合（如提供），top_issues 为当班
-异常明细，missing_templates 为当日未成功执行的模板；业务链报告另含 chain 节点与影响面
+totals 为当日模板最近一次巡检汇总，categories 为分类聚合（如提供），anomaly_summary 为六类异常与主机/模板/检查类型/指标 Top N，
+score_detail 为五维健康评分（可用性/性能/容量/硬件/告警，含权重/覆盖/强制降级），
+trend_risks 为七类趋势风险（含 source/algorithm/native_function/fallback_reason/confidence），
+top_issues 为当班异常明细，missing_templates 为当日未成功执行的模板；业务链报告另含 chain 节点与影响面
 快照）。请生成**单日运维快报**，分析视角聚焦“上一周期发生了什么、今天当班要处理什么”，
 不要写成周期总结。
 
@@ -39,9 +41,9 @@ totals 为当日模板最近一次巡检汇总，categories 为分类聚合（�
 按优先级列出 3-5 项今天应立即处理的动作，逐项写明：主机/模板、具体检查项和当前值、
 为什么紧急、建议动作。若数据中无异常，明确说明无需紧急处置。
 
-## 分类分析
+## 分类与五维健康分析
 对**每个有数据的分类维度**，分别给出：
-1. 该维度的健康状态判定（正常/告警/严重；边界与全站一致：≥85 正常、60~84 告警、<60 严重）及依据
+1. 该维度的健康状态判定（健康/关注/异常；边界与全站一致：≥85 健康、60~84 关注、<60 异常）及依据
 2. 该维度下最突出的 1-2 个问题（具体主机、具体指标、具体值）
 3. 该维度今日可执行的处置建议
 
@@ -65,7 +67,8 @@ totals 为当日模板最近一次巡检汇总，categories 为分类聚合（�
 DEFAULT_PROMPT_PLAN_WEEKLY = """你是资深 IT 运维专家。以下是某个巡检计划上一完整自然周的汇总数据（JSON：
 totals 为本周统计，prev_period 为上周对照，daily_series 为逐日序列
 （date/avg_score/total_issues/covered_templates/runs），template_rows 为各模板最近结果、
-周环比与本周执行次数，categories 为分类聚合，top_issues 为异常明细，missing_templates
+周环比与本周执行次数，categories 为分类聚合，anomaly_summary 为六类异常与 Top N，
+trend_risks 为七类趋势风险（含预测来源与置信度），top_issues 为异常明细，missing_templates
 为本周未成功执行的模板）。请生成**团队周度运维复盘**。分析视角必须区别于单日快报：
 重点是周内趋势、反复出现的问题和下周治理，不要只复述最近一次模板快照。
 
@@ -103,7 +106,8 @@ totals 为本周统计，prev_period 为上周对照，daily_series 为逐日序
 DEFAULT_PROMPT_PLAN_MONTHLY = """你是资深 IT 运维专家。以下是某个巡检计划上一完整自然月的汇总数据（JSON：
 totals 为月度统计，prev_period 为上月对照，weekly_series 为按自然周汇总的走势
 （week_start/avg_score/total_issues/runs/days），template_rows 为各模板最近结果、
-月环比与本月执行次数，categories 为分类聚合，capacity_forecasts 为容量耗尽预测，
+月环比与本月执行次数，categories 为分类聚合，anomaly_summary 为六类异常与 Top N，
+trend_risks 为七类趋势风险（含预测来源与置信度），capacity_forecasts 为容量耗尽预测，
 missing_templates 为整月未成功执行的模板）。请生成**团队月度运维复盘**。
 分析视角面向月度稳定性和下月规划：重点看长期趋势、慢性问题、容量与管理改进，
 不要逐日播报，也不要重复周报式清单。
@@ -123,8 +127,8 @@ missing_templates 为整月未成功执行的模板）。请生成**团队月度
 结合 capacity_forecasts（若无则为空）和容量分类数据，评估未来需关注的资源耗尽风险；
 按紧迫程度给出扩容/清理/优化建议。没有预测数据时明确说明，不推测具体天数。
 
-## 分类健康与跨领域关联
-按分类维度给出月度健康状态和最突出的问题；分析跨维度关联异常和验证方法。
+## 五维健康、分类与跨领域关联
+结合 score_dimensions 与分类维度给出月度健康状态和最突出的问题；分析跨维度关联异常和验证方法。
 
 ## 下月改进目标
 给出 3-5 项可衡量的下月改进目标或治理动作，写清预期指标和验证方式。
@@ -141,7 +145,8 @@ missing_templates 为整月未成功执行的模板）。请生成**团队月度
 # ── 全局周报：跨团队态势与协调 ────────────────────────────────
 DEFAULT_PROMPT_GLOBAL_WEEKLY = """你是资深 IT 运维专家。以下是本{period_label}全站巡检的逐日直聚统计（JSON：
 totals 为全站汇总，prev_period 为上期对照，daily_series 为逐日序列，categories 为分类聚合
-（含各类最差主机和 top_issues））。数据覆盖全部团队/模板的已完成巡检。请生成**全站周度
+（含各类最差主机和 top_issues），anomaly_summary 为六类异常与 Top N，
+trend_risks 为七类趋势风险，score_dimensions 为五维健康评分均值）。数据覆盖全部团队/模板的已完成巡检。请生成**全站周度
 运行态势**，面向运维负责人和跨团队协调，分析视角聚焦本周整体走势、热点集中领域和
 需要跨团队配合的动作，不要只罗列单日快照。
 
@@ -175,7 +180,8 @@ totals 为全站汇总，prev_period 为上期对照，daily_series 为逐日序
 DEFAULT_PROMPT_GLOBAL_MONTHLY = """你是资深 IT 运维专家。以下是本{period_label}全站巡检数据（JSON：
 totals 为全站月度汇总，prev_period 为上月对照，weekly_series 为按自然周汇总的走势，
 daily_series 为逐日明细，categories 为分类聚合（含各类最差主机和 top_issues），
-capacity_forecasts 为容量耗尽预测（可能为空））。请生成**全站月度管理复盘**，
+anomaly_summary 为六类异常与 Top N，trend_risks 为七类趋势风险，
+score_dimensions 为五维健康评分均值，capacity_forecasts 为容量耗尽预测（可能为空））。请生成**全站月度管理复盘**，
 面向管理层做决策支持：重点是月度稳定性变化、长期/慢性问题、容量规划和下月治理目标，
 不要写成周报的放大版或逐日播报。
 
@@ -186,8 +192,8 @@ capacity_forecasts 为容量耗尽预测（可能为空））。请生成**全�
 基于 weekly_series 分析各周走势和拐点，区分短期波动与持续恶化/恢复；
 必要时引用 daily_series 作为证据，但不要把逐日数据全部复述。
 
-## 分类长期变化与结构性短板
-按分类比较月度健康度和问题分布，识别长期偏弱或退化的领域，分析其结构性原因
+## 五维健康、分类长期变化与结构性短板
+结合 score_dimensions 按分类比较月度健康度和问题分布，识别长期偏弱或退化的领域，分析其结构性原因
 （仅在数据支持时说明），并给出验证方法。
 
 ## 慢性风险与容量预警
@@ -228,13 +234,20 @@ def _setting_num(db, key: str, default, cast=float):
         return default
 
 
-def _ai_ready(db) -> bool:
-    """AI 可用前置：总开关开启且配置了 api_key（与 overview 的 _ai_overview_ready 对齐）。"""
+def _ai_unavailable_reason(db, scene: str = "digest") -> str:
+    """返回 AI 不可用原因；空串表示可用（总开关 + 场景开关 + 三件套）。"""
     if _setting(db, "ai_enabled").lower() != "true":
-        return False
-    if not _setting(db, "ai_api_key"):
-        return False
-    return True
+        return "AI 总开关未启用"
+    if scene == "digest" and _setting(db, "ai_digest_enabled").lower() == "false":
+        return "AI 报告分析开关未启用"
+    if not _setting(db, "ai_api_url") or not _setting(db, "ai_api_key") or not _setting(db, "ai_model"):
+        return "AI 配置不完整（api_url/api_key/model 缺失）"
+    return ""
+
+
+def _ai_ready(db, scene: str = "digest") -> bool:
+    """AI 可用前置：总开关、场景开关与模型配置齐全（与 overview 的 _ai_overview_ready 对齐）。"""
+    return not _ai_unavailable_reason(db, scene)
 
 
 async def _call_llm(db, prompt: str, scene: str = "digest") -> Optional[str]:
@@ -247,9 +260,10 @@ async def _call_llm(db, prompt: str, scene: str = "digest") -> Optional[str]:
     api_key = _setting(db, "ai_api_key")
     model = _setting(db, "ai_model")
     if not api_url or not api_key or not model:
-        setattr(db, "_ai_degrade_reason", "AI 配置不完整（api_url/api_key/model 缺失）")
+        reason = "AI 配置不完整（api_url/api_key/model 缺失）"
+        setattr(db, "_ai_degrade_reason", reason)
         record_ai_call(db, scene=scene, model=model, success=False,
-                       degrade_reason="AI 配置不完整")
+                       degrade_reason=reason)
         return None
 
     temperature = _setting_num(db, "ai_temperature", 0.3, float)
@@ -320,8 +334,7 @@ async def generate_daily_digest_overview(
     """计划报告的周期化 AI 分析（日报/周报/月报各自视角），返回 HTML 片段；
     AI 不可用/失败返回 None，降级原因写入 db._ai_degrade_reason。"""
     if not _ai_ready(db):
-        reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
-                  else "AI 配置不完整（api_key 缺失）")
+        reason = _ai_unavailable_reason(db, "digest")
         setattr(db, "_ai_degrade_reason", reason)
         from app.services.ai_usage_service import mark_degraded
         mark_degraded(db, "digest", reason, model=_setting(db, "ai_model"))
@@ -341,8 +354,7 @@ async def generate_daily_digest_overview(
 async def generate_trend_digest_overview(db, period_type: str, digest_input: dict) -> Optional[str]:
     """全局周报/月报各自视角的 AI 分析，返回 HTML 片段；AI 不可用/失败返回 None。"""
     if not _ai_ready(db):
-        reason = ("AI 总开关未启用" if _setting(db, "ai_enabled").lower() != "true"
-                  else "AI 配置不完整（api_key 缺失）")
+        reason = _ai_unavailable_reason(db, "digest")
         setattr(db, "_ai_degrade_reason", reason)
         from app.services.ai_usage_service import mark_degraded
         mark_degraded(db, "trend", reason, model=_setting(db, "ai_model"))

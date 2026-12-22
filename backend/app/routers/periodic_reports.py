@@ -275,6 +275,7 @@ def get_digest(
     item["report_html"] = d.report_html or ""
     item["trend_json"] = d.trend_json or []
     item["notify_snapshot"] = d.notify_snapshot or []
+    item["send_attempts"] = d.send_attempts or []
     item["children"] = digest_service.get_children_info(db, d)
     # Phase 2: 分类聚合数据
     item["category_json"] = d.category_json
@@ -293,12 +294,49 @@ def export_digest(
         raise HTTPException(status_code=404, detail="综合报告不存在")
     if not d.report_html:
         raise HTTPException(status_code=404, detail="报告内容为空")
+    from app.services.audit_service import audit
+    audit(db, "digest_export_html", _user.sub, str(digest_id), f"plan_id={d.plan_id}", commit=True)
     label = digest_service.PERIOD_LABEL.get(d.period_type, d.period_type)
     end_day = digest_service.report_end_date(d)
     filename = f"综合巡检{label}_{end_day.strftime('%Y%m%d') if end_day else d.id}.html"
     return Response(
         content=d.report_html,
         media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
+    )
+
+
+@router.get("/{digest_id}/export-pdf")
+def export_digest_pdf(
+    digest_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """导出报告 PDF（A4，含页眉/页脚页码）。"""
+    d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="综合报告不存在")
+    if not d.report_html:
+        raise HTTPException(status_code=404, detail="报告内容为空")
+    try:
+        from weasyprint import HTML
+        pdf = HTML(string=d.report_html).write_pdf()
+    except Exception as exc:
+        # WeasyPrint 依赖系统 Pango/Cairo；缺失或渲染失败时回退纯 Python
+        # A4 PDF（仍带页眉、页脚页码），保证导出可用。
+        import logging
+        logging.getLogger(__name__).warning(
+            "WeasyPrint 不可用，改用纯 Python PDF 兜底: digest=%s err=%s", digest_id, exc)
+        from app.services.pdf_fallback import build_simple_pdf
+        pdf = build_simple_pdf(d.report_html, header="Zabbix Patrol Report")
+    from app.services.audit_service import audit
+    audit(db, "digest_export_pdf", _user.sub, str(digest_id), f"plan_id={d.plan_id}", commit=True)
+    label = digest_service.PERIOD_LABEL.get(d.period_type, d.period_type)
+    end_day = digest_service.report_end_date(d)
+    filename = f"综合巡检{label}_{end_day.strftime('%Y%m%d') if end_day else d.id}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
     )
 

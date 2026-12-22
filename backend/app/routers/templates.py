@@ -73,6 +73,13 @@ CHECK_KEY_PATTERNS = {
     "service_status": "service.state",
     "ssl_expiry": "ssl.cert",
     "log_error_count": "log",
+    "hardware_health": "raid",
+    "raid_status": "raid",
+    "psu_status": "power",
+    "fan_status": "fan",
+    "temperature": "temp",
+    "smart_status": "smart",
+    "bmc_health": "bmc",
 }
 
 

@@ -46,7 +46,7 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">健康度趋势</div>
-              <div class="panel-sub">近 7 日综合评分 · 参考线：正常 ≥{{ scoreThresholds.ok }} / 告警 ≥{{ scoreThresholds.warn }}</div>
+              <div class="panel-sub">近 7 日综合评分 · 参考线：健康 ≥{{ scoreThresholds.ok }} / 关注 ≥{{ scoreThresholds.warn }}</div>
             </div>
           </div>
           <div class="panel-body">
@@ -54,11 +54,35 @@
             <div class="trend-legend" v-if="scoreData.trend?.length">
               <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
               <span class="lg"><i class="lg-line lg-ok" />健康线 ≥{{ scoreThresholds.ok }}</span>
-              <span class="lg"><i class="lg-line lg-warn" />告警线 ≥{{ scoreThresholds.warn }}</span>
+              <span class="lg"><i class="lg-line lg-warn" />关注线 ≥{{ scoreThresholds.warn }}</span>
             </div>
           </div>
         </div>
 
+        <div class="panel trend-risk-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">趋势风险</div>
+              <div class="panel-sub">七类趋势预测 · 连续 3 周期确认 · 含原生/回退溯源</div>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div v-if="!trendRisks.length" class="tr-empty">暂无趋势风险</div>
+            <div v-for="r in trendRisks" :key="r.id" class="tr-row">
+              <span class="tr-level" :class="`tr-${r.risk_level}`">{{ ({ critical: '严重', warning: '警告', notice: '提示' } as Record<string, string>)[r.risk_level] || r.risk_level }}</span>
+              <div class="tr-main">
+                <div class="tr-name">{{ r.host_name }} · {{ r.check_name || r.trend_label }}</div>
+                <div class="tr-meta">
+                  {{ r.trend_label }} · 当前 {{ r.current_value ?? '—' }} / 阈值 {{ r.threshold ?? '—' }}
+                  <template v-if="r.timeleft_days != null"> · 预计 {{ r.timeleft_days }} 天</template>
+                  · {{ r.source === 'zabbix_native' ? `原生 ${r.native_function || r.algorithm}` : `本地 ${r.algorithm}` }}
+                  <template v-if="r.confidence != null"> · 置信度 {{ Math.round(r.confidence * 100) }}%</template>
+                </div>
+                <div v-if="r.fallback_reason" class="tr-fallback">回退原因：{{ r.fallback_reason }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="panel issue-panel">
           <div class="panel-head">
             <div>
@@ -188,7 +212,7 @@ import http from '@/api/http'
 import { useTheme } from '@/composables/useTheme'
 import { getScoreThresholds, useScoreColor } from '@/composables/useScoreColor'
 import { useTimeFormat } from '@/composables/useTimeFormat'
-import type { HealthScoreData } from '@/api/types'
+import type { HealthScoreData, TrendRisk } from '@/api/types'
 
 interface DigestOverviewItem {
   id: number
@@ -229,13 +253,14 @@ const { scoreHex, scoreColor, scoreLevel, scoreCls, scoreBand } = useScoreColor(
 const scoreThresholds = computed(() => getScoreThresholds())
 const { formatDate } = useTimeFormat()
 // Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
-const KPI_LABELS = { ok: '正常', none: '暂无' } as const
+const KPI_LABELS = { ok: '健康', warn: '关注', err: '异常', none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
 const issueChartRef = ref<HTMLElement>()
 const recentReports = ref<RecentReport[]>([])
 // 今日报告发送状态（v1.8.0 双轨总览）
 const overview = ref<DigestOverview | null>(null)
+const trendRisks = ref<TrendRisk[]>([])
 const scoreData = ref<HealthScoreData>({
   overall_score: null, level: '暂无数据',
   healthy_count: 0, warning_count: 0, error_count: 0, critical_count: 0,
@@ -295,11 +320,13 @@ const kpi4 = computed(() => {
 async function loadData() {
   loading.value = true
   try {
-    const [score, periodicRaw, ov] = await Promise.all([
+    const [score, periodicRaw, ov, riskRaw] = await Promise.all([
       reportAPI.getHealthScore(7),
       http.get<unknown, { items?: DigestOverviewItem[] }>('/digests?limit=10'),
       http.get<unknown, DigestOverview | null>('/digests/overview').catch(() => null),
+      http.get<unknown, { items?: TrendRisk[] }>('/trends/risks', { params: { limit: 8 } }).catch(() => ({ items: [] })),
     ])
+    trendRisks.value = riskRaw?.items || []
     overview.value = ov
     scoreData.value = score
     const periodic = periodicRaw?.items ?? []
@@ -403,8 +430,8 @@ function initTrendChart() {
         symbol: 'none',
         lineStyle: { type: 'dashed', width: 1 },
         data: [
-          { yAxis: okThreshold, label: { formatter: `正常 ≥${okThreshold}`, position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
-          { yAxis: warnThreshold, label: { formatter: `告警 ≥${warnThreshold}`, position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
+          { yAxis: okThreshold, label: { formatter: `健康 ≥${okThreshold}`, position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
+          { yAxis: warnThreshold, label: { formatter: `关注 ≥${warnThreshold}`, position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
         ],
       },
     }],
@@ -797,4 +824,17 @@ onUnmounted(() => {
 @media (max-width: 560px) {
   .kpi-grid { grid-template-columns: 1fr; }
 }
+
+.trend-risk-panel .panel-body { display:flex; flex-direction:column; gap:0; }
+.tr-empty { font-size:12px; color:var(--c-text-muted); padding:8px 0; }
+.tr-row { display:flex; gap:8px; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--c-border); }
+.tr-row:last-child { border-bottom:none; }
+.tr-level { flex:none; font-size:11px; font-weight:600; padding:2px 6px; border:1px solid currentColor; }
+.tr-critical { color:var(--c-danger); }
+.tr-warning { color:var(--c-warning-text); }
+.tr-notice { color:var(--c-blue); }
+.tr-main { min-width:0; flex:1; }
+.tr-name { font-size:13px; font-weight:600; color:var(--c-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tr-meta { font-size:11px; color:var(--c-text-muted); line-height:1.5; font-family:'IBM Plex Mono',monospace; }
+.tr-fallback { font-size:11px; color:var(--c-text-muted); line-height:1.5; }
 </style>

@@ -15,7 +15,9 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
                    start: datetime, end: datetime,
                    period_type: str = "daily",
                    top_issues: Optional[List[dict]] = None,
-                   capacity_forecasts: Optional[List[dict]] = None) -> dict:
+                   capacity_forecasts: Optional[List[dict]] = None,
+                   anomaly_summary: Optional[dict] = None,
+                   trend_risks: Optional[List[dict]] = None) -> dict:
     """构造周期化的计划报告 AI 输入。
 
     日报聚焦单日快照/当班异常；周报补充逐日序列与上周对照；月报补充按周走势、
@@ -56,6 +58,7 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
         "error": r.get("error", 0),
         "critical": r["critical"],
         "unknown": r.get("unknown", 0),
+        "score_detail": r.get("score_detail"),
         "check_stats": [
             {k: s.get(k) for k in
              ("check", "configured", "total", "healthy", "warning", "error",
@@ -90,6 +93,8 @@ def _plan_ai_input(plan: ReportPlan, snap: dict, categories: dict,
         "top_issues": (top_issues or [])[:20],
         "unknown_items": unknown_items[:60],
         "capacity_forecasts": (capacity_forecasts or [])[:20] if period_type == "monthly" else [],
+        "anomaly_summary": anomaly_summary or {},
+        "trend_risks": (trend_risks or [])[:30],
         "missing_templates": snap["missing"],
     }
 
@@ -128,10 +133,147 @@ def _fallback_plan_overview(ai_input: dict, reason: str = "") -> str:
     return "".join(parts)
 
 
-# ─── 渲染（精简骨架：概览卡 + 模板表 + 异常明细 + AI，无附件）───
+# ─── 五维评分与异常汇总渲染辅助 ──────────────────────────
+
+def td(text: str, color: str = "", bold: bool = False, mono: bool = False,
+       align: str = "left", colspan: int = 0, nowrap: bool = False) -> str:
+    """模块级表格单格（供评分/异常/趋势渲染 helper 复用）。"""
+    return rst.cell(text, bold=bold, align=align, color=color, mono=mono,
+                    colspan=colspan, nowrap=nowrap)
+
+
+_DIM_ORDER = ["availability", "performance", "capacity", "hardware", "alert"]
+_DIM_LABELS = {
+    "availability": "可用性", "performance": "性能", "capacity": "容量",
+    "hardware": "硬件健康", "alert": "告警状态",
+}
+
+
+def _score_detail_body(rows: list[dict]) -> str:
+    """五维健康评分明细：维度得分/权重/覆盖 + 强制降级原因。"""
+    detail_rows = []
+    for r in rows:
+        sd = r.get("score_detail") if isinstance(r.get("score_detail"), dict) else {}
+        dims = sd.get("dimension_scores") if isinstance(sd.get("dimension_scores"), dict) else {}
+        if not dims:
+            continue
+        cells = [td(escape(str(r.get("template_name") or "")), bold=True)]
+        for key in _DIM_ORDER:
+            d = dims.get(key) or {}
+            score = d.get("score")
+            covered = d.get("covered", True)
+            if not covered:
+                txt = "未覆盖"
+                clr = rst.MUTED
+            elif score is None:
+                txt = "—"
+                clr = rst.MUTED
+            else:
+                txt = f"{float(score):.1f}"
+                clr = rst.score_color(score)
+            weight = d.get("weight")
+            wtxt = f"{weight}%" if weight is not None else ""
+            cells.append(td(f"{txt}<span style=\"color:{rst.MUTED};font-size:11px;\"> {wtxt}</span>",
+                            align="right", nowrap=True, color=clr))
+        cov = sd.get("coverage") if isinstance(sd.get("coverage"), dict) else {}
+        cells.append(td(f"{cov.get('covered_dimensions', 0)}/{cov.get('total_dimensions', 5)}",
+                        align="right", nowrap=True))
+        detail_rows.append("<tr>" + "".join(cells) + "</tr>")
+    if not detail_rows:
+        return ""
+    headers = ["模板"] + [_DIM_LABELS[k] for k in _DIM_ORDER] + ["维度覆盖"]
+    body = rst.data_table(headers, "".join(detail_rows))
+    reasons = []
+    for r in rows:
+        sd = r.get("score_detail") if isinstance(r.get("score_detail"), dict) else {}
+        for reason in sd.get("forced_downgrade_reasons") or []:
+            reasons.append(f"{r.get('template_name')}：{reason}")
+    if reasons:
+        body += (
+            '<div style="margin-top:10px;padding:10px 12px;background:#fff1f1;'
+            'border:1px solid #e0e0e0;font-size:12px;color:#a2191f;line-height:1.6;">'
+            f"强制降级：{escape('；'.join(reasons))}（综合分封顶 59，判定为「异常」）</div>"
+        )
+    return body
+
+
+def _anomaly_body(summary: dict) -> str:
+    """六类异常计数 + 关键 Top N（主机/模板/检查类型/指标）。"""
+    if not isinstance(summary, dict) or not summary.get("total"):
+        return ""
+    cats = summary.get("categories") or []
+    cat_rows = ""
+    for c in cats:
+        cat_rows += "<tr>" + (
+            td(escape(str(c.get("label") or c.get("key") or "")))
+            + td(str(int(c.get("count") or 0)), align="right", nowrap=True)
+        ) + "</tr>"
+    body = rst.data_table(["异常类别", "数量"], cat_rows)
+    rankings = summary.get("rankings") if isinstance(summary.get("rankings"), dict) else {}
+    for dim, label in (("host", "主机 Top N"), ("template", "模板 Top N"),
+                       ("check_type", "检查类型 Top N"), ("metric", "指标 Top N")):
+        items = rankings.get(dim) or []
+        if not items:
+            continue
+        rows_html = ""
+        for item in items[:10]:
+            rows_html += "<tr>" + (
+                td(escape(str(item.get("name") or "—")))
+                + td(str(int(item.get("count") or 0)), align="right", nowrap=True)
+            ) + "</tr>"
+        body += (
+            f'<div style="margin-top:12px;font-size:12px;font-weight:600;color:{rst.TEXT};">'
+            f'{escape(label)}</div>'
+            + rst.data_table(["名称", "异常数"], rows_html)
+        )
+    return body
+
+
+
+def _trend_risk_body(risks: list[dict]) -> str:
+    """七类趋势风险表：来源/算法/原生函数/回退原因/置信度必须可见。"""
+    if not risks:
+        return ""
+    rows_html = ""
+    for r in risks:
+        src = str(r.get("source") or "local")
+        src_label = "Zabbix 原生" if src == "zabbix_native" else "本地回退"
+        fn = r.get("native_function") or "—"
+        reason = r.get("fallback_reason") or "—"
+        conf = r.get("confidence")
+        conf_txt = f"{float(conf) * 100:.0f}%" if conf is not None else "—"
+        cur = r.get("current_value")
+        th = r.get("threshold")
+        fc = r.get("forecast_value")
+        rows_html += "<tr>" + (
+            td(escape(str(r.get("host_name") or "—")), bold=True)
+            + td(escape(str(r.get("check_name") or r.get("trend_label") or "—")))
+            + td(escape(str(r.get("trend_label") or r.get("trend_type") or "—")))
+            + td(str(r.get("risk_level") or "—").upper(),
+                 color=rst.DANGER if r.get("risk_level") in ("critical", "warning")
+                 else rst.WARN, nowrap=True)
+            + td(f"{cur if cur is not None else '—'} / {th if th is not None else '—'}",
+                 align="right", mono=True, nowrap=True)
+            + td(f"{fc if fc is not None else '—'}", align="right", mono=True, nowrap=True)
+            + td(f"{r.get('timeleft_days') if r.get('timeleft_days') is not None else '—'}",
+                 align="right", nowrap=True)
+            + td(src_label, nowrap=True)
+            + td(escape(str(r.get("algorithm") or "—")), mono=True, nowrap=True)
+            + td(escape(str(fn)), mono=True, nowrap=True)
+            + td(escape(str(reason)), color=rst.MUTED, nowrap=False)
+            + td(conf_txt, align="right", nowrap=True)
+        ) + "</tr>"
+    headers = ["主机", "检查项", "趋势类型", "风险", "当前/阈值", "预测", "剩余天数",
+               "来源", "算法", "原生函数", "回退原因", "置信度"]
+    return rst.data_table(headers, rows_html)
+
+
+# ─── 渲染（概览卡 + 五维评分 + 异常汇总 + 模板表 + 异常明细 + AI）───
 
 def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
                       top_issues: List[dict], capacity_forecasts: List[dict] | None = None,
+                      anomaly_summary: dict | None = None,
+                      trend_risks: list[dict] | None = None,
                       system_title: str | None = None) -> str:
     """渲染计划报告 HTML（邮件正文），按周期呈现不同视角。
 
@@ -438,6 +580,15 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     pieces += rst.kpi_row(kpis)
     pieces += trend_sec
     pieces += rst.category_section(digest.category_json or {})
+    score_body = _score_detail_body(snap.get("rows") or [])
+    if score_body:
+        pieces += rst.section("五维健康评分", score_body)
+    anomaly_body = _anomaly_body(anomaly_summary or {})
+    if anomaly_body:
+        pieces += rst.section("六类异常与 Top N", anomaly_body)
+    trend_body = _trend_risk_body(trend_risks or [])
+    if trend_body:
+        pieces += rst.section("七类趋势风险与预测", trend_body)
     pieces += rst.capacity_section(capacity_forecasts or [])
     table_headers = ["模板", "最近执行", "得分", "环比"]
     if show_runs:

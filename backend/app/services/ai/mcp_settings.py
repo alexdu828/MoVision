@@ -16,6 +16,7 @@ from app.services.secret_box import decrypt_text, encrypt_text
 logger = logging.getLogger(__name__)
 
 MASK = "******"
+ZABBIX_MCP_PRESET_NAME = "zabbix-mcp"
 SENSITIVE_KEY_RE = re.compile(
     r"(token|secret|password|passwd|pwd|authorization|auth|cookie|credential|"
     r"api[-_]?key|access[-_]?key|private[-_]?key|session)",
@@ -216,3 +217,46 @@ def sync_mcp_clients(db) -> list:
     clients = load_enabled_mcp_clients(db)
     replace_mcp_clients(clients)
     return clients
+
+
+def derive_zabbix_mcp_url(api_url: str, override: str = "") -> str:
+    """由 Zabbix API 地址推导同源 MCP 端点；显式配置优先。"""
+    raw = str(override or "").strip()
+    if raw:
+        return raw
+    api = str(api_url or "").strip()
+    if not api:
+        from app.config import settings
+        api = settings.ZABBIX_API_URL
+    parsed = urlparse(api)
+    path = parsed.path or ""
+    if path.endswith("/api_jsonrpc.php"):
+        path = path[: -len("/api_jsonrpc.php")] + "/mcp"
+    elif not path.endswith("/mcp"):
+        path = path.rstrip("/") + "/mcp"
+    return urlunparse(parsed._replace(path=path))
+
+
+def zabbix_mcp_preset(db) -> dict[str, Any]:
+    """生成 Zabbix 8.0 MCP 预置配置（使用当前 Zabbix API 地址与只读 Token）。"""
+    from app.config import settings
+    from app.services.secret_box import decrypt_setting
+    from app.models.models import SystemSetting
+
+    rows = {r.key: decrypt_setting(r.key, r.value) for r in db.query(SystemSetting).all()}
+    api_url = (rows.get("zabbix_api_url") or "").strip() or settings.ZABBIX_API_URL
+    token = (rows.get("zabbix_api_token") or "").strip()
+    url = derive_zabbix_mcp_url(api_url, settings.ZABBIX_MCP_URL)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return {
+        "name": ZABBIX_MCP_PRESET_NAME,
+        "description": "Zabbix 8.0 原生 MCP（只读工具白名单；API 失败时作为第二通道）",
+        "enabled": True,
+        "transport": "http",
+        "command": "",
+        "args": [],
+        "url": url,
+        "headers": headers,
+        "env": {},
+        "timeout": 30,
+    }

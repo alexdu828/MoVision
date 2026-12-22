@@ -23,7 +23,7 @@ const PLANS = [
   },
   {
     id: 11, name: '核心交易日报', description: '', template_ids: [1, 2], enabled: true,
-    periods: [{ type: 'daily', send_time: '18:30', days: [] }],
+    periods: [{ type: 'daily', send_time: '08:00', days: [] }],
     group_id: 1, group_name: '核心组',
     exec_lead_minutes: 60, notify_method: 'email', notify_target: 'ops@a.com',
     template_names: ['交易巡检', 'DB巡检'], shared_templates: [],
@@ -39,9 +39,9 @@ const PLAN_RUNS = {
   total: 1,
   items: [{
     id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
-    date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+    date_start: '2026-09-07T00:00:00', date_end: '2026-09-08T00:00:00',
     total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
-    status: 'success', created_at: '2026-09-08T18:30:30',
+    status: 'success', created_at: '2026-09-08T08:00:30',
   }],
 }
 
@@ -116,7 +116,7 @@ test('PL1 任务列表：模板标签/分组标签/执行任务列/周期与通�
   await expect(row.getByText('DB巡检')).toBeVisible()
   await expect(row.getByText('核心组')).toBeVisible()          // v1.11.0 分组名标签
   await expect(row.getByText('1 个执行任务')).toBeVisible()
-  await expect(row.getByText('日报 18:30 发送')).toBeVisible()  // 周期文案含类型与发送时刻
+  await expect(row.getByText('日报 08:00 发送')).toBeVisible()  // 周期文案含类型与发送时刻
   await expect(row.getByText('提前 60 分钟执行巡检')).toBeVisible()
   await expect(row.getByText(/通知 邮件/)).toBeVisible()
   // 分组过滤 chips：全部/未分组/核心组
@@ -170,15 +170,15 @@ test('PL7 计划报告：按计划分组展示历史标签、展开近期报告�
   await mockApi(page, {})
   const CURRENT_RUN = {
     id: 21, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
-    date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+    date_start: '2026-09-07T00:00:00', date_end: '2026-09-08T00:00:00',
     total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: 86,
-    status: 'success', created_at: '2026-09-08T18:30:30',
+    status: 'success', created_at: '2026-09-08T08:00:30',
   }
   const HISTORY_RUN = {
     id: 22, period_type: 'weekly', plan_id: 99, plan_name: '已归档历史任务',
-    date_start: '2026-09-01T00:00:00', date_end: '2026-09-07T18:30:00',
+    date_start: '2026-08-31T00:00:00', date_end: '2026-09-07T00:00:00',
     total_reports: 1, total_hosts: 8, total_issues: 1, overall_avg_score: 70,
-    status: 'success', created_at: '2026-09-07T18:30:30',
+    status: 'success', created_at: '2026-09-07T08:00:30',
   }
   await page.route(/\/api\/v1\/digests\/plan-groups/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
@@ -251,9 +251,9 @@ test('PL8 计划报告清理：单个删除与批量选中删除', async ({ page
   const makeRun = (id: number, score: number, day: string) => ({
     id, period_type: 'daily', plan_id: 11, plan_name: '核心交易日报',
     date_start: `${day}T00:00:00`,
-    date_end: `${day}T18:30:00`,
+    date_end: `${day}T00:00:00`,
     total_reports: 2, total_hosts: 12, total_issues: 3, overall_avg_score: score,
-    status: 'success', created_at: `${day}T18:30:30`,
+    status: 'success', created_at: `${day}T08:00:30`,
   })
   let runs = [makeRun(21, 86, '2026-09-08'), makeRun(23, 84, '2026-09-07'), makeRun(24, 82, '2026-09-06')]
   const groupPayload = () => ({
@@ -327,7 +327,7 @@ test('PL6 报告↔记录钻取：计划轨快照行 + 缺失模板反推', asyn
   await page.route(/\/api\/v1\/digests\/21$/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       id: 21, period_type: 'daily', plan_id: 11,
-      date_start: '2026-09-08T00:00:00', date_end: '2026-09-08T18:30:00',
+      date_start: '2026-09-07T00:00:00', date_end: '2026-09-08T00:00:00',
       trend_json: [{ template_id: 1, template_name: '交易巡检', task_id: 99,
                      run_at: '09-08 17:31', score: 92, delta: 2, hosts: 8, issues: 1 }],
     }) }),

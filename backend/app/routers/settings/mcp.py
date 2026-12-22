@@ -209,3 +209,72 @@ async def test_saved_mcp_server(
     if not row:
         raise HTTPException(status_code=404, detail="MCP 服务不存在")
     return await _run_mcp_test(row_runtime_config(row))
+
+
+@router.post("/mcp-servers/preset/zabbix")
+async def apply_zabbix_mcp_preset(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """预置 Zabbix 8.0 MCP 服务（复用当前 Zabbix API 地址与只读 Token）。"""
+    from app.services.ai.mcp_settings import (
+        ZABBIX_MCP_PRESET_NAME, apply_payload_to_row, serialize_mcp_server, zabbix_mcp_preset,
+    )
+    from app.schemas.mcp import MCPServerIn
+    from app.services.audit_service import audit
+
+    preset = zabbix_mcp_preset(db)
+    payload = MCPServerIn(**preset)
+    row = db.query(MCPServer).filter(MCPServer.name == ZABBIX_MCP_PRESET_NAME).first()
+    if row is None:
+        row = MCPServer()
+        db.add(row)
+    apply_payload_to_row(row, payload, preset)
+    audit(db, "mcp_server_preset_zabbix", user.sub, ZABBIX_MCP_PRESET_NAME,
+          "Zabbix 8.0 MCP 预置（只读白名单）")
+    db.commit()
+    db.refresh(row)
+    _mcp_sync_best_effort(db)
+    return serialize_mcp_server(row)
+
+
+@router.get("/mcp-servers/health")
+async def mcp_servers_health(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """逐服务探测 MCP 可用性（工具数/耗时/错误）。"""
+    from app.services.ai.mcp_health import check_mcp_servers
+    return {"servers": await check_mcp_servers(db)}
+
+
+@router.get("/mcp-health")
+async def mcp_dual_track_health(
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """Zabbix API / MCP / 本地回退三通道健康与当前生效通道。"""
+    from app.services.ai.mcp_health import dual_track_health
+    from app.routers.auth import get_zabbix_client
+    client = None
+    try:
+        client = await get_zabbix_client(user)
+    except Exception as exc:
+        logger.debug("Zabbix API 健康检查不可用: %s", exc)
+    return await dual_track_health(db, zabbix_client=client)
+
+
+@router.get("/mcp-call-logs")
+async def mcp_call_logs(
+    days: int = 30,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """MCP 调用审计（参数/错误已脱敏）。"""
+    from app.services.ai.mcp_audit import list_mcp_calls
+    return {"items": list_mcp_calls(db, days=days, limit=limit)}

@@ -44,10 +44,12 @@ def _run(checks, items, engine=None):
     engine = engine or InspectionEngine("dummy-token")
     task = SimpleNamespace(id=1)
     host = {"hostid": "10", "name": "db-01", "interfaces": [{"ip": "10.0.0.1"}]}
-    return asyncio.run(engine._check_single_host(
+    results = asyncio.run(engine._check_single_host(
         host, checks, _StubClient(), _StubItemService(items),
         _StubHistoryService(), task,
     ))
+    # 告警状态伪检查项由 Zabbix 活动问题合成，单独测试；本组用例只断言模板检查项
+    return [r for r in results if r.check_type != "alert_status"]
 
 
 # ─── 阈值判断 ────────────────────────────────────────────
@@ -161,3 +163,27 @@ def test_matched_items_filters_results_and_trend_prefetch():
     results = _run([dict(DISK_CHECK, matched_items=None)], _disk_items(), eng)
     assert sorted(r.instance for r in results) == ["/a", "/b"]
     assert captured[-1] == [1, 2]
+
+
+def test_alert_status_pseudo_check_from_active_problems():
+    class _ProblemClient:
+        async def call(self, method, params=None):
+            if method == "problem.get":
+                return [
+                    {"eventid": "1", "name": "High CPU", "severity": "4", "acknowledged": "0"},
+                    {"eventid": "2", "name": "Info", "severity": "1", "acknowledged": "0"},
+                ]
+            return []
+
+    eng = InspectionEngine("dummy-token")
+    task = SimpleNamespace(id=7)
+    host = {"hostid": "10", "name": "db-01", "interfaces": [{"ip": "10.0.0.1"}]}
+    results = asyncio.run(eng._check_single_host(
+        host, [CPU_CHECK], _ProblemClient(), _StubItemService([_fresh_item()]),
+        _StubHistoryService(), task,
+    ))
+    alert = [r for r in results if r.check_type == "alert_status"][0]
+    assert alert.task_id == 7
+    assert alert.severity == Severity.CRITICAL
+    assert alert.raw_value == 1.0
+    assert alert.detail["max_severity"] == 4

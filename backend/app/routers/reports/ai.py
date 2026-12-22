@@ -77,6 +77,20 @@ def _load_ai_config(db: Session):
     }
 
 
+def _load_ai_config_for_scene(db: Session, scene: str = ""):
+    """场景化 AI 配置：followup 受独立开关 ai_followup_enabled 控制。"""
+    cfg = _load_ai_config(db)
+    if cfg is None:
+        return None
+    if scene == "followup" and db is not None:
+        from app.services.secret_box import decrypt_setting
+        row = db.query(SystemSetting).filter(SystemSetting.key == "ai_followup_enabled").first()
+        val = decrypt_setting(row.key, row.value) if row else ""
+        if (val or "true").strip().lower() == "false":
+            return None
+    return cfg
+
+
 class ZabbixProblemAIReq(BaseModel):
     """聚合后的 Zabbix 当前问题（点击「AI 分析」按钮时提交，按问题名聚合）。"""
     name: str = ""
@@ -198,9 +212,9 @@ async def followup_problem_summary(
     - 日志/配置/CSV 等文本附件提取文本后随本次追问发送；
     - 返回 answer（Markdown）与经白名单转换的 html，前端仍经 DOMPurify 消毒。
     """
-    cfg = _load_ai_config(db)
+    cfg = _load_ai_config_for_scene(db, "followup")
     if cfg is None:
-        raise HTTPException(status_code=400, detail="AI 未启用或未配置，请在 「系统设置 → AI 分析」中开启并配置模型后重试")
+        raise HTTPException(status_code=400, detail="AI 追问未启用或未配置，请在 「系统设置 → AI 分析」中开启并配置模型后重试")
 
     q = (question or "").strip()
     if len(q) > MAX_QUESTION_CHARS:
@@ -275,6 +289,25 @@ async def followup_problem_summary(
         raise HTTPException(status_code=502, detail=f"追问失败：{exc}{hint}")
     if not answer:
         raise HTTPException(status_code=502, detail="AI 未返回有效回答，请检查系统设置中的 AI 模型配置后重试")
+
+    if tool_calls and db is not None:
+        from app.services.ai.mcp_audit import record_mcp_call
+        for call in tool_calls:
+            if not isinstance(call, dict):
+                continue
+            record_mcp_call(
+                db,
+                server=str(call.get("server") or ""),
+                tool=str(call.get("tool") or ""),
+                scene="followup",
+                arguments=call.get("arguments"),
+                success=not bool(call.get("error")),
+                result=call.get("result"),
+                error=str(call.get("error") or ""),
+                duration_ms=int(call.get("duration_ms") or 0),
+                operator=owner,
+            )
+        db.commit()
 
     answer = answer[:MAX_ANSWER_CHARS]
     messages.append({"role": "assistant", "content": answer})

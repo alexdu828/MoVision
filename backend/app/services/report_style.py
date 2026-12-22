@@ -7,7 +7,7 @@
     警告 Yellow 30 #f1c21b（仅指示件：色块/圆点/pill 底）/ 严重 Red 60 #da1e28
   - 文字层级 Gray 100 #161616 / Gray 70 #525252 / Gray 50 #8d8d8d；警告级文字
     统一 Gray 100（黄字白底不可读），警示语义由指示件承载
-  - 评分口径与全站 80/60 一致：≥80 正常绿 / 60-79 正文色 / <60 严重红
+  - 评分口径与全站 85/60 一致：≥85 健康绿 / 60-84 正文色 / <60 异常红
   - 直角 0 圆角（含标签/胶囊），无阴影无渐变，hairline 边框 #e0e0e0
 
 邮件客户端兼容约束（本模块只产出安全结构）：
@@ -106,7 +106,10 @@ def email_head(title: str) -> str:
         '  .rpt-cards td:nth-child(odd){border-right:1px solid #e0e0e0 !important;}\n'
         '  .rpt-cards td:nth-child(odd):last-child{border-right:0 !important;}\n'
         '}\n'
-        '@page{size:A4;margin:10mm 12mm;}\n'
+        '@page{size:A4;margin:10mm 12mm;'
+        '@top-left{content:"Zabbix 智能巡检平台";font-size:9px;color:#525252;}'
+        '@top-right{content:counter(page) " / " counter(pages);font-size:9px;color:#525252;}'
+        '@bottom-center{content:"本报告由系统自动生成";font-size:9px;color:#8d8d8d;}}\n'
         '@media print{\n'
         '  body{background:#ffffff !important;-webkit-print-color-adjust:exact;'
         'print-color-adjust:exact;}\n'
@@ -121,7 +124,7 @@ def email_head(title: str) -> str:
 
 
 def score_color(v) -> str:
-    """评分 → 语义色（正常绿 / 告警正文色 / 严重红；A3 阈值默认 85/60 可配）"""
+    """评分 → 语义色（健康绿 / 关注正文色 / 异常红；阈值默认 85/60 可配）"""
     if v is None or v == "" or v == "-":
         return MUTED
     try:
@@ -363,8 +366,8 @@ def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0,
                    unknown: int = 0) -> str:
     """红黄绿总体判定条（结论先行，置于 KPI 之前）。
 
-    判定口径与全站阈值一致：正常 / 告警 / 严重；
-    缺失模板或严重问题存在时由「正常」降级为「告警」。score 为 None（无数据）灰色。
+    判定口径与全站阈值一致：健康 / 关注 / 异常；
+    缺失模板或严重问题存在时由「健康」降级为「关注」。score 为 None（无数据）灰色。
     """
     if score is None or score == "" or score == "-":
         color, label, note = MUTED, "暂无数据", "本周期无可用巡检评分"
@@ -376,13 +379,13 @@ def verdict_banner(score, issues: int = 0, missing: int = 0, critical: int = 0,
         from app.services.thresholds import score_thresholds
         ok, warn = score_thresholds()
         if n >= ok:
-            color, label = OK, "正常"
+            color, label = OK, "健康"
         elif n >= warn:
-            color, label = WARN, "告警"
+            color, label = WARN, "关注"
         else:
-            color, label = DANGER, "严重"
-        if label == "正常" and (missing or critical or unknown):
-            color, label = WARN, "告警"
+            color, label = DANGER, "异常"
+        if label == "健康" and (missing or critical or unknown):
+            color, label = WARN, "关注"
         note = f"综合均分 {score}"
     extras = []
     if missing:
@@ -418,7 +421,7 @@ def category_section(categories: dict, include_top_issues: bool = False) -> str:
     """
     if not categories:
         return ""
-    order = ["infra", "service", "capacity"]
+    order = ["availability", "performance", "capacity", "hardware", "alert", "infra", "service"]
     cats = [(k, categories[k]) for k in order if k in categories]
     cats += [(k, v) for k, v in categories.items() if k not in order]
     if not any(c.get("total_checks") for _, c in cats):

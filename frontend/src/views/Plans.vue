@@ -86,6 +86,10 @@
               <el-tag size="small" type="warning" style="margin-right:6px">业务链</el-tag>
               <span class="object-link">{{ row.chain_name || '已删除业务链' }}</span>
             </template>
+            <template v-else-if="row.target_type === 'all'">
+              <el-tag size="small" type="success" style="margin-right:6px">全站</el-tag>
+              <span>全部启用模板（动态）</span>
+            </template>
             <template v-else>
               <div class="object-tags">
                 <el-tag v-for="n in row.template_names.slice(0, 3)" :key="n" size="small" style="margin-right:6px">{{ n }}</el-tag>
@@ -105,9 +109,10 @@
         <el-table-column label="执行任务" min-width="250">
           <template #default="{ row }">
             <div class="task-cell">
-              <span class="task-count">{{ row.target_type === 'chain' ? '发送时现场巡检' : (tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务') }}</span>
+              <span class="task-count">{{ row.target_type === 'chain' ? '发送时现场巡检' : row.target_type === 'all' ? '由每日采集任务负责' : (tasksOf(row.id).length ? tasksOf(row.id).length + ' 个执行任务' : '未编排执行任务') }}</span>
               <span class="task-sub" v-if="periodsOf(row).length">{{ periodsLine(row) }} 发送</span>
               <span v-if="row.target_type === 'chain'" class="task-sub">到点执行业务链巡检并汇总{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
+              <span v-else-if="row.target_type === 'all'" class="task-sub">动态解析全部启用模板，汇总时只读已采集结果{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
               <span v-else class="task-sub">提前 {{ row.exec_lead_minutes }} 分钟执行巡检{{ row.notify_method ? ' · 通知 ' + row.notify_method.split(',').map(chName).join(' / ') : '' }}</span>
             </div>
           </template>
@@ -126,6 +131,8 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="run" :disabled="runningId === row.id">立即发送</el-dropdown-item>
+                    <el-dropdown-item v-if="row.target_type !== 'chain'" command="collect" :disabled="runningId === row.id">立即采集</el-dropdown-item>
+                    <el-dropdown-item v-if="hasLegacyTime(row)" command="align">对齐默认发送时间</el-dropdown-item>
                     <el-dropdown-item command="reports">查看报告</el-dropdown-item>
                     <el-dropdown-item command="toggle">{{ row.enabled ? '停用任务' : '启用任务' }}</el-dropdown-item>
                     <el-dropdown-item command="remove" divided>删除任务</el-dropdown-item>
@@ -158,6 +165,7 @@
         <el-form-item label="巡检对象" required>
           <el-radio-group v-model="form.target_type">
             <el-radio value="templates">设备模板组</el-radio>
+            <el-radio value="all">全部启用模板</el-radio>
             <el-radio value="chain">业务链</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -170,6 +178,9 @@
             </el-option>
           </el-select>
           <div v-if="!chainsLoading && !chains.length" class="tip" style="margin-left:0;margin-top:4px">暂无业务链，请先在「业务视图」创建</div>
+        </el-form-item>
+        <el-form-item v-else-if="form.target_type === 'all'" label="巡检对象">
+          <div class="tip" style="margin-left:0">动态覆盖全部启用模板；由全局采集任务在每日采集时刻采集，发送时只汇总窗口内已有结果。</div>
         </el-form-item>
         <el-form-item v-else label="关联模板" required>
           <el-select v-model="form.template_ids" multiple filterable style="width:100%" placeholder="选择本任务要汇总的巡检模板">
@@ -204,7 +215,7 @@
           </el-select>
           <el-time-picker v-model="periodCfg.monthly.send_time" format="HH:mm" value-format="HH:mm" :clearable="false" style="width:140px;margin-left:8px" />
         </el-form-item>
-        <el-form-item v-if="form.target_type !== 'chain'" label="执行提前量">
+        <el-form-item v-if="form.target_type === 'templates'" label="执行提前量">
           <el-input-number v-model="form.exec_lead_minutes" :min="5" :max="720" :step="15" /> <span class="tip">分钟（巡检自动安排在发送前）</span>
         </el-form-item>
         <el-form-item label="通知渠道">
@@ -232,6 +243,9 @@
               {{ periodsPreviewText }}到点现场执行业务巡检「{{ selectedChainName }}」（链状态判定 + 根因分析，无独立执行任务），随后汇总生成业务报告并发送。
             </template>
             <span v-else style="color:var(--c-text-muted)">尚未选择业务链</span>
+          </div>
+          <div v-else-if="form.target_type === 'all'" class="pv-body">
+            {{ periodsPreviewText }}动态汇总全部启用模板，报告发送前只读取窗口内已采集结果（不内联巡检）。
           </div>
           <div v-else-if="form.template_ids.length" class="pv-body">
             {{ periodsPreviewText }}将巡检 {{ form.template_ids.length }} 个模板：
@@ -373,19 +387,20 @@ const DOW = ['一', '二', '三', '四', '五', '六', '日']
 const DOW_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const periodTypes = ref<PlanPeriodType[]>(['daily'])
 const defaultCfg = () => ({
-  daily: { send_time: '18:30', days: [] as number[] },
-  weekly: { send_time: '18:30', days: [] as number[] },
-  monthly: { send_time: '18:30', days: [1] as number[] },
+  daily: { send_time: '08:00', days: [] as number[] },
+  weekly: { send_time: '08:00', days: [] as number[] },
+  monthly: { send_time: '08:00', days: [1] as number[] },
 })
 const periodCfg = ref(defaultCfg())
 const formPeriods = computed<PeriodConfig[]>(() =>
   PERIOD_ORDER.filter(t => periodTypes.value.includes(t))
-    .map(t => ({ type: t, send_time: periodCfg.value[t].send_time || '18:30', days: [...periodCfg.value[t].days] })))
+    .map(t => ({ type: t, send_time: periodCfg.value[t].send_time || '08:00', days: [...periodCfg.value[t].days] })))
 // 有效周期 = 后端 periods 首个（normalize_periods 已按 daily>weekly>monthly 排序）
 function effectivePeriod(row: PeriodRow): PeriodConfig {
-  return row?.periods?.[0] || { type: 'daily', send_time: '18:30', days: [] }
+  return row?.periods?.[0] || { type: 'daily', send_time: '08:00', days: [] }
 }
-function effectiveSendTime(row: PeriodRow): string { return effectivePeriod(row).send_time || '18:30' }
+function effectiveSendTime(row: PeriodRow): string { return effectivePeriod(row).send_time || '08:00' }
+function hasLegacyTime(row: ReportPlan): boolean { return (row.periods || []).some((p) => p.send_time === '18:30') }
 // 周期调度（不含类型前缀）：daily→"18:30"、weekly→"周三、五 09:00"、monthly→"1号 10:00"
 function periodSchedule(p: PeriodConfig): string {
   if (p.type === 'weekly') return (p.days || []).map(d => DOW[d]).join('、') + ' ' + (p.send_time || '')
@@ -507,6 +522,8 @@ function matchGroupFilter(value: string | number | null, row: ReportPlan): boole
 }
 function planMore(cmd: string, row: ReportPlan) {
   if (cmd === 'run') runNow(row)
+  else if (cmd === 'collect') collectNow(row)
+  else if (cmd === 'align') alignDefaults(row)
   else if (cmd === 'reports') viewReports(row)
   else if (cmd === 'toggle') toggle(row, !row.enabled)
   else if (cmd === 'remove') remove(row)
@@ -585,7 +602,7 @@ function openCreate() {
 function openEdit(row: ReportPlan) {
   form.value = {
     ...emptyForm(), ...row,
-    target_type: row.target_type === 'chain' ? 'chain' : 'templates',
+    target_type: row.target_type === 'chain' ? 'chain' : row.target_type === 'all' ? 'all' : 'templates',
     chain_id: row.chain_id ?? null,
     group_id: row.group_id ?? null,
     attach_detail_excel: row.attach_detail_excel !== false,
@@ -596,8 +613,8 @@ function openEdit(row: ReportPlan) {
   const pick = (t: PlanPeriodType, defDays: number[]) => {
     const p = ps.find(x => x?.type === t)
     return p
-      ? { send_time: p.send_time || '18:30', days: Array.isArray(p.days) && p.days.length ? [...p.days] : [...defDays] }
-      : { send_time: '18:30', days: [...defDays] }
+      ? { send_time: p.send_time || '08:00', days: Array.isArray(p.days) && p.days.length ? [...p.days] : [...defDays] }
+      : { send_time: '08:00', days: [...defDays] }
   }
   periodCfg.value = { daily: pick('daily', []), weekly: pick('weekly', [0]), monthly: pick('monthly', [1]) }
   notifyChannels.value = (row.notify_method || '').split(',').filter(Boolean)
@@ -610,7 +627,7 @@ async function save() {
   if (!f.name.trim()) { ElMessage.warning('请填写任务名称'); return }
   if (f.target_type === 'chain') {
     if (!f.chain_id) { ElMessage.warning('请选择业务链'); return }
-  } else if (!f.template_ids.length) { ElMessage.warning('请至少选择一个巡检模板'); return }
+  } else if (f.target_type === 'templates' && !f.template_ids.length) { ElMessage.warning('请至少选择一个巡检模板'); return }
   const periods = formPeriods.value
   if (!periods.length) { ElMessage.warning('请至少选择一个汇总周期'); return }
   if (periodTypes.value.includes('weekly') && !periodCfg.value.weekly.days.length) {
@@ -626,7 +643,7 @@ async function save() {
   const body: ReportPlanForm = {
     name: f.name.trim(), description: f.description || '',
     target_type: f.target_type,
-    template_ids: f.target_type === 'chain' ? [] : f.template_ids,
+    template_ids: f.target_type === 'templates' ? f.template_ids : [],
     chain_id: f.target_type === 'chain' ? f.chain_id : null,
     group_id: f.group_id ?? null, periods,
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
@@ -639,7 +656,7 @@ async function save() {
     else await http.post('/report-plans', body)
     ElMessage.success(f.id
       ? '任务已更新，执行编排已同步'
-      : (f.target_type === 'chain' ? '任务已创建，报告发送已排期' : '任务已创建，巡检执行已自动编排'))
+      : (f.target_type === 'chain' ? '任务已创建，报告发送已排期' : f.target_type === 'all' ? '任务已创建，报告发送已排期' : '任务已创建，巡检执行已自动编排'))
     drawer.value = false
     load()
   } catch { /* 拦截器已统一提示 */ }
@@ -681,6 +698,23 @@ async function runNow(row: ReportPlan) {
     } else ElMessage.warning(res?.message || '未生成报告')
   } catch { /* 拦截器已统一提示 */ }
   finally { runningId.value = null }
+}
+
+async function collectNow(row: ReportPlan) {
+  runningId.value = row.id
+  try {
+    const res = await http.post<unknown, { message?: string; task_ids?: number[] }>(`/report-plans/${row.id}/collect`)
+    ElMessage.success(res?.message || `采集完成（${res?.task_ids?.length || 0} 个任务）`)
+  } catch { /* 拦截器已统一提示 */ }
+  finally { runningId.value = null }
+}
+
+async function alignDefaults(row: ReportPlan) {
+  try {
+    const res = await http.post<unknown, { message?: string; changed?: number }>(`/report-plans/${row.id}/align-defaults`)
+    ElMessage.success(res?.message || '已对齐')
+    load()
+  } catch { /* 拦截器已统一提示 */ }
 }
 
 function viewReports(row: ReportPlan) { router.push({ path: '/reports', query: { plan: row.id } }) }

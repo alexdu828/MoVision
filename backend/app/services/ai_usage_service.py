@@ -15,6 +15,26 @@ def _int(v) -> int:
         return 0
 
 
+def budget_status(used: int, budget: int) -> dict:
+    """月度额度状态：>=80% warning，>=100% exceeded；budget<=0 表示未设置。"""
+    used = _int(used)
+    budget = _int(budget)
+    if budget <= 0:
+        return {"ratio": None, "status": "unset", "warning": "", "over_budget": False}
+    ratio = round(used / budget, 4)
+    if used >= budget:
+        return {
+            "ratio": ratio, "status": "exceeded", "over_budget": True,
+            "warning": f"AI Token 月度用量已达 {ratio * 100:.0f}%（{used}/{budget}），已超出额度",
+        }
+    if used >= budget * 0.8:
+        return {
+            "ratio": ratio, "status": "warning", "over_budget": False,
+            "warning": f"AI Token 月度用量已达 {ratio * 100:.0f}%（{used}/{budget}），接近额度上限",
+        }
+    return {"ratio": ratio, "status": "ok", "over_budget": False, "warning": ""}
+
+
 def record_ai_call(db, *, scene: str, model: str, success: bool,
                    usage: dict | None = None, duration_ms: int = 0,
                    degrade_reason: str = "") -> None:
@@ -55,8 +75,12 @@ def record_ai_call(db, *, scene: str, model: str, success: bool,
             used = db.query(AICallLog).filter(AICallLog.created_at >= month_start).with_entities(
                 AICallLog.total_tokens).all()
             used_total = sum(r.total_tokens or 0 for r in used)
-            if used_total > budget:
-                logger.warning("AI Token 月度用量超过额度：已用 %d / 额度 %d", used_total, budget)
+            used_before = max(0, used_total - total)
+            state = budget_status(used_total, budget)
+            if state["status"] == "exceeded" and used_before < budget:
+                logger.warning("AI Token 月度用量达到 100%% 额度：已用 %d / 额度 %d", used_total, budget)
+            elif used_total >= budget * 0.8 and used_before < budget * 0.8:
+                logger.warning("AI Token 月度用量达到 80%% 预警线：已用 %d / 额度 %d", used_total, budget)
         except Exception as e:
             logger.debug("AI 额度统计失败: %s", e)
 
@@ -86,12 +110,16 @@ def usage_summary(db, days: int = 30) -> dict:
     budget = int(getattr(settings, "AI_MONTHLY_TOKEN_BUDGET", 0) or 0)
     month = _sum(month_rows)
     recent = db.query(AICallLog).order_by(AICallLog.id.desc()).limit(20).all()
+    budget_state = budget_status(month["total_tokens"], budget)
     return {
         "days": days,
         "summary": _sum(rows),
         "month": month,
         "monthly_budget": budget,
-        "over_budget": bool(budget > 0 and month["total_tokens"] > budget),
+        "monthly_budget_ratio": budget_state["ratio"],
+        "budget_status": budget_state["status"],
+        "budget_warning": budget_state["warning"],
+        "over_budget": budget_state["over_budget"],
         "recent": [
             {
                 "id": r.id, "scene": r.scene, "model": r.model, "success": r.success,

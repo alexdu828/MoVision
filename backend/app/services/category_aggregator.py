@@ -16,27 +16,41 @@ from app.models.models import (
 )
 from app.services.thresholds import format_result_threshold
 
-# 分类维度定义（与 health_scorer.CHECK_DIMENSION_MAP 对齐）
+# 分类维度定义（与 health_scorer.CHECK_DIMENSION_MAP 对齐的五维健康评分）
 CATEGORY_SPEC: dict[str, dict] = {
-    "infra": {
-        "label": "基础设施",
+    "availability": {
+        "label": "可用性",
         "check_types": {
-            "cpu_usage", "cpu_load", "memory_usage", "memory_available",
-            "network_in", "network_out", "system_uptime",
+            "ping_loss", "ping_response", "port_check", "service_status",
+            "system_uptime", "ssl_expiry",
         },
     },
-    "service": {
-        "label": "服务可用性",
+    "performance": {
+        "label": "性能",
         "check_types": {
-            "port_check", "service_status", "ping_loss", "ping_response",
-            "ssl_expiry", "log_error_count", "custom_item",
+            "cpu_usage", "cpu_load", "memory_usage", "disk_io",
+            "network_in", "network_out", "log_error_count", "custom_item",
         },
     },
     "capacity": {
-        "label": "容量风险",
-        "check_types": {"disk_usage", "disk_io"},
+        "label": "容量",
+        "check_types": {"disk_usage", "memory_available"},
+    },
+    "hardware": {
+        "label": "硬件健康",
+        "check_types": {
+            "hardware_health", "raid_status", "psu_status", "fan_status",
+            "temperature", "smart_status", "bmc_health",
+        },
+    },
+    "alert": {
+        "label": "告警状态",
+        "check_types": {"alert_status"},
     },
 }
+
+# 旧三维报告 category_json 兼容 key（读取/渲染旧报告时保留）
+LEGACY_CATEGORY_KEYS = {"infra": "performance", "service": "availability"}
 
 SEV_SCORE = {
     "healthy": 100, "warning": 60, "error": 30, "critical": 0, "unknown": 50,
@@ -49,11 +63,11 @@ def _sev_str(r: InspectionResult) -> str:
 
 
 def classify_check(check_type: str) -> str:
-    """将 check_type 映射到分类 key。"""
+    """将 check_type 映射到分类 key（未知类型归入 performance）。"""
     for cat_key, spec in CATEGORY_SPEC.items():
         if check_type in spec["check_types"]:
             return cat_key
-    return "service"  # 未知类型归入 service
+    return "performance"
 
 
 def aggregate_by_category(

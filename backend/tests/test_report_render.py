@@ -334,7 +334,7 @@ def test_plan_report_unknown_changes_verdict_and_category_text():
     html = _render_plan_html(_plan(), d, _snap(), [])
     assert "6 未知" in html
     assert "6 项未知（数据陈旧/无法判定）" in html
-    assert "总体判定：告警" in html
+    assert "总体判定：关注" in html
 
 
 def test_digest_report_empty_trend_explicit():
@@ -342,3 +342,54 @@ def test_digest_report_empty_trend_explicit():
     html = _render_digest_html(d, {"prev_period": None}, [])
     assert "月度走势（按周）" in html
     assert "暂无有效巡检数据" in html
+
+
+def test_plan_report_renders_score_anomaly_and_trend_sections():
+    """计划报告三章节：五维明细/强制降级、六类异常 Top N、七类趋势溯源。"""
+    snap = _snap()
+    snap["rows"][0]["score_detail"] = {
+        "overall_score": 59.0, "raw_score": 88.0, "level": "异常",
+        "forced_downgrade": True,
+        "forced_downgrade_reasons": ["raid_status 冗余丧失"],
+        "dimension_scores": {
+            "availability": {"label": "可用性", "score": 100, "weight": 30, "covered": True},
+            "capacity": {"label": "容量", "score": 0, "weight": 20, "covered": False},
+        },
+        "coverage": {"covered_dimensions": 1, "total_dimensions": 5, "ratio": 0.2},
+    }
+    anomaly = {
+        "total": 2,
+        "categories": [{"key": "capacity", "label": "容量异常", "count": 2}],
+        "rankings": {"host": [{"name": "db-01", "count": 2}]},
+    }
+    risks = [{
+        "host_name": "db-01", "check_name": "磁盘使用率", "trend_type": "capacity_exhaustion",
+        "trend_label": "容量耗尽", "risk_level": "critical", "current_value": 92,
+        "threshold": 90, "forecast_value": 96.5, "timeleft_days": 4,
+        "source": "zabbix_native", "algorithm": "timeleft", "native_function": "timeleft",
+        "fallback_reason": None, "confidence": 0.9,
+    }]
+    html = _render_plan_html(_plan(), _digest(plan_id=1, period_type="daily"),
+                             snap, [], anomaly_summary=anomaly, trend_risks=risks)
+    assert "五维健康评分" in html and "可用性" in html and "未覆盖" in html
+    assert "强制降级" in html and "raid_status" in html
+    assert "六类异常与 Top N" in html and "容量异常" in html and "db-01" in html
+    assert "七类趋势风险与预测" in html and "Zabbix 原生" in html and "timeleft" in html
+    assert "92" in html and "96.5" in html and "90%" in html
+
+
+def test_digest_report_renders_score_anomaly_and_trend_sections():
+    ai_input = {"overall_avg_score": 82.0, "total_hosts": 3, "total_issues": 7,
+                "trend": [], "categories": {}, "top_issues": []}
+    dims = {"availability": {"label": "可用性", "score": 95, "weight": 30, "covered": True}}
+    anomaly = {"total": 1, "categories": [{"key": "alert", "label": "告警异常", "count": 1}],
+               "rankings": {"template": [{"name": "核心巡检", "count": 1}]}}
+    risks = [{"host_name": "web-01", "check_name": "CPU 使用率",
+              "trend_label": "性能劣化", "risk_level": "warning",
+              "source": "local", "algorithm": "linear",
+              "fallback_reason": "timeleft 不可用", "confidence": 0.6}]
+    html = _render_digest_html(_digest(), ai_input, [], anomaly_summary=anomaly,
+                               trend_risks=risks, score_dimensions=dims)
+    assert "五维健康评分（窗口均值）" in html and "可用性" in html
+    assert "六类异常与 Top N" in html and "告警异常" in html
+    assert "七类趋势风险与预测" in html and "本地回退" in html and "timeleft 不可用" in html

@@ -54,6 +54,7 @@ export interface CheckItem {
 
 export interface WeightConfig {
   dimensions: Record<string, { weight: number; label: string }>
+  deductions?: Record<string, number>
 }
 
 export interface InspectionTemplate {
@@ -111,8 +112,67 @@ export interface InspectionTask {
   error_count: number
   critical_count: number
   overall_score?: number
+  score_detail?: ScoreDetail | null
   error_message?: string
   created_at: string
+}
+
+export interface DimensionScore {
+  label: string
+  score: number
+  weight: number
+  covered: boolean
+  total_checks?: number
+  deduction_total?: number
+  healthy?: number
+  warning?: number
+  error?: number
+  critical?: number
+  unknown?: number
+}
+
+export interface ScoreDetail {
+  overall_score?: number | null
+  raw_score?: number | null
+  level?: string
+  forced_downgrade?: boolean
+  forced_downgrade_reasons?: string[]
+  dimension_scores?: Record<string, DimensionScore>
+  coverage?: { covered_dimensions?: number; total_dimensions?: number; ratio?: number }
+  deductions?: Record<string, number>
+}
+
+export interface TrendRisk {
+  id: number
+  task_id: number
+  template_id?: number | null
+  template_name?: string
+  host_id: number
+  host_name: string
+  host_ip?: string
+  check_type: string
+  check_name: string
+  item_id?: number | null
+  item_key?: string
+  instance?: string
+  trend_type: string
+  trend_label: string
+  risk_level: string
+  current_value?: number | null
+  threshold?: number | null
+  forecast_value?: number | null
+  timeleft_days?: number | null
+  source: string
+  algorithm: string
+  native_function?: string | null
+  fallback_reason?: string | null
+  confidence?: number | null
+  backtest_mape?: number | null
+  data_points?: number
+  quality?: Record<string, unknown>
+  details?: Record<string, unknown>
+  detected_at?: string | null
+  created_at?: string | null
 }
 
 export interface InspectionResult {
@@ -432,8 +492,8 @@ export interface BizChainStatusOut extends BizChainStatus {
   status_error?: string | null
 }
 
-/** 巡检计划页任务（v1.11.0：target_type=templates 设备模板组 / chain 业务链） */
-export type PlanTargetType = 'templates' | 'chain'
+/** 巡检计划页任务（target_type=templates 设备模板组 / chain 业务链 / all 全部启用模板） */
+export type PlanTargetType = 'templates' | 'chain' | 'all'
 export type PlanPeriodType = 'daily' | 'weekly' | 'monthly'
 
 /** 单个汇总周期配置（v1.11.0：periods JSON，每类型至多一条） */

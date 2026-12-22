@@ -100,7 +100,7 @@ const props = withDefaults(defineProps<{
 
 const { scoreColor, scoreLevel, scoreBand } = useScoreColor()
 
-const catIcons: Record<string, string> = { infra: '⚡', service: '🔧', capacity: '💾', compute: '⚡', storage: '💾', network: '🌐', custom: '📊' }
+const catIcons: Record<string, string> = { availability: '🟢', performance: '⚡', capacity: '💾', hardware: '🖥', alert: '🔔', infra: '⚡', service: '🔧', compute: '⚡', storage: '💾', network: '🌐', custom: '📊' }
 const activeCategories = computed<Record<string, CategoryStat>>(() => {
   const cj = props.categoryJson
   if (!cj) return {}

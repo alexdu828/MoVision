@@ -69,7 +69,7 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
     v1.11.0 period_type：本次生成针对的周期轨（None = 最高频已选周期，
     见 plan_service.effective_period）；各窗口语义与单选时代一致。
 
-    daily  : 当前自然日 00:00 ~ 24:00，biz_date=发送日（日报使用当天数据）
+    daily  : 前一日 00:00 ~ 当日 00:00，biz_date=报告日（发送日）
     weekly : 上一完整自然周（上周一 00:00 ~ 本周一 00:00），biz_date=发送日（M1 与全局轨统一）
     monthly: 上一完整自然月（上月 1 日 00:00 ~ 本月 1 日 00:00），biz_date=发送日（M1）
 
@@ -97,9 +97,9 @@ def window_for(plan: ReportPlan, now: datetime, period_type: str | None = None):
         start = (first_this - timedelta(days=1)).replace(
             day=1, hour=0, minute=0, second=0, microsecond=0)
         return start, first_this, now.date()
-    # daily：当前自然日（实际只包含已执行任务；biz_date 仍取发送日，判重不变式不变）
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    return start, start + timedelta(days=1), now.date()
+    # daily：前一日完整自然日（08:00 发送 D 日报，覆盖 D-1；biz_date=报告日 D）
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return today - timedelta(days=1), today, now.date()
 
 
 
@@ -137,7 +137,12 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
     UNKNOWN（缺失/不支持监控项）逐项明细；仅写入已有 JSON 字段，不改表结构。
     """
     pt = period_type or "daily"
-    tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
+    if (getattr(plan, "target_type", "templates") or "templates") == "all":
+        tids = [t.id for t in db.query(InspectionTemplate)
+                .filter(InspectionTemplate.enabled == True)  # noqa: E712
+                .order_by(InspectionTemplate.id.asc()).all()]
+    else:
+        tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
     templates = {
         t.id: t for t in db.query(InspectionTemplate)
         .filter(InspectionTemplate.id.in_(tids or [-1])).all()
@@ -206,6 +211,7 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
             "warning": t.warning_count or 0,
             "error": t.error_count or 0,
             "critical": t.critical_count or 0,
+            "score_detail": getattr(t, "score_detail", None),
             "runs": run_counts.get(tid, 1) if pt != "daily" else 1,
         }
         row.update(details)
@@ -300,6 +306,29 @@ def _top_issues(db: Session, task_ids: List[int], limit: int = 15) -> List[dict]
 
 # ─── 发送 ───────────────────────────────────────────────
 
+async def _send_plan_report_with_retry(db: Session, plan: ReportPlan, digest: DigestReport,
+                                       snap: dict, max_attempts: int = 3) -> tuple[List[str], List[str]]:
+    """自动重试投递（默认 3 次，指数退避）；每次尝试明细写入 digest.send_attempts。"""
+    import asyncio
+    attempts = list(getattr(digest, "send_attempts", None) or [])
+    sent: List[str] = []
+    failed: List[str] = []
+    for i in range(max(1, max_attempts)):
+        sent, failed = await _send_plan_report(db, plan, digest, snap)
+        attempts.append({
+            "attempt": len(attempts) + 1,
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "sent": list(sent),
+            "failed": list(failed),
+        })
+        digest.send_attempts = attempts
+        if not failed or sent:
+            break
+        if i < max_attempts - 1:
+            await asyncio.sleep(0.05 * (2 ** i))
+    return sent, failed
+
+
 async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
                             snap: dict) -> tuple[List[str], List[str]]:
     """按 plan.notify_method 多渠道发送；email=HTML 正文，IM=文本摘要。
@@ -388,7 +417,7 @@ async def resend_failed_plan_report(db: Session, plan: ReportPlan,
             "totals": {
                 "avg_score": digest.overall_avg_score,
                 "covered": digest.total_reports or 0,
-                "template_count": len(plan.template_ids or []),
+                "template_count": digest.total_reports or len(plan.template_ids or []),
                 "total_hosts": digest.total_hosts or 0,
                 "total_issues": digest.total_issues or 0,
             },
@@ -396,7 +425,8 @@ async def resend_failed_plan_report(db: Session, plan: ReportPlan,
             "task_ids": [],
             "rows": digest.trend_json or [],
         }
-        sent, failed = await _send_plan_report(db, plan, digest, snap)
+        sent, failed = await _send_plan_report_with_retry(db, plan, digest, snap, max_attempts=1)
+        digest.send_attempts = list(digest.send_attempts or [])
     if sent:
         digest.notify_snapshot = sent
         digest.status = "success"
@@ -406,6 +436,7 @@ async def resend_failed_plan_report(db: Session, plan: ReportPlan,
     else:
         logger.warning("[plan] 计划 %s 期 %s 补发仍失败，保持 send_failed: %s",
                        plan.name, digest.biz_date, failed)
+        db.commit()
     return sent, failed
 
 
@@ -588,10 +619,42 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         InspectionResult.task_id.in_(snap["task_ids"] or [-1])).all() if snap["task_ids"] else []
     capacity_forecasts = forecast_from_results(_cap_results)
 
+    from app.services.anomaly_service import build_anomaly_summary
+    try:
+        anomaly_summary = build_anomaly_summary(_cap_results) if _cap_results else None
+    except Exception as e:
+        logger.warning(f"[plan] 异常汇总失败（已降级）: {e}")
+        anomaly_summary = None
+
+    # 七类趋势风险：窗口内任务落库的 TrendRisk（含预测溯源）
+    trend_risks = []
+    try:
+        from app.models.models import TrendRisk
+        if snap["task_ids"]:
+            trend_risks = [
+                {
+                    "host_name": r.host_name, "check_name": r.check_name,
+                    "trend_type": r.trend_type, "trend_label": r.trend_label,
+                    "risk_level": r.risk_level, "current_value": r.current_value,
+                    "threshold": r.threshold, "forecast_value": r.forecast_value,
+                    "timeleft_days": r.timeleft_days, "source": r.source,
+                    "algorithm": r.algorithm, "native_function": r.native_function,
+                    "fallback_reason": r.fallback_reason, "confidence": r.confidence,
+                    "data_points": r.data_points,
+                }
+                for r in db.query(TrendRisk).filter(
+                    TrendRisk.task_id.in_(snap["task_ids"]),
+                ).order_by(TrendRisk.detected_at.desc()).limit(50).all()
+            ]
+    except Exception as e:
+        logger.warning(f"[plan] 趋势风险读取失败（已降级）: {e}")
+
     from app.services.ai import digest as ai_digest
     ai_input = _plan_ai_input(plan, snap, categories, start, end,
                               period_type=period_type, top_issues=top_issues,
-                              capacity_forecasts=capacity_forecasts)
+                              capacity_forecasts=capacity_forecasts,
+                              anomaly_summary=anomaly_summary,
+                              trend_risks=trend_risks)
     setattr(db, "_ai_degrade_reason", "")
     ai_overview = await ai_digest.generate_daily_digest_overview(
         db, ai_input, period_type=period_type) if (categories or task_ids) else None
@@ -615,6 +678,8 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     )
     digest.report_html = _render_plan_html(plan, digest, snap, top_issues,
                                            capacity_forecasts,
+                                           anomaly_summary=anomaly_summary,
+                                           trend_risks=trend_risks,
                                            system_title=get_product_name(db))
     # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
     from sqlalchemy.exc import IntegrityError
@@ -635,7 +700,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
         raise
     db.refresh(digest)
 
-    sent, failed = await _send_plan_report(db, plan, digest, snap)
+    sent, failed = await _send_plan_report_with_retry(db, plan, digest, snap)
     digest.notify_snapshot = sent
     if failed and not sent:
         # 评审 M3：全部渠道失败 = 该期实际丢失，如实标记，页面不再显示假 success
@@ -644,7 +709,7 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
     if failed:
         await _alert_plan_send_failure(plan, digest, failed)
     logger.info(f"[plan] 计划报告完成: {plan.name} {biz} score={digest.overall_avg_score} "
-                f"covered={digest.total_reports}/{len(plan.template_ids or [])} sent={len(sent)}"
+                f"covered={digest.total_reports}/{snap['totals']['template_count']} sent={len(sent)}"
                 + (f" failed={len(failed)}渠道" if failed else ""))
     return digest
 
@@ -773,6 +838,11 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
 
     sent, failed = await _send_chain_plan_report(db, plan, digest, data)
     digest.notify_snapshot = sent
+    digest.send_attempts = list(digest.send_attempts or []) + [{
+        "attempt": len(digest.send_attempts or []) + 1,
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "sent": list(sent), "failed": list(failed),
+    }]
     if failed and not sent:
         # 评审 M3：全部渠道失败 = 该期实际丢失，如实标记（与计划轨同口径）
         digest.status = "send_failed"

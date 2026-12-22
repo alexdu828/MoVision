@@ -65,6 +65,25 @@
           </div>
         </div>
 
+        <div v-if="scoreDimensions.length" class="dim-strip">
+          <div class="dim-strip-head">
+            <span class="dim-strip-title">五维健康评分</span>
+            <span v-if="task.score_detail?.forced_downgrade" class="dim-forced">
+              强制降级 · 综合分封顶 59<template v-if="task.score_detail.forced_downgrade_reasons?.length">（{{ task.score_detail.forced_downgrade_reasons.join('、') }}）</template>
+            </span>
+            <span v-else class="dim-strip-sub">
+              覆盖 {{ task.score_detail?.coverage?.covered_dimensions ?? 0 }}/{{ task.score_detail?.coverage?.total_dimensions ?? 5 }} 维度
+            </span>
+          </div>
+          <div class="dim-grid">
+            <div v-for="d in scoreDimensions" :key="d.key" class="dim-cell" :class="{ 'is-uncovered': !d.covered }">
+              <div class="dim-name">{{ d.label }} <span class="dim-weight">{{ d.weight }}%</span></div>
+              <div class="dim-score" :style="{ color: scoreColor(d.score) }">{{ d.covered ? d.score : '—' }}</div>
+              <div class="dim-sub">{{ d.covered ? `${d.total_checks ?? 0} 项 · 扣 ${d.deduction_total ?? 0}` : '未覆盖（按 0 分计）' }}</div>
+            </div>
+          </div>
+        </div>
+
         <!-- 试发通知 -->
         <div class="send-bar">
           <span class="send-label">试发通知</span>
@@ -241,6 +260,10 @@ const taskScoreColor = computed(() => {
   return score != null ? scoreColor(score) : 'var(--c-text-muted)'
 })
 const unknownCount = computed(() => results.value.filter((r) => normalizeSeverity(r.severity) === 'unknown').length)
+const scoreDimensions = computed(() => {
+  const dims = task.value?.score_detail?.dimension_scores || {}
+  return Object.entries(dims).map(([key, d]) => ({ key, ...d }))
+})
 
 const matrix = computed(() => buildInspectionMatrix(results.value, props.template?.checks || []))
 
@@ -499,4 +522,18 @@ watch(
   .col-ip { display: none; }
   .matrix-th.col-score, .matrix-td.col-score { left: var(--col-host); }
 }
+
+.dim-strip { margin-top: 12px; border: 1px solid var(--c-border); background: var(--c-surface); padding: 10px 12px; }
+.dim-strip-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.dim-strip-title { font-size: 13px; font-weight: 600; color: var(--c-text); }
+.dim-strip-sub { font-size: 12px; color: var(--c-text-muted); }
+.dim-forced { font-size: 12px; color: var(--c-danger); font-weight: 600; }
+.dim-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.dim-cell { border-left: 2px solid var(--c-blue); padding: 6px 8px; background: var(--c-surface-alt, var(--c-surface)); }
+.dim-cell.is-uncovered { border-left-color: var(--c-border); opacity: 0.72; }
+.dim-name { font-size: 12px; color: var(--c-text-sub); }
+.dim-weight { font-family: 'IBM Plex Mono', monospace; color: var(--c-text-muted); }
+.dim-score { font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 600; line-height: 26px; }
+.dim-sub { font-size: 11px; color: var(--c-text-muted); }
+@media (max-width: 760px) { .dim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

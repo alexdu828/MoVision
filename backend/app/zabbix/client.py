@@ -11,6 +11,28 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# P1 只读方法白名单：巡检系统只允许读取类 JSON-RPC 方法与登录换 token。
+# 写方法（host.create/item.update/trigger.delete/...）在客户端入口即拒绝，
+# 配合 Zabbix 专用只读账号（API Token 或 role=Read-only）形成双保险。
+READ_ONLY_METHODS = frozenset({
+    "user.login",
+    "hostgroup.get",
+    "host.get",
+    "item.get",
+    "history.get",
+    "trend.get",
+    "problem.get",
+    "trigger.get",
+    "event.get",
+    # Zabbix 8.0 原生趋势函数探测/计算
+    "forecast.get",
+    "timeleft.get",
+    "baselinewma.get",
+    "baselinedev.get",
+    # 版本探测（只读）
+    "apiinfo.version",
+})
+
 
 class ZabbixAPIError(Exception):
     """Zabbix API 调用异常"""
@@ -71,7 +93,9 @@ class ZabbixClient:
         return headers
 
     async def call(self, method: str, params: dict = None) -> Any:
-        """执行 JSON-RPC 调用"""
+        """执行 JSON-RPC 调用；非白名单方法在发网前直接拒绝（只读契约）。"""
+        if method not in READ_ONLY_METHODS:
+            raise ZabbixAPIError(403, f"Zabbix API 只读白名单拒绝方法: {method}")
         if not self._client:
             self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify)
 

@@ -3,7 +3,7 @@
  * 替代散落在 Dashboard / Reports / TaskDetail / Schedules / DigestReport
  * 中的 5+ 份 scoreColor / scoreBarColor 重复函数。
  *
- * 分级口径 A3：正常 ≥85 / 告警 60–84 / 严重 <60；阈值由后端配置下发。
+ * 分级口径：健康 ≥85 / 关注 60–84 / 异常 <60；阈值由后端配置下发。
  */
 
 import { ref } from 'vue'
@@ -60,13 +60,13 @@ export function useScoreColor() {
     return 'kpi-err'
   }
 
-  /** 评分 → 健康等级文本。labels 可覆盖各档文案（如 Dashboard KPI 用「正常/暂无」） */
+  /** 评分 → 健康等级文本。labels 可覆盖各档文案（如 Dashboard KPI 用「健康/暂无」） */
   function scoreLevel(v: number | null | undefined, labels?: { ok?: string; warn?: string; err?: string; none?: string }): string {
     const b = scoreBand(v)
     if (b === 'none') return labels?.none ?? '暂无数据'
     if (b === 'ok') return labels?.ok ?? '健康'
-    if (b === 'warn') return labels?.warn ?? '告警'
-    return labels?.err ?? '严重'
+    if (b === 'warn') return labels?.warn ?? '关注'
+    return labels?.err ?? '异常'
   }
 
   return { scoreColor, scoreLevel, scoreHex, scoreCls, scoreBand }

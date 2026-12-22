@@ -111,6 +111,9 @@ async def run_inspection(
     db.add(task)
     db.commit()
     db.refresh(task)
+    from app.services.audit_service import audit
+    audit(db, "inspection_run", user.sub, str(task.id),
+          f"template_id={template.id} trigger={task.trigger_type} test={test}", commit=True)
     task_id = task.id
     bg = asyncio.create_task(_run_inspection_bg(
         task_id, template.id, zx_client._auth_token, zx_client.url,
@@ -389,6 +392,7 @@ async def get_task_summary(
         "task_id": task_id,
         "status": task.status,
         "overall_score": task.overall_score,
+        "score_detail": task.score_detail or {},
         "total_hosts": task.total_hosts,
         "total_checks": task.total_checks,
         "healthy_count": task.healthy_count,

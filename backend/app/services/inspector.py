@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.models import (
-    InspectionTemplate, InspectionTask, InspectionResult,
+    InspectionTemplate, InspectionTask, InspectionResult, TrendRisk,
     TaskStatus, Severity,
 )
 from app.zabbix.client import (
@@ -44,6 +44,13 @@ CHECK_ITEM_MAP = {
     "system_uptime": "system.uptime",
     "ping_loss": "icmppingloss",
     "ping_response": "icmppingsec",
+    "hardware_health": "",
+    "raid_status": "",
+    "psu_status": "",
+    "fan_status": "",
+    "temperature": "",
+    "smart_status": "",
+    "bmc_health": "",
 }
 
 # 默认 key 回退候选：不同主机网卡名/挂载点不一致（eth0/ens192、/ 与 /data 等），
@@ -118,6 +125,36 @@ class InspectionEngine:
                 db.add(r)
             db.commit()
 
+            # 持久化七类趋势风险（含 source/algorithm/native_function/fallback_reason）
+            for r in results:
+                tr = getattr(r, "_trend_analysis", None)
+                if not tr:
+                    continue
+                db.add(TrendRisk(
+                    task_id=task.id, template_id=template.id,
+                    template_name=template.name,
+                    host_id=r.host_id, host_name=r.host_name, host_ip=r.host_ip,
+                    check_type=r.check_type, check_name=r.check_name,
+                    item_id=r.item_id, item_key=r.item_key, instance=r.instance,
+                    trend_type=tr.get("trend_type", ""),
+                    trend_label=tr.get("trend_label", ""),
+                    risk_level=tr.get("risk_level", "ok"),
+                    current_value=tr.get("current"),
+                    threshold=tr.get("threshold"),
+                    forecast_value=tr.get("forecast_value"),
+                    timeleft_days=tr.get("timeleft_days"),
+                    source=tr.get("source", "local"),
+                    algorithm=tr.get("algorithm", ""),
+                    native_function=tr.get("native_function"),
+                    fallback_reason=tr.get("fallback_reason"),
+                    confidence=tr.get("confidence"),
+                    backtest_mape=tr.get("backtest_mape"),
+                    data_points=int(tr.get("data_points") or 0),
+                    quality=tr.get("quality"),
+                    details=tr.get("details"),
+                ))
+            db.commit()
+
             # v1.9.1 无数据语义：模板未匹配到主机或全部检查无结果时，
             # 不按 0 分收尾（0 分会被周/月报与计划报告均分当作"全线严重"），
             # 而是以 overall_score=None 完成，_avg/UI 均按 None 显示 '—' 并跳过。
@@ -153,6 +190,16 @@ class InspectionEngine:
                 task.error_count = score_result["error_count"]
                 task.critical_count = score_result["critical_count"]
                 task.overall_score = score_result["overall_score"]
+                task.score_detail = {
+                    "overall_score": score_result["overall_score"],
+                    "raw_score": score_result.get("raw_score"),
+                    "level": score_result.get("level"),
+                    "forced_downgrade": score_result.get("forced_downgrade", False),
+                    "forced_downgrade_reasons": score_result.get("forced_downgrade_reasons", []),
+                    "dimension_scores": score_result.get("dimension_scores", {}),
+                    "coverage": score_result.get("coverage", {}),
+                    "deductions": score_result.get("deductions", {}),
+                }
                 db.commit()
 
         except Exception as e:
@@ -248,7 +295,10 @@ class InspectionEngine:
             host_ip = interfaces[0].get("ip", "")
 
         results = []
-        host_checks = [c for c in checks if c.get("enabled", True)]
+        host_checks = [
+            c for c in checks
+            if c.get("enabled", True) and c.get("type") != "alert_status"
+        ]
         if not host_checks:
             return results
 
@@ -275,12 +325,15 @@ class InspectionEngine:
 
         # 趋势/容量数据预取：本主机趋势分析项 + 容量预测项一次 trend.get（替代逐项串行 RTT）
         from app.services.capacity_forecast import CAPACITY_TYPES
+        from app.services.trend_service import CHECK_TREND_TYPE
         trend_map: dict[int, list[dict]] = {}
         trend_item_ids: list[int] = []
         for check in host_checks:
             ctype = check.get("type", "")
-            # 容量类（磁盘/内存使用率）无论是否开趋势分析都取数做耗尽预测
-            if not check.get("trend_analysis", False) and ctype not in CAPACITY_TYPES:
+            # 七类趋势指标与容量预测项统一预取 30 天趋势（每主机一次批量 trend.get）
+            if (not check.get("trend_analysis", False)
+                    and ctype not in CAPACITY_TYPES
+                    and ctype not in CHECK_TREND_TYPE):
                 continue
             eff_key = self._effective_item_key(check)
             default_keys = self._default_item_keys(check) if not eff_key else []
@@ -419,6 +472,61 @@ class InspectionEngine:
                         except Exception as e:
                             logger.warning(f"容量预测失败 host={host_id} item={item_key}: {e}")
 
+                    # 七类趋势分析（Zabbix 8.0 原生优先 / 本地兜底）：
+                    # 仅对已预取 30 天趋势数据的指标执行；结果暂挂对象，落库后写 TrendRisk
+                    if raw_value is not None and int(item["itemid"]) in trend_map:
+                        try:
+                            from app.services.capacity_forecast import _daily_means
+                            from app.services.trend_service import analyze_series, risk_level
+                            series = [v for _d, v in _daily_means(trend_map[int(item["itemid"])])]
+                            # 阈值取结构化配置（warning 优先，其次 error），保留 operator 方向；
+                            # 未配置阈值时仅预测不判定风险。
+                            cfg = None
+                            for key in ("warning", "error"):
+                                c = check.get(key) or {}
+                                if c.get("value") is not None:
+                                    cfg = c
+                                    break
+                            th_val = None
+                            th_op = "gt"
+                            if cfg is not None:
+                                try:
+                                    th_val = float(cfg.get("value"))
+                                    th_op = str(cfg.get("operator") or "gt")
+                                except (TypeError, ValueError):
+                                    th_val = None
+                            from app.services.ai.mcp import (
+                                call_registered_mcp_tool, get_mcp_clients,
+                            )
+
+                            async def _mcp_caller(tool_name, arguments):
+                                def _audit(**entry):
+                                    from app.database import SessionLocal
+                                    from app.services.ai.mcp_audit import record_mcp_call
+                                    adb = SessionLocal()
+                                    try:
+                                        record_mcp_call(adb, **entry)
+                                    finally:
+                                        adb.close()
+                                return await call_registered_mcp_tool(
+                                    tool_name, arguments, audit=_audit, scene="forecast",
+                                )
+
+                            mcp_caller = _mcp_caller if get_mcp_clients() else None
+                            tr = await analyze_series(
+                                ctype, series, current=raw_value, threshold=th_val,
+                                operator=th_op,
+                                zabbix_client=client, item_id=int(item["itemid"]),
+                                mcp_caller=mcp_caller,
+                                cache_key=f"{self.api_url or ''}:{int(item['itemid'])}",
+                            )
+                            tr["risk_level"] = risk_level(tr)
+                            if tr.get("risk"):
+                                result._trend_analysis = tr
+                        except Exception as e:
+                            logger.warning(
+                                f"七类趋势分析失败 host={host_id} item={item_key}: {e}")
+
                     results.append(result)
                 except Exception as e:
                     # v1.9.1 检查项级隔离：单个值/格式/API 异常只丢该项并落 UNKNOWN，
@@ -440,7 +548,64 @@ class InspectionEngine:
                         severity=Severity.UNKNOWN,
                     ))
 
+        # 告警状态伪检查项：由 Zabbix 活动问题合成，覆盖「告警状态」维度。
+        # 取数失败不影响本轮巡检，仅不产出该项（维度按未覆盖处理）。
+        try:
+            from app.zabbix.client import EventService
+            problems = await EventService(client).get_problems(host_ids=[host_id], limit=50) or []
+            results.append(self._build_alert_status_result(task.id, host_id, host_name, host_ip, problems))
+        except Exception as e:
+            logger.warning(f"告警状态取数失败 host={host_id}: {e}")
+
         return results
+
+    @staticmethod
+    def _build_alert_status_result(
+        task_id: int, host_id: int, host_name: str, host_ip: str, problems: list[dict]
+    ) -> InspectionResult:
+        """将 Zabbix 活动问题映射为 alert_status 结果。
+
+        严重级别：disaster/high → critical；average → error；warning → warning；
+        information/未分类 → healthy（信息级不扣分）。
+        """
+        max_sev = 0
+        active = []
+        for p in problems:
+            try:
+                sev = int(p.get("severity", 0) or 0)
+            except (TypeError, ValueError):
+                sev = 0
+            if sev < 2:  # information 级别不计入活动告警
+                continue
+            max_sev = max(max_sev, sev)
+            active.append({
+                "eventid": str(p.get("eventid", "")),
+                "name": str(p.get("name", "")),
+                "severity": sev,
+                "acknowledged": bool(p.get("acknowledged", False)),
+                "clock": p.get("clock"),
+            })
+        if max_sev >= 4:
+            severity = Severity.CRITICAL
+        elif max_sev == 3:
+            severity = Severity.ERROR
+        elif max_sev == 2:
+            severity = Severity.WARNING
+        else:
+            severity = Severity.HEALTHY
+        return InspectionResult(
+            task_id=task_id,
+            host_id=host_id,
+            host_name=host_name,
+            host_ip=host_ip,
+            check_type="alert_status",
+            check_name="告警状态",
+            item_key="",
+            current_value=f"{len(active)} 个活动告警" if active else "无活动告警",
+            raw_value=float(len(active)),
+            severity=severity,
+            detail={"active_problems": active[:20], "max_severity": max_sev},
+        )
 
     def _effective_item_key(self, check: dict) -> str:
         '''解析检查项的有效 item_key 输入。
@@ -676,7 +841,7 @@ class InspectionEngine:
         trend_svc = TrendService(client)
         rows = await trend_svc.get(
             item_ids=item_ids,
-            time_from=datetime.now() - timedelta(days=settings.BASELINE_DAYS),
+            time_from=datetime.now() - timedelta(days=max(settings.TREND_DAYS, settings.BASELINE_DAYS)),
         )
         grouped: dict[int, list[dict]] = {}
         for t in rows or []:

@@ -310,8 +310,27 @@ chmod 600 .env 2>/dev/null || true   # M8：.env 含 JWT 密钥/库密码/管理
 # PATROL_DB_PASSWORD：专用 patrol-postgres 的密码（与 Zabbix 数据库完全独立）。
 # 缺失/为空/默认占位值 'patrol' 时自动生成强随机密码并写入 .env；
 # 若用户显式配置了外部库（PATROL_DB_HOST != patrol-postgres），则保留已有配置不覆盖。
-_pw_existing=$(grep -E '^PATROL_DB_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true) || true
 _db_host_existing=$(env_get PATROL_DB_HOST); _db_host_existing=${_db_host_existing:-patrol-postgres}
+_pw_existing=$(grep -E '^PATROL_DB_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true) || true
+# 兼容旧版外部数据库配置：旧版 host.env 常只写 POSTGRES_PASSWORD，
+# 且旧版 compose 的外部库默认用户/库名为 zabbix。新 compose 默认值改为 patrol，
+# 若不回填会在升级后出现“密码/用户不匹配”导致后端重启。
+if [ "$_db_host_existing" != "patrol-postgres" ]; then
+  _legacy_pw=$(env_get POSTGRES_PASSWORD)
+  if { [ -z "$_pw_existing" ] || [ "$_pw_existing" = "patrol" ]; } && [ -n "$_legacy_pw" ]; then
+    env_set PATROL_DB_PASSWORD "$_legacy_pw"
+    _pw_existing="$_legacy_pw"
+    echo "     检测到旧版 POSTGRES_PASSWORD，已同步为 PATROL_DB_PASSWORD（外部数据库）。"
+  fi
+  if [ -z "$(env_get PATROL_DB_USER)" ]; then
+    env_set PATROL_DB_USER zabbix
+    echo "     外部数据库未配置 PATROL_DB_USER，沿用旧版默认用户 zabbix。"
+  fi
+  if [ -z "$(env_get PATROL_DB_NAME)" ]; then
+    env_set PATROL_DB_NAME zabbix
+    echo "     外部数据库未配置 PATROL_DB_NAME，沿用旧版默认库名 zabbix。"
+  fi
+fi
 if [ -z "$_pw_existing" ] || [ "$_pw_existing" = "patrol" ]; then
   if [ "$_db_host_existing" = "patrol-postgres" ]; then
     ZPW=$(openssl rand -hex 24 2>/dev/null || head -c 48 /dev/urandom | xxd -p | tr -d '\n')
@@ -344,6 +363,72 @@ for c in zabbix-patrol-backend zabbix-patrol-frontend; do
   fi
 done
 
+# 专用数据库启动与凭据自愈：避免已有 patrol-pgdata 数据卷的密码与当前 .env 不一致，
+# 导致后端反复认证失败。仅当 PATROL_DB_HOST 指向 patrol-postgres 时执行。
+wait_compose_healthy() {
+  local container="$1" i st
+  for i in $(seq 1 30); do
+    st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo starting)
+    [ "$st" = "healthy" ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+ensure_dedicated_db() {
+  local host user name pass super sql_esc candidate
+  host=$(env_get PATROL_DB_HOST); host=${host:-patrol-postgres}
+  [ "$host" = "patrol-postgres" ] || return 0
+  user=$(env_get PATROL_DB_USER); user=${user:-patrol}
+  name=$(env_get PATROL_DB_NAME); name=${name:-patrol}
+  pass=$(env_get PATROL_DB_PASSWORD); pass=${pass:-patrol}
+
+  echo "     启动专用数据库 patrol-postgres ..."
+  docker compose up -d patrol-postgres
+  if ! wait_compose_healthy patrol-postgres; then
+    echo "     ⚠ patrol-postgres 未在超时内 healthy，继续启动后端以输出日志。"
+    return 0
+  fi
+  if docker compose exec -T -e PGPASSWORD="$pass" patrol-postgres \
+      psql -U "$user" -d "$name" -c 'SELECT 1' >/dev/null 2>&1; then
+    echo "     ✓ patrol-postgres 认证正常"
+    return 0
+  fi
+
+  echo "     ⚠ patrol-postgres 现有数据卷与 .env 凭据不一致，尝试自动同步..."
+  super=""
+  for candidate in postgres zabbix "$user"; do
+    if docker compose exec -T patrol-postgres \
+        psql -U "$candidate" -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
+      super="$candidate"
+      break
+    fi
+  done
+  if [ -z "$super" ]; then
+    echo "     ⚠ 无法通过本地信任连接 patrol-postgres，请检查数据卷或手动重置密码。"
+    return 0
+  fi
+
+  sql_esc=${pass//\'/\'\'}
+  if ! docker compose exec -T patrol-postgres psql -U "$super" -d postgres -v ON_ERROR_STOP=1 \
+      -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$user') THEN CREATE ROLE \"$user\" LOGIN PASSWORD '$sql_esc'; ELSE ALTER ROLE \"$user\" WITH LOGIN PASSWORD '$sql_esc'; END IF; END \$\$;" >/dev/null 2>&1; then
+    echo "     ⚠ 同步 patrol-postgres 角色密码失败。"
+    return 0
+  fi
+  if ! docker compose exec -T patrol-postgres psql -U "$super" -d postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = '$name'" 2>/dev/null | grep -q 1; then
+    docker compose exec -T patrol-postgres psql -U "$super" -d postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE \"$name\" OWNER \"$user\";" >/dev/null 2>&1 \
+      || echo "     ⚠ 创建专用库 ${name} 失败。"
+  fi
+  echo "     ✓ 已同步 patrol-postgres 角色/库凭据"
+}
+
+start_services() {
+  ensure_dedicated_db
+  docker compose up -d
+}
+
 echo "==> [6/7] 构建 / 拉取 / 离线启动服务"
 # 后端 entrypoint.sh 会自动执行 alembic upgrade head，无需手动建表
 # 解析最终模式（auto: .env 有非空 PATROL_REGISTRY 则拉取，否则本地构建）
@@ -372,12 +457,12 @@ if [ "$FINAL_MODE" = "offline" ]; then
     fi
   done
   echo "     直接使用已加载镜像启动（不 pull 不 build）..."
-  docker compose up -d
+  start_services
 elif [ "$FINAL_MODE" = "pull" ]; then
   ensure_registry_login
   echo "     从镜像仓库拉取 patrol-backend / patrol-frontend ..."
   if docker compose pull patrol-backend patrol-frontend; then
-    docker compose up -d
+    start_services
   else
     echo "错误: 从仓库拉取镜像失败（网络/鉴权/镜像不存在）。已停止，不回退本地构建。" >&2
     echo "       排查: 确认凭据正确、镜像已 push、网络可达后重试。" >&2
@@ -391,7 +476,7 @@ else
   else
     docker compose build patrol-backend patrol-frontend
   fi
-  docker compose up -d
+  start_services
 fi
 
 echo "==> [7/7] 等待后端健康（最多 40 次轮询，每次 3 秒）"
@@ -402,9 +487,10 @@ for i in $(seq 1 40); do
   state=$(docker inspect -f '{{.State.Status}}' zabbix-patrol-backend 2>/dev/null || echo unknown)
   if [ "${rc:-0}" -ge 3 ] || [ "$state" = "restarting" ]; then
     echo "错误: 后端容器反复重启（RestartCount=${rc}），部署失败。" >&2
-    echo "       最常见原因：PATROL_DB_PASSWORD 与 patrol-postgres 不符，或 Zabbix API 不可达。" >&2
-    echo "       请修正 .env 中的 PATROL_DB_PASSWORD 后执行: docker compose up -d" >&2
-    echo "       查看日志: docker compose logs --tail=50 patrol-backend" >&2
+    echo "       最常见原因：数据库连接配置（PATROL_DB_*）与数据库不符，或迁移/应用启动异常。" >&2
+    echo "       请修正 .env 中的数据库配置后执行: docker compose up -d" >&2
+    echo "       最近后端日志:" >&2
+    docker compose logs --tail=60 patrol-backend >&2 || true
     exit 1
   fi
   status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' zabbix-patrol-backend 2>/dev/null || echo "starting")
@@ -417,8 +503,10 @@ for i in $(seq 1 40); do
   sleep 3
 done
 if [ "$HEALTHY" -ne 1 ]; then
-  echo "警告: 后端在超时内未进入 healthy，部署可能未完成。排查: docker compose logs patrol-backend" >&2
-  echo "       容器已尝试启动，请确认数据库连通性与 Zabbix API 可达。" >&2
+  echo "警告: 后端在超时内未进入 healthy，部署可能未完成。" >&2
+  echo "       请确认数据库连通性与应用启动日志。" >&2
+  docker compose ps >&2 || true
+  docker compose logs --tail=60 patrol-backend >&2 || true
   exit 1
 fi
 

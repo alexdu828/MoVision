@@ -106,20 +106,33 @@ else
         -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
         pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
         "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
-    elif docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'zabbix74-postgres'; then
-      # 复用旧 Zabbix 容器内的同版本 pg_dump（走 TCP 连接外部库，不碰容器本地库）。
-      docker exec -e PGPASSWORD="$DB_PASS" zabbix74-postgres \
-        pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-        "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
-    elif command -v pg_dump >/dev/null 2>&1; then
-      echo "外部库备份：未找到 PG17 客户端镜像/旧库容器，回退宿主机 pg_dump" >&2
-      docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^postgres:' >&2 || true
-      export PGPASSWORD="$DB_PASS"
-      pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-        "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
     else
-      echo "无法执行备份：未找到匹配的 pg_dump，且无可用 ${PG_IMAGE} 镜像。" >&2
-      exit 1
+      PG17_CONTAINER=""
+      for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+        if [ "$(docker exec "$c" pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)" = "17" ]; then
+          PG17_CONTAINER="$c"
+          break
+        fi
+      done
+      if [ -n "$PG17_CONTAINER" ]; then
+        # 复用本机任一 PG17 容器内的 pg_dump（走 TCP 连接外部库，不碰其本地库）。
+        echo "外部库备份：复用容器 $PG17_CONTAINER 的 pg_dump 17" >&2
+        docker exec -e PGPASSWORD="$DB_PASS" "$PG17_CONTAINER" \
+          pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+          "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+      elif command -v pg_dump >/dev/null 2>&1; then
+        echo "外部库备份：未找到 PG17 客户端镜像/容器，回退宿主机 pg_dump" >&2
+        pg_dump --version >&2 || true
+        docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^postgres:' >&2 || true
+        docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null >&2 || true
+        ls /usr/lib/postgresql/*/bin/pg_dump 2>/dev/null >&2 || true
+        export PGPASSWORD="$DB_PASS"
+        pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+          "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+      else
+        echo "无法执行备份：未找到匹配的 pg_dump，且无可用 ${PG_IMAGE} 镜像。" >&2
+        exit 1
+      fi
     fi
   elif command -v pg_dump >/dev/null 2>&1; then
     export PGPASSWORD="$DB_PASS"

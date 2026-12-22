@@ -449,7 +449,21 @@
       <template v-else-if="selectedNode">
         <el-form label-width="90px" label-position="left">
           <el-form-item label="状态">
-            <span class="drawer-status">当前：{{ sevText(selectedNode.state.final) }}<template v-if="selectedNode.state.score != null">（{{ Math.round(selectedNode.state.score) }} 分）</template></span>
+            <span class="drawer-status">当前：{{ sevText(selectedNode.state.final) }}<template v-if="selectedNode.state.score != null">（{{ Math.round(selectedNode.state.score) }} 分）</template><template v-if="selectedNode.score_enabled === false"> · 不参与评分</template><template v-if="selectedNode.propagate_enabled === false"> · 不参与传播</template></span>
+          </el-form-item>
+          <el-form-item label="参与评分">
+            <el-switch v-model="selectedNode.score_enabled" @change="dirty = true" />
+            <span class="drawer-tip">关闭后不计入服务分，仍参与故障传播与链状态</span>
+          </el-form-item>
+          <el-form-item label="权重">
+            <el-input-number v-model="selectedNode.weight" :min="0" :max="100" :step="0.1" :precision="1"
+              :disabled="!selectedNode.score_enabled || !selectedNode.propagate_enabled" style="width:120px"
+              @change="dirty = true" />
+            <span class="drawer-tip">服务分按参与评分节点加权平均；0 等同不参与评分</span>
+          </el-form-item>
+          <el-form-item label="参与传播">
+            <el-switch v-model="selectedNode.propagate_enabled" @change="dirty = true" />
+            <span class="drawer-tip">关闭后保留自身状态，不接收/不传播依赖故障，且不计入链状态与评分</span>
           </el-form-item>
           <el-form-item label="名称" required>
             <el-input v-model="selectedNode.name" maxlength="200" @input="dirty = true" />
@@ -952,6 +966,9 @@ function cloneNode(n: BizNode): BizNode {
     width: n.width || NODE_W,
     height: n.height || NODE_H,
     style: n.style ? { ...n.style } : (n.style ?? null),
+    score_enabled: n.score_enabled !== false,
+    propagate_enabled: n.propagate_enabled !== false,
+    weight: n.weight ?? 1,
     metrics: (n.metrics || []).map(m => ({ ...m })),
     triggers: (n.triggers || []).map(t => ({
       ...t,
@@ -1522,14 +1539,22 @@ function nodeStateLabel(n: BizNode) {
   return `${sevText(n.state.final)}${score}`
 }
 
+function nodeScoreFlags(n: BizNode) {
+  const flags: string[] = []
+  if (n.score_enabled === false) flags.push('不参与评分')
+  else flags.push(`权重 ${n.weight ?? 1}`)
+  if (n.propagate_enabled === false) flags.push('不参与传播')
+  return flags.join(' · ')
+}
+
 function nodeTooltip(n: BizNode) {
   if (isGroupNode(n)) {
     const abnormal = (n.state.group_abnormal_hosts || []).join('、') || '无'
     const unknown = (n.state.group_unknown_hosts || []).join('、') || '无'
     const count = n.state.group_host_count != null ? `${n.state.group_host_count} 台` : '未知'
-    return `${n.name}\n状态：${nodeStateLabel(n)}\n主机群组：${groupDisplayName(n)}\n主机数量：${count}\n异常主机：${abnormal}\n未知主机：${unknown}\n${(n.metrics || []).length} 项指标 · ${(n.triggers || []).length} 个触发器`
+    return `${n.name}\n状态：${nodeStateLabel(n)}\n评分：${nodeScoreFlags(n)}\n主机群组：${groupDisplayName(n)}\n主机数量：${count}\n异常主机：${abnormal}\n未知主机：${unknown}\n${(n.metrics || []).length} 项指标 · ${(n.triggers || []).length} 个触发器`
   }
-  return `${n.name}\n状态：${nodeStateLabel(n)}\n${nodeSubFull(n)}`
+  return `${n.name}\n状态：${nodeStateLabel(n)}\n评分：${nodeScoreFlags(n)}\n${nodeSubFull(n)}`
 }
 
 function nodeName(id: number) {
@@ -2031,6 +2056,7 @@ function addNode() {
     target_type: 'host', host_id: null, host_name: '',
     host_group_id: null, host_group_name: '', icon: '',
     width: NODE_W, height: NODE_H, style: null,
+    score_enabled: true, propagate_enabled: true, weight: 1,
     metrics: [], triggers: [],
     pos_x: spot.x, pos_y: spot.y,
     state: {
@@ -3230,6 +3256,9 @@ function buildSavePayload(): BizChainSavePayload {
       width: nodeW(n),
       height: nodeH(n),
       style: n.style ?? null,
+      score_enabled: n.score_enabled !== false,
+      propagate_enabled: n.propagate_enabled !== false,
+      weight: n.weight ?? 1,
     })),
     annotations: annotations.value.map(a => ({
       id: a.id,

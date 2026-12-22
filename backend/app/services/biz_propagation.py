@@ -10,11 +10,17 @@
   - 弱依赖 target 故障（critical/error）→ source 降一档为 warning（降级不致命）
   - 弱依赖 target 为 warning → 不传播（弱依赖告警可容忍）
 - unknown 不参与传播（无数据不等于故障，避免误染红）。
-- 服务状态 = 根节点状态的最严重者；服务分 = 根节点绑定主机分的短板值（min）。
+- 节点开关：
+  - score_enabled=false：不参与服务分加权平均，但仍参与故障传播与链状态。
+  - propagate_enabled=false：保留自身展示状态，不接收/不向其他节点传播故障，
+    且不参与链状态与评分。
+- 服务状态 = 参与传播的根节点状态的最严重者；
+  服务分 = 参与评分节点健康分的权重加权平均（sum(score*weight)/sum(weight)）。
 
 纯函数，无 DB/IO：输入节点/边/信号，输出每节点状态 + 根因路径。
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -62,10 +68,33 @@ class NodeState:
     propagated: str = "unknown"    # 下游传播来的最严重状态
     final: str = "unknown"         # max(base, propagated)
     blame_path: list = field(default_factory=list)  # 根因路径 [自身, ..., 根因节点]
-    score: Optional[float] = None  # 节点健康分（服务短板计分用）
+    score: Optional[float] = None  # 节点自身健康分（参与服务分加权平均）
+    score_enabled: bool = True     # 是否参与服务分加权平均
+    propagate_enabled: bool = True # 是否参与依赖传播与链状态
+    weight: float = 1.0            # 服务分加权平均权重
     group_host_count: Optional[int] = None
     group_abnormal_hosts: list = field(default_factory=list)
     group_unknown_hosts: list = field(default_factory=list)
+
+
+def _as_flag(value, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "no", "off", "")
+    return bool(value)
+
+
+def _as_weight(value) -> float:
+    if value is None:
+        return 1.0
+    try:
+        weight = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(weight) or weight < 0:
+        return 0.0
+    return weight
 
 
 def detect_cycle(nodes: list[dict], edges: list[dict]) -> Optional[list[int]]:
@@ -114,6 +143,9 @@ def propagate(nodes: list[dict], edges: list[dict],
             base = "unknown"
         states[n["id"]] = NodeState(
             node_id=n["id"], base=base, score=sig.get("score"),
+            score_enabled=_as_flag(n.get("score_enabled"), True),
+            propagate_enabled=_as_flag(n.get("propagate_enabled"), True),
+            weight=_as_weight(n.get("weight")),
             group_host_count=sig.get("group_host_count"),
             group_abnormal_hosts=list(sig.get("group_abnormal_hosts") or []),
             group_unknown_hosts=list(sig.get("group_unknown_hosts") or []),
@@ -125,8 +157,12 @@ def propagate(nodes: list[dict], edges: list[dict],
     deps: dict[int, list[tuple[int, str, list]]] = {n["id"]: [] for n in nodes}
     for e in edges:
         s, t = e["source_id"], e["target_id"]
-        if s in deps and t in states:
-            deps[s].append((t, e.get("strength", "strong"), e.get("item_links") or []))
+        if s not in deps or t not in states:
+            continue
+        # 任一端口关闭传播：该依赖边不参与故障传导（节点仍保留自身展示状态）
+        if not states[s].propagate_enabled or not states[t].propagate_enabled:
+            continue
+        deps[s].append((t, e.get("strength", "strong"), e.get("item_links") or []))
 
     # 拓扑序自底向上（先算被依赖方）：按传播方向 target→source 的逆序
     # 用 DFS 后序保证依赖先算；DAG 由 detect_cycle 前置保证
@@ -208,32 +244,42 @@ def propagate(nodes: list[dict], edges: list[dict],
 
 
 def chain_status(states: dict[int, NodeState], root_ids: list[int]) -> dict:
-    """服务状态 = 根节点聚合状态；服务分 = 根因路径上节点分的短板（min）。
+    """服务状态 = 参与传播的根节点聚合状态；服务分 = 节点分权重加权平均。
 
-    根节点聚合统一走 aggregate_worst：已知异常优先；根节点全健康但存在 unknown
-    时服务状态为 unknown（不把缺数据当健康），且取该 unknown 根节点作为代表。
-    分数沿根因路径取（而非仅根节点）：根节点无分数时，
-    分数取传导路径上节点的最差值，与状态语义一致。
+    - 根节点聚合统一走 aggregate_worst：已知异常优先；根节点全健康但存在 unknown
+      时服务状态为 unknown（不把缺数据当健康），且取该 unknown 根节点作为代表。
+    - 服务分只统计 score_enabled=true、propagate_enabled=true、weight>0 且有有效分的
+      节点；权重为 0 等同不参与评分。全部无有效分返回 None。
+    - propagate_enabled=false 的节点不参与链状态（根节点也不作为服务状态来源）。
     返回 {status, score, blame_node_id, blame_path}。
     """
-    roots = [states[i] for i in root_ids if i in states]
+    scored = [
+        s for s in states.values()
+        if s.score_enabled and s.propagate_enabled and s.weight > 0 and s.score is not None
+    ]
+    total_weight = sum(s.weight for s in scored)
+    service_score = (
+        round(sum(float(s.score) * s.weight for s in scored) / total_weight, 1)
+        if total_weight > 0 else None
+    )
+    roots = [
+        states[i] for i in root_ids
+        if i in states and states[i].propagate_enabled
+    ]
     if not roots:
-        return {"status": "unknown", "score": None, "blame_node_id": None, "blame_path": []}
+        return {"status": "unknown", "score": service_score,
+                "blame_node_id": None, "blame_path": []}
     overall = aggregate_worst([s.final for s in roots])
     candidates = [s for s in roots if s.final == overall]
     if not candidates:
         # 理论不可达；兜底取 unknown 根节点，避免返回值与根节点状态脱节。
         candidates = [s for s in roots if s.final not in SEV_RANK] or roots
-    # 同状态时主机分最低者为先（短板代表服务）
+    # 同状态时主机分最低者为先（短板代表故障根因）
     worst = min(candidates, key=lambda s: s.score if s.score is not None else 101)
     path = worst.blame_path or [worst.node_id]
-    # 服务分 = 全部根节点主机分短板 与 根因路径设备分 的最小值
-    root_scores = [s.score for s in roots if s.score is not None]
-    path_scores = [states[i].score for i in path if i in states and states[i].score is not None]
-    all_scores = root_scores + path_scores
     return {
         "status": overall,
-        "score": min(all_scores) if all_scores else None,
+        "score": service_score,
         "blame_node_id": path[-1],
         "blame_path": path,
     }

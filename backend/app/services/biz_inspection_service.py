@@ -5,7 +5,7 @@
 - 指标判级来自节点所选健康触发器的实时状态（多个触发器取最严重）；
 - 未被任何所选指标覆盖的触发器单独落一条检查结果，保证节点健康变化可追溯。
 
-单节点失败隔离，不拖垮整链；任务汇总统计与模板巡检同口径（HealthScorer）。
+单节点失败隔离，不拖垮整链；任务汇总分与业务链统一口径（节点加权平均）。
 Zabbix 凭据不可达时任务落 FAILED（保留首因）。
 """
 
@@ -15,7 +15,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models.models import (
-    BizChain, BizNode, InspectionResult, InspectionTask, Severity, TaskStatus,
+    BizChain, BizEdge, BizNode, InspectionResult, InspectionTask, Severity, TaskStatus,
 )
 from app.routers.auth import get_zabbix_client
 from app.services.biz_group import (
@@ -23,10 +23,14 @@ from app.services.biz_group import (
     group_trigger_token,
     group_worst,
     is_group_node,
+    normalize_item_keys,
 )
 from app.services.biz_propagation import SEV_RANK
-from app.services.chain_state import fetch_live_trigger_signals_detailed
-from app.services.health_scorer import HealthScorer
+from app.services.chain_state import (
+    build_signals,
+    compute_states,
+    fetch_live_trigger_signals_detailed,
+)
 from app.zabbix.client import HostService, ItemService, ZabbixClient
 
 logger = logging.getLogger(__name__)
@@ -192,6 +196,10 @@ async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
 
     out: list[InspectionResult] = []
     covered_trigger_ids: set[str] = set()
+    trigger_keys = {
+        str(t.get("triggerid") or "").strip(): set(normalize_item_keys(t.get("item_keys")))
+        for t in triggers
+    }
     for m in metrics:
         key = str(m.get("key_") or "").strip()
         if not key:
@@ -207,7 +215,7 @@ async def _run_node(node: BizNode, host_svc: HostService, item_svc: ItemService,
             if isinstance(raw_ids, str):
                 raw_ids = [raw_ids]
             t_itemids = {str(x).strip() for x in raw_ids if str(x).strip()}
-            if iid and iid in t_itemids:
+            if (iid and iid in t_itemids) or key in trigger_keys.get(tid, set()):
                 covered_trigger_ids.add(tid)
                 severities.append(live_node.get(tid, "unknown"))
         severity = _worst_severity(severities)
@@ -323,16 +331,32 @@ async def run_business_inspection(db: Session, chain: BizChain,
     for r in results:
         db.add(r)
     if results:
-        score_result = HealthScorer().calculate(results)
-        task.total_hosts = score_result["total_hosts"]
-        task.total_checks = score_result["total_checks"]
-        task.healthy_count = score_result["healthy_count"]
-        task.warning_count = score_result["warning_count"]
-        task.error_count = score_result["error_count"]
-        task.critical_count = score_result["critical_count"]
-        task.overall_score = score_result["overall_score"]
+        by_node: dict[int, list[InspectionResult]] = {}
+        for r in results:
+            if r.node_id is not None:
+                by_node.setdefault(r.node_id, []).append(r)
+        edges = db.query(BizEdge).filter(BizEdge.chain_id == chain.id).all()
+        edge_dicts = [
+            {"source_id": e.source_id, "target_id": e.target_id,
+             "strength": e.strength, "item_links": e.item_links or []}
+            for e in edges
+        ]
+        signals = build_signals(nodes, node_results_by_node=by_node)
+        status, _ = compute_states(
+            nodes, edge_dicts, signals, chain.root_node_ids or [])
+        sev_names = [
+            (r.severity.value if isinstance(r.severity, Severity) else str(r.severity))
+            for r in results
+        ]
+        task.total_hosts = len({r.host_id for r in results})
+        task.total_checks = len(results)
+        task.healthy_count = sev_names.count("healthy")
+        task.warning_count = sev_names.count("warning")
+        task.error_count = sev_names.count("error")
+        task.critical_count = sev_names.count("critical")
+        task.overall_score = status.get("score")
     else:
-        # 无数据语义与模板巡检一致：不按 0 分收尾，overall_score=None 不参与均分
+        # 无数据语义：不按 0 分收尾，overall_score=None 不参与均分
         task.total_hosts = 0
         task.total_checks = 0
         task.healthy_count = 0

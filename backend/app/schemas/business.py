@@ -37,6 +37,9 @@ class BizNodeIn(BaseModel):
     width: float = Field(default=160, ge=80, le=600)
     height: float = Field(default=64, ge=48, le=320)
     style: dict | None = None  # 节点框样式 {fill, stroke}；空=默认
+    score_enabled: bool = True  # 是否参与服务分加权平均
+    propagate_enabled: bool = True  # 是否参与依赖故障传播与链状态
+    weight: float = Field(default=1.0, ge=0)  # 服务分加权平均权重
 
     @field_validator("name")
     @classmethod
@@ -103,6 +106,9 @@ class BizNodeStateOut(BaseModel):
     final: str = "unknown"
     blame_path: list[int] = Field(default_factory=list)
     score: float | None = None
+    score_enabled: bool = True
+    propagate_enabled: bool = True
+    weight: float = 1.0
     group_host_count: int | None = None
     group_abnormal_hosts: list[str] = Field(default_factory=list)
     group_unknown_hosts: list[str] = Field(default_factory=list)
@@ -134,6 +140,9 @@ class BizNodeOut(BaseModel):
     width: float = 160
     height: float = 64
     style: dict | None = None
+    score_enabled: bool = True
+    propagate_enabled: bool = True
+    weight: float = 1.0
     state: BizNodeStateOut = Field(default_factory=BizNodeStateOut)
 
 

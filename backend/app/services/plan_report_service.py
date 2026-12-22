@@ -768,8 +768,9 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
             "name": chain.name, "status": status.get("status"), "score": status.get("score"),
             "blame_path": status.get("blame_path"),
             "nodes": [{k: r.get(k) for k in (
-                "name", "status", "score", "checks", "issues", "target_type",
-                "host_group_name", "host_count", "abnormal_hosts")} for r in data["node_rows"]],
+                "name", "status", "score", "score_enabled", "propagate_enabled", "weight",
+                "checks", "issues", "target_type", "host_group_name", "host_count",
+                "abnormal_hosts")} for r in data["node_rows"]],
             "impact": [{"chain_name": c["chain_name"], "host_names": c["host_names"]}
                        for c in data["impact"]],
         },

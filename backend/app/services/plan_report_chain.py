@@ -204,6 +204,9 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
             "abnormal_hosts": abnormal_hosts,
             "unknown_hosts": unknown_hosts,
             "status": st.final, "base": st.base, "score": st.score,
+            "score_enabled": st.score_enabled,
+            "propagate_enabled": st.propagate_enabled,
+            "weight": st.weight,
             "checks": len(rs), "issues": issues, "blame_path": list(st.blame_path),
         })
         if is_group:
@@ -339,8 +342,16 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
                 extra.append("未知：" + "、".join(unknown_hosts))
             if extra:
                 host_label = f"{host_label}（{'；'.join(extra)}）"
+        node_flags = []
+        if not r.get("score_enabled", True):
+            node_flags.append("不参与评分")
+        if not r.get("propagate_enabled", True):
+            node_flags.append("不参与传播")
+        node_name = escape(r["name"])
+        if node_flags:
+            node_name += f'（{"；".join(node_flags)}）'
         rows_html += "<tr>" + (
-            td(escape(r["name"]), bold=True)
+            td(node_name, bold=True)
             + td(escape(host_label), color=rst.MUTED)
             + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>',
                nowrap=True)

@@ -1,7 +1,7 @@
 """业务链状态传播引擎单元测试（规则先于 UI 锁死）。
 
 覆盖：强/弱依赖传播、unknown 不染红、多级传导、根因路径、
-服务短板计分、DAG 环检测、主机分判级口径。
+节点加权平均计分、评分/传播开关、节点监控项计分、DAG 环检测、主机分判级口径。
 """
 
 from types import SimpleNamespace
@@ -118,15 +118,15 @@ def test_chain_status_worst_root():
     states[2].score = 95
     st = chain_status(states, [1, 2])
     assert st["status"] == "critical"
-    assert st["score"] == 30  # 短板：根节点主机分 min（1 无分，2=95，但 1 传导 critical 无分）
+    assert st["score"] == 62.5  # 有有效分节点加权平均：(95+30)/2
     assert st["blame_node_id"] == 3
 
 
-def test_chain_status_score_min():
+def test_chain_status_weighted_average():
     states = propagate(_nodes(1, 2), [], {1: _sig("healthy", 90), 2: _sig("healthy", 85)})
     st = chain_status(states, [1, 2])
     assert st["status"] == "healthy"
-    assert st["score"] == 85  # min(90, 85)
+    assert st["score"] == 87.5  # (90+85)/2
 
 
 def test_chain_status_empty_roots():
@@ -172,7 +172,7 @@ def test_effective_root_ids_falls_back_to_entry_nodes():
         [],
     )
     assert status["status"] == "healthy"
-    assert status["score"] == 95  # 入口节点 1=100、3=95，取短板
+    assert status["score"] == 98.3  # 参与评分节点 1/2/3 加权平均
     assert states[2].final == "healthy"
 
 
@@ -192,6 +192,72 @@ def test_detect_cycle_finds_loop():
 def test_self_loop_detected():
     cyc = detect_cycle(_nodes(1), [_edge(1, 1)])
     assert cyc == [1]
+
+
+# ─── 评分/传播开关与权重 ─────────────────────────────────
+
+
+def test_score_disabled_node_still_propagates_but_not_scored():
+    nodes = [
+        {"id": 1, "score_enabled": True, "propagate_enabled": True, "weight": 1},
+        {"id": 2, "score_enabled": False, "propagate_enabled": True, "weight": 1},
+    ]
+    states = propagate(nodes, [_edge(1, 2)], {1: _sig("healthy", 100), 2: _sig("critical", 0)})
+    assert states[1].final == "critical"  # 关闭评分不影响传播
+    st = chain_status(states, [1])
+    assert st["status"] == "critical"
+    assert st["score"] == 100.0  # 节点 2 关闭评分，不拉低服务分
+
+
+def test_propagate_disabled_node_isolated_and_excluded():
+    nodes = [
+        {"id": 1, "score_enabled": True, "propagate_enabled": True, "weight": 1},
+        {"id": 2, "score_enabled": True, "propagate_enabled": False, "weight": 1},
+    ]
+    states = propagate(nodes, [_edge(1, 2)], {1: _sig("healthy", 100), 2: _sig("critical", 0)})
+    assert states[1].final == "healthy"  # 不接收传播
+    assert states[2].final == "critical"  # 保留自身展示状态
+    st = chain_status(states, [1, 2])
+    assert st["status"] == "healthy"
+    assert st["score"] == 100.0
+
+
+def test_propagate_disabled_root_does_not_affect_chain_status():
+    nodes = [
+        {"id": 1, "score_enabled": True, "propagate_enabled": False, "weight": 1},
+        {"id": 2, "score_enabled": True, "propagate_enabled": True, "weight": 1},
+    ]
+    states = propagate(nodes, [], {1: _sig("critical", 0), 2: _sig("healthy", 90)})
+    st = chain_status(states, [1, 2])
+    assert st["status"] == "healthy"
+    assert st["score"] == 90.0
+
+
+def test_chain_status_weight_and_zero_weight():
+    nodes = [
+        {"id": 1, "weight": 3},
+        {"id": 2, "weight": 1},
+        {"id": 3, "weight": 0},
+    ]
+    states = propagate(nodes, [], {
+        1: _sig("healthy", 100), 2: _sig("healthy", 80), 3: _sig("healthy", 0),
+    })
+    st = chain_status(states, [1, 2, 3])
+    assert st["score"] == 95.0  # (100*3 + 80*1) / 4，权重 0 不参与
+
+
+def test_chain_status_all_nodes_unscored_returns_none():
+    nodes = [
+        {"id": 1, "score_enabled": False},
+        {"id": 2, "weight": 0},
+        {"id": 3},
+    ]
+    states = propagate(nodes, [], {
+        1: _sig("healthy", 100), 2: _sig("healthy", 90), 3: _sig("healthy", None),
+    })
+    st = chain_status(states, [1, 2, 3])
+    assert st["score"] is None
+    assert st["status"] == "healthy"
 
 # ─── 监控项级关联（0019 模型修正）──────────────────────────
 
@@ -243,3 +309,124 @@ def test_item_level_empty_links_falls_back_to_node():
     signals = {2: {"severity": "critical"}}
     states = propagate(nodes, edges, signals)
     assert states[1].final == "critical"
+
+
+# ─── 节点监控项纳入评分 ───────────────────────────────────
+
+
+def test_node_metrics_and_uncovered_triggers_scored():
+    from app.services.chain_state import _node_trigger_signal
+
+    node = SimpleNamespace(
+        id=1, target_type="host",
+        metrics=[
+            {"itemid": "101", "key_": "cpu.util"},
+            {"itemid": "102", "key_": "mem.util"},
+        ],
+        triggers=[
+            {"triggerid": "t1", "itemids": ["101"]},
+            {"triggerid": "t2", "itemids": ["102"]},
+            {"triggerid": "t3", "itemids": ["999"]},
+        ],
+    )
+    sig = _node_trigger_signal(node, {
+        "t1": "healthy", "t2": "critical", "t3": "warning",
+    })
+    # cpu=100、mem=0、未覆盖触发器 t3=60 → 53.3
+    assert sig["score"] == 53.3
+    assert sig["severity"] == "critical"
+    assert sig["items"] == {"cpu.util": "healthy", "mem.util": "critical"}
+
+
+def test_node_metric_scoring_skips_unknown_and_merges_same_key():
+    from app.services.chain_state import _node_trigger_signal
+
+    node = SimpleNamespace(
+        id=1, target_type="host",
+        metrics=[{"itemid": "101", "key_": "cpu.util"}],
+        triggers=[
+            {"triggerid": "t1", "itemids": ["101"]},
+            {"triggerid": "t2", "itemids": ["101"]},
+            {"triggerid": "t3", "itemids": ["999"]},
+        ],
+    )
+    sig = _node_trigger_signal(node, {
+        "t1": "healthy", "t2": "critical", "t3": "unknown",
+    })
+    # 同一 key 取最重 critical=0；unknown 跳过，不污染评分
+    assert sig["score"] == 0.0
+    assert sig["severity"] == "critical"
+
+
+def test_group_node_metric_scoring_averages_hosts():
+    from app.services.chain_state import _group_trigger_signal
+
+    node = SimpleNamespace(
+        id=1, target_type="host_group",
+        metrics=[{"key_": "cpu.util"}, {"key_": "mem.util"}],
+        triggers=[
+            {"description": "CPU high", "item_keys": ["cpu.util"], "signature": "cpu-sig"},
+            {"description": "MEM high", "item_keys": ["mem.util"], "signature": "mem-sig"},
+        ],
+    )
+    sig = _group_trigger_signal(node, {
+        "hosts": {
+            "1": {"triggers": {"cpu-sig": "healthy", "mem-sig": "healthy"}},
+            "2": {"triggers": {"cpu-sig": "critical", "mem-sig": "critical"}},
+        },
+    })
+    # 主机 1=100，主机 2=0 → 平均 50
+    assert sig["score"] == 50.0
+    assert sig["severity"] == "critical"
+
+
+def test_unknown_signal_skips_only_unknown_units():
+    """未知信号不污染有效分：healthy+unknown 时状态 unknown，分数仍取 healthy。"""
+    from app.services.chain_state import (
+        _group_trigger_signal, _node_result_signal, _node_trigger_signal,
+    )
+
+    node = SimpleNamespace(
+        id=1, target_type="host",
+        metrics=[
+            {"itemid": "101", "key_": "cpu.util"},
+            {"itemid": "102", "key_": "mem.util"},
+        ],
+        triggers=[
+            {"triggerid": "t1", "itemids": ["101"]},
+            {"triggerid": "t2", "itemids": ["102"]},
+        ],
+    )
+    sig = _node_trigger_signal(node, {"t1": "healthy", "t2": "unknown"})
+    assert sig["severity"] == "unknown"
+    assert sig["score"] == 100.0
+
+    group = SimpleNamespace(
+        id=2, target_type="host_group",
+        metrics=[{"key_": "cpu.util"}, {"key_": "mem.util"}],
+        triggers=[
+            {"description": "CPU", "item_keys": ["cpu.util"], "signature": "cpu-sig"},
+            {"description": "MEM", "item_keys": ["mem.util"], "signature": "mem-sig"},
+        ],
+    )
+    gsig = _group_trigger_signal(group, {
+        "hosts": {
+            "1": {"host_name": "h1", "triggers": {
+                "cpu-sig": "healthy", "mem-sig": "healthy"}},
+            "2": {"host_name": "h2", "triggers": {
+                "cpu-sig": "unknown", "mem-sig": "unknown"}},
+        },
+    })
+    assert gsig["severity"] == "unknown"
+    assert gsig["score"] == 100.0
+    assert gsig["group_unknown_hosts"] == ["h2"]
+
+    rows = [
+        SimpleNamespace(check_type="zabbix_item", item_key="cpu.util",
+                        severity="healthy", host_id=1, host_name="h1"),
+        SimpleNamespace(check_type="zabbix_item", item_key="mem.util",
+                        severity="unknown", host_id=1, host_name="h1"),
+    ]
+    rsig = _node_result_signal(rows, node)
+    assert rsig["severity"] == "unknown"
+    assert rsig["score"] == 100.0

@@ -325,6 +325,8 @@ def test_run_node_metrics_graded_by_selected_triggers(db, fake_zx):
     assert by_key[CPU_KEY].severity == Severity.HEALTHY
     assert by_key[MEM_KEY].severity == Severity.WARNING
     assert by_key[DISK_KEY].severity == Severity.UNKNOWN
+    # 节点分 = 已关联监控项平均：(100 + 60) / 2，unknown 不参与
+    assert task.overall_score == 80.0
 
 
 def test_run_uncovered_trigger_extra_result(db, fake_zx):
@@ -340,6 +342,23 @@ def test_run_uncovered_trigger_extra_result(db, fake_zx):
     trig_r = next(r for r in rs if r.check_type == "zabbix_trigger")
     assert item_r.item_key == CPU_KEY and item_r.severity == Severity.HEALTHY
     assert trig_r.check_name == "磁盘过高" and trig_r.severity == Severity.CRITICAL
+    # 关联监控项 100 分 + 未覆盖触发器 0 分，节点平均 50
+    assert task.overall_score == 50.0
+
+
+def test_run_trigger_linked_by_item_key_covers_metric(db, fake_zx):
+    """仅带 item_keys 的触发器也应覆盖同 key 监控项，不重复落触发器结果。"""
+    chain = _mk_chain(db)
+    node = _mk_node(db, chain, "数据库", host_id=10, host_name="db-01",
+                    metrics=[dict(M_CPU)],
+                    triggers=[{"triggerid": "9001", "description": "CPU 过高",
+                               "priority": 4, "itemids": [], "item_keys": [CPU_KEY]}])
+    task = _run(bis.run_business_inspection(db, chain))
+    rs = db.query(InspectionResult).filter(InspectionResult.task_id == task.id).all()
+    assert len(rs) == 1 and rs[0].node_id == node.id
+    assert rs[0].check_type == "zabbix_item" and rs[0].item_key == CPU_KEY
+    assert rs[0].severity == Severity.HEALTHY
+    assert task.overall_score == 100.0
 
 
 def test_run_same_host_multiple_nodes_isolated(db, fake_zx):
@@ -463,7 +482,7 @@ def test_chain_report_manual_executes_and_renders(db, fake_zx):
     assert len(tasks) == 1 and tasks[0].chain_id == chain.id
     assert d.detail_task_id == tasks[0].id
 
-    assert d.overall_avg_score == 0
+    assert d.overall_avg_score == 50.0  # DB 0 分 + 应用 100 分，节点加权平均
     assert d.total_issues == 1 and d.total_hosts == 2
     html = d.report_html
     assert html.lstrip().startswith("<!DOCTYPE html>")
@@ -507,7 +526,7 @@ def test_chain_report_scheduled_executes_fresh_task(db, fake_zx):
              .filter(InspectionTask.scope == "business").order_by(InspectionTask.id).all())
     assert len(tasks) == 2 and tasks[-1].id > old.id
     assert tasks[-1].trigger_type == "scheduled"
-    assert d is not None and d.overall_avg_score == 0
+    assert d is not None and d.overall_avg_score == 50.0
     assert "业务巡检快照" in d.report_html and "画布展示 Zabbix 实时触发器状态" in d.report_html
     assert "业务巡检任务 #" not in d.report_html
 
@@ -566,7 +585,7 @@ def test_canvas_and_chain_report_same_state_after_generation(db, fake_zx, monkey
     canvas_states = {nid: s["final"] for nid, s in st["nodes"].items()}
     report_states = {r["node_id"]: r["status"] for r in d.trend_json}
     assert canvas_states == report_states == {dev.id: "critical", app.id: "critical"}
-    assert st["status"] == "critical" and st["score"] == d.overall_avg_score == 0
+    assert st["status"] == "critical" and st["score"] == d.overall_avg_score == 50.0
 
 
 def test_group_node_expands_hosts_signature_and_report(db, fake_zx, monkeypatch):

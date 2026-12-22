@@ -190,6 +190,94 @@ def test_save_negative_id_mapping(db):
     assert app_node["host_id"] == 8 and dev_node["host_id"] == 7
 
 
+def test_save_node_scoring_controls_roundtrip(db):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [
+            _node(-1, "A", score_enabled=False, propagate_enabled=False, weight=2.5),
+            _node(-2, "B"),
+        ],
+        "edges": [], "root_node_ids": [-2],
+    })
+    by_name = {n["name"]: n for n in detail["nodes"]}
+    assert by_name["A"]["score_enabled"] is False
+    assert by_name["A"]["propagate_enabled"] is False
+    assert by_name["A"]["weight"] == 2.5
+    # 旧 payload 未传新字段时按默认值落库
+    assert by_name["B"]["score_enabled"] is True
+    assert by_name["B"]["propagate_enabled"] is True
+    assert by_name["B"]["weight"] == 1.0
+
+
+def test_live_weighted_score(db, monkeypatch):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)],
+                  triggers=[dict(T_SVC)], weight=3),
+            _node(-2, "数据库主机", host_id=7, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)], weight=1),
+        ],
+        "edges": [_edge(-1, -2)],
+        "root_node_ids": [-1],
+    })
+    _live(monkeypatch, triggers=[
+        {"triggerid": "9002", "value": "1", "priority": "4"},
+        {"triggerid": "9003", "value": "0", "priority": "4"},
+    ], problems=[{"objectid": "9002", "severity": 4}])
+    st = _call(biz.get_chain_status, detail["id"], db=db, user=VIEWER)
+    assert st["status"] == "critical"
+    assert st["score"] == 75.0  # 应用 100*3 + 数据库 0*1，除以 4
+
+
+def test_live_score_disabled_node_still_propagates(db, monkeypatch):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)],
+                  triggers=[dict(T_SVC)]),
+            _node(-2, "数据库主机", host_id=7, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)], score_enabled=False),
+        ],
+        "edges": [_edge(-1, -2)],
+        "root_node_ids": [-1],
+    })
+    _live(monkeypatch, triggers=[
+        {"triggerid": "9002", "value": "1", "priority": "4"},
+        {"triggerid": "9003", "value": "0", "priority": "4"},
+    ], problems=[{"objectid": "9002", "severity": 4}])
+    st = _call(biz.get_chain_status, detail["id"], db=db, user=VIEWER)
+    app_id = next(n["id"] for n in detail["nodes"] if n["name"] == "支付网关")
+    assert st["nodes"][app_id]["final"] == "critical"  # 仍参与传播
+    assert st["status"] == "critical"
+    assert st["score"] == 100.0  # 数据库关闭评分，不拉低服务分
+
+
+def test_live_propagate_disabled_node_isolated(db, monkeypatch):
+    c = _create_chain(db)
+    detail = _save(db, c["id"], {
+        "nodes": [
+            _node(-1, "支付网关", host_id=8, metrics=[dict(M_SVC)],
+                  triggers=[dict(T_SVC)]),
+            _node(-2, "数据库主机", host_id=7, metrics=[dict(M_DISK)],
+                  triggers=[dict(T_DISK)], propagate_enabled=False),
+        ],
+        "edges": [_edge(-1, -2)],
+        "root_node_ids": [-1],
+    })
+    _live(monkeypatch, triggers=[
+        {"triggerid": "9002", "value": "1", "priority": "4"},
+        {"triggerid": "9003", "value": "0", "priority": "4"},
+    ], problems=[{"objectid": "9002", "severity": 4}])
+    st = _call(biz.get_chain_status, detail["id"], db=db, user=VIEWER)
+    app_id = next(n["id"] for n in detail["nodes"] if n["name"] == "支付网关")
+    dev_id = next(n["id"] for n in detail["nodes"] if n["name"] == "数据库主机")
+    assert st["nodes"][app_id]["final"] == "healthy"  # 不接收传播
+    assert st["nodes"][dev_id]["final"] == "critical"  # 保留自身展示状态
+    assert st["status"] == "healthy"
+    assert st["score"] == 100.0
+
+
 def test_save_diff_update_add_remove(db):
     detail = _two_node_chain(db)
     cid = detail["id"]
@@ -474,11 +562,11 @@ def test_critical_propagates_to_app_root(db, monkeypatch):
     assert st["nodes"][app_id]["base"] == "healthy"
     assert st["nodes"][app_id]["final"] == "critical"
     assert st["nodes"][app_id]["blame_path"] == [app_id, dev_id]
-    assert st["status"] == "critical" and st["score"] == 0.0
+    assert st["status"] == "critical" and st["score"] == 50.0  # DB 0 分 + 应用 100 分
     assert st["blame_node_id"] == dev_id and st["blame_path"] == [app_id, dev_id]
 
     lst = _call(biz.list_chains, db=db, user=VIEWER)
-    assert lst[0]["status"]["status"] == "critical" and lst[0]["status"]["score"] == 0.0
+    assert lst[0]["status"]["status"] == "critical" and lst[0]["status"]["score"] == 50.0
     assert lst[0]["blame_node_name"] == detail["nodes"][1]["name"]
     got = _call(biz.get_chain, cid, db=db, user=VIEWER)
     assert got["blame_node_name"] == detail["nodes"][1]["name"]

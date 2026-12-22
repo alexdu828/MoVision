@@ -68,6 +68,9 @@ def _node_out(n: BizNode, state: dict) -> dict:
         "pos_x": n.pos_x or 0.0, "pos_y": n.pos_y or 0.0,
         "width": float(n.width or 160), "height": float(n.height or 64),
         "style": n.style,
+        "score_enabled": bool(getattr(n, "score_enabled", True)),
+        "propagate_enabled": bool(getattr(n, "propagate_enabled", True)),
+        "weight": float(getattr(n, "weight", 1.0) if getattr(n, "weight", None) is not None else 1.0),
         "state": state,
     }
 
@@ -466,6 +469,9 @@ async def save_chain(
             node.width = nd.width
             node.height = nd.height
             node.style = nd.style
+            node.score_enabled = nd.score_enabled
+            node.propagate_enabled = nd.propagate_enabled
+            node.weight = nd.weight
             id_map[nd.id] = nd.id
         else:
             node = BizNode(chain_id=chain_id, name=nd.name,
@@ -475,7 +481,10 @@ async def save_chain(
                            icon=icon,
                            metrics=metrics, triggers=triggers,
                            pos_x=nd.pos_x, pos_y=nd.pos_y,
-                           width=nd.width, height=nd.height, style=nd.style)
+                           width=nd.width, height=nd.height, style=nd.style,
+                           score_enabled=nd.score_enabled,
+                           propagate_enabled=nd.propagate_enabled,
+                           weight=nd.weight)
             db.add(node)
             db.flush()
             if nd.id is not None:

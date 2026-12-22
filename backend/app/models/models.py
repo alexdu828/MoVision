@@ -526,6 +526,12 @@ class BizNode(Base):
     height = Column(Float, nullable=False, default=64, server_default="64", comment="节点高度")
     style = Column(JSON, nullable=True,
                    comment="节点框样式 {fill, stroke}；空=默认")
+    score_enabled = Column(Boolean, nullable=False, default=True, server_default="true",
+                           comment="是否参与服务分加权平均；关闭后仍参与传播与链状态")
+    propagate_enabled = Column(Boolean, nullable=False, default=True, server_default="true",
+                               comment="是否参与依赖故障传播与链状态；关闭后仅展示自身状态")
+    weight = Column(Float, nullable=False, default=1.0, server_default="1",
+                    comment="节点评分权重（>=0；0 等同不参与评分）")
 
 
 class BizIcon(Base):

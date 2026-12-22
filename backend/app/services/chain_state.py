@@ -1,10 +1,11 @@
 """业务链状态统一口径：业务画布与业务链报告共用。
 
-节点基础状态直接来自节点所选 Zabbix 触发器：
-- 单主机节点：按 triggerid 取实时状态；监控项级关联用触发器关联 itemid 与节点所选监控项交集判级。
+节点基础状态直接来自节点所选 Zabbix 触发器，节点分纳入所选监控项：
+- 单主机节点：按 triggerid 取实时状态；监控项级关联用触发器关联 itemid/item key 与节点所选监控项匹配。
 - 主机群组节点：按群组展开每台主机，用触发器签名（description + 关联 item key）匹配；
   节点状态取组内全部主机、全部已选触发器的最严重状态；缺失主机/触发器映射记 unknown，
   不把缺数据当作健康。
+- 节点分 = 关联监控项（同 key 取最重）与未覆盖触发器的有效严重度平均；unknown 跳过。
 - 报告快照使用业务巡检任务结果；画布实时使用触发器状态。
 """
 
@@ -43,7 +44,7 @@ _LIVE_CACHE_GENERATION = 0
 # 每缓存键的代际：force 刷新会递增，防止更早启动的普通采集回填旧结果。
 _LIVE_CACHE_EPOCH: dict[tuple, int] = {}
 
-# 状态 → 展示分兜底（与 health_scorer.SEVERITY_SCORE 同口径）
+# 状态 → 节点分（与 health_scorer.SEVERITY_SCORE 同口径）
 SEVERITY_SCORE_BY_STATUS = {"healthy": 100, "warning": 60, "error": 30, "critical": 0}
 
 # Zabbix trigger severity → 本系统 severity（0未分类/1信息→healthy，2警告→warning，
@@ -62,6 +63,42 @@ def _worst(values, default="unknown") -> str:
 def _merge_severity(prev, sev) -> str:
     """同键多触发器/多监控项聚合；无历史值时不注入 unknown 哨兵。"""
     return aggregate_worst([prev, sev]) if prev is not None else str(sev or "unknown")
+
+
+def _average_numbers(values) -> float | None:
+    vals = [float(v) for v in values if v is not None]
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 1)
+
+
+def _metric_maps(metrics: list[dict]) -> tuple[dict[str, str], dict[str, dict]]:
+    """节点监控项索引：itemid→key、key→metric。"""
+    by_itemid: dict[str, str] = {}
+    by_key: dict[str, dict] = {}
+    for m in metrics:
+        if not isinstance(m, dict):
+            continue
+        key = str(m.get("key_") or "").strip()
+        iid = str(m.get("itemid") or "").strip()
+        if key:
+            by_key[key] = m
+        if iid and key:
+            by_itemid[iid] = key
+    return by_itemid, by_key
+
+
+def _linked_metric_keys(trigger: dict, by_itemid: dict[str, str],
+                        by_key: dict[str, dict], *, group: bool = False) -> set[str]:
+    """触发器实际关联到的节点监控项 key；兼容 itemids 与 item_keys。"""
+    raw_keys = (group_trigger_item_keys(trigger) if group
+                else _trigger_item_keys(trigger))
+    keys = {k for k in normalize_item_keys(raw_keys) if k in by_key}
+    for iid in _trigger_itemids(trigger):
+        key = by_itemid.get(iid)
+        if key:
+            keys.add(key)
+    return keys
 
 
 def _trigger_itemids(trigger: dict) -> set[str]:
@@ -324,6 +361,43 @@ async def fetch_live_trigger_signals(
     return out
 
 
+def _group_node_score(triggers: list[dict], tokens: list[str],
+                      metrics: list[dict], hosts: dict) -> float | None:
+    """群组节点评分：逐主机计算「关联监控项 + 未覆盖触发器」平均分，再对主机取平均。"""
+    by_itemid, by_key = _metric_maps(metrics)
+    trigger_meta = [
+        (token, _linked_metric_keys(t, by_itemid, by_key, group=True))
+        for t, token in zip(triggers, tokens)
+    ]
+    host_scores: list[float] = []
+    for info in hosts.values():
+        if not isinstance(info, dict):
+            continue
+        tmap = info.get("triggers") or {}
+        linked: dict[str, list[str]] = {}
+        uncovered: list[str] = []
+        for token, keys in trigger_meta:
+            sev = tmap.get(token, "unknown")
+            if sev not in SEV_RANK:
+                sev = "unknown"
+            if keys:
+                for key in keys:
+                    linked.setdefault(key, []).append(sev)
+            else:
+                uncovered.append(sev)
+        units: list[float] = []
+        for sevs in linked.values():
+            msev = group_worst(sevs)
+            if msev in SEVERITY_SCORE_BY_STATUS:
+                units.append(SEVERITY_SCORE_BY_STATUS[msev])
+        units.extend(SEVERITY_SCORE_BY_STATUS[s] for s in uncovered
+                     if s in SEVERITY_SCORE_BY_STATUS)
+        host_score = _average_numbers(units)
+        if host_score is not None:
+            host_scores.append(host_score)
+    return _average_numbers(host_scores)
+
+
 def _group_trigger_signal(node: BizNode, live_node: dict | None) -> dict:
     triggers = [t for t in (node.triggers or []) if isinstance(t, dict)]
     metrics = [m for m in (node.metrics or []) if isinstance(m, dict)]
@@ -357,11 +431,9 @@ def _group_trigger_signal(node: BizNode, live_node: dict | None) -> dict:
                 items[key] = _merge_severity(items.get(key), tsev)
 
     worst = group_worst(trigger_values)
-    if worst == "unknown":
-        return {"severity": "unknown", "score": None, "items": items, **meta}
     return {
         "severity": worst,
-        "score": SEVERITY_SCORE_BY_STATUS.get(worst),
+        "score": _group_node_score(triggers, tokens, metrics, hosts),
         "items": items,
         **meta,
     }
@@ -378,29 +450,34 @@ def _node_trigger_signal(node: BizNode, live_node: dict | None) -> dict:
     if not isinstance(live_node, dict):
         live_node = {}
 
+    by_itemid, by_key = _metric_maps(metrics)
     values: list[str] = []
     items: dict[str, str] = {}
+    linked: dict[str, list[str]] = {}
+    uncovered: list[str] = []
     for t in triggers:
         tid = str(t.get("triggerid") or "").strip()
         sev = live_node.get(tid) if tid else "unknown"
         if sev not in SEV_RANK:
             sev = "unknown"
         values.append(sev)
-        if sev not in SEV_RANK:
-            continue
-        t_itemids = _trigger_itemids(t)
-        if not t_itemids:
-            continue
-        for m in metrics:
-            iid = str(m.get("itemid") or "").strip()
-            key = str(m.get("key_") or "").strip()
-            if iid and key and iid in t_itemids:
-                items[key] = _merge_severity(items.get(key), sev)
+        keys = _linked_metric_keys(t, by_itemid, by_key)
+        if keys:
+            for key in keys:
+                linked.setdefault(key, []).append(sev)
+        else:
+            uncovered.append(sev)
 
+    units: list[float] = []
+    for key, sevs in linked.items():
+        msev = aggregate_worst(sevs)
+        items[key] = _merge_severity(items.get(key), msev)
+        if msev in SEVERITY_SCORE_BY_STATUS:
+            units.append(SEVERITY_SCORE_BY_STATUS[msev])
+    units.extend(SEVERITY_SCORE_BY_STATUS[s] for s in uncovered
+                 if s in SEVERITY_SCORE_BY_STATUS)
     worst = aggregate_worst(values)
-    if worst == "unknown":
-        return {"severity": "unknown", "score": None, "items": items}
-    return {"severity": worst, "score": SEVERITY_SCORE_BY_STATUS.get(worst), "items": items}
+    return {"severity": worst, "score": _average_numbers(units), "items": items}
 
 
 def node_trigger_linked_keys(node: BizNode | None) -> set[str]:
@@ -445,6 +522,19 @@ def node_signal_results(rows: list[InspectionResult], node: BizNode | None) -> l
     return out
 
 
+def _result_score_units(item_sevs: dict[str, str], trigger_sevs: list[str],
+                        other_sevs: list[str] | None = None) -> float | None:
+    units: list[float] = [
+        SEVERITY_SCORE_BY_STATUS[s] for s in item_sevs.values()
+        if s in SEVERITY_SCORE_BY_STATUS
+    ]
+    units.extend(SEVERITY_SCORE_BY_STATUS[s] for s in trigger_sevs
+                 if s in SEVERITY_SCORE_BY_STATUS)
+    units.extend(SEVERITY_SCORE_BY_STATUS[s] for s in (other_sevs or [])
+                 if s in SEVERITY_SCORE_BY_STATUS)
+    return _average_numbers(units)
+
+
 def _node_result_signal(rows: list[InspectionResult], node: BizNode | None = None) -> dict:
     rows = node_signal_results(rows, node)
     items: dict[str, str] = {}
@@ -465,35 +555,70 @@ def _node_result_signal(rows: list[InspectionResult], node: BizNode | None = Non
             if r.host_id is None:
                 continue
             bucket = host_sevs.setdefault(
-                str(r.host_id), {"host_name": r.host_name or str(r.host_id), "values": []})
-            bucket["values"].append(sev_str(r.severity))
+                str(r.host_id), {
+                    "host_name": r.host_name or str(r.host_id),
+                    "values": [], "item_sevs": {}, "trigger_sevs": [], "other_sevs": [],
+                })
+            sev = sev_str(r.severity)
+            if sev not in SEV_RANK:
+                sev = "unknown"
+            bucket["values"].append(sev)
+            if str(getattr(r, "check_type", "") or "") == "zabbix_trigger":
+                bucket["trigger_sevs"].append(sev)
+            else:
+                key = str(getattr(r, "item_key", "") or "").strip()
+                if key:
+                    bucket["item_sevs"][key] = _merge_severity(
+                        bucket["item_sevs"].get(key), sev)
+                else:
+                    bucket["other_sevs"].append(sev)
         abnormal: list[str] = []
         unknown: list[str] = []
+        host_scores: list[float] = []
         for bucket in host_sevs.values():
             hsev = group_worst(bucket["values"])
             if hsev in ABNORMAL_SEVERITIES:
                 abnormal.append(bucket["host_name"])
             elif hsev not in SEV_RANK:
                 unknown.append(bucket["host_name"])
+            hscore = _result_score_units(
+                bucket["item_sevs"], bucket["trigger_sevs"], bucket["other_sevs"])
+            if hscore is not None:
+                host_scores.append(hscore)
         meta = {
             "group_host_count": len(host_sevs),
             "group_abnormal_hosts": sorted(abnormal),
             "group_unknown_hosts": sorted(unknown),
         }
         worst = group_worst(all_sevs)
-        if worst == "unknown":
-            return {"severity": "unknown", "score": None, "items": items, **meta}
         return {
             "severity": worst,
-            "score": SEVERITY_SCORE_BY_STATUS.get(worst),
+            "score": _average_numbers(host_scores),
             "items": items,
             **meta,
         }
 
+    item_score_sevs: dict[str, str] = {}
+    trigger_sevs: list[str] = []
+    other_sevs: list[str] = []
+    for r in rows:
+        sev = sev_str(r.severity)
+        if sev not in SEV_RANK:
+            sev = "unknown"
+        if str(getattr(r, "check_type", "") or "") == "zabbix_trigger":
+            trigger_sevs.append(sev)
+            continue
+        key = str(getattr(r, "item_key", "") or "").strip()
+        if key:
+            item_score_sevs[key] = _merge_severity(item_score_sevs.get(key), sev)
+        else:
+            other_sevs.append(sev)
     worst = aggregate_worst(all_sevs)
-    if worst == "unknown":
-        return {"severity": "unknown", "score": None, "items": items}
-    return {"severity": worst, "score": SEVERITY_SCORE_BY_STATUS.get(worst), "items": items}
+    return {
+        "severity": worst,
+        "score": _result_score_units(item_score_sevs, trigger_sevs, other_sevs),
+        "items": items,
+    }
 
 
 def _live_cache_key(nodes: list[BizNode], get_client) -> tuple:
@@ -510,12 +635,17 @@ def _live_cache_key(nodes: list[BizNode], get_client) -> tuple:
                 tuple(sorted(normalize_item_keys(t.get("item_keys")))),
                 tuple(sorted(str(i) for i in (t.get("itemids") or []) if str(i).strip())),
             ))
+        metrics = tuple(sorted(
+            (str(m.get("itemid") or "").strip(), str(m.get("key_") or "").strip())
+            for m in (n.metrics or []) if isinstance(m, dict)
+        ))
         node_keys.append((
             n.id,
             getattr(n, "target_type", None),
             getattr(n, "host_id", None),
             getattr(n, "host_group_id", None),
             tuple(sorted(triggers)),
+            metrics,
         ))
     return (get_client, tuple(node_keys))
 
@@ -646,8 +776,13 @@ def effective_root_ids(nodes: list[BizNode], edges: list[dict],
 
 def compute_states(nodes: list[BizNode], edges: list[dict], signals: dict[int, dict],
                    root_ids: list[int]):
-    """传播引擎 + 服务分兜底，返回 (status, states)。"""
-    node_dicts = [{"id": n.id} for n in nodes]
+    """传播引擎 + 节点加权平均服务分，返回 (status, states)。"""
+    node_dicts = [{
+        "id": n.id,
+        "score_enabled": getattr(n, "score_enabled", True),
+        "propagate_enabled": getattr(n, "propagate_enabled", True),
+        "weight": getattr(n, "weight", 1.0),
+    } for n in nodes]
     states = propagate(node_dicts, edges, signals)
     for nid, st in states.items():
         sig = signals.get(nid) or {}
@@ -655,8 +790,6 @@ def compute_states(nodes: list[BizNode], edges: list[dict], signals: dict[int, d
         st.group_abnormal_hosts = list(sig.get("group_abnormal_hosts") or [])
         st.group_unknown_hosts = list(sig.get("group_unknown_hosts") or [])
     status = chain_status(states, effective_root_ids(nodes, edges, root_ids))
-    if status.get("score") is None and status.get("status") in SEVERITY_SCORE_BY_STATUS:
-        status = {**status, "score": SEVERITY_SCORE_BY_STATUS[status["status"]]}
     return status, states
 
 
@@ -683,6 +816,9 @@ def evaluate_chain(
         nid: {
             "base": st.base, "final": st.final, "blame_path": st.blame_path,
             "score": st.score,
+            "score_enabled": st.score_enabled,
+            "propagate_enabled": st.propagate_enabled,
+            "weight": st.weight,
             "group_host_count": st.group_host_count,
             "group_abnormal_hosts": st.group_abnormal_hosts,
             "group_unknown_hosts": st.group_unknown_hosts,

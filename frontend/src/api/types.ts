@@ -327,6 +327,9 @@ export interface BizNodeState {
   final: BizSeverity
   blame_path: number[]
   score: number | null
+  score_enabled?: boolean
+  propagate_enabled?: boolean
+  weight?: number
   group_host_count?: number | null
   group_abnormal_hosts?: string[]
   group_unknown_hosts?: string[]
@@ -356,6 +359,9 @@ export interface BizNode {
   width: number
   height: number
   style?: BizNodeStyle | null
+  score_enabled: boolean
+  propagate_enabled: boolean
+  weight: number
   state: BizNodeState
 }
 
@@ -459,6 +465,9 @@ export interface BizNodeSave {
   width?: number
   height?: number
   style?: BizNodeStyle | null
+  score_enabled?: boolean
+  propagate_enabled?: boolean
+  weight?: number
 }
 
 export interface BizEdgeSave {

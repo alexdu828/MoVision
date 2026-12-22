@@ -106,7 +106,7 @@ def test_chain_linear_head_0035():
         spec.loader.exec_module(mod)
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0041", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_report_plans.py 同名哨兵）"
+    assert prev == "0042", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_report_plans.py 同名哨兵）"
 
 
 def test_0031_settings_value_text():

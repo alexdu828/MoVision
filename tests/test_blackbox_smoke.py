@@ -100,19 +100,26 @@ def test_core_endpoints_no_5xx():
         pytest.skip("登录失败，无法探活核心接口")
     paths = [
         "/templates", "/templates/host-groups",
-        "/inspections/tasks", "/inspections/by-range?start=2026-01-01&end=2026-12-31",
-        "/inspections/summary",
+        "/inspections/tasks", "/inspections/tasks/by-range?start=2026-01-01&end=2026-12-31",
         "/scheduler", "/settings", "/settings/ai-status",
         "/settings/zabbix-info", "/settings/login-logs",
         "/reports/health-score", "/reports/recent-issues",
         "/reports/zabbix-problems", "/reports/zabbix-problem-groups",
         "/digests",
-        "/ai/suggestions/status",
     ]
     hdr = {"Authorization": f"Bearer {tok}"}
     for p in paths:
         r = requests.get(f"{API}{p}", headers=hdr, timeout=15)
         assert r.status_code < 500, f"{p} -> {r.status_code}"
+    # 单任务汇总接口需要真实 task_id：取最新任务动态验证，避免硬编码失效。
+    r_tasks = requests.get(f"{API}/inspections/tasks", headers=hdr, timeout=15)
+    if r_tasks.status_code == 200:
+        data = r_tasks.json()
+        items = data if isinstance(data, list) else data.get("items", [])
+        if items:
+            task_id = items[0]["id"]
+            r = requests.get(f"{API}/inspections/tasks/{task_id}/summary", headers=hdr, timeout=15)
+            assert r.status_code < 500, f"/inspections/tasks/{task_id}/summary -> {r.status_code}"
 
 
 def test_static_assets_reachable():

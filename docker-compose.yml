@@ -8,7 +8,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - POSTGRES_USER=${PATROL_DB_USER:-patrol}
-      - POSTGRES_PASSWORD=${PATROL_DB_PASSWORD:-patrol}
+      - POSTGRES_PASSWORD=${PATROL_DB_PASSWORD:-${POSTGRES_PASSWORD:-patrol}}
       - POSTGRES_DB=${PATROL_DB_NAME:-patrol}
     volumes:
       - patrol-pgdata:/var/lib/postgresql/data
@@ -37,7 +37,7 @@ services:
       - PATROL_DB_HOST=${PATROL_DB_HOST:-patrol-postgres}
       - PATROL_DB_PORT=${PATROL_DB_PORT:-5432}
       - PATROL_DB_USER=${PATROL_DB_USER:-patrol}
-      - PATROL_DB_PASSWORD=${PATROL_DB_PASSWORD:-patrol}
+      - PATROL_DB_PASSWORD=${PATROL_DB_PASSWORD:-${POSTGRES_PASSWORD:-patrol}}
       - PATROL_DB_NAME=${PATROL_DB_NAME:-patrol}
       # 远程 PostgreSQL 启用 TLS 时设置，如 require / verify-full（留空=不加密）
       - PATROL_DB_SSLMODE=${PATROL_DB_SSLMODE:-}

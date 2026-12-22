@@ -152,7 +152,7 @@ async def create_plan(
         raise HTTPException(status_code=400, detail="任务名称已存在")
     if data.target_type == "chain":
         _validate_chain(db, data.chain_id)
-    else:
+    elif data.target_type == "templates":
         _validate_templates(db, data.template_ids)
     _validate_notify(db, data.notify_method, data.notify_target)
     _validate_group(db, data.group_id)
@@ -182,6 +182,9 @@ async def create_plan(
     # （chain 计划无 per-template 执行任务，巡检由发送 job 内联触发）
     await plan_service.reschedule_plan(db, plan)
     plan_service.register_plan_send_job(plan)
+    from app.services.audit_service import audit
+    audit(db, "plan_create", user.sub, str(plan.id),
+          f"name={plan.name} target={plan.target_type}", commit=True)
     return _plan_out(db, plan)
 
 
@@ -207,6 +210,10 @@ async def update_plan(
         _validate_chain(db, patch.get("chain_id", plan.chain_id))
         if "target_type" in patch:
             patch["template_ids"] = []
+    elif merged_target == "all":
+        if "target_type" in patch:
+            patch["template_ids"] = []
+            patch["chain_id"] = None
     else:
         if "target_type" in patch:
             patch["chain_id"] = None
@@ -243,6 +250,9 @@ async def update_plan(
         plan_service.register_plan_send_job(plan)
     else:
         plan_service.unregister_plan_send_job(plan.id)
+    from app.services.audit_service import audit
+    audit(db, "plan_update", user.sub, str(plan.id),
+          f"name={plan.name} keys={','.join(sorted(patch))}", commit=True)
     return _plan_out(db, plan)
 
 
@@ -259,12 +269,72 @@ async def delete_plan(
     ondelete（NO ACTION），先删计划会在 DELETE 时直接外键冲突 500。
     """
     plan = _get_plan_or_404(db, plan_id)
+    plan_name = plan.name
     # P2 联动：先摘离（plan_id 置空并禁用作废任务、移出调度器）再删除计划行
     await plan_service.unregister_plan_jobs(db, plan_id)
     plan_service.unregister_plan_send_job(plan_id)
     db.delete(plan)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "plan_delete", user.sub, str(plan_id), f"name={plan_name}", commit=True)
     return {"message": "已删除"}
+
+
+@router.post("/{plan_id}/align-defaults")
+async def align_plan_defaults(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """旧计划时间对齐：仅把旧默认 18:30 发送时刻改为 08:00，保留其他自定义时间。"""
+    plan = _get_plan_or_404(db, plan_id)
+    periods = plan_service.normalize_periods(plan)
+    changed = 0
+    for p in periods:
+        if str(p.get("send_time") or "") == "18:30":
+            p["send_time"] = "08:00"
+            changed += 1
+    if changed:
+        plan.periods = periods
+        db.commit()
+        db.refresh(plan)
+        await plan_service.reschedule_plan(db, plan)
+        if plan.enabled:
+            plan_service.register_plan_send_job(plan)
+    from app.services.audit_service import audit
+    audit(db, "plan_align_defaults", user.sub, str(plan_id), f"changed={changed}", commit=True)
+    return {"message": f"已对齐 {changed} 个周期发送时刻" if changed else "无需对齐",
+            "changed": changed, "periods": plan_service.normalize_periods(plan)}
+
+
+@router.post("/{plan_id}/collect")
+async def collect_plan_now(
+    plan_id: int,
+    mode: str = "incremental",
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """立即采集（仅执行巡检落库，不生成/发送报告）。"""
+    plan = _get_plan_or_404(db, plan_id)
+    target = getattr(plan, "target_type", "templates") or "templates"
+    if target == "chain":
+        raise HTTPException(status_code=400, detail="业务链计划请使用立即生成")
+    from app.services.scheduler_service import collect_templates
+    tids = None if target == "all" else [
+        t for t in (plan.template_ids or []) if isinstance(t, int)]
+    if str(mode).lower() not in ("incremental", "full"):
+        raise HTTPException(status_code=400, detail="mode 仅支持 incremental/full")
+    try:
+        task_ids = await collect_templates(db, tids, mode=str(mode).lower(),
+                                           trigger_type="manual")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"采集失败: {e}")
+    from app.services.audit_service import audit
+    audit(db, "plan_collect", user.sub, str(plan_id),
+          f"name={plan.name} mode={mode} tasks={len(task_ids)}", commit=True)
+    return {"message": f"采集完成，共 {len(task_ids)} 个任务", "task_ids": task_ids}
 
 
 @router.post("/{plan_id}/run")

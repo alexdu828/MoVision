@@ -11,7 +11,8 @@ if [ -s "$CERT" ] && [ -s "$KEY" ]; then
   cat > "$CONF" <<'EOF'
 # 由 /docker-entrypoint.d/45-patrol-https.sh 在检测到证书时生成
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name _;
 
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
@@ -39,6 +40,7 @@ server {
         proxy_read_timeout 120s;
     }
     location = /index.html {
+        add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Content-Type-Options nosniff always;
         add_header X-Frame-Options DENY always;
         add_header Cache-Control "no-cache" always;
@@ -49,7 +51,14 @@ server {
 }
 EOF
   # 80 端口改为仅保留容器健康检查 + 301 跳转到 HTTPS（覆盖默认纯 HTTP 配置，避免同端口重复 server）
-  cat > /etc/nginx/conf.d/default.conf <<'EOF'
+  # 对外映射端口可能不是 443（默认 8443），重定向需带上 PATROL_HTTPS_PORT。
+  HTTPS_PORT="${PATROL_HTTPS_PORT:-443}"
+  if [ "$HTTPS_PORT" = "443" ]; then
+    HTTPS_REDIRECT='https://$host$request_uri'
+  else
+    HTTPS_REDIRECT="https://\$host:${HTTPS_PORT}\$request_uri"
+  fi
+  cat > /etc/nginx/conf.d/default.conf <<EOF
 server {
     listen 80;
     server_name _;
@@ -57,7 +66,7 @@ server {
         proxy_pass http://zabbix-patrol-backend:8000/api/v1/health;
     }
     location / {
-        return 301 https://$host$request_uri;
+        return 301 ${HTTPS_REDIRECT};
     }
 }
 EOF

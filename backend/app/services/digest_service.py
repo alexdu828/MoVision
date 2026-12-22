@@ -269,6 +269,41 @@ def _compact_categories(categories: Optional[dict]) -> dict:
     return out
 
 
+def _dimension_summary(db, task_ids: list[int]) -> dict:
+    """聚合窗口内任务的五维得分（用于全局周/月报与 AI 输入）。"""
+    if not task_ids:
+        return {}
+    labels = {"availability": "可用性", "performance": "性能",
+              "capacity": "容量", "hardware": "硬件健康", "alert": "告警状态"}
+    buckets: dict[str, list[float]] = {k: [] for k in labels}
+    weights: dict[str, float] = {}
+    total = 0
+    for t in db.query(InspectionTask).filter(InspectionTask.id.in_(task_ids)).all():
+        total += 1
+        sd = t.score_detail if isinstance(t.score_detail, dict) else {}
+        dims = sd.get("dimension_scores") if isinstance(sd.get("dimension_scores"), dict) else {}
+        for key, d in dims.items():
+            if key not in buckets or not isinstance(d, dict):
+                continue
+            if not d.get("covered", True) or d.get("score") is None:
+                continue
+            try:
+                buckets[key].append(float(d["score"]))
+                if d.get("weight") is not None:
+                    weights[key] = float(d["weight"])
+            except (TypeError, ValueError):
+                continue
+    out = {}
+    for key, label in labels.items():
+        vals = buckets[key]
+        out[key] = {
+            "label": label, "score": round(sum(vals) / len(vals), 1) if vals else None,
+            "weight": weights.get(key), "covered_tasks": len(vals),
+            "total_tasks": total,
+        }
+    return out
+
+
 def _prev_window(period_type: str, win_start: datetime, win_end: datetime):
     """上一自然周期窗口：月报取上一自然月，周报取前 7 天，避免跨月长度误差。"""
     if period_type == "monthly":
@@ -285,7 +320,10 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
                     entries: List[dict], prev_entries: List[dict],
                     total_hosts: Optional[int] = None,
                     categories: Optional[dict] = None,
-                    capacity_forecasts: Optional[List[dict]] = None) -> Tuple[dict, list]:
+                    capacity_forecasts: Optional[List[dict]] = None,
+                    anomaly_summary: Optional[dict] = None,
+                    trend_risks: Optional[List[dict]] = None,
+                    score_dimensions: Optional[dict] = None) -> Tuple[dict, list]:
     """返回 (AI 输入, trend_json 序列)。
 
     v1.9.0：数据源为逐日直聚统计（_period_entries），不再依赖每日日报及其
@@ -319,6 +357,12 @@ def _trend_ai_input(period_type: str, win_start: datetime, win_end: datetime,
     compact_cats = _compact_categories(categories)
     if compact_cats:
         digest_input["categories"] = compact_cats
+    if anomaly_summary:
+        digest_input["anomaly_summary"] = anomaly_summary
+    if trend_risks:
+        digest_input["trend_risks"] = trend_risks[:30]
+    if score_dimensions:
+        digest_input["score_dimensions"] = score_dimensions
     if period_type == "monthly":
         digest_input["weekly_series"] = _weekly_rollup(trend)
         if capacity_forecasts:
@@ -385,7 +429,10 @@ def _window_str(digest: DigestReport) -> str:
 
 def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: List[dict],
                         capacity_forecasts: List[dict] | None = None,
-                        system_title: str | None = None) -> str:
+                        system_title: str | None = None,
+                        anomaly_summary: dict | None = None,
+                        trend_risks: List[dict] | None = None,
+                        score_dimensions: dict | None = None) -> str:
     """渲染统一风格综合报告 HTML（邮件正文 / 网页查看 / 导出共用）。
 
     结构与配色与「计划报告 / 单次记录」一致：品牌头 + KPI + 数据表 + AI 结论。
@@ -522,6 +569,33 @@ def _render_digest_html(digest: DigestReport, ai_input: dict, children_rows: Lis
     pieces += rst.kpi_row(cards)
     pieces += trend_sec
     pieces += rst.category_section(digest.category_json or {}, include_top_issues=True)
+    if score_dimensions:
+        sd_rows = ""
+        for key in ("availability", "performance", "capacity", "hardware", "alert"):
+            d = score_dimensions.get(key) or {}
+            score = d.get("score")
+            wt = f"{d.get('weight')}%" if d.get("weight") is not None else "—"
+            sd_rows += "<tr>" + (
+                td(html_mod.escape(str(d.get("label") or key)), bold=True)
+                + td(wt, align="right", nowrap=True)
+                + td(f"{score}" if score is not None else "未覆盖", align="right",
+                     color=rst.score_color(score) if score is not None else rst.MUTED,
+                     nowrap=True)
+                + td(f"{d.get('covered_tasks', 0)}/{d.get('total_tasks', 0)}",
+                     align="right", nowrap=True)
+            ) + "</tr>"
+        pieces += rst.section("五维健康评分（窗口均值）",
+                              rst.data_table(["维度", "权重", "均分", "覆盖任务"], sd_rows))
+    if anomaly_summary:
+        from app.services.plan_report_render import _anomaly_body
+        anomaly_body = _anomaly_body(anomaly_summary)
+        if anomaly_body:
+            pieces += rst.section("六类异常与 Top N", anomaly_body)
+    if trend_risks:
+        from app.services.plan_report_render import _trend_risk_body
+        trend_body = _trend_risk_body(trend_risks)
+        if trend_body:
+            pieces += rst.section("七类趋势风险与预测", trend_body)
     pieces += rst.capacity_section(capacity_forecasts or [])
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · 全局综合报告。"
@@ -688,10 +762,39 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         InspectionResult.task_id.in_(_cap_task_ids or [-1])).all() if _cap_task_ids else []
     capacity_forecasts = forecast_from_results(_cap_results)
 
+    from app.services.anomaly_service import build_anomaly_summary
+    try:
+        anomaly_summary = build_anomaly_summary(_cap_results) if _cap_results else None
+    except Exception as e:
+        logger.warning(f"[digest] 异常汇总失败（已降级）: {e}")
+        anomaly_summary = None
+    trend_risks = []
+    try:
+        from app.models.models import TrendRisk
+        if _cap_task_ids:
+            trend_risks = [
+                {"host_name": r.host_name, "check_name": r.check_name,
+                 "trend_type": r.trend_type, "trend_label": r.trend_label,
+                 "risk_level": r.risk_level, "current_value": r.current_value,
+                 "threshold": r.threshold, "forecast_value": r.forecast_value,
+                 "timeleft_days": r.timeleft_days, "source": r.source,
+                 "algorithm": r.algorithm, "native_function": r.native_function,
+                 "fallback_reason": r.fallback_reason, "confidence": r.confidence,
+                 "data_points": r.data_points}
+                for r in db.query(TrendRisk).filter(
+                    TrendRisk.task_id.in_(_cap_task_ids),
+                ).order_by(TrendRisk.detected_at.desc()).limit(50).all()
+            ]
+    except Exception as e:
+        logger.warning(f"[digest] 趋势风险读取失败（已降级）: {e}")
+    score_dimensions = _dimension_summary(db, _cap_task_ids)
+
     ai_input, trend = _trend_ai_input(
         period_type, win_start, win_end, entries, prev_entries,
         total_hosts=host_count, categories=categories,
-        capacity_forecasts=capacity_forecasts)
+        capacity_forecasts=capacity_forecasts,
+        anomaly_summary=anomaly_summary, trend_risks=trend_risks,
+        score_dimensions=score_dimensions)
     setattr(db, "_ai_degrade_reason", "")
     ai_overview = await ai_digest.generate_trend_digest_overview(db, period_type, ai_input)
     if not ai_overview:
@@ -715,7 +818,9 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     )
     digest.report_html = _render_digest_html(
         digest, ai_input, [], capacity_forecasts,
-        system_title=get_product_name(db))
+        system_title=get_product_name(db),
+        anomaly_summary=anomaly_summary, trend_risks=trend_risks,
+        score_dimensions=score_dimensions)
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

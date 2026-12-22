@@ -349,6 +349,8 @@ async def create_chain(
     db.add(chain)
     db.commit()
     db.refresh(chain)
+    from app.services.audit_service import audit
+    audit(db, "biz_chain_create", user.sub, str(chain.id), f"name={chain.name}", commit=True)
     return _chain_out(chain, 0, chain_status({}, []))
 
 
@@ -555,6 +557,9 @@ async def save_chain(
     chain.version = int(chain.version or 1) + 1
     db.commit()
     db.refresh(chain)
+    from app.services.audit_service import audit
+    audit(db, "biz_chain_save", user.sub, str(chain_id),
+          f"name={chain.name} version={chain.version}", commit=True)
     # 定义变更后立即清空实时状态缓存，避免随后的 /status 读到变更前结果。
     cs.invalidate_live_signals_cache()
     nodes = db.query(BizNode).filter(BizNode.chain_id == chain_id).order_by(BizNode.id).all()
@@ -578,10 +583,13 @@ async def delete_chain(
 ):
     """删除链（显式级联删节点/边，不依赖 DB 外键行为）。"""
     chain = _get_chain_or_404(db, chain_id)
+    chain_name = chain.name
     db.query(BizEdge).filter(BizEdge.chain_id == chain_id).delete(synchronize_session=False)
     db.query(BizNode).filter(BizNode.chain_id == chain_id).delete(synchronize_session=False)
     db.delete(chain)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "biz_chain_delete", user.sub, str(chain_id), f"name={chain_name}", commit=True)
     cs.invalidate_live_signals_cache()
     return {"ok": True}
 
@@ -696,6 +704,8 @@ async def upload_biz_icon(
     db.add(row)
     db.commit()
     db.refresh(row)
+    from app.services.audit_service import audit
+    audit(db, "biz_icon_upload", user.sub, str(row.id), f"name={row.name}", commit=True)
     return _icon_out(row)
 
 
@@ -731,6 +741,9 @@ def delete_biz_icon(
     used = db.query(BizNode).filter(BizNode.icon == ref).first()
     if used is not None:
         raise HTTPException(status_code=409, detail="图标正在被业务节点使用，无法删除")
+    row_name = row.name
     db.delete(row)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "biz_icon_delete", user.sub, str(icon_id), f"name={row_name}", commit=True)
     return {"ok": True}

@@ -107,10 +107,13 @@ class InspectionTemplate(Base):
     # weight_config 格式:
     # {
     #   "dimensions": {
-    #     "infra": {"weight": 40, "label": "基础设施"},
-    #     "service": {"weight": 40, "label": "服务可用性"},
-    #     "capacity": {"weight": 20, "label": "容量风险"}
-    #   }
+    #     "availability": {"weight": 30, "label": "可用性"},
+    #     "performance": {"weight": 20, "label": "性能"},
+    #     "capacity": {"weight": 20, "label": "容量"},
+    #     "hardware": {"weight": 20, "label": "硬件健康"},
+    #     "alert": {"weight": 10, "label": "告警状态"}
+    #   },
+    #   "deductions": {"healthy": 0, "warning": 10, "error": 25, "critical": 50, "unknown": 5}
     # }
 
     enabled = Column(Boolean, default=True, comment="是否启用")
@@ -135,6 +138,8 @@ class ScheduleJob(Base):
     cron_expression = Column(String(100), default="0 8 * * *", comment="cron 表达式（默认每天早上8点）")
     interval_seconds = Column(Integer, default=3600, comment="间隔秒数（interval 类型时使用）")
     enabled = Column(Boolean, default=True, comment="是否启用")
+    retire_pending = Column(Boolean, nullable=False, default=False, server_default="false",
+                             comment="旧执行任务：再运行一个周期后自动停用")
     last_run_at = Column(DateTime, nullable=True, comment="上次执行时间")
     next_run_at = Column(DateTime, nullable=True, comment="下次执行时间")
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
@@ -174,6 +179,7 @@ class InspectionTask(Base):
     error_message = Column(Text, nullable=True, comment="错误信息")
 
     # 汇总统计（巡检完成后更新）
+    score_detail = Column(JSON, nullable=True, comment="五维评分明细、覆盖率、强制降级原因")
     total_hosts = Column(Integer, default=0, comment="本次巡检主机数")
     total_checks = Column(Integer, default=0, comment="本次检查总数")
     healthy_count = Column(Integer, default=0, comment="健康项数")
@@ -220,6 +226,10 @@ class InspectionResult(Base):
     error_threshold = Column(String(100), default="", comment="错误阈值描述")
     operator = Column(String(10), default="", comment="比较运算符")
 
+    # 五维评分归属（评分完成后回填，支持追溯）
+    dimension = Column(String(20), nullable=True, comment="评分维度: availability/performance/capacity/hardware/alert")
+    deduction = Column(Float, nullable=True, comment="该结果扣分")
+
     # 趋势分析
     trend_value = Column(Float, nullable=True, comment="趋势值（基线对比）")
     trend_deviation = Column(Float, nullable=True, comment="偏离幅度（标准差倍数）")
@@ -231,6 +241,44 @@ class InspectionResult(Base):
     checked_at = Column(DateTime, default=datetime.now, comment="检查时间")
 
     task = relationship("InspectionTask", back_populates="results")
+
+
+class TrendRisk(Base):
+    """七类趋势风险结果（含预测来源/算法/回退原因等溯源信息）。"""
+    __tablename__ = "patrol_trend_risks"
+    __table_args__ = {"schema": "public", "comment": "趋势风险分析结果"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey("public.patrol_inspection_tasks.id", ondelete="SET NULL"),
+                     nullable=True, comment="关联巡检任务ID")
+    template_id = Column(Integer, nullable=True, comment="巡检模板ID")
+    template_name = Column(String(200), default="", comment="巡检模板名称")
+    host_id = Column(Integer, nullable=True, comment="Zabbix 主机ID")
+    host_name = Column(String(200), default="", comment="主机名称")
+    host_ip = Column(String(50), default="", comment="主机IP")
+    check_type = Column(String(50), default="", comment="检查类型")
+    check_name = Column(String(200), default="", comment="检查项名称")
+    item_id = Column(Integer, nullable=True, comment="Zabbix 监控项ID")
+    item_key = Column(String(512), default="", comment="Zabbix 监控项 key")
+    instance = Column(String(200), nullable=True, comment="实例标签")
+    trend_type = Column(String(50), default="", comment="七类趋势类型")
+    trend_label = Column(String(100), default="", comment="趋势类型中文名")
+    risk_level = Column(String(20), default="ok", comment="ok/notice/warning/critical")
+    current_value = Column(Float, nullable=True, comment="当前值")
+    threshold = Column(Float, nullable=True, comment="判定阈值")
+    forecast_value = Column(Float, nullable=True, comment="预测值")
+    timeleft_days = Column(Float, nullable=True, comment="预计耗尽/越限天数")
+    source = Column(String(30), default="local", comment="zabbix_native/local")
+    algorithm = Column(String(50), default="", comment="算法/原生函数")
+    native_function = Column(String(50), nullable=True, comment="命中的 Zabbix 原生函数")
+    fallback_reason = Column(Text, nullable=True, comment="回退原因")
+    confidence = Column(Float, nullable=True, comment="置信度 0~1")
+    backtest_mape = Column(Float, nullable=True, comment="回测 MAPE")
+    data_points = Column(Integer, default=0, comment="参与分析数据点数")
+    quality = Column(JSON, nullable=True, comment="数据质量（完整度/窗口）")
+    details = Column(JSON, nullable=True, comment="扩展详情")
+    detected_at = Column(DateTime, default=datetime.now, comment="检测时间")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
 
 
 # ─── 通知渠道 ───────────────────────────────────────────
@@ -368,6 +416,8 @@ class DigestReport(Base):
     status = Column(String(20), default="success",
                     comment="状态: success/send_failed（评审 M3：报告已生成但投递失败）")
     notify_snapshot = Column(JSON, default=list, comment="本次实际收件人快照")
+    send_attempts = Column(JSON, default=list,
+                           comment="投递尝试明细 [{attempt, at, sent, failed}]（含自动重试）")
     detail_task_id = Column(Integer, nullable=True,
                             comment="业务链计划报告对应的业务巡检任务ID（明细导出/附件复用）")
     # Phase 2：分类聚合数据（按 infra/service/capacity 维度，跨计划汇总）
@@ -535,6 +585,36 @@ class AICallLog(Base):
     degrade_reason = Column(String(500), nullable=False, default="", comment="降级/失败原因")
     created_at = Column(DateTime, default=datetime.now, index=True, comment="调用时间")
 
+class MCPCallLog(Base):
+    """MCP 工具调用审计（P2：参数/结果脱敏后落库，可查询）。"""
+    __tablename__ = "patrol_mcp_call_logs"
+    __table_args__ = {"schema": "public", "comment": "MCP 工具调用审计日志"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    server = Column(String(100), nullable=False, default="", comment="MCP 服务标识")
+    tool = Column(String(200), nullable=False, default="", comment="工具名")
+    scene = Column(String(50), nullable=False, default="", comment="调用场景: followup/forecast/...")
+    arguments = Column(JSON, nullable=True, comment="脱敏后的调用参数")
+    success = Column(Boolean, nullable=False, default=True, comment="是否成功")
+    error = Column(Text, nullable=True, comment="错误信息（已脱敏）")
+    duration_ms = Column(Integer, nullable=False, default=0, comment="耗时毫秒")
+    operator = Column(String(100), nullable=False, default="", comment="触发用户")
+    created_at = Column(DateTime, default=datetime.now, index=True, comment="调用时间")
+
+
+class AvailabilityProbe(Base):
+    """可用率自监控探针记录（P2）。"""
+    __tablename__ = "patrol_availability_probes"
+    __table_args__ = {"schema": "public", "comment": "可用率自监控探针"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    target = Column(String(100), nullable=False, default="app", comment="探测目标: app/zabbix/...")
+    success = Column(Boolean, nullable=False, default=True, comment="是否可用")
+    latency_ms = Column(Integer, nullable=False, default=0, comment="探测耗时毫秒")
+    detail = Column(Text, nullable=True, comment="探测说明/错误")
+    created_at = Column(DateTime, default=datetime.now, index=True, comment="探测时间")
+
+
 class MCPServer(Base):
     """MCP 服务配置（设置页维护，持久化后供追问链路动态注册工具客户端）。"""
     __tablename__ = "patrol_mcp_servers"
@@ -557,3 +637,40 @@ class MCPServer(Base):
     timeout = Column(Integer, nullable=False, default=30, server_default="30", comment="连接/调用超时（秒）")
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class CollectionCursor(Base):
+    """采集游标：按模板记录最近一次成功采集的任务与时间。"""
+    __tablename__ = "patrol_collection_cursors"
+    __table_args__ = (
+        UniqueConstraint("template_id", name="uq_patrol_collection_cursors_template"),
+        {"schema": "public", "comment": "巡检采集游标"},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    template_id = Column(Integer, ForeignKey("public.patrol_inspection_templates.id", ondelete="CASCADE"),
+                         nullable=False, comment="模板 ID")
+    last_task_id = Column(Integer, nullable=True, comment="最近一次成功任务 ID")
+    last_collected_at = Column(DateTime, nullable=True, comment="最近一次成功采集时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class CollectionRun(Base):
+    """采集日志：每次增量/全量采集的执行记录。"""
+    __tablename__ = "patrol_collection_runs"
+    __table_args__ = {"schema": "public", "comment": "巡检采集运行日志"}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trigger_type = Column(String(20), nullable=False, default="scheduled",
+                          comment="触发方式: scheduled/manual")
+    mode = Column(String(20), nullable=False, default="incremental",
+                  comment="采集模式: incremental/full")
+    template_ids = Column(JSON, nullable=True, comment="本次请求的模板 ID；空=全部启用模板")
+    status = Column(String(20), nullable=False, default="running",
+                    comment="running/success/failed")
+    started_at = Column(DateTime, default=datetime.now, index=True)
+    finished_at = Column(DateTime, nullable=True)
+    collected_count = Column(Integer, nullable=False, default=0)
+    skipped_count = Column(Integer, nullable=False, default=0)
+    task_ids = Column(JSON, nullable=False, default=list)
+    error = Column(Text, nullable=True)

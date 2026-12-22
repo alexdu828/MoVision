@@ -130,7 +130,7 @@ def test_category_aggregation_excludes_business_tasks(db):
     from app.services.category_aggregator import aggregate_by_category
 
     t1 = _task(db, 1, "交易", datetime(2026, 9, 8, 10, 0), 90)
-    _add_results(db, t1, [(1, "web-01")], sev=Severity.ERROR)   # cpu_usage → infra
+    _add_results(db, t1, [(1, "web-01")], sev=Severity.ERROR)   # cpu_usage → performance
     biz = InspectionTask(
         template_id=None, template_name="核心业务链", scope="business",
         status=TaskStatus.COMPLETED, started_at=datetime(2026, 9, 8, 10, 55),
@@ -147,10 +147,10 @@ def test_category_aggregation_excludes_business_tasks(db):
     db.commit()
 
     cats = aggregate_by_category(db, datetime(2026, 9, 7), datetime(2026, 9, 9))
-    assert cats["infra"]["total_checks"] == 1       # 仅设备结果
-    assert cats["infra"]["error"] == 1
-    assert cats["infra"]["score"] == 30.0           # SEV_SCORE[error]，业务分不混入
-    svc = cats["service"]
+    assert cats["performance"]["total_checks"] == 1       # 仅设备结果
+    assert cats["performance"]["error"] == 1
+    assert cats["performance"]["score"] == 30.0           # SEV_SCORE[error]，业务分不混入
+    svc = cats["availability"]
     assert svc["total_checks"] == 0                 # 业务 zabbix_item 不混入 service
     assert svc["host_stats"] == [] and svc["top_issues"] == []
 
@@ -496,7 +496,7 @@ def test_category_aggregation_unknown_and_threshold(db):
     db.commit()
 
     cats = aggregate_by_category(db, datetime(2026, 9, 7), datetime(2026, 9, 9))
-    infra = cats["infra"]
+    infra = cats["performance"]
     assert infra["unknown"] == 1 and infra["healthy"] == 0
     assert infra["score"] == 55.0            # (60 + 50) / 2，未知不按健康计
     assert infra["top_issues"][0]["threshold"] == "gt 80%"

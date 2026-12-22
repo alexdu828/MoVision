@@ -11,6 +11,7 @@
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -19,6 +20,42 @@ logger = logging.getLogger(__name__)
 MCP_MAX_ROUNDS = 4
 MCP_MAX_RESULT_CHARS = 6000
 MCP_MAX_CALL_RECORDS = 12
+
+# Zabbix 8.0 MCP 只读工具白名单（按服务名识别 zabbix 服务端）：
+# 允许只读查询，拒绝 create/update/delete/execute/acknowledge 等写操作。
+ZABBIX_MCP_READ_ONLY_RE = re.compile(
+    r"(^|[._-])(get|list|query|read|search|forecast|timeleft|baselinewma|baselinedev|version|status)([._-]|$)"
+    r"|^(get|list|query|read)_",
+    re.IGNORECASE,
+)
+MCP_WRITE_VERB_RE = re.compile(
+    r"(^|[._-])(create|update|delete|remove|add|set|execute|ack|acknowledge|close|disable|enable|"
+    r"import|export|write|modify|apply|put|post|patch)([._-]|$)",
+    re.IGNORECASE,
+)
+
+
+def is_zabbix_mcp_server(server_name: str | None) -> bool:
+    return "zabbix" in str(server_name or "").lower()
+
+
+def is_read_only_mcp_tool(tool_name: str | None) -> bool:
+    """Zabbix MCP 工具只读判定：白名单命中且不含写动词。"""
+    name = str(tool_name or "").strip()
+    if not name:
+        return False
+    if MCP_WRITE_VERB_RE.search(name):
+        return False
+    if name.lower() == "apiinfo.version":
+        return True
+    return bool(ZABBIX_MCP_READ_ONLY_RE.search(name))
+
+
+def is_mcp_tool_allowed(server_name: str | None, tool_name: str | None) -> bool:
+    """非 Zabbix 服务保持原有全部工具可用；Zabbix 服务强制只读白名单。"""
+    if not is_zabbix_mcp_server(server_name):
+        return True
+    return is_read_only_mcp_tool(tool_name)
 
 
 @dataclass
@@ -142,14 +179,88 @@ async def discover_mcp_tools(
         except Exception as exc:
             logger.warning("MCP 列出工具失败（%s）: %s", getattr(client, "server_name", "mcp"), exc)
             continue
+        server_name = getattr(client, "server_name", "") or "mcp"
         for spec in specs or []:
             if not isinstance(spec, MCPToolSpec) or not spec.name:
                 continue
             if not spec.server:
-                spec.server = getattr(client, "server_name", "") or "mcp"
+                spec.server = server_name
+            if not is_mcp_tool_allowed(server_name, spec.name):
+                logger.info("MCP 只读白名单拒绝工具（%s/%s）", server_name, spec.name)
+                continue
             key = spec.openai_name
             if key in index:
                 logger.warning("MCP 工具名冲突，已忽略重复项: %s", key)
                 continue
             index[key] = (client, spec)
     return index
+
+
+async def call_registered_mcp_tool(
+    tool_name: str,
+    arguments: dict | None = None,
+    *,
+    audit: Any = None,
+    scene: str = "forecast",
+    operator: str = "",
+) -> Any:
+    """在已注册的启用 MCP 客户端中查找并调用只读工具（趋势预测第二通道）。
+
+    工具名匹配：精确名、openai 名或归一化后等价（如 ``forecast.get`` /
+    ``forecast_get`` / ``zabbix_forecast_get``）；Zabbix 服务端仍强制只读白名单。
+    """
+    requested = str(tool_name or "").strip()
+    if not requested:
+        raise RuntimeError("MCP 工具名为空")
+    clients = get_mcp_clients()
+    if not clients:
+        raise RuntimeError("未配置已启用的 MCP 服务")
+    norm_req = re.sub(r"[^a-z0-9]", "", requested.lower())
+    errors: list[str] = []
+    for client in clients:
+        server_name = getattr(client, "server_name", "") or "mcp"
+        try:
+            specs = await client.list_tools()
+        except Exception as exc:
+            errors.append(f"{server_name}: {exc}")
+            continue
+        for spec in specs or []:
+            if not isinstance(spec, MCPToolSpec) or not spec.name:
+                continue
+            candidates = {
+                spec.name.lower(),
+                spec.openai_name.lower(),
+                re.sub(r"[^a-z0-9]", "", spec.name.lower()),
+                re.sub(r"[^a-z0-9]", "", spec.openai_name.lower()),
+            }
+            if requested.lower() not in candidates and norm_req not in candidates:
+                # 兼容 zabbix 前缀工具名，如 zabbix_forecast_get / zabbix_forecast_get
+                if not any(c.endswith(norm_req) for c in candidates if c):
+                    continue
+            if not is_mcp_tool_allowed(server_name, spec.name):
+                errors.append(f"{server_name}/{spec.name}: 非只读白名单工具")
+                continue
+            started = time.perf_counter()
+            try:
+                result = await client.call_tool(spec.name, arguments or {})
+            except Exception as exc:
+                if callable(audit):
+                    try:
+                        audit(server=server_name, tool=spec.name, scene=scene,
+                              arguments=arguments or {}, success=False, error=str(exc),
+                              duration_ms=int((time.perf_counter() - started) * 1000),
+                              operator=operator)
+                    except Exception:
+                        logger.debug("MCP 审计回调失败", exc_info=True)
+                raise
+            if callable(audit):
+                try:
+                    audit(server=server_name, tool=spec.name, scene=scene,
+                          arguments=arguments or {}, success=True, result=result,
+                          duration_ms=int((time.perf_counter() - started) * 1000),
+                          operator=operator)
+                except Exception:
+                    logger.debug("MCP 审计回调失败", exc_info=True)
+            return result
+    detail = "; ".join(errors)[:300]
+    raise RuntimeError(f"未找到可用 MCP 工具 {requested}" + (f"（{detail}）" if detail else ""))

@@ -92,14 +92,16 @@ jobs:
           cd "$PATROL_WORKDIR/repo"
           mkdir -p /opt/patrol-backups
           STAMP=$(date +%Y%m%d-%H%M%S)
-          if docker ps --format '{{.Names}}' | grep -q '^zabbix74-postgres$'; then
+          if docker ps --format '{{.Names}}' | grep -q '^patrol-postgres$'; then
+            BACKUP_DIR=/opt/patrol-backups bash scripts/backup_db.sh
+          elif docker ps --format '{{.Names}}' | grep -q '^zabbix74-postgres$'; then
+            # 兼容首次从旧共享库部署的过渡场景：先保留旧库快照
             docker exec zabbix74-postgres pg_dump -U zabbix zabbix \
               > "/opt/patrol-backups/patrol-db-${STAMP}.sql"
             echo "备份完成: /opt/patrol-backups/patrol-db-${STAMP}.sql"
-            # 保留最近 10 份
             ls -1t /opt/patrol-backups/patrol-db-*.sql | tail -n +11 | xargs -r rm -f
           else
-            echo "::warning::zabbix74-postgres 容器未运行，跳过备份（首次部署/独立环境）"
+            echo "::warning::patrol-postgres / zabbix74-postgres 容器均未运行，跳过备份（首次部署/独立环境）"
           fi
 
       - name: 构建并部署（deploy.sh：preflight → build → alembic 自动迁移 → healthy 等待）

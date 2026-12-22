@@ -2,7 +2,7 @@
 # 多阶段构建：Vue 构建阶段 + Nginx 运行阶段
 
 # ── 构建阶段 ──
-FROM node:20-alpine AS builder
+FROM node:20.18.1-alpine AS builder
 
 WORKDIR /app
 
@@ -20,7 +20,7 @@ ENV VITE_API_BASE=$VITE_API_BASE
 RUN npm run build
 
 # ── 运行阶段 ──
-FROM nginx:alpine
+FROM nginx:1.27.4-alpine
 
 # 复制构建产物
 COPY --from=builder /app/dist /usr/share/nginx/html

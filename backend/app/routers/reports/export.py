@@ -248,6 +248,8 @@ async def export_report(
     results = db.query(InspectionResult).filter(InspectionResult.task_id == task_id).all()
     zabbix_alerts = await _build_zabbix_alerts(results, user)
 
+    from app.services.audit_service import audit
+    audit(db, "report_export", user.sub, str(task_id), f"fmt={fmt}", commit=True)
     if fmt == "json":
         data = report_service.generate_json(task, results, zabbix_alerts)
         return Response(content=data, media_type="application/json",
@@ -293,6 +295,9 @@ async def export_batch_reports(
             _zip_write(zf, f"{base}.html", html)
             _zip_write(zf, f"{base}.pdf", await asyncio.to_thread(_html_to_pdf, html))
     buf.seek(0)
+    from app.services.audit_service import audit
+    audit(db, "report_export_batch", user.sub, "batch",
+          f"count={len(req.items)} ids={','.join(str(i.id) for i in req.items[:20])}", commit=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     return Response(
         content=buf.getvalue(),
@@ -323,9 +328,12 @@ async def delete_task(
     task = db.query(InspectionTask).filter(InspectionTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
+    task_name = task.template_name
     db.query(InspectionResult).filter(InspectionResult.task_id == task_id).delete()
     db.delete(task)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "report_delete", user.sub, str(task_id), f"name={task_name}", commit=True)
     return {"message": "已删除"}
 
 
@@ -342,4 +350,7 @@ async def batch_delete_tasks(
     db.query(InspectionResult).filter(InspectionResult.task_id.in_(ids)).delete(synchronize_session=False)
     db.query(InspectionTask).filter(InspectionTask.id.in_(ids)).delete(synchronize_session=False)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "report_batch_delete", user.sub, "batch",
+          f"count={len(ids)} ids={','.join(str(i) for i in ids[:20])}", commit=True)
     return {"message": f"已删除 {len(ids)} 条报告"}

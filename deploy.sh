@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Zabbix 智能巡检系统 (patrol) 一键部署脚本
-# 前置：Docker + docker compose 插件；默认要求同主机已部署 Zabbix 7.4 栈
-#       （提供 zabbix74-net 网络、zabbix74-postgres 数据库、zabbix74-web API）。
-#       也支持跨机部署：在 .env 设 PATROL_DB_HOST 指向远程 Zabbix PostgreSQL、
-#       PATROL_ZABBIX_API_URL 指向远程 Zabbix Web 即可（详见 .env.example / 部署操作指南）。
+# 前置：Docker + docker compose 插件；数据库由本栈专用 patrol-postgres 提供（与 Zabbix 隔离）。
+#       同机默认要求已有 zabbix74-net 网络与 zabbix74-web API；也支持跨机部署：
+#       在 .env 设 PATROL_ZABBIX_API_URL 指向远程 Zabbix Web，或用 PATROL_DB_HOST 接管外部 PostgreSQL。
 # 用法：
 #   bash deploy.sh            # 自动模式：.env 设了非空 PATROL_REGISTRY 则拉取，否则本地构建
 #   bash deploy.sh --build    # 强制本地构建（忽略 PATROL_REGISTRY）
@@ -21,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 COMPOSE_PROJECT="zabbix74-patrol"
-NETWORK="zabbix74-net"
+NETWORK="zabbix74-net"   # 仅用于后端访问 Zabbix API；专用数据库在 patrol-db-net
 NO_CACHE=""
 BUILD_MODE="auto"   # auto | build | pull | offline
 BUNDLE=0            # 1 = 生成离线镜像包
@@ -135,24 +134,19 @@ preflight() {
   local PREFLIGHT_WARN=""
   # 1) 数据库 / Zabbix API 连通性检查（支持同机默认与跨机远程两种部署形态）
   local DB_HOST DB_PORT DB_USER DB_NAME DB_PW API_URL
-  DB_HOST=$(env_get PATROL_DB_HOST); DB_HOST=${DB_HOST:-zabbix74-postgres}
+  DB_HOST=$(env_get PATROL_DB_HOST); DB_HOST=${DB_HOST:-patrol-postgres}
   DB_PORT=$(env_get PATROL_DB_PORT); DB_PORT=${DB_PORT:-5432}
-  DB_USER=$(env_get PATROL_DB_USER); DB_USER=${DB_USER:-zabbix}
-  DB_NAME=$(env_get PATROL_DB_NAME); DB_NAME=${DB_NAME:-zabbix}
+  DB_USER=$(env_get PATROL_DB_USER); DB_USER=${DB_USER:-patrol}
+  DB_NAME=$(env_get PATROL_DB_NAME); DB_NAME=${DB_NAME:-patrol}
   DB_PW=$(env_get PATROL_DB_PASSWORD)
-  [ -z "$DB_PW" ] && DB_PW=$(env_get POSTGRES_PASSWORD)
-  DB_PW=${DB_PW:-zabbix}
+  DB_PW=${DB_PW:-patrol}
   API_URL=$(env_get PATROL_ZABBIX_API_URL); API_URL=${API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
 
-  if [ "$DB_HOST" = "zabbix74-postgres" ]; then
-    # 同机默认：要求 zabbix74-postgres 容器在运行（库与 patrol 同机）
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx zabbix74-postgres; then
-      echo "     ✓ 同机数据库容器运行中: zabbix74-postgres"
-    else
-      echo "     ⚠ 警告: 未检测到运行中的 zabbix74-postgres 容器；后端将连不上数据库。"
-      echo "       请确认同机 Zabbix 7.4 栈已启动；或显式设置 PATROL_DB_HOST 指向远程库。"
-      PREFLIGHT_WARN=1
-    fi
+  if [ "$DB_HOST" = "patrol-postgres" ]; then
+    echo "     ✓ 使用专用数据库容器 patrol-postgres（与 Zabbix 库隔离，由 compose 自动启动）"
+  elif [ "$DB_HOST" = "zabbix74-postgres" ]; then
+    echo "     ⚠ 警告: PATROL_DB_HOST 仍指向共享 Zabbix 库 zabbix74-postgres；建议改用专用 patrol-postgres。"
+    PREFLIGHT_WARN=1
   else
     # 远程库：优先用 pg_isready 探测，退化到 TCP 端口探测
     echo "     数据库(DB_HOST=${DB_HOST})非默认，执行远程连通性探测..."
@@ -198,11 +192,9 @@ preflight() {
   fi
   # 3) 关键配置核对
   local PG CORS API
-  PG=$(env_get POSTGRES_PASSWORD); PG=${PG:-zabbix}
-  if [ "$PG" = "zabbix" ]; then
-    echo "     ⚠ 警告: POSTGRES_PASSWORD 仍是默认 'zabbix'；若 Zabbix 栈使用随机库密码，后端将连不上库。"
-    echo "       请编辑 .env 同步真实密码后重跑 deploy.sh。"
-    PREFLIGHT_WARN=1
+  PG=$(env_get PATROL_DB_PASSWORD); PG=${PG:-patrol}
+  if [ "$PG" = "patrol" ]; then
+    echo "     ⚠ 警告: PATROL_DB_PASSWORD 仍是默认 'patrol'；部署阶段将自动生成随机密码。"
   fi
   CORS=$(env_get PATROL_CORS_ORIGINS); CORS=${CORS:-http://localhost:5173,http://localhost:8080}
   if [[ "$CORS" == *localhost* ]]; then
@@ -220,7 +212,7 @@ preflight() {
 resolve_image_names() {
   local reg tag
   reg=$(env_get PATROL_REGISTRY); reg=${reg:-}
-  tag=$(env_get PATROL_TAG); tag=${tag:-latest}
+  tag=$(env_get PATROL_TAG); tag=${tag:-1.11.4}
   BACKEND_IMG="${reg}patrol-backend:${tag}"
   FRONTEND_IMG="${reg}patrol-frontend:${tag}"
 }
@@ -242,7 +234,7 @@ if [ "${BUNDLE:-0}" = "1" ]; then
   echo "==> 构建离线部署镜像包"
   docker compose build ${NO_CACHE} patrol-backend patrol-frontend
   resolve_image_names
-  tag=$(env_get PATROL_TAG); tag=${tag:-latest}
+  tag=$(env_get PATROL_TAG); tag=${tag:-1.11.4}
   OUT="patrol-images-${tag}.tar"
   # 镜像名一致性：PATROL_REGISTRY 非空时 compose 构建出的镜像带 registry 前缀，
   # 而目标机 .env 通常无 registry（--offline 按无前缀名找镜像）。
@@ -315,48 +307,21 @@ if ! grep -qE '^PATROL_ADMIN_PASSWORD=' .env || \
   fi
 fi
 chmod 600 .env 2>/dev/null || true   # M8：.env 含 JWT 密钥/库密码/管理员密码，收紧为仅属主可读写
-# POSTGRES_PASSWORD：决定后端连接 Zabbix 库的密码。
-# 候选值优先级：① 运行中 zabbix74-postgres 容器环境变量（最准）→ ② Zabbix 栈 .env 文件
-#             → ③ .env 已显式配置且非占位默认值 'zabbix' → ④ 默认 'zabbix'。
-# 注意：.env.example 模板默认写入的 'zabbix' 是占位符，视为“未真正配置”，
-#       仍会优先从运行中容器探测真实库密码，避免模板默认值盖掉真实密码导致连库失败。
-# 在交互终端下会提示用户确认/输入真实密码（回车复用候选值），避免默认密码不符。
-_pw_existing=$(grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-) || true
-if [ -z "$_pw_existing" ] || [ "$_pw_existing" = "zabbix" ]; then
-  # ① 从运行中 zabbix74-postgres 容器读取真实库密码（最可靠，即运行时实际密码）
-  ZPW=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' zabbix74-postgres 2>/dev/null \
-        | sed -n 's/^POSTGRES_PASSWORD=//p' | head -1) || true
-  if [ -n "$ZPW" ]; then
-    echo "     已从运行中 zabbix74-postgres 容器读取数据库密码。"
+# PATROL_DB_PASSWORD：专用 patrol-postgres 的密码（与 Zabbix 数据库完全独立）。
+# 缺失/为空/默认占位值 'patrol' 时自动生成强随机密码并写入 .env；
+# 若用户显式配置了外部库（PATROL_DB_HOST != patrol-postgres），则保留已有配置不覆盖。
+_pw_existing=$(grep -E '^PATROL_DB_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true) || true
+_db_host_existing=$(env_get PATROL_DB_HOST); _db_host_existing=${_db_host_existing:-patrol-postgres}
+if [ -z "$_pw_existing" ] || [ "$_pw_existing" = "patrol" ]; then
+  if [ "$_db_host_existing" = "patrol-postgres" ]; then
+    ZPW=$(openssl rand -hex 24 2>/dev/null || head -c 48 /dev/urandom | xxd -p | tr -d '\n')
+    env_set PATROL_DB_PASSWORD "$ZPW"
+    echo "     已为专用数据库 patrol-postgres 生成随机密码并写入 .env（PATROL_DB_PASSWORD）。"
   else
-    # ② 从 Zabbix 栈 .env 文件继承
-    ZABBIX_ENV=""
-    for f in /opt/zabbix/.env /opt/zabbix/compose/.env ../.env; do
-      if [ -f "$f" ] && grep -qE '^POSTGRES_PASSWORD=' "$f"; then
-        ZABBIX_ENV="$f"; break
-      fi
-    done
-    if [ -n "$ZABBIX_ENV" ]; then
-      ZPW=$(grep -E '^POSTGRES_PASSWORD=' "$ZABBIX_ENV" | cut -d= -f2-) || true
-      echo "     已从 ${ZABBIX_ENV} 继承 POSTGRES_PASSWORD。"
-    else
-      ZPW="zabbix"
-      echo "     未检测到 Zabbix 库密码，暂用默认 'zabbix'（如不符请下方手动输入）。"
-    fi
+    echo "     检测到外部数据库配置（PATROL_DB_HOST=${_db_host_existing}），跳过专用库密码生成。"
   fi
-  # 交互终端：提示确认/输入（回车复用候选值；非 TTY 场景自动复用候选值）。
-  # 不回显候选密码明文（部署日志/终端留痕风险），输入亦不回显。
-  if [ -t 0 ]; then
-    printf '     请输入 Zabbix 数据库(zabbix 用户)密码 [回车复用已有候选值，输入不回显]: ' >/dev/tty
-    read -rs _pw_input </dev/tty || _pw_input=""
-    printf '\n' >/dev/tty
-    [ -n "$_pw_input" ] && ZPW="$_pw_input"
-  fi
-  env_set POSTGRES_PASSWORD "$ZPW"
-  echo "     POSTGRES_PASSWORD 已写入 .env。"
 else
-  ZPW="$_pw_existing"
-  echo "     使用 .env 中已显式配置的 POSTGRES_PASSWORD。"
+  echo "     使用 .env 中已显式配置的 PATROL_DB_PASSWORD。"
 fi
 # 清理 macOS 拷贝（tar/scp/rsync）可能带入的 AppleDouble 资源叉文件（._*）与 .DS_Store，
 # 避免其进入 docker build 上下文后，前端 COPY 或后端 alembic 加载 ._* 文件时报错/null bytes。
@@ -437,8 +402,8 @@ for i in $(seq 1 40); do
   state=$(docker inspect -f '{{.State.Status}}' zabbix-patrol-backend 2>/dev/null || echo unknown)
   if [ "${rc:-0}" -ge 3 ] || [ "$state" = "restarting" ]; then
     echo "错误: 后端容器反复重启（RestartCount=${rc}），部署失败。" >&2
-    echo "       最常见原因：POSTGRES_PASSWORD 与 Zabbix 库密码不符，或 Zabbix API 不可达。" >&2
-    echo "       请修正 .env 中的 POSTGRES_PASSWORD 后执行: docker compose up -d" >&2
+    echo "       最常见原因：PATROL_DB_PASSWORD 与 patrol-postgres 不符，或 Zabbix API 不可达。" >&2
+    echo "       请修正 .env 中的 PATROL_DB_PASSWORD 后执行: docker compose up -d" >&2
     echo "       查看日志: docker compose logs --tail=50 patrol-backend" >&2
     exit 1
   fi

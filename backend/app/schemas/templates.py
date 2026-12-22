@@ -68,21 +68,32 @@ class CheckItemSchema(BaseModel):
         return v
 
 
+SCORE_DIMENSIONS = {"availability", "performance", "capacity", "hardware", "alert"}
+DEDUCTION_KEYS = {"healthy", "warning", "error", "critical", "unknown"}
+
+
 class WeightConfig(BaseModel):
-    """权重配置"""
+    """五维权重与扣分规则配置"""
     dimensions: dict = Field(
         default_factory=lambda: {
-            "infra": {"weight": 40, "label": "基础设施"},
-            "service": {"weight": 40, "label": "服务可用性"},
-            "capacity": {"weight": 20, "label": "容量风险"},
+            "availability": {"weight": 30, "label": "可用性"},
+            "performance": {"weight": 20, "label": "性能"},
+            "capacity": {"weight": 20, "label": "容量"},
+            "hardware": {"weight": 20, "label": "硬件健康"},
+            "alert": {"weight": 10, "label": "告警状态"},
+        }
+    )
+    deductions: dict = Field(
+        default_factory=lambda: {
+            "healthy": 0, "warning": 10, "error": 25, "critical": 50, "unknown": 5,
         }
     )
 
     @model_validator(mode="after")
     def _check_dimensions(self):
         dims = self.dimensions
-        if not isinstance(dims, dict) or set(dims) != {"infra", "service", "capacity"}:
-            raise ValueError("评分维度必须包含 infra / service / capacity")
+        if not isinstance(dims, dict) or set(dims) != SCORE_DIMENSIONS:
+            raise ValueError("评分维度必须包含 availability / performance / capacity / hardware / alert")
         total = 0.0
         for key, cfg in dims.items():
             if not isinstance(cfg, dict):
@@ -93,6 +104,11 @@ class WeightConfig(BaseModel):
             total += weight
         if abs(total - 100) > 1e-6:
             raise ValueError("评分权重总和必须为 100")
+        for key, val in (self.deductions or {}).items():
+            if key not in DEDUCTION_KEYS:
+                raise ValueError(f"未知扣分级别: {key}")
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0 or not math.isfinite(val):
+                raise ValueError(f"{key} 扣分必须为非负数")
         return self
 
 

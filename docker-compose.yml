@@ -1,24 +1,44 @@
 name: zabbix74-patrol
 
 services:
+  # ── 巡检系统专用数据库（与 Zabbix 数据库隔离） ──
+  patrol-postgres:
+    image: postgres:16.4-alpine
+    container_name: patrol-postgres
+    environment:
+      - TZ=Asia/Shanghai
+      - POSTGRES_USER=${PATROL_DB_USER:-patrol}
+      - POSTGRES_PASSWORD=${PATROL_DB_PASSWORD:-patrol}
+      - POSTGRES_DB=${PATROL_DB_NAME:-patrol}
+    volumes:
+      - patrol-pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - patrol-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PATROL_DB_USER:-patrol} -d ${PATROL_DB_NAME:-patrol}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # ── 巡检系统后端（FastAPI） ──
   patrol-backend:
     build:
       context: ./backend
       dockerfile: ../docker/backend.Dockerfile
-    image: ${PATROL_REGISTRY:-}patrol-backend:${PATROL_TAG:-latest}
+    image: ${PATROL_REGISTRY:-}patrol-backend:${PATROL_TAG:-1.11.4}
     container_name: zabbix-patrol-backend
     environment:
       - TZ=Asia/Shanghai
       # 应用时区唯一来源（调度触发/biz_date/报告窗口）；须与 TZ 一致，非法值后端拒绝启动（评审 C2）
       - PATROL_APP_TIMEZONE=${PATROL_APP_TIMEZONE:-Asia/Shanghai}
-      # 数据库连接（复用 Zabbix PostgreSQL）：未显式设置时回落同机默认，
-      # 跨机部署时设 PATROL_DB_HOST=<远程PG IP/DNS> 即可，详见 .env.example。
-      - PATROL_DB_HOST=${PATROL_DB_HOST:-zabbix74-postgres}
+      # 数据库连接：默认使用专用 patrol-postgres（与 Zabbix 库隔离）。
+      # 如需接管既有库，可显式设置 PATROL_DB_HOST=<IP/DNS> 及对应 PATROL_DB_*。
+      - PATROL_DB_HOST=${PATROL_DB_HOST:-patrol-postgres}
       - PATROL_DB_PORT=${PATROL_DB_PORT:-5432}
-      - PATROL_DB_USER=${PATROL_DB_USER:-zabbix}
-      - PATROL_DB_PASSWORD=${PATROL_DB_PASSWORD:-${POSTGRES_PASSWORD:-zabbix}}
-      - PATROL_DB_NAME=${PATROL_DB_NAME:-zabbix}
+      - PATROL_DB_USER=${PATROL_DB_USER:-patrol}
+      - PATROL_DB_PASSWORD=${PATROL_DB_PASSWORD:-patrol}
+      - PATROL_DB_NAME=${PATROL_DB_NAME:-patrol}
       # 远程 PostgreSQL 启用 TLS 时设置，如 require / verify-full（留空=不加密）
       - PATROL_DB_SSLMODE=${PATROL_DB_SSLMODE:-}
       - PATROL_ZABBIX_API_URL=${PATROL_ZABBIX_API_URL:-https://zabbix74-web:8443/api_jsonrpc.php}
@@ -39,7 +59,12 @@ services:
       # M8：登录页初始账密提示公开端点开关（默认关；仅受控演示/内网环境显式开启）
       - PATROL_EXPOSE_DEFAULT_CREDENTIALS=${PATROL_EXPOSE_DEFAULT_CREDENTIALS:-false}
     restart: unless-stopped
+    depends_on:
+      patrol-postgres:
+        condition: service_healthy
     networks:
+      - patrol-net
+      - patrol-db-net
       - zabbix74-net
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
@@ -58,8 +83,10 @@ services:
     build:
       context: .
       dockerfile: docker/frontend.Dockerfile
-    image: ${PATROL_REGISTRY:-}patrol-frontend:${PATROL_TAG:-latest}
+    image: ${PATROL_REGISTRY:-}patrol-frontend:${PATROL_TAG:-1.11.4}
     container_name: zabbix-patrol-frontend
+    environment:
+      PATROL_HTTPS_PORT: ${PATROL_HTTPS_PORT:-8443}
     ports:
       - "${PATROL_PORT:-8081}:80"
       - "${PATROL_HTTPS_PORT:-8443}:443"
@@ -68,7 +95,7 @@ services:
       - ./docker/certs:/etc/nginx/certs:ro
     restart: unless-stopped
     networks:
-      - zabbix74-net
+      - patrol-net
     depends_on:
       - patrol-backend
     healthcheck:
@@ -83,7 +110,18 @@ services:
         reservations:
           memory: 64M
 
+volumes:
+  patrol-pgdata:
+
 networks:
+  # 前端 ↔ 后端
+  patrol-net:
+    driver: bridge
+  # 后端 ↔ 专用数据库（internal：数据库不直接暴露到其他网络）
+  patrol-db-net:
+    driver: bridge
+    internal: true
+  # 后端 ↔ Zabbix API（默认同机 zabbix74-net；可通过 PATROL_ZABBIX_NETWORK 指定）
   zabbix74-net:
     external: true
-    name: zabbix74-net
+    name: ${PATROL_ZABBIX_NETWORK:-zabbix74-net}

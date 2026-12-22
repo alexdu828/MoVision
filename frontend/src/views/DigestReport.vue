@@ -6,6 +6,7 @@
         <template #actions>
           <el-button size="small" @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
           <el-button v-if="canExportDetail" size="small" @click="exportDetailExcel">导出明细 Excel</el-button>
+          <el-button v-if="digest.report_html" size="small" @click="exportPDF">导出 PDF</el-button>
           <el-button size="small" type="primary" @click="exportHTML">导出 HTML</el-button>
         </template>
       </PageHeader>
@@ -17,6 +18,20 @@
           <el-button v-if="canRetrySend" size="small" type="danger" plain :loading="resending" @click="retrySend">重试发送</el-button>
         </span>
       </el-alert>
+
+      <section v-if="digest.send_attempts?.length" class="attempt-panel" aria-label="推送尝试记录">
+        <div class="attempt-head">
+          <span class="attempt-title">推送尝试记录</span>
+          <span class="attempt-sub">共 {{ digest.send_attempts.length }} 次 · 自动重试最多 3 次</span>
+        </div>
+        <div v-for="a in digest.send_attempts" :key="a.attempt" class="attempt-row">
+          <span class="attempt-no">#{{ a.attempt }}</span>
+          <span class="attempt-at">{{ formatFull(a.at) }}</span>
+          <span v-if="a.sent?.length" class="attempt-ok">成功：{{ a.sent.join('、') }}</span>
+          <span v-if="a.failed?.length" class="attempt-fail">失败：{{ a.failed.join('；') }}</span>
+          <span v-if="!a.sent?.length && !a.failed?.length" class="attempt-fail">无渠道可发送</span>
+        </div>
+      </section>
 
       <!-- 报告正文：结构化详情由后端 HTML 渲染器统一产出，Web 与导出/邮件完全同源 -->
       <section v-if="reportSrcDoc" class="report-document" aria-label="报告正文">
@@ -160,8 +175,15 @@ interface DigestDetail {
   total_hosts?: number
   total_reports?: number
   total_issues?: number
+  send_attempts?: SendAttempt[]
 }
 interface TrendEntry { date: string; avg_score?: number; total_issues?: number }
+interface SendAttempt {
+  attempt: number
+  at?: string
+  sent?: string[]
+  failed?: string[]
+}
 interface ResendResult {
   success?: boolean
   status?: string
@@ -187,6 +209,16 @@ const REPORT_FONTS = `<link rel="stylesheet" href="/fonts/misans/misans.css"><st
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-sans-500-latin.woff2') format('woff2');}
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-sans-600-latin.woff2') format('woff2');}
 @font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/ibm-plex/ibm-plex-mono-400-latin.woff2') format('woff2');}
+
+.attempt-panel { margin-bottom:16px; background:var(--c-card); border:1px solid var(--c-border); padding:12px 16px; }
+.attempt-head { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; }
+.attempt-title { font-size:14px; font-weight:600; color:var(--c-heading); }
+.attempt-sub { font-size:12px; color:var(--c-text-muted); }
+.attempt-row { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--c-border); font-size:12px; }
+.attempt-no { font-family:'IBM Plex Mono',monospace; font-weight:600; color:var(--c-text); }
+.attempt-at { font-family:'IBM Plex Mono',monospace; color:var(--c-text-muted); }
+.attempt-ok { color:var(--c-ok-deep); }
+.attempt-fail { color:var(--c-danger); }
 </style>`
 
 const reportSrcDoc = computed(() => {
@@ -263,6 +295,9 @@ function onWindowResize() {
 // 导出改用 downloadWithAuth：尊重后端 Content-Disposition 文件名（window.open(blob) 会丢文件名）
 function exportHTML() {
   downloadWithAuth(`/digests/${digestId}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.html`)
+}
+function exportPDF() {
+  downloadWithAuth(`/digests/${digestId}/export-pdf`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.pdf`)
 }
 function exportDetailExcel() {
   downloadWithAuth(`/digests/${digestId}/export-detail`, localStorage.getItem('patrol_token') || '', `任务报告明细_${digestId}.xlsx`)
@@ -343,4 +378,14 @@ onBeforeUnmount(() => {
   .detail-side { position: static; order: -1; }
 }
 @media (max-width: 768px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
+
+.attempt-panel { margin-bottom:16px; background:var(--c-card); border:1px solid var(--c-border); padding:12px 16px; }
+.attempt-head { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; }
+.attempt-title { font-size:14px; font-weight:600; color:var(--c-heading); }
+.attempt-sub { font-size:12px; color:var(--c-text-muted); }
+.attempt-row { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--c-border); font-size:12px; }
+.attempt-no { font-family:'IBM Plex Mono',monospace; font-weight:600; color:var(--c-text); }
+.attempt-at { font-family:'IBM Plex Mono',monospace; color:var(--c-text-muted); }
+.attempt-ok { color:var(--c-ok-deep); }
+.attempt-fail { color:var(--c-danger); }
 </style>

@@ -22,6 +22,7 @@ class InspectionTaskOut(BaseModel):
     error_count: int = 0
     critical_count: int = 0
     overall_score: float | None = None
+    score_detail: dict | None = None
     error_message: str | None = None
     created_at: datetime
 

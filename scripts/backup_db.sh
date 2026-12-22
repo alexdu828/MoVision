@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# A5：巡检数据库备份脚本（pg_dump 自定义格式 + 保留 ≥30 天）
+# A5：巡检数据库备份脚本（每日增量 + 每周全量，保留 ≥30 天）
 #
 # 用法：
-#   ./scripts/backup_db.sh                 # 读 .env / 环境变量
-#   BACKUP_DIR=/opt/patrol-backups ./scripts/backup_db.sh
+#   ./scripts/backup_db.sh                 # auto：周日全量，其余日增量（无 7 天内全量则自动全量）
+#   ./scripts/backup_db.sh --full          # 强制全量
+#   ./scripts/backup_db.sh --incremental   # 强制增量（需已有全量基线）
 #
 # 环境变量（均可用 .env）：
 #   PATROL_DB_HOST / PATROL_DB_PORT / PATROL_DB_USER / PATROL_DB_PASSWORD / PATROL_DB_NAME
 #   BACKUP_DIR（默认 /opt/patrol-backups）  BACKUP_RETENTION_DAYS（默认 30）
-#   PATROL_PG_CONTAINER（默认 zabbix74-postgres，容器存在时优先走 docker exec）
+#   PATROL_PG_CONTAINER（默认 patrol-postgres，容器存在时优先走 docker exec）
 #
-# 恢复示例（先停服务并确认目标库）：
-#   gunzip -c /opt/patrol-backups/patrol_2026-01-01_02-00-00.dump.gz \
-#     | docker exec -i zabbix74-postgres pg_restore -U zabbix -d zabbix --clean --if-exists --no-owner
-# 建议每季度做一次恢复到临时库的演练（校验表数量与 patrol_users 行数）。
+# 输出：
+#   patrol_full_YYYY-MM-DD_HH-MM-SS.dump.gz   全量（schema + data）
+#   patrol_incr_YYYY-MM-DD_HH-MM-SS.dump.gz   增量（data-only，基于最近一次全量）
+#
+# 恢复：使用 scripts/restore_db.sh（自动按全量 + 后续增量顺序回放并校验）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,38 +24,72 @@ if [ -f "$ROOT/.env" ]; then
   set -a; . "$ROOT/.env"; set +a
 fi
 
-DB_HOST="${PATROL_DB_HOST:-zabbix74-postgres}"
+DB_HOST="${PATROL_DB_HOST:-patrol-postgres}"
 DB_PORT="${PATROL_DB_PORT:-5432}"
-DB_USER="${PATROL_DB_USER:-zabbix}"
-DB_PASS="${PATROL_DB_PASSWORD:-${POSTGRES_PASSWORD:-zabbix}}"
-DB_NAME="${PATROL_DB_NAME:-zabbix}"
+DB_USER="${PATROL_DB_USER:-patrol}"
+DB_PASS="${PATROL_DB_PASSWORD:-patrol}"
+DB_NAME="${PATROL_DB_NAME:-patrol}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/patrol-backups}"
 KEEP_DAYS="${BACKUP_RETENTION_DAYS:-30}"
-PG_CONTAINER="${PATROL_PG_CONTAINER:-zabbix74-postgres}"
+PG_CONTAINER="${PATROL_PG_CONTAINER:-patrol-postgres}"
+TYPE="${BACKUP_TYPE:-auto}"
+if [ "${1:-}" = "--full" ]; then TYPE="full"; fi
+if [ "${1:-}" = "--incremental" ]; then TYPE="incremental"; fi
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
+
+# 自动判定：每周日全量；若最近 7 天没有任何全量备份，则本次升格为全量。
+if [ "$TYPE" = "auto" ]; then
+  if [ "$(date +%u)" = "7" ]; then
+    TYPE="full"
+  elif [ -z "$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'patrol_full_*.dump.gz' -mtime -7 -print -quit)" ]; then
+    TYPE="full"
+  else
+    TYPE="incremental"
+  fi
+fi
+if [ "$TYPE" = "incremental" ] && [ -z "$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'patrol_full_*.dump.gz' -print -quit)" ]; then
+  echo "未找到全量基线备份，自动改为全量备份。" >&2
+  TYPE="full"
+fi
+
 TS="$(date +%Y-%m-%d_%H-%M-%S)"
-OUT="$BACKUP_DIR/patrol_${TS}.dump.gz"
+if [ "$TYPE" = "full" ]; then
+  OUT="$BACKUP_DIR/patrol_full_${TS}.dump.gz"
+  DUMP_ARGS=(-Fc --no-owner --no-privileges)
+else
+  OUT="$BACKUP_DIR/patrol_incr_${TS}.dump.gz"
+  DUMP_ARGS=(-Fc --data-only --no-owner --no-privileges)
+fi
 TMP="${OUT}.part"
 trap 'rm -f "$TMP"' EXIT
 
-if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
-  docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
-    pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc --no-owner --no-privileges \
-    | gzip -9 > "$TMP"
+ if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+   # 以容器内 POSTGRES_USER/POSTGRES_DB 为准，避免旧 .env 中的共享库配置导致备份错库。
+   CONTAINER_USER=$(docker exec "$PG_CONTAINER" printenv POSTGRES_USER 2>/dev/null || true)
+   CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
+   CONTAINER_PASS=$(docker exec "$PG_CONTAINER" printenv POSTGRES_PASSWORD 2>/dev/null || true)
+   DB_USER="${CONTAINER_USER:-$DB_USER}"
+   DB_NAME="${CONTAINER_DB:-$DB_NAME}"
+   DB_PASS="${CONTAINER_PASS:-$DB_PASS}"
+   docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
+     pg_dump -U "$DB_USER" -d "$DB_NAME" "${DUMP_ARGS[@]}" \
+     | gzip -9 > "$TMP"
 else
   export PGPASSWORD="$DB_PASS"
   pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-    -Fc --no-owner --no-privileges | gzip -9 > "$TMP"
+    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
 fi
 
-# 完整性最小校验：非空且 gzip/归档头可读
+# 完整性最小校验：非空且 gzip 可读
 [ -s "$TMP" ] || { echo "备份为空：$OUT" >&2; exit 1; }
 gzip -t "$TMP"
 mv "$TMP" "$OUT"
 
-# 保留策略：至少 30 天（即使数量很多也不在保留期内删除）
-find "$BACKUP_DIR" -maxdepth 1 -type f -name 'patrol_*.dump.gz' \
+# 保留策略：删除超过 30 天的全量/增量备份（保留期内一律不删）
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'patrol_full_*.dump.gz' -o -name 'patrol_incr_*.dump.gz' \) \
   -mtime +"$KEEP_DAYS" -delete
-echo "备份完成: $OUT ($(du -h "$OUT" | cut -f1))，保留最近 ${KEEP_DAYS} 天内备份"
+# 兼容旧命名
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'patrol_2*.dump.gz' -mtime +"$KEEP_DAYS" -delete
+echo "备份完成[$TYPE]: $OUT ($(du -h "$OUT" | cut -f1))，保留最近 ${KEEP_DAYS} 天内备份"

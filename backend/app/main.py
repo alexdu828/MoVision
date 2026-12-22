@@ -15,6 +15,8 @@ from app.routers import users as users_router
 from app.routers import report_plans as report_plans_router
 from app.routers import plan_groups as plan_groups_router
 from app.routers import business as business_router
+from app.routers import trends as trends_router
+from app.routers import collection as collection_router
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,20 @@ def _cleanup_old_audit_logs() -> None:
             db.close()
     except Exception as e:
         logger.warning("审计日志保留期清理失败: %s", e)
+
+
+def _cleanup_old_data() -> None:
+    """启动时清理超过保留期的巡检任务/结果/报告（默认 90 天）。"""
+    try:
+        from app.database import SessionLocal
+        from app.services.retention_service import cleanup_expired_data
+        db = SessionLocal()
+        try:
+            cleanup_expired_data(db)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("业务数据保留期清理失败: %s", e)
 
 
 def _encrypt_existing_secrets() -> None:
@@ -139,6 +155,7 @@ async def lifespan(app: FastAPI):
     _seed_admin()
     _encrypt_existing_secrets()
     _cleanup_old_audit_logs()
+    _cleanup_old_data()
     _load_mcp_clients()
     _reconcile_orphan_tasks()
     # 启动定时任务调度器并加载已启用的计划
@@ -174,7 +191,10 @@ async def lifespan(app: FastAPI):
             try:
                 svc = SchedulerService()
                 svc.add_digest_jobs()
-                logger.info("综合报告调度已加载")
+                svc.add_collection_job()
+                svc.add_retention_job()
+                svc.add_availability_job()
+                logger.info("综合报告、每日采集、保留期清理与可用率探针调度已加载")
             except Exception as e:
                 logger.error(f"加载综合报告调度失败: {e}")
             # 注册汇总分析计划的报告发送调度（v1.5.0，计划执行任务已含在上方 ScheduleJob 装载中）
@@ -237,6 +257,8 @@ app.include_router(report_plans_router.router, prefix="/api/v1/report-plans", ta
 app.include_router(plan_groups_router.router, prefix="/api/v1/plan-groups", tags=["任务分组"])
 app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["系统设置"])
 app.include_router(business_router.router, prefix="/api/v1/business", tags=["业务链"])
+app.include_router(trends_router.router, prefix="/api/v1/trends", tags=["趋势分析"])
+app.include_router(collection_router.router, prefix="/api/v1/collection", tags=["collection"])
 
 
 @app.get("/api/v1/health")

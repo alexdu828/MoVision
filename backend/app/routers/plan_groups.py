@@ -72,6 +72,8 @@ async def create_group(
     db.add(g)
     db.commit()
     db.refresh(g)
+    from app.services.audit_service import audit
+    audit(db, "plan_group_create", user.sub, str(g.id), f"name={g.name}", commit=True)
     return _group_out(g, 0)
 
 
@@ -99,6 +101,9 @@ async def update_group(
         g.description = (patch["description"] or "").strip()
     db.commit()
     db.refresh(g)
+    from app.services.audit_service import audit
+    audit(db, "plan_group_update", user.sub, str(g.id),
+          f"name={g.name} keys={','.join(sorted(patch))}", commit=True)
     return _group_out(g, _counts(db).get(g.id, 0))
 
 
@@ -114,10 +119,13 @@ async def delete_group(
     本端点不触碰任务行；任务删除/改组走各自路由与 FK SET NULL。
     """
     g = _get_group_or_404(db, group_id)
+    group_name = g.name
     n = _counts(db).get(group_id, 0)
     if n:
         raise HTTPException(status_code=409,
                             detail=f"分组下还有 {n} 个任务，无法删除；请先将其移出分组")
     db.delete(g)
     db.commit()
+    from app.services.audit_service import audit
+    audit(db, "plan_group_delete", user.sub, str(group_id), f"name={group_name}", commit=True)
     return {"message": "已删除"}

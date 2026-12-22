@@ -14,7 +14,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.models import (
     ScheduleJob as ScheduleJobModel, InspectionTemplate, SystemSetting,
-    ScheduleType, TaskStatus,
+    ScheduleType, TaskStatus, CollectionCursor, CollectionRun,
 )
 from app.services.inspector import InspectionEngine
 
@@ -57,8 +57,8 @@ def digest_job_specs(cfg: dict) -> list:
             return h, m
         except Exception:
             return dh, dm
-    weh, wem = hm(cfg.get("digest_weekly_time"), 0, 30)
-    moh, mom = hm(cfg.get("digest_monthly_time"), 0, 30)
+    weh, wem = hm(cfg.get("digest_weekly_time"), 8, 0)
+    moh, mom = hm(cfg.get("digest_monthly_time"), 8, 0)
     try:
         wd = int(cfg.get("digest_weekly_day", 0)) % 7
     except (TypeError, ValueError):
@@ -213,10 +213,131 @@ class SchedulerService:
         except Exception as e:
             logger.warning(f"移除调度任务失败: {e}")
 
+    def add_collection_job(self):
+        """注册每日采集 job（默认 23:00，可经系统设置 collect_time 调整）。
+
+        采集与报告发送解耦：发送 job 只聚合窗口内已落库任务；此 job 负责每日
+        巡检全部启用模板。
+        """
+        from app.routers.settings.core import DEFAULT_SETTINGS
+        try:
+            db = SessionLocal()
+            try:
+                row = db.query(SystemSetting).filter(SystemSetting.key == "collect_time").first()
+                raw = (row.value if row and row.value else DEFAULT_SETTINGS.get("collect_time", "23:00"))
+            finally:
+                db.close()
+            h, m = (int(x) for x in str(raw).split(":"))
+        except Exception:
+            h, m = 23, 0
+        trigger = CronTrigger(hour=h, minute=m)
+        try:
+            self.scheduler.add_job(
+                func=self._run_collection_safe,
+                trigger=trigger, id="collect_daily", name="每日巡检采集",
+                replace_existing=True, max_instances=1, coalesce=True,
+                misfire_grace_time=3600,
+            )
+            logger.info("每日采集调度已注册: %02d:%02d", h, m)
+        except Exception as e:
+            logger.error("注册每日采集调度失败: %s", e)
+            raise
+
+    @staticmethod
+    def _record_collection_run(success: bool, error: str | None = None):
+        db = SessionLocal()
+        try:
+            row = db.query(ScheduleJobModel).filter(ScheduleJobModel.kind == "collect_daily").first()
+            if row is None:
+                row = ScheduleJobModel(
+                    name="每日巡检采集", template_id=None, kind="collect_daily",
+                    schedule_type=ScheduleType.CRON, cron_expression="0 23 * * *",
+                    enabled=True,
+                )
+                db.add(row)
+            row.last_run_at = datetime.now()
+            row.last_run_status = "success" if success else "failed"
+            row.last_run_error = None if success else (error or "执行失败")[:500]
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning("采集调度运行状态回写失败: %s", e)
+        finally:
+            db.close()
+
+    @staticmethod
+    async def _run_collection_safe():
+        logger.info("每日巡检采集触发")
+        db = SessionLocal()
+        err = None
+        try:
+            await collect_templates(db)
+        except Exception as e:
+            db.rollback()
+            err = str(e)
+            logger.error("每日巡检采集失败: %s", e)
+        finally:
+            db.close()
+            SchedulerService._record_collection_run(err is None, err)
+
+    def add_retention_job(self):
+        """注册每日保留期清理 job（03:30 清理 90 天前巡检数据）。"""
+        try:
+            self.scheduler.add_job(
+                func=self._run_retention_safe,
+                trigger=CronTrigger(hour=3, minute=30),
+                id="retention_cleanup", name="业务数据保留期清理",
+                replace_existing=True, max_instances=1, coalesce=True,
+                misfire_grace_time=3600,
+            )
+            logger.info("业务数据保留期清理调度已注册: 03:30")
+        except Exception as e:
+            logger.error("注册保留期清理调度失败: %s", e)
+            raise
+
+    @staticmethod
+    async def _run_retention_safe():
+        db = SessionLocal()
+        try:
+            from app.services.retention_service import cleanup_expired_data
+            cleanup_expired_data(db)
+        except Exception as e:
+            db.rollback()
+            logger.error("业务数据保留期清理任务失败: %s", e)
+        finally:
+            db.close()
+
+    def add_availability_job(self):
+        """注册可用率自监控探针 job（每 5 分钟）。"""
+        try:
+            self.scheduler.add_job(
+                func=self._run_availability_safe,
+                trigger=IntervalTrigger(minutes=5),
+                id="availability_probe", name="可用率自监控探针",
+                replace_existing=True, max_instances=1, coalesce=True,
+                misfire_grace_time=300,
+            )
+            logger.info("可用率自监控探针调度已注册: 每 5 分钟")
+        except Exception as e:
+            logger.error("注册可用率探针调度失败: %s", e)
+            raise
+
+    @staticmethod
+    async def _run_availability_safe():
+        db = SessionLocal()
+        try:
+            from app.services.availability_service import run_availability_probe
+            await run_availability_probe(db)
+        except Exception as e:
+            db.rollback()
+            logger.error("可用率自监控探针执行失败: %s", e)
+        finally:
+            db.close()
+
     def add_digest_jobs(self):
         """注册全局综合报告调度（v1.9.0 起仅周报/月报，全局日报已下线），触发时间可在
         系统设置配置：digest_weekly_day+time / digest_monthly_day+time，
-        缺省 每周一 00:30 / 每月 1 日 00:30。保存设置时会即时重注册；
+        缺省 每周一 08:00 / 每月 1 日 08:00。保存设置时会即时重注册；
         顺带清理旧版遗留的 digest_daily job（全局日报下线）。
         """
         # 旧版本遗留：进程内可能还挂着已下线的全局日报调度，删除之
@@ -315,6 +436,104 @@ class SchedulerService:
         finally:
             db.close()
             SchedulerService._record_digest_run(period, err is None, err)
+
+
+async def collect_templates(db: Session, template_ids: list[int] | None = None,
+                            *, mode: str = "incremental",
+                            trigger_type: str = "scheduled") -> list[int]:
+    """执行一次巡检采集并落库；template_ids 为空则采集全部启用模板。
+
+    采集模式：
+    - incremental（默认）：读取每模板游标，游标仍在最小间隔内则跳过，避免重复采集；
+    - full：忽略游标，全部模板重新采集。
+    每次运行写 CollectionRun 日志，成功模板更新 CollectionCursor。
+    返回本次落库的 InspectionTask ID 列表。供每日采集 job 与「立即采集」复用。
+    """
+    mode = "full" if str(mode).lower() == "full" else "incremental"
+    now = datetime.now()
+    run = CollectionRun(
+        trigger_type=trigger_type, mode=mode,
+        template_ids=list(template_ids) if template_ids else None,
+        status="running", started_at=now, task_ids=[],
+    )
+    try:
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+    except Exception as e:
+        db.rollback()
+        logger.warning("采集日志初始化失败（继续采集）: %s", e)
+        run = None
+
+    def _finish(status: str, task_ids: list[int], skipped: int = 0,
+                error: str | None = None) -> None:
+        if run is None:
+            return
+        try:
+            run.status = status
+            run.finished_at = datetime.now()
+            run.collected_count = len(task_ids)
+            run.skipped_count = skipped
+            run.task_ids = list(task_ids)
+            run.error = error[:2000] if error else None
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning("采集日志回写失败: %s", e)
+
+    try:
+        query = db.query(InspectionTemplate).filter(InspectionTemplate.enabled == True)  # noqa: E712
+        if template_ids:
+            query = query.filter(InspectionTemplate.id.in_(template_ids))
+        templates = query.order_by(InspectionTemplate.id.asc()).all()
+        if not templates:
+            logger.warning("采集任务无可用模板")
+            _finish("success", [])
+            return []
+        token, api_url, api_timeout, api_verify = await _resolve_zabbix_conn(db)
+        if not token:
+            raise RuntimeError("未配置有效 Zabbix 凭据，采集无法执行")
+
+        interval = timedelta(seconds=max(0, settings.COLLECTION_INCREMENTAL_INTERVAL_SECONDS))
+        task_ids: list[int] = []
+        skipped = 0
+        errors: list[str] = []
+        for template in templates:
+            cursor = db.query(CollectionCursor).filter(
+                CollectionCursor.template_id == template.id).first()
+            if (mode == "incremental" and interval.total_seconds() > 0
+                    and cursor and cursor.last_collected_at
+                    and now - cursor.last_collected_at < interval):
+                skipped += 1
+                continue
+            try:
+                engine = InspectionEngine(token, api_url=api_url, timeout=api_timeout, verify=api_verify)
+                task = await engine.run(template, db, trigger_type=trigger_type)
+            except Exception as e:
+                db.rollback()
+                errors.append(f"{template.name}: {e}")
+                logger.error("模板采集异常 id=%s: %s", template.id, e)
+                continue
+            if task and task.id:
+                task_ids.append(task.id)
+                if task.status == TaskStatus.COMPLETED:
+                    if cursor is None:
+                        cursor = CollectionCursor(template_id=template.id)
+                        db.add(cursor)
+                    cursor.last_task_id = task.id
+                    cursor.last_collected_at = task.finished_at or task.started_at or datetime.now()
+                    db.commit()
+                else:
+                    errors.append(f"{template.name}: {task.error_message or '执行失败'}")
+        status = "failed" if errors else "success"
+        _finish(status, task_ids, skipped=skipped,
+                error="；".join(errors) if errors else None)
+        logger.info("巡检采集完成 mode=%s: %d 个模板, %d 个任务, %d 个跳过, 失败 %d",
+                    mode, len(templates), len(task_ids), skipped, len(errors))
+        return task_ids
+    except Exception as e:
+        _finish("failed", [], error=str(e))
+        raise
 
 
 async def notify_plan_failure(plan_id: int, job_name: str, error: str) -> None:
@@ -472,7 +691,8 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 schedule_job.last_run_status = "success"
                 schedule_job.last_run_error = None
                 db.commit()
-                _persist_next_run(schedule_job.id)
+                if not getattr(schedule_job, "retire_pending", False):
+                    _persist_next_run(schedule_job.id)
 
             # v1.5.0 P4：成功不再发送执行期通知（完整报告由汇总分析计划统一发送）
 
@@ -491,4 +711,18 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                 pass
             await _notify_exec_failure(schedule_job_id, str(e)[:200])
         finally:
+            # 旧执行任务双跑一个周期后停用：无论本次成功/失败，均在本轮结束后退场
+            try:
+                sj = db.query(ScheduleJobModel).filter(
+                    ScheduleJobModel.id == schedule_job_id).first()
+                if sj and getattr(sj, "retire_pending", False):
+                    sj.enabled = False
+                    sj.retire_pending = False
+                    db.commit()
+                    try:
+                        await SchedulerService().remove_job(sj.id)
+                    except Exception:
+                        pass
+            except Exception:
+                db.rollback()
             db.close()

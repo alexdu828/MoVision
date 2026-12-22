@@ -150,7 +150,12 @@
                     <el-option label="系统运行时间" value="system_uptime" /><el-option label="PING 丢包率" value="ping_loss" />
                     <el-option label="PING 响应时间" value="ping_response" /><el-option label="端口连通性" value="port_check" />
                     <el-option label="服务状态" value="service_status" /><el-option label="SSL 证书到期" value="ssl_expiry" />
-                    <el-option label="日志错误数" value="log_error_count" /><el-option label="自定义监控项" value="custom_item" />
+                    <el-option label="日志错误数" value="log_error_count" />
+                    <el-option label="硬件健康" value="hardware_health" /><el-option label="RAID 状态" value="raid_status" />
+                    <el-option label="电源状态" value="psu_status" /><el-option label="风扇状态" value="fan_status" />
+                    <el-option label="温度" value="temperature" /><el-option label="SMART 状态" value="smart_status" />
+                    <el-option label="BMC 健康" value="bmc_health" />
+                    <el-option label="自定义监控项" value="custom_item" />
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -239,17 +244,25 @@
       </el-card>
 
       <el-card shadow="never" class="card-margin">
-        <template #header>评分权重配置</template>
-        <el-alert title="权重说明" type="info" :closable="false" show-icon style="margin-bottom: 16px">
+        <template #header>健康评分配置（五维）</template>
+        <el-alert title="评分口径" type="info" :closable="false" show-icon style="margin-bottom: 16px">
           <template #default>
-            <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; &Sigma;(维度权重)，各维度权重总和应为 100%。<strong>权重越高，影响越大。</strong></p>
-            <p style="margin: 4px 0; color: var(--c-text-sub); font-size: 13px">示例：基础设施 40% + 服务可用性 40% + 容量风险 20% = 100%</p>
+            <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; 100；维度得分 = max(0, 100 - &Sigma;扣分)。各维度权重总和必须为 100%。</p>
+            <p style="margin: 4px 0; color: var(--c-text-sub); font-size: 13px">等级：健康 ≥85 / 关注 60–84 / 异常 &lt;60。命中一级告警未恢复、硬件异常、数据冗余丧失、对象不可达任一项时强制降级为异常（封顶 59 分）。</p>
           </template>
         </el-alert>
-        <el-row :gutter="24">
-          <el-col v-for="(dim, key) in form.weight_config?.dimensions" :key="key" :span="8">
+        <el-row :gutter="16">
+          <el-col v-for="(dim, key) in form.weight_config?.dimensions" :key="key" :xs="24" :sm="12" :md="8" :lg="4">
             <el-form-item :label="dim.label">
               <el-input-number v-model="dim.weight" :min="0" :max="100" :formatter="(v: number | string) => v + '%'" :parser="(v: string) => Number(v.replace('%', ''))" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <div style="font-size: 12px; line-height: 18px; color: var(--c-text-muted); margin: 4px 0 12px">扣分规则（按检查结果严重级别，单位：分）</div>
+        <el-row :gutter="16">
+          <el-col v-for="(label, key) in DEDUCTION_LABELS" :key="key" :xs="24" :sm="12" :md="8" :lg="4">
+            <el-form-item :label="label">
+              <el-input-number v-model="form.weight_config.deductions![key]" :min="0" :max="100" style="width: 100%" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -383,8 +396,21 @@ const form = reactive({
   name: '', business_group: '', description: '', host_group_ids: [] as number[], host_ids: [] as number[],
   checks: [] as EditableCheck[],
   enabled: true as boolean,
-  weight_config: { dimensions: { infra: { weight: 40, label: '基础设施' }, service: { weight: 40, label: '服务可用性' }, capacity: { weight: 20, label: '容量风险' } } } as WeightConfig,
+  weight_config: {
+    dimensions: {
+      availability: { weight: 30, label: '可用性' },
+      performance: { weight: 20, label: '性能' },
+      capacity: { weight: 20, label: '容量' },
+      hardware: { weight: 20, label: '硬件健康' },
+      alert: { weight: 10, label: '告警状态' },
+    },
+    deductions: { healthy: 0, warning: 10, error: 25, critical: 50, unknown: 5 },
+  } as WeightConfig,
 })
+
+const DEDUCTION_LABELS: Record<string, string> = {
+  healthy: '健康', warning: '关注', error: '异常', critical: '严重', unknown: '未知',
+}
 
 const businessGroupOptions = computed(() => {
   const names = new Set(businessGroups.value)
@@ -646,8 +672,9 @@ function validateBeforeSave(): string | null {
   }
   const dims = form.weight_config?.dimensions || {}
   const keys = Object.keys(dims)
-  if (!['infra', 'service', 'capacity'].every((k) => keys.includes(k)) || keys.length !== 3) {
-    return '评分权重维度必须包含基础设施、服务可用性、容量风险'
+  const requiredDims = ['availability', 'performance', 'capacity', 'hardware', 'alert']
+  if (!requiredDims.every((k) => keys.includes(k)) || keys.length !== requiredDims.length) {
+    return '评分权重维度必须包含可用性、性能、容量、硬件健康、告警状态'
   }
   let sum = 0
   for (const k of keys) {
@@ -656,6 +683,10 @@ function validateBeforeSave(): string | null {
     sum += w
   }
   if (Math.abs(sum - 100) > 1e-6) return `评分权重总和必须为 100%（当前 ${sum}%）`
+  const deductions = form.weight_config?.deductions || {}
+  for (const [k, v] of Object.entries(deductions)) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return `扣分规则「${DEDUCTION_LABELS[k] || k}」必须为非负数`
+  }
   return null
 }
 
@@ -711,12 +742,24 @@ async function loadEditData() {
     const wc = t.weight_config
     if (wc?.dimensions) {
       const defaults = form.weight_config.dimensions
+      const legacy: Record<string, string> = { service: 'availability', infra: 'performance', capacity: 'capacity' }
+      const src = wc.dimensions
+      const isLegacy = Object.keys(src).length > 0 && Object.keys(src).every((k) => k in legacy)
       const dims: Record<string, { weight: number; label: string }> = {}
       for (const key of Object.keys(defaults)) {
-        const cfg = wc.dimensions[key]
-        dims[key] = { weight: cfg?.weight ?? defaults[key].weight, label: cfg?.label || defaults[key].label }
+        const rawKey = isLegacy ? Object.keys(legacy).find((k) => legacy[k] === key) : key
+        const cfg = rawKey ? src[rawKey] : undefined
+        dims[key] = {
+          weight: isLegacy ? (cfg?.weight ?? 0) : (cfg?.weight ?? defaults[key].weight),
+          label: defaults[key].label,
+        }
       }
-      form.weight_config = { dimensions: dims }
+      const deductions = { ...(form.weight_config.deductions || {}) }
+      for (const key of Object.keys(DEDUCTION_LABELS)) {
+        const val = wc.deductions?.[key]
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) deductions[key] = val
+      }
+      form.weight_config = { dimensions: dims, deductions }
     }
     checklist.value = []
     hostsInGroups.value = []

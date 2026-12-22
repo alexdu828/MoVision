@@ -103,6 +103,11 @@
             <div class="sched-grid">
               <!-- v1.9.0：全局日报已下线（每日报告由各汇总分析计划承担），仅调度全局周/月报 -->
               <div class="sched-row">
+                <span class="sched-name">每日采集</span>
+                <el-time-select v-model="sched.collect_time" start="00:00" step="00:05" end="23:55" style="width:110px" />
+                <span class="sched-desc">每天定时采集全部启用模板，与报告发送解耦（默认 23:00）</span>
+              </div>
+              <div class="sched-row">
                 <span class="sched-name">全局周报</span>
                 <el-select v-model="sched.digest_weekly_day" style="width:90px">
                   <el-option v-for="(n, i) in ['周一','周二','周三','周四','周五','周六','周日']" :key="i" :value="String(i)" :label="n" />
@@ -477,9 +482,10 @@ const notify = reactive({
 const savingSched = ref(false)
 const sched = reactive({
   digest_weekly_day: '0',
-  digest_weekly_time: '00:30',
+  digest_weekly_time: '08:00',
+  collect_time: '23:00',
   digest_monthly_day: '1',
-  digest_monthly_time: '00:30',
+  digest_monthly_time: '08:00',
 })
 
 async function saveSchedule() {

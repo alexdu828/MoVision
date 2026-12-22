@@ -42,6 +42,9 @@ DEFAULT_SETTINGS = {
     "logo_url": "",
     "dashboard_title": "系统巡检报告",
     "ai_enabled": "false",
+    # P2 独立场景开关：AI 总开关之外可分别停用报告分析与故障追问，不影响对方
+    "ai_digest_enabled": "true",
+    "ai_followup_enabled": "true",
     "ai_api_url": "https://api.deepseek.com",
     "ai_api_key": "",
     "ai_model": "deepseek-chat",
@@ -77,9 +80,11 @@ DEFAULT_SETTINGS = {
     "setup_wizard_done": "false",
     # -- 全局综合报告调度（v1.7.0 可配置；v1.9.0 全局日报下线仅周/月报；保存后自动重注册）--
     "digest_weekly_day": "0",
-    "digest_weekly_time": "00:30",
+    "digest_weekly_time": "08:00",
     "digest_monthly_day": "1",
-    "digest_monthly_time": "00:30",
+    "digest_monthly_time": "08:00",
+    # -- 每日巡检采集时刻（采集与报告发送解耦；默认 23:00）--
+    "collect_time": "23:00",
     # -- 执行失败一行提醒开关（scheduler 读取；此前不在白名单导致文档宣称可配却永远写不进）--
     "exec_fail_notify": "true",
     # -- 全局综合报告补充收件人（管理层地址，逗号分隔；与启用计划 email 收件人并集去重）--
@@ -305,6 +310,12 @@ async def update_settings(
         invalidate_zabbix_client_cache()
         cs.invalidate_live_signals_cache()
     # 全局报告调度变更 → 立即重注册（replace_existing 幂等）
+    if "collect_time" in settings:
+        try:
+            from app.services.scheduler_service import SchedulerService
+            SchedulerService().add_collection_job()
+        except Exception as e:
+            logger.warning("采集调度重注册失败（重启后仍按新配置生效）: %s", e)
     if any(k in settings for k in DIGEST_SCHEDULE_KEYS):
         try:
             from app.services.scheduler_service import SchedulerService
@@ -350,6 +361,18 @@ async def get_ai_usage(
     """AI Token 用量、月度额度与最近降级原因（P1 可观测性）。"""
     from app.services.ai_usage_service import usage_summary
     return usage_summary(db, days)
+
+
+@router.get("/availability")
+async def get_availability(
+    days: int = 7,
+    db: Session = Depends(get_db),
+    _user: TokenPayload = Depends(get_current_user),
+    _r: TokenPayload = Depends(require_role("operator")),
+):
+    """可用率自监控：探针可用率与巡检/采集/报告任务成功率。"""
+    from app.services.availability_service import summarize_availability
+    return summarize_availability(db, days)
 
 
 @router.get("/login-logs")

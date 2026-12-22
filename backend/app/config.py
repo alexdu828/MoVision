@@ -24,12 +24,12 @@ class Settings(BaseSettings):
     # 进程本地时间，并显式绑定调度器（scheduler_service._build_scheduler）。
     APP_TIMEZONE: str = "Asia/Shanghai"
 
-    # 数据库配置（复用 Zabbix PostgreSQL）
-    DB_HOST: str = "zabbix74-postgres"
+    # 数据库配置（默认专用 patrol-postgres，与 Zabbix 数据库隔离）
+    DB_HOST: str = "patrol-postgres"
     DB_PORT: int = 5432
-    DB_USER: str = "zabbix"
-    DB_PASSWORD: str = "zabbix"
-    DB_NAME: str = "zabbix"
+    DB_USER: str = "patrol"
+    DB_PASSWORD: str = "patrol"
+    DB_NAME: str = "patrol"
     # 可选：远程 PostgreSQL 启用 TLS 时设置，如 "require" / "verify-full" / "prefer"
     DB_SSLMODE: str = ""
 
@@ -43,6 +43,8 @@ class Settings(BaseSettings):
 
     # Zabbix API 连接配置
     ZABBIX_API_URL: str = "https://zabbix74-web:8443/api_jsonrpc.php"
+    # Zabbix 8.0 原生 MCP 地址（留空时由 API 地址推导为同源 /mcp）
+    ZABBIX_MCP_URL: str = ""
     ZABBIX_API_TIMEOUT: int = 30
     # M7 安全默认：SSL 校验开启。自签证书场景配置 CA bundle（校验开启时生效，
     # httpx 原生支持证书路径）；容器部署以只读卷挂载证书目录后指向容器内路径。
@@ -78,6 +80,11 @@ class Settings(BaseSettings):
             except json.JSONDecodeError:
                 pass
         return [s.strip() for s in val.split(",") if s.strip()]
+
+    # 采集增量最小间隔（秒）：incremental 模式下游标仍新鲜的模板跳过，full 模式忽略
+    COLLECTION_INCREMENTAL_INTERVAL_SECONDS: int = 300
+    # 巡检任务/结果/趋势等业务数据保留天数
+    DATA_RETENTION_DAYS: int = 90
 
     # 巡检引擎配置
     INSPECTION_CONCURRENCY: int = 10  # 并发检查数

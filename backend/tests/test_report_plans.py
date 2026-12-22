@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models.models import ReportPlan, InspectionTemplate, DigestReport, BizChain
+from app.models.models import ReportPlan, InspectionTemplate, DigestReport, BizChain, ScheduleJob
 from app.routers import report_plans as rp
 from app.schemas.report_plans import ReportPlanCreate, ReportPlanUpdate
 
@@ -33,7 +33,7 @@ def db():
 
     Base.metadata.create_all(engine, tables=[
         InspectionTemplate.__table__, ReportPlan.__table__,
-        DigestReport.__table__, BizChain.__table__,
+        DigestReport.__table__, BizChain.__table__, ScheduleJob.__table__,
     ])
     session = sessionmaker(bind=engine)()
     yield session
@@ -215,7 +215,7 @@ def test_migration_chain_head_0035():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0035" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033" and chain["0035"] == "0034", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
+    assert prev == "0041" and chain["0040"] == "0039" and chain["0041"] == "0040" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033" and chain["0035"] == "0034" and chain["0036"] == "0035" and chain["0037"] == "0036" and chain["0038"] == "0037" and chain["0039"] == "0038", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────
@@ -310,6 +310,80 @@ def test_update_chain_plan_partial_keeps_chain(db):
                 db=db, user=ADMIN, _r=ADMIN)
     assert upd["periods"][0]["send_time"] == "09:00" and upd["target_type"] == "chain"
     assert upd["chain_id"] == c.id and upd["chain_name"] == "支付服务"
+
+
+def test_create_all_plan_dynamic_templates(db):
+    """target_type=all：不绑定固定模板，不要求 template_ids。"""
+    p = ReportPlanCreate(name="全站日报", target_type="all", template_ids=[],
+                         periods=[{"type": "daily", "send_time": "08:00", "days": []}],
+                         notify_method="email", notify_target="a@b.com")
+    out = _call(rp.create_plan, p, db=db, user=ADMIN, _r=ADMIN)
+    assert out["target_type"] == "all" and out["template_ids"] == []
+    assert out["template_names"] == []
+
+
+def test_align_defaults_only_legacy_1830(db):
+    """旧默认 18:30 对齐为 08:00；自定义时间保留。"""
+    _mk_tpl(db, 1)
+    out = _call(rp.create_plan, _create(send="18:30"), db=db, user=ADMIN, _r=ADMIN)
+    _call(rp.update_plan, out["id"],
+          ReportPlanUpdate(periods=[
+              {"type": "daily", "send_time": "18:30", "days": []},
+              {"type": "weekly", "send_time": "09:00", "days": [0]},
+          ]), db=db, user=ADMIN, _r=ADMIN)
+    res = _call(rp.align_plan_defaults, out["id"], db=db, user=ADMIN, _r=ADMIN)
+    assert res["changed"] == 1
+    times = {p["type"]: p["send_time"] for p in res["periods"]}
+    assert times == {"daily": "08:00", "weekly": "09:00"}
+
+
+def test_collect_plan_all_and_templates(db, monkeypatch):
+    """立即采集：all 动态采集全部启用模板；templates 仅采计划模板；chain 拒绝。"""
+    from app.services import scheduler_service as ss
+    captured = []
+
+    async def fake_collect(_db, tids, **kw):
+        captured.append((tids, kw))
+        return [11, 12]
+
+    monkeypatch.setattr(ss, "collect_templates", fake_collect)
+    _mk_tpl(db, 1)
+    c = _mk_chain(db)
+    all_plan = _call(rp.create_plan, ReportPlanCreate(
+        name="全站日报", target_type="all", template_ids=[],
+        periods=[{"type": "daily", "send_time": "08:00", "days": []}],
+        notify_method="email", notify_target="a@b.com"), db=db, user=ADMIN, _r=ADMIN)
+    res = _call(rp.collect_plan_now, all_plan["id"], db=db, user=ADMIN, _r=ADMIN)
+    assert res["task_ids"] == [11, 12] and captured[-1][0] is None
+    assert captured[-1][1] == {"mode": "incremental", "trigger_type": "manual"}
+
+    tpl_plan = _call(rp.create_plan, _create(), db=db, user=ADMIN, _r=ADMIN)
+    _call(rp.collect_plan_now, tpl_plan["id"], db=db, user=ADMIN, _r=ADMIN)
+    assert captured[-1][0] == [1]
+
+    chain_plan = _call(rp.create_plan, _chain_create(chain_id=c.id), db=db, user=ADMIN, _r=ADMIN)
+    with pytest.raises(HTTPException, match="业务链"):
+        _call(rp.collect_plan_now, chain_plan["id"], db=db, user=ADMIN, _r=ADMIN)
+
+
+def test_ensure_plan_jobs_stale_retires_after_one_cycle(db):
+    """移除模板后旧执行任务保留双跑一个周期（retire_pending），不立即停用。"""
+    from app.services import plan_service
+    _mk_tpl(db, 1)
+    _mk_tpl(db, 2, name="数据库巡检")
+    plan = ReportPlan(name="日报", target_type="templates", template_ids=[1],
+                      periods=[{"type": "daily", "send_time": "08:00", "days": []}],
+                      enabled=True)
+    db.add(plan)
+    db.commit()
+    first = plan_service.ensure_plan_jobs(db, plan)
+    old_job = first[0]
+    plan.template_ids = [2]
+    db.commit()
+    new_jobs = plan_service.ensure_plan_jobs(db, plan)
+    db.refresh(old_job)
+    assert old_job.enabled is True and old_job.retire_pending is True
+    assert any(j.template_id == 2 and j.enabled and not j.retire_pending for j in new_jobs)
 
 
 def test_templates_plan_unaffected_by_chain_fields(db):

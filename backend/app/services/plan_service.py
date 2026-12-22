@@ -29,7 +29,7 @@ _DOW_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
 def _send_time_minutes(send_time: str) -> int:
-    h, m = (int(x) for x in (send_time or "18:30").split(":"))
+    h, m = (int(x) for x in (send_time or "08:00").split(":"))
     return h * 60 + m
 
 
@@ -67,9 +67,9 @@ def normalize_periods(plan) -> list[dict]:
         if ptype not in _PERIOD_PRIORITY or ptype in seen:
             continue
         seen.add(ptype)
-        send_time = str(item.get("send_time") or "18:30")
+        send_time = str(item.get("send_time") or "08:00")
         if not _TIME_RE.fullmatch(send_time):
-            send_time = "18:30"
+            send_time = "08:00"
         days = _days(item.get("days"), [])
         if ptype == "weekly":
             days = [d for d in days if 0 <= d <= 6] or [0]
@@ -90,7 +90,7 @@ def effective_period(plan) -> dict:
     报告发送 job 按周期逐个独立注册（register_plan_send_job），不受此收敛影响。
     """
     periods = normalize_periods(plan)
-    return periods[0] if periods else {"type": "daily", "send_time": "18:30", "days": []}
+    return periods[0] if periods else {"type": "daily", "send_time": "08:00", "days": []}
 
 
 def exec_cron_for(plan: ReportPlan, index: int) -> str:
@@ -132,12 +132,12 @@ def validate_plan_schedule(periods, target_type: str,
     明确拒绝（v1.11.0：对每个已选 monthly 周期逐一检查）。
     chain 任务无独立执行任务（巡检由发送 job 内联触发），不受此限制。
     """
-    if target_type == "chain":
+    if target_type in ("chain", "all"):
         return None
     for p in periods or []:
         if not isinstance(p, dict) or p.get("type") != "monthly":
             continue
-        if _send_time_minutes(p.get("send_time") or "18:30") - (exec_lead_minutes or 60) >= 0:
+        if _send_time_minutes(p.get("send_time") or "08:00") - (exec_lead_minutes or 60) >= 0:
             continue
         if 1 in _days(p.get("days"), [1]):
             return ("发送时刻减执行提前量跨零点，且月报发送日含 1 号——执行需落在上月最后一天，"
@@ -146,8 +146,14 @@ def validate_plan_schedule(periods, target_type: str,
 
 
 def ensure_plan_jobs(db: Session, plan: ReportPlan) -> List[ScheduleJob]:
-    """幂等编排计划下执行任务。返回当前应启用的任务列表。"""
-    tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
+    """幂等编排计划下执行任务。返回当前应启用的任务列表。
+
+    target_type=all 不绑定固定模板，不创建按模板执行任务（由全局采集 job 负责）。
+    """
+    if (getattr(plan, "target_type", "templates") or "templates") == "all":
+        tids = []
+    else:
+        tids = [t for t in (plan.template_ids or []) if isinstance(t, int)]
     tpl_map = {
         t.id: t for t in db.query(InspectionTemplate)
         .filter(InspectionTemplate.id.in_(tids or [-1])).all()
@@ -173,14 +179,21 @@ def ensure_plan_jobs(db: Session, plan: ReportPlan) -> List[ScheduleJob]:
             job.cron_expression = cron
             job.schedule_type = ScheduleType.CRON
             job.enabled = bool(plan.enabled)
+            job.retire_pending = False
         wanted.append(job)
-    # 计划中已移除的模板：禁用其任务（保留行以维持执行历史归属）
+    # 计划中已移除的模板：旧执行任务双跑一个周期后自动停用（避免立即停用造成
+    # 报告窗口出现无数据缺口）；计划停用则立即停用。
     stale = db.query(ScheduleJob).filter(
         ScheduleJob.plan_id == plan.id,
     ).all()
     for j in stale:
-        if j not in wanted and j.enabled:
+        if j in wanted:
+            continue
+        if not plan.enabled:
             j.enabled = False
+            j.retire_pending = False
+        elif j.enabled:
+            j.retire_pending = True
     db.commit()
     for j in wanted:
         db.refresh(j)
@@ -197,6 +210,7 @@ def detach_plan_jobs(db: Session, plan_id: int) -> List[int]:
     ids = [j.id for j in jobs]
     for j in jobs:
         j.enabled = False
+        j.retire_pending = False
         j.plan_id = None
     db.commit()
     return ids
@@ -210,6 +224,10 @@ async def reschedule_plan(db: Session, plan: ReportPlan) -> None:
     svc = SchedulerService()
     jobs = ensure_plan_jobs(db, plan)
     active_ids = {j.id for j in jobs}
+    # 旧执行任务在 retire_pending 期间保持注册，跑完一个周期后由执行回调停用
+    for j in db.query(ScheduleJob).filter(ScheduleJob.plan_id == plan.id).all():
+        if j.enabled and j.retire_pending:
+            active_ids.add(j.id)
     # 该计划下所有历史上曾注册过的任务（含刚被禁用的）统一对账
     all_jobs = db.query(ScheduleJob).filter(ScheduleJob.plan_id == plan.id).all()
     for j in all_jobs:
@@ -231,7 +249,7 @@ async def unregister_plan_jobs(db: Session, plan_id: int) -> None:
 def cycle_send_trigger(period: dict):
     """单个周期的报告发送 job CronTrigger（v1.11.0 多周期：每周期一个 job）。"""
     from apscheduler.triggers.cron import CronTrigger
-    hh, mm = divmod(_send_time_minutes(period.get("send_time") or "18:30"), 60)
+    hh, mm = divmod(_send_time_minutes(period.get("send_time") or "08:00"), 60)
     if period.get("type") == "weekly":
         dows = ",".join(_DOW_NAMES[d] for d in _days(period.get("days"), [0]))
         return CronTrigger(day_of_week=dows, hour=hh, minute=mm)

@@ -26,6 +26,7 @@ from app.services import report_style as rst
 from app.services.digest_service import report_end_date, report_window_end_date
 from app.services.product_info import get_product_name
 from app.services.chain_state import sev_str as _sev_str
+from app.services.biz_propagation import node_participates_in_score
 
 from app.models.models import (
     DigestReport, InspectionResult, InspectionTask, InspectionTemplate,
@@ -767,10 +768,13 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
         "chain": {
             "name": chain.name, "status": status.get("status"), "score": status.get("score"),
             "blame_path": status.get("blame_path"),
-            "nodes": [{k: r.get(k) for k in (
-                "name", "status", "score", "score_enabled", "propagate_enabled", "weight",
-                "checks", "issues", "target_type", "host_group_name", "host_count",
-                "abnormal_hosts")} for r in data["node_rows"]],
+            "nodes": [{
+                **{k: r.get(k) for k in (
+                    "name", "status", "score", "score_enabled", "propagate_enabled", "weight",
+                    "checks", "issues", "score_checks", "target_type", "host_group_name",
+                    "host_count", "abnormal_hosts")},
+                "score_participates": node_participates_in_score(r),
+            } for r in data["node_rows"]],
             "impact": [{"chain_name": c["chain_name"], "host_names": c["host_names"]}
                        for c in data["impact"]],
         },

@@ -230,7 +230,7 @@
         </el-form-item>
         <el-form-item v-if="notifyChannels.includes('email')" label="日报明细附件">
           <el-checkbox v-model="form.attach_detail_excel">日报邮件附带明细 Excel</el-checkbox>
-          <div class="tip" style="margin-left:0;margin-top:4px">仅每日周期生效，周报/月报始终只发汇总正文；附件含摘要、异常明细、全量明细、覆盖与未知。</div>
+          <div class="tip" style="margin-left:0;margin-top:4px">仅每日周期生效，周报/月报始终只发汇总正文；附件含摘要、设备×指标明细（业务链按评分/非评分分表）、异常明细、覆盖与未知。</div>
         </el-form-item>
         <el-form-item label="启用任务">
           <el-switch v-model="form.enabled" />

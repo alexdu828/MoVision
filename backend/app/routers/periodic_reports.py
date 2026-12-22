@@ -347,7 +347,7 @@ def export_digest_detail(
     db: Session = Depends(get_db),
     _user=Depends(get_current_user),
 ):
-    """导出任务报告合并明细 Excel（摘要/异常明细/全量明细/覆盖与未知）。"""
+    """导出任务报告合并明细 Excel（摘要、设备×指标矩阵、异常矩阵、覆盖与未知）。"""
     from app.services.report_detail_export_service import (
         DetailExportUnavailable, XLSX_MEDIA_TYPE, build_digest_detail_workbook,
         digest_detail_filename,

@@ -635,12 +635,38 @@ def test_group_node_expands_hosts_signature_and_report(db, fake_zx, monkeypatch)
     plan = _mk_plan(db, chain)
     d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
     html = d.report_html
-    assert "群组主机明细" in html and "群组主机巡检结果" in html
+    assert "群组主机明细" in html and "评分节点检查结果" in html
+    assert "群组主机巡检结果" not in html
     assert "数据库集群（2 台主机；异常：db-02）" in html
     assert "db-01" in html and "db-02" in html
     node_row = next(r for r in d.trend_json if r["node_id"] == node.id)
     assert node_row["target_type"] == "host_group"
     assert node_row["host_count"] == 2 and node_row["abnormal_hosts"] == ["db-02"]
+
+
+def test_chain_report_focuses_scored_nodes_and_collapses_unscored(db, fake_zx):
+    """报告主表仅展开参与评分节点，不参与评分节点折叠到 details 汇总。"""
+    chain, dev, app = _two_node_chain(db)
+    dev.score_enabled = False
+    db.commit()
+    plan = _mk_plan(db, chain)
+    d = _run(generate_plan_report(db, plan, now=datetime(2026, 9, 8, 18, 30), manual=True))
+    html = d.report_html
+    assert "评分节点明细（1 个）" in html
+    assert "评分节点检查结果（1 条）" in html
+    assert "不参与评分节点（1 个）" in html
+    assert "群组主机巡检结果" not in html
+    details_at = html.index("<details")
+    assert "支付网关" in html[:details_at]
+    assert "数据库主机" in html[details_at:]
+    assert "未启用评分" in html[details_at:]
+    assert "完整结果见明细 Excel 的「非评分明细」" in html[details_at:]
+    scored_row = next(r for r in d.trend_json if r["node_id"] == app.id)
+    unscored_row = next(r for r in d.trend_json if r["node_id"] == dev.id)
+    assert scored_row["score_participates"] is True
+    assert scored_row["score_checks"] == 1
+    assert unscored_row["score_participates"] is False
+    assert unscored_row["score_checks"] == 1
 
 
 def test_group_node_skips_disabled_hosts(db, fake_zx, monkeypatch):

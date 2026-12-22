@@ -23,8 +23,9 @@ from app.routers.auth import get_current_user
 from app.schemas.auth import TokenPayload
 from app.services.plan_report_service import _send_plan_email
 from app.services.report_detail_export_service import (
-    SHEET_ANOMALY, SHEET_COVERAGE, SHEET_DETAIL, SHEET_SUMMARY,
-    XLSX_MEDIA_TYPE, build_digest_detail_workbook,
+    SHEET_ANOMALY, SHEET_COVERAGE, SHEET_DETAIL, SHEET_SCORE_DETAIL,
+    SHEET_SUMMARY, SHEET_UNSCORED_DETAIL, XLSX_MEDIA_TYPE,
+    build_digest_detail_workbook,
 )
 
 
@@ -245,7 +246,7 @@ def test_detail_workbook_sheets_rows_coverage_and_sanitization(db):
 
     content = build_digest_detail_workbook(db, digest)
     wb = load_workbook(io.BytesIO(content))
-    assert wb.sheetnames == [SHEET_SUMMARY, SHEET_ANOMALY, SHEET_DETAIL, SHEET_COVERAGE]
+    assert wb.sheetnames == [SHEET_SUMMARY, SHEET_DETAIL, SHEET_ANOMALY, SHEET_COVERAGE]
 
     summary = wb[SHEET_SUMMARY]
     summary_values = [str(c.value) for row in summary.iter_rows() for c in row if c.value]
@@ -275,13 +276,19 @@ def test_detail_workbook_sheets_rows_coverage_and_sanitization(db):
     assert detail.freeze_panes == "A2"
 
     anomaly = wb[SHEET_ANOMALY]
-    assert [c.value for c in anomaly[1]][:6] == [
-        "模板", "设备名称", "IP", "检查项", "实例/指标", "级别",
+    assert [c.value for c in anomaly[1]] == [
+        "设备名称", "IP", "磁盘使用率", "内存使用率",
     ]
     anomaly_rows = [[c.value for c in row] for row in anomaly.iter_rows(min_row=2)]
-    assert sorted(r[3] for r in anomaly_rows) == ["内存使用率", "磁盘使用率"]
-    disk = next(r for r in anomaly_rows if r[3] == "磁盘使用率")
-    assert disk[5] == "告警" and disk[10] == "超过告警阈值"
+    assert len(anomaly_rows) == 1
+    assert anomaly_rows[0][:4] == ["web-2", "10.0.0.2", "85%", "'=1+1"]
+    assert "告警阈值: > 80" in anomaly["C2"].comment.text
+    assert "超过告警阈值" in anomaly["C2"].comment.text
+    assert "未知" in anomaly["D2"].comment.text
+    assert anomaly["C2"].fill.fgColor.rgb.endswith("FDF6DD")
+    assert anomaly["D2"].fill.fgColor.rgb.endswith("F4F4F4")
+    assert anomaly.freeze_panes == "A2"
+    assert anomaly.auto_filter.ref == "A1:D2"
 
     coverage = wb[SHEET_COVERAGE]
     coverage_values = [str(c.value) for row in coverage.iter_rows() for c in row if c.value]
@@ -307,13 +314,82 @@ def test_detail_workbook_chain_uses_persisted_task(db):
         for row in summary.iter_rows() if len(row) > 1 and row[0].value
     }
     assert summary_rows["节点数"] == 2
-    detail = wb[SHEET_DETAIL]
+    assert summary_rows["评分节点"] == "2 / 2"
+    assert summary_rows["评分节点结果条数"] == 3
+    assert wb.sheetnames == [
+        SHEET_SUMMARY, SHEET_SCORE_DETAIL, SHEET_ANOMALY, SHEET_COVERAGE,
+    ]
+    detail = wb[SHEET_SCORE_DETAIL]
     assert [c.value for c in detail[1]] == [
         "设备名称", "IP", "CPU 使用率", "磁盘使用率", "内存使用率",
     ]
     rows = [[c.value for c in row] for row in detail.iter_rows(min_row=2)]
     assert len(rows) == 2
     assert {r[0] for r in rows} == {"web-1", "web-2"}
+
+
+def test_chain_workbook_splits_scored_and_unscored_nodes(db):
+    _plan, digest, task = _seed_plan_report(db, chain=True)
+    digest.trend_json = [
+        {
+            "node_id": 99, "name": "支付网关", "host_name": "web-2",
+            "target_type": "host", "status": "warning", "base": "warning",
+            "score": 80.0, "score_enabled": True, "propagate_enabled": True,
+            "weight": 1.0, "checks": 3, "issues": 2, "score_checks": 2,
+            "blame_path": [],
+        },
+        {
+            "node_id": 100, "name": "VDI 桌面", "host_group_name": "VDI",
+            "target_type": "host_group", "status": "healthy", "base": "healthy",
+            "score": 100.0, "score_enabled": False, "propagate_enabled": True,
+            "weight": 0.0, "checks": 1, "issues": 0, "score_checks": 0,
+            "host_count": 1, "blame_path": [],
+        },
+    ]
+    db.add(_result(
+        task.id, node_id=100, host_id=3, host_name="vdi-01", host_ip="10.0.0.3",
+        check_name="CPU 使用率", check_type="cpu_usage",
+        item_key="system.cpu.util", current_value="无数据",
+        severity=Severity.UNKNOWN,
+    ))
+    db.commit()
+
+    wb = load_workbook(io.BytesIO(build_digest_detail_workbook(db, digest)))
+    assert wb.sheetnames == [
+        SHEET_SUMMARY, SHEET_SCORE_DETAIL, SHEET_UNSCORED_DETAIL,
+        SHEET_ANOMALY, SHEET_COVERAGE,
+    ]
+    summary = wb[SHEET_SUMMARY]
+    summary_rows = {
+        str(row[0].value): row[1].value
+        for row in summary.iter_rows() if len(row) > 1 and row[0].value
+    }
+    assert summary_rows["评分节点"] == "1 / 2"
+    assert summary_rows["评分主机"] == 2
+    assert summary_rows["评分检查项"] == 2
+    assert summary_rows["评分节点结果条数"] == 3
+
+    scored = wb[SHEET_SCORE_DETAIL]
+    scored_hosts = {row[0].value for row in scored.iter_rows(min_row=2)}
+    assert scored_hosts == {"web-1", "web-2"}
+
+    unscored = wb[SHEET_UNSCORED_DETAIL]
+    assert [c.value for c in unscored[1]] == ["设备名称", "IP", "CPU 使用率"]
+    assert [c.value for c in unscored[2]][:3] == ["vdi-01", "10.0.0.3", "无数据%"]
+
+    anomaly = wb[SHEET_ANOMALY]
+    anomaly_hosts = {row[0].value for row in anomaly.iter_rows(min_row=2)}
+    assert anomaly_hosts == {"web-2"}
+    assert [c.value for c in anomaly[1]] == [
+        "设备名称", "IP", "磁盘使用率", "内存使用率",
+    ]
+
+    coverage = wb[SHEET_COVERAGE]
+    coverage_values = [
+        str(c.value) for row in coverage.iter_rows() for c in row if c.value
+    ]
+    assert "参与评分" in coverage_values
+    assert any("非评分节点另有 1 项未知结果" in v for v in coverage_values)
 
 
 def test_detail_matrix_groups_instances_and_aggregates_duplicates(db):
@@ -361,7 +437,7 @@ def test_export_detail_api_success_and_404s(client, db):
     filename = unquote(cd.split("filename*=utf-8''", 1)[1])
     assert filename == "核心日报_日报明细_20261220.xlsx"
     wb = load_workbook(io.BytesIO(resp.content))
-    assert wb.sheetnames == [SHEET_SUMMARY, SHEET_ANOMALY, SHEET_DETAIL, SHEET_COVERAGE]
+    assert wb.sheetnames == [SHEET_SUMMARY, SHEET_DETAIL, SHEET_ANOMALY, SHEET_COVERAGE]
 
     assert client.get("/api/v1/digests/99999/export-detail").status_code == 404
 
@@ -397,7 +473,7 @@ def test_daily_email_attaches_excel(db, monkeypatch):
     payload = att.get_payload(decode=True)
     assert payload[:2] == b"PK"
     assert load_workbook(io.BytesIO(payload)).sheetnames == [
-        SHEET_SUMMARY, SHEET_ANOMALY, SHEET_DETAIL, SHEET_COVERAGE,
+        SHEET_SUMMARY, SHEET_DETAIL, SHEET_ANOMALY, SHEET_COVERAGE,
     ]
 
 

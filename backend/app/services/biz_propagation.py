@@ -97,6 +97,23 @@ def _as_weight(value) -> float:
     return weight
 
 
+def node_participates_in_score(node: dict) -> bool:
+    """节点是否参与服务分（与 chain_status 口径一致；不要求已有有效分）。
+
+    展示层用它区分重点节点；服务分实际计算仍要求 score is not None。
+    显式 score_participates 字段优先，便于历史快照兼容。
+    """
+    if not isinstance(node, dict):
+        return False
+    if "score_participates" in node:
+        return bool(node["score_participates"])
+    return (
+        _as_flag(node.get("score_enabled"), True)
+        and _as_flag(node.get("propagate_enabled"), True)
+        and _as_weight(node.get("weight")) > 0
+    )
+
+
 def detect_cycle(nodes: list[dict], edges: list[dict]) -> Optional[list[int]]:
     """DAG 校验：返回环上节点 id 列表（无环返回 None）。Kahn 拓扑排序。"""
     ids = {n["id"] for n in nodes}

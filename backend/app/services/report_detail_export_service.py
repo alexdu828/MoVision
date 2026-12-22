@@ -1,10 +1,11 @@
 """任务报告明细 Excel：一份合并工作簿，供日报邮件附件与报告详情页按需导出复用。
 
-工作簿固定 4 个 Sheet：
+工作簿 Sheet（主明细统一为设备行 × 指标列矩阵）：
 - 摘要：任务/周期/生成时间/KPI + 各模板（或业务链节点）概览
-- 异常明细：告警/错误/严重/未知项
-- 全量明细：设备行 × 指标列的矩阵（全部检查结果）
-- 覆盖与未知：模板覆盖、检查项覆盖、未知/缺失监控项
+- 全量明细（模板报告）：全部检查结果矩阵
+- 评分明细 / 非评分明细（业务链报告）：按节点是否参与服务分拆分
+- 异常明细：告警/错误/严重/未知项矩阵（业务链仅取参与评分节点）
+- 覆盖与未知：模板/节点覆盖、检查项覆盖、未知/缺失监控项
 
 明细从报告快照中的 task_id（业务链为 detail_task_id）回查 InspectionResult，
 历史报告不依赖重新访问 Zabbix，保证与报告生成时数据一致。
@@ -25,7 +26,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from app.models.models import (
     DigestReport, InspectionResult, InspectionTask, InspectionTemplate, ReportPlan,
 )
-from app.services.biz_propagation import aggregate_worst
+from app.services.biz_propagation import aggregate_worst, node_participates_in_score
 from app.services.digest_service import report_end_date
 from app.services.product_info import (
     PRODUCT_DESCRIPTION, get_product_name, get_product_version,
@@ -40,6 +41,8 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 SHEET_SUMMARY = "摘要"
 SHEET_ANOMALY = "异常明细"
 SHEET_DETAIL = "全量明细"
+SHEET_SCORE_DETAIL = "评分明细"
+SHEET_UNSCORED_DETAIL = "非评分明细"
 SHEET_COVERAGE = "覆盖与未知"
 
 _PERIOD_LABELS = {"daily": "日报", "weekly": "周报", "monthly": "月报"}
@@ -274,6 +277,12 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
                 node_count = snap_count
             elif digest.total_reports:
                 node_count = digest.total_reports
+        prepared = data.get("_prepared") or []
+        scored_prepared = [p for p in prepared if p.get("score_participates", True)]
+        scored_nodes = [r for r in rows if node_participates_in_score(r)]
+        score_check_count = sum(int(r.get("score_checks") or 0) for r in scored_nodes)
+        if rows and not any("score_checks" in r for r in rows):
+            score_check_count = len(scored_prepared)
         meta = [
             ("任务名称", task_name),
             ("巡检对象", f"业务链 · {chain_name}" if chain_name else "业务链"),
@@ -282,9 +291,19 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
             ("生成时间", _fmt_dt(digest.created_at)),
             ("服务分", digest.overall_avg_score),
             ("节点数", node_count),
+            ("评分节点", f"{len(scored_nodes)} / {node_count}"),
+            ("评分主机", len({
+                p["host_id"] for p in scored_prepared
+                if p.get("host_id") is not None
+            })),
+            ("评分检查项", score_check_count),
             ("主机数", digest.total_hosts or 0),
             ("问题总数", digest.total_issues or 0),
             ("检查结果条数", len(results)),
+            ("评分节点结果条数", len(scored_prepared)),
+            ("明细口径", "评分明细=参与评分节点（设备行×指标列）；"
+                         "非评分明细=不参与评分节点（设备行×指标列）；"
+                         "异常明细=评分节点告警/错误/严重/未知项（设备行×指标列）"),
         ]
     else:
         meta = [
@@ -299,7 +318,8 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
             ("问题总数", digest.total_issues or 0),
             ("缺失模板", "；".join(missing) if missing else "无"),
             ("检查结果条数", len(results)),
-            ("明细口径", "全量明细含全部检查结果；异常明细含告警/错误/严重/未知项"),
+            ("明细口径", "全量明细=全部检查结果（设备行×指标列）；"
+                         "异常明细=告警/错误/严重/未知项（设备行×指标列）"),
         ]
 
     row_idx = 1
@@ -316,16 +336,24 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
     row_idx += 1  # 空行分隔
     if is_chain:
         _write_header_row(ws, row_idx, [
-            "节点", "主机", "状态", "基础状态", "节点分", "检查项", "问题数",
-            "根因路径", "节点ID",
+            "节点", "主机", "参与评分", "状态", "基础状态", "节点分", "检查项",
+            "问题数", "根因路径", "节点ID",
         ])
         table_header_row = row_idx
         row_idx += 1
-        for item in sorted(rows, key=lambda r: _natural_key(str(r.get("name") or ""))):
+        sorted_rows = sorted(
+            rows,
+            key=lambda r: (
+                0 if node_participates_in_score(r) else 1,
+                _natural_key(str(r.get("name") or "")),
+            ),
+        )
+        for item in sorted_rows:
             status = str(item.get("status") or "unknown")
             values = [
                 item.get("name") or "",
-                item.get("host_name") or "",
+                item.get("host_display") or item.get("host_name") or "",
+                "是" if node_participates_in_score(item) else "否",
                 _STATUS_LABELS.get(status, status),
                 _STATUS_LABELS.get(str(item.get("base") or ""), item.get("base") or ""),
                 item.get("score"),
@@ -336,14 +364,16 @@ def _write_summary_sheet(ws, digest: DigestReport, data: dict,
             ]
             for col, value in enumerate(values, 1):
                 cell = ws.cell(row_idx, col)
-                sev = status if col == 3 and status in SEVERITY_RANK else None
+                sev = status if col == 4 and status in SEVERITY_RANK else None
                 _set_cell(cell, value, severity=sev,
-                          align=LEFT if col in (1, 2, 4, 8) else CENTER)
+                          align=LEFT if col in (1, 2, 5, 9) else CENTER)
             row_idx += 1
         ws.freeze_panes = f"A{table_header_row + 1}"
-        ws.auto_filter.ref = f"A{table_header_row}:I{max(row_idx - 1, table_header_row)}"
-        _set_widths(ws, [24, 22, 12, 12, 10, 10, 10, 32, 10])
-        _write_product_footer(ws, row_idx, 9, system_title)
+        ws.auto_filter.ref = (
+            f"A{table_header_row}:J{max(row_idx - 1, table_header_row)}"
+        )
+        _set_widths(ws, [24, 22, 10, 12, 12, 10, 10, 10, 32, 10])
+        _write_product_footer(ws, row_idx, 10, system_title)
         return
 
     _write_header_row(ws, row_idx, [
@@ -400,6 +430,10 @@ def _prepare_result_rows(data: dict) -> tuple[list[dict], dict[int, str], dict[i
         int(r["node_id"]): str(r.get("name") or "")
         for r in rows if r.get("node_id") is not None
     }
+    node_participates = {
+        int(r["node_id"]): node_participates_in_score(r)
+        for r in rows if r.get("node_id") is not None
+    }
     row_by_task = {
         int(r["task_id"]): r for r in rows
         if r.get("task_id") is not None
@@ -413,8 +447,15 @@ def _prepare_result_rows(data: dict) -> tuple[list[dict], dict[int, str], dict[i
             r, is_chain=data["is_chain"], row_by_task=row_by_task,
             node_names=node_names, task_map=task_map,
         )
+        node_id = getattr(r, "node_id", None)
+        participates = (
+            node_participates.get(int(node_id), True)
+            if data["is_chain"] and node_id is not None else True
+        )
         prepared.append({
             "object": object_name,
+            "node_id": node_id,
+            "score_participates": participates,
             "host_id": getattr(r, "host_id", None),
             "host": getattr(r, "host_name", "") or "未知设备",
             "host_ip": getattr(r, "host_ip", "") or "",
@@ -431,63 +472,6 @@ def _prepare_result_rows(data: dict) -> tuple[list[dict], dict[int, str], dict[i
             "checked_at": _fmt_dt(getattr(r, "checked_at", None), "%Y-%m-%d %H:%M:%S"),
         })
     return prepared, node_names, row_by_task
-
-
-def _write_result_sheet(ws, sheet_title: str, prepared: list[dict], *,
-                        only_anomalies: bool, is_chain: bool) -> None:
-    ws.title = sheet_title
-    headers = [
-        "节点" if is_chain else "模板",
-        "设备名称", "IP", "检查项", "实例/指标", "级别", "当前值", "单位",
-        "告警阈值", "严重阈值", "异常说明", "检查时间",
-    ]
-    _write_header_row(ws, 1, headers)
-    selected = [
-        r for r in prepared
-        if not only_anomalies or r["severity"] != "healthy"
-    ]
-    if only_anomalies:
-        selected.sort(key=lambda r: (
-            -SEVERITY_RANK.get(r["severity"], 0),
-            _natural_key(r["object"]),
-            _natural_key(r["host"]),
-            _natural_key(r["check"]),
-            _natural_key(r["instance"]),
-        ))
-    else:
-        selected.sort(key=lambda r: (
-            _natural_key(r["object"]),
-            _natural_key(r["host"]),
-            _natural_key(r["check"]),
-            _natural_key(r["instance"]),
-            -SEVERITY_RANK.get(r["severity"], 0),
-        ))
-
-    row_idx = 2
-    for item in selected:
-        values = [
-            item["object"], item["host"], item["host_ip"], item["check"],
-            item["instance"], item["severity_label"], item["value"],
-            item["unit"], item["warning"], item["error"], item["anomaly"],
-            item["checked_at"],
-        ]
-        for col, value in enumerate(values, 1):
-            cell = ws.cell(row_idx, col)
-            _set_cell(
-                cell, value,
-                severity=item["severity"] if col == 6 else None,
-                align=LEFT if col in (1, 2, 4, 5, 11) else CENTER,
-            )
-        row_idx += 1
-
-    if only_anomalies and not selected:
-        cell = ws.cell(2, 1, "本期无告警/错误/严重/未知项")
-        cell.alignment = LEFT
-        cell.font = Font(color=SEVERITY_FONT["healthy"])
-
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:L{max(row_idx - 1, 1)}"
-    _set_widths(ws, [24, 22, 15, 24, 18, 10, 18, 8, 14, 14, 42, 20])
 
 
 def _matrix_metric_parts(item: dict) -> tuple[str, str]:
@@ -525,14 +509,25 @@ def _detail_cell_comment(items: list[dict]) -> str:
     return _ILLEGAL_XML.sub("", "\n".join(lines))
 
 
-def _write_detail_matrix_sheet(ws, prepared: list[dict]) -> None:
-    """全量明细矩阵：设备行 × 指标列。
+def _write_matrix_sheet(ws, sheet_title: str, prepared: list[dict], *,
+                        empty_note: str) -> None:
+    """设备行 × 指标列矩阵，供全量/评分/非评分/异常明细共用。
 
     同一设备按稳定键（host_id，缺失时回退设备名）合并为一行；同设备同指标
     （检查项 + 实例）多结果按快照顺序换行展示，状态用 aggregate_worst 聚合，
     非健康单元格附阈值/异常说明批注，缺失单元格输出 "—"。
     """
-    ws.title = SHEET_DETAIL
+    ws.title = sheet_title
+    if not prepared:
+        _write_header_row(ws, 1, ["设备名称", "IP"])
+        cell = ws.cell(2, 1)
+        _set_cell(cell, empty_note, align=LEFT)
+        cell.font = Font(color=SEVERITY_FONT["healthy"])
+        _set_widths(ws, [24, 16])
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = "A1:B1"
+        return
+
     instances_by_check: dict[str, list[str]] = {}
     for item in prepared:
         check, instance = _matrix_metric_parts(item)
@@ -617,14 +612,24 @@ def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
 
     if is_chain:
         _write_header_row(ws, row_idx, [
-            "节点", "主机", "状态", "基础状态", "检查项", "问题数", "根因路径", "节点ID",
+            "节点", "主机", "参与评分", "状态", "基础状态", "检查项", "问题数",
+            "根因路径", "节点ID",
         ])
         node_header = row_idx
         row_idx += 1
-        for item in sorted(rows, key=lambda r: _natural_key(str(r.get("name") or ""))):
+        sorted_rows = sorted(
+            rows,
+            key=lambda r: (
+                0 if node_participates_in_score(r) else 1,
+                _natural_key(str(r.get("name") or "")),
+            ),
+        )
+        for item in sorted_rows:
             status = str(item.get("status") or "unknown")
             values = [
-                item.get("name") or "", item.get("host_name") or "",
+                item.get("name") or "",
+                item.get("host_display") or item.get("host_name") or "",
+                "是" if node_participates_in_score(item) else "否",
                 _STATUS_LABELS.get(status, status),
                 _STATUS_LABELS.get(str(item.get("base") or ""), item.get("base") or ""),
                 item.get("checks", 0), item.get("issues", 0),
@@ -634,18 +639,23 @@ def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
             for col, value in enumerate(values, 1):
                 cell = ws.cell(row_idx, col)
                 _set_cell(cell, value,
-                          severity=status if col == 3 and status in SEVERITY_RANK else None,
-                          align=LEFT if col in (1,2,4,7) else CENTER)
+                          severity=status if col == 4 and status in SEVERITY_RANK else None,
+                          align=LEFT if col in (1, 2, 5, 8) else CENTER)
             row_idx += 1
         ws.freeze_panes = f"A{node_header + 1}"
-        ws.auto_filter.ref = f"A{node_header}:H{max(row_idx - 1, node_header)}"
+        ws.auto_filter.ref = f"A{node_header}:I{max(row_idx - 1, node_header)}"
         row_idx += 2
 
-        unknown = [
+        all_unknown = [
             r for r in data["_prepared"]
             if r["severity"] == "unknown"
         ]
-        ws.cell(row_idx, 1, "未知明细").font = Font(bold=True, size=12)
+        unknown = [
+            r for r in all_unknown
+            if r.get("score_participates", True)
+        ]
+        excluded_unknown = len(all_unknown) - len(unknown)
+        ws.cell(row_idx, 1, "未知明细（评分节点）").font = Font(bold=True, size=12)
         row_idx += 1
         _write_header_row(ws, row_idx, ["节点", "主机", "检查项", "实例/指标", "当前值/原因"])
         row_idx += 1
@@ -659,7 +669,13 @@ def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
             row_idx += 1
         if not unknown:
             ws.cell(row_idx, 1, "本期无未知/缺失监控项").font = Font(color=SEVERITY_FONT["healthy"])
-        _set_widths(ws, [24, 22, 12, 12, 24, 10, 32, 10])
+            row_idx += 1
+        if excluded_unknown:
+            ws.cell(
+                row_idx, 1,
+                f"非评分节点另有 {excluded_unknown} 项未知结果，见「{SHEET_UNSCORED_DETAIL}」",
+            ).font = Font(color=SEVERITY_FONT["unknown"])
+        _set_widths(ws, [24, 22, 10, 12, 12, 10, 10, 32, 10])
         return
 
     # 1) 模板覆盖
@@ -752,7 +768,7 @@ def _write_coverage_sheet(ws, digest: DigestReport, data: dict,
 
 
 def build_digest_detail_workbook(db, digest: DigestReport) -> bytes:
-    """按报告快照生成任务报告明细工作簿（摘要/异常明细/全量明细/覆盖与未知）。"""
+    """按报告快照生成任务报告明细工作簿（设备行 × 指标列矩阵）。"""
     data = _load_export_data(db, digest)
     if not data["results"]:
         raise DetailExportUnavailable("该报告没有对应的巡检明细数据")
@@ -762,16 +778,35 @@ def build_digest_detail_workbook(db, digest: DigestReport) -> bytes:
     wb = Workbook()
     ws_summary = wb.active
     _write_summary_sheet(ws_summary, digest, data, system_title=get_product_name(db))
-    _write_result_sheet(
-        wb.create_sheet(), SHEET_ANOMALY, prepared,
-        only_anomalies=True, is_chain=data["is_chain"],
+    if data["is_chain"]:
+        scored = [p for p in prepared if p.get("score_participates", True)]
+        unscored = [p for p in prepared if not p.get("score_participates", True)]
+        _write_matrix_sheet(
+            wb.create_sheet(), SHEET_SCORE_DETAIL, scored,
+            empty_note="本期无参与评分节点的检查结果",
+        )
+        if unscored:
+            _write_matrix_sheet(
+                wb.create_sheet(), SHEET_UNSCORED_DETAIL, unscored,
+                empty_note="本期无不参与评分节点的检查结果",
+            )
+        anomaly_source = scored
+    else:
+        _write_matrix_sheet(
+            wb.create_sheet(), SHEET_DETAIL, prepared,
+            empty_note="本期无检查结果",
+        )
+        anomaly_source = prepared
+    anomaly_rows = [p for p in anomaly_source if p["severity"] != "healthy"]
+    _write_matrix_sheet(
+        wb.create_sheet(), SHEET_ANOMALY, anomaly_rows,
+        empty_note="本期无告警/错误/严重/未知项",
     )
-    _write_detail_matrix_sheet(wb.create_sheet(), prepared)
     _write_coverage_sheet(wb.create_sheet(), digest, data, node_names)
 
     plan = data["plan"]
     plan_name = (plan.name if plan is not None else (digest.plan_name or "任务报告"))
-    wb.properties.title = f"{plan_name} - {SHEET_DETAIL}"
+    wb.properties.title = f"{plan_name} - 设备×指标明细"
     wb.properties.creator = "Patrol CI"
 
     buf = io.BytesIO()

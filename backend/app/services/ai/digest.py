@@ -31,7 +31,9 @@ totals 为当日模板最近一次巡检汇总，categories 为分类聚合（�
 score_detail 为五维健康评分（可用性/性能/容量/硬件/告警，含权重/覆盖/强制降级），
 trend_risks 为七类趋势风险（含 source/algorithm/native_function/fallback_reason/confidence），
 top_issues 为当班异常明细，missing_templates 为当日未成功执行的模板；业务链报告另含 chain 节点与影响面
-快照）。请生成**单日运维快报**，分析视角聚焦“上一周期发生了什么、今天当班要处理什么”，
+快照；业务链 nodes 中 score_participates=true 的节点是参与服务分计算的重点节点，top_issues 中
+score_participates=false 表示该异常来自不参与评分的节点，分析时优先聚焦参与评分节点）。
+请生成**单日运维快报**，分析视角聚焦“上一周期发生了什么、今天当班要处理什么”，
 不要写成周期总结。
 
 ## 整体结论

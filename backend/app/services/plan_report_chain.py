@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import DigestReport, InspectionResult, ReportPlan, Severity
 from app.services import report_style as rst
-from app.services.biz_propagation import aggregate_worst
+from app.services.biz_propagation import aggregate_worst, node_participates_in_score
 from app.services.chain_state import (
     build_signals, compute_states, node_signal_results, sev_str as _sev_str,
 )
@@ -181,10 +181,11 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
 
     node_rows = []
     host_details = []
-    group_results = []
+    score_results = []
     for n in nodes:
         st = states[n.id]
         rs = by_node.get(n.id, [])
+        signal_rs = node_signal_results(rs, n)
         issues = sum(1 for r in rs if r.severity in
                      (Severity.WARNING, Severity.ERROR, Severity.CRITICAL))
         is_group = is_group_node(n)
@@ -193,7 +194,7 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         host_count = st.group_host_count if is_group else (1 if n.host_id is not None else 0)
         abnormal_hosts = list(st.group_abnormal_hosts or []) if is_group else []
         unknown_hosts = list(st.group_unknown_hosts or []) if is_group else []
-        node_rows.append({
+        row = {
             "node_id": n.id, "name": n.name,
             "target_type": n.target_type or "host",
             "host_id": n.host_id, "host_name": n.host_name or "",
@@ -207,14 +208,18 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
             "score_enabled": st.score_enabled,
             "propagate_enabled": st.propagate_enabled,
             "weight": st.weight,
-            "checks": len(rs), "issues": issues, "blame_path": list(st.blame_path),
-        })
-        if is_group:
-            by_host: dict[int, list] = {}
-            for r in rs:
-                if r.host_id is None:
-                    continue
-                group_results.append({
+            "checks": len(rs), "issues": issues,
+            "score_checks": len(signal_rs),
+            "score_issues": sum(1 for r in signal_rs if r.severity in
+                                (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)),
+            "score_participates": st.score_enabled and st.propagate_enabled and st.weight > 0,
+            "blame_path": list(st.blame_path),
+        }
+        node_rows.append(row)
+        participates = node_participates_in_score(row)
+        if participates:
+            for r in signal_rs:
+                score_results.append({
                     "node_id": n.id, "node_name": n.name,
                     "host_id": r.host_id, "host_name": r.host_name or f"主机 #{r.host_id}",
                     "check_type": r.check_type,
@@ -224,8 +229,9 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
                         r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
                     "severity": _sev_str(r.severity),
                 })
-            # 主机明细状态与节点状态同口径：只取已关联所选触发器的结果。
-            for r in node_signal_results(rs, n):
+        if is_group and participates:
+            by_host: dict[int, list] = {}
+            for r in signal_rs:
                 if r.host_id is None:
                     continue
                 by_host.setdefault(r.host_id, []).append(r)
@@ -241,29 +247,52 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
                                   (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)),
                 })
     host_details.sort(key=lambda x: (x["node_id"], x["host_name"]))
-    group_results.sort(key=lambda x: (x["node_id"], x["host_name"], x["check_type"], x["check"]))
+    score_results.sort(key=lambda x: (
+        {"critical": 0, "error": 1, "warning": 2, "unknown": 3, "healthy": 4}.get(
+            x["severity"], 9),
+        x["node_id"], x["host_name"], x["check"],
+    ))
+    scored_ids = {r["node_id"] for r in node_rows if node_participates_in_score(r)}
+    scored_result_rows = [r for r in results if r.node_id in scored_ids]
+    unscored_result_rows = [r for r in results if r.node_id not in scored_ids]
     top_issues = []
     bad = [r for r in results if r.severity in
            (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)]
-    bad.sort(key=lambda r: _SEV_ORDER.get(r.severity, 9))
+    bad.sort(key=lambda r: (
+        0 if r.node_id in scored_ids else 1,
+        _SEV_ORDER.get(r.severity, 9),
+    ))
     for r in bad[:15]:
         top_issues.append({
             "host": r.host_name,
+            "node_name": next((x["name"] for x in node_rows
+                               if x["node_id"] == r.node_id), ""),
             "check": r.check_name + (f"[{r.instance}]" if r.instance else ""),
             "value": f"{r.current_value}{r.unit or ''}",
             "threshold": format_result_threshold(
                 r.warning_threshold, r.error_threshold, r.unit, _sev_str(r.severity)),
             "severity": _sev_str(r.severity),
+            "score_participates": r.node_id in scored_ids,
         })
     return {
         "chain": chain, "task": task, "status": status, "states": states,
         "node_rows": node_rows, "impact": impact, "top_issues": top_issues,
-        "host_details": host_details, "group_results": group_results,
+        "host_details": host_details, "score_results": score_results,
         "totals": {
             "node_count": len(nodes),
             "total_hosts": len({r.host_id for r in results}),
             "total_checks": len(results),
             "total_issues": len(bad),
+            "score_nodes": len(scored_ids),
+            "score_hosts": len({r.host_id for r in scored_result_rows
+                                if r.host_id is not None}),
+            "score_checks": len(score_results),
+            "score_issues": sum(1 for r in scored_result_rows if r.severity in
+                                (Severity.WARNING, Severity.ERROR, Severity.CRITICAL)),
+            "unscored_nodes": len(node_rows) - len(scored_ids),
+            "unscored_hosts": len({r.host_id for r in unscored_result_rows
+                                   if r.host_id is not None}),
+            "unscored_checks": len(unscored_result_rows),
             "warning": sum(1 for r in results if r.severity == Severity.WARNING),
             "error": sum(1 for r in results if r.severity == Severity.ERROR),
             "critical": sum(1 for r in results if r.severity == Severity.CRITICAL),
@@ -295,7 +324,7 @@ def _chain_status_banner(status: dict) -> str:
 
 def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
                             system_title: str | None = None) -> str:
-    """业务链计划报告 HTML：判定条 + AI + KPI + 节点明细 + 根因路径 + 影响面 + 异常明细。"""
+    """业务链计划报告 HTML：突出参与评分节点，辅助数据折叠展示。"""
     chain = data["chain"]
     t = data["totals"]
     status = data["status"]
@@ -311,58 +340,102 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
             f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')} · "
             f"数据源：业务巡检（执行时间 {snap_txt}）")
 
+    status_sort = {"critical": 0, "error": 1, "warning": 2, "unknown": 3, "healthy": 4}
+
+    def node_sort_key(r):
+        return (
+            status_sort.get(str(r.get("status")), 5),
+            -int(r.get("issues") or 0),
+            str(r.get("name") or ""),
+        )
+
+    def host_label(item, compact=False):
+        label = item.get("host_display") or item.get("host_name") or "—"
+        if item.get("target_type") != "host_group":
+            return label
+        abnormal = item.get("abnormal_hosts") or []
+        unknown_hosts = item.get("unknown_hosts") or []
+        if compact:
+            parts = []
+            if item.get("host_count") is not None:
+                parts.append(f'{item["host_count"]} 台主机')
+            if abnormal:
+                parts.append(f"异常 {len(abnormal)} 台")
+            if unknown_hosts:
+                parts.append(f"未知 {len(unknown_hosts)} 台")
+            return f"{label}（{'；'.join(parts)}）" if parts else label
+        extra = []
+        if item.get("host_count") is not None:
+            extra.append(f'{item["host_count"]} 台主机')
+        if abnormal:
+            extra.append("异常：" + "、".join(abnormal))
+        if unknown_hosts:
+            extra.append("未知：" + "、".join(unknown_hosts))
+        return f"{label}（{'；'.join(extra)}）" if extra else label
+
     def td(text, color="", bold=False, mono=False, align="left", colspan=0, nowrap=False):
         return rst.cell(text, bold=bold, align=align, color=color, mono=mono,
                         colspan=colspan, nowrap=nowrap)
 
+    node_rows = data.get("node_rows") or []
+    scored_rows = sorted(
+        [r for r in node_rows if node_participates_in_score(r)], key=node_sort_key)
+    unscored_rows = sorted(
+        [r for r in node_rows if not node_participates_in_score(r)], key=node_sort_key)
+    scored_ids = {r["node_id"] for r in scored_rows}
+    node_names = {r["node_id"]: r["name"] for r in node_rows}
+    score_results = data.get("score_results") or []
+
+    score_host_count = t.get("score_hosts")
+    if score_host_count is None:
+        score_host_count = len({
+            x.get("host_id") for x in score_results
+            if x.get("host_id") is not None
+        })
+    score_check_count = t.get("score_checks")
+    if score_check_count is None:
+        score_check_count = sum(int(r.get("score_checks") or 0) for r in scored_rows)
+        if not any("score_checks" in r for r in scored_rows):
+            score_check_count = len(score_results)
+
     kpis = [
         ("服务分", f"{status['score']}" if status.get("score") is not None else "—",
          rst.score_color(status.get("score"))),
-        ("节点数", str(t["node_count"]), rst.INK),
-        ("主机数", str(t["total_hosts"]), rst.INK),
-        ("检查项", str(t["total_checks"]), rst.INK),
+        ("评分节点", f"{len(scored_rows)}/{t['node_count']}", rst.INK),
+        ("评分主机", str(score_host_count), rst.INK),
+        ("评分检查项", str(score_check_count), rst.INK),
         ("问题数", str(t["total_issues"]), rst.WARN if t["total_issues"] else rst.OK),
     ]
 
-    # 节点明细表
-    node_names = {r["node_id"]: r["name"] for r in data["node_rows"]}
+    # 参与评分节点明细（报告主表）
     rows_html = ""
-    for r in data["node_rows"]:
+    for r in scored_rows:
         clr = _STATUS_COLOR.get(r["status"], rst.FAINT)
-        host_label = r.get("host_display") or r.get("host_name") or "—"
-        if r.get("target_type") == "host_group":
-            extra = []
-            if r.get("host_count") is not None:
-                extra.append(f'{r["host_count"]} 台主机')
-            abnormal = r.get("abnormal_hosts") or []
-            unknown_hosts = r.get("unknown_hosts") or []
-            if abnormal:
-                extra.append("异常：" + "、".join(abnormal))
-            if unknown_hosts:
-                extra.append("未知：" + "、".join(unknown_hosts))
-            if extra:
-                host_label = f"{host_label}（{'；'.join(extra)}）"
-        node_flags = []
-        if not r.get("score_enabled", True):
-            node_flags.append("不参与评分")
-        if not r.get("propagate_enabled", True):
-            node_flags.append("不参与传播")
-        node_name = escape(r["name"])
-        if node_flags:
-            node_name += f'（{"；".join(node_flags)}）'
+        weight = r.get("weight")
+        try:
+            weight_txt = f"{float(weight):g}" if weight is not None else "—"
+        except (TypeError, ValueError):
+            weight_txt = str(weight)
+        score_checks = r.get("score_checks")
+        check_txt = (f"{score_checks}/{r['checks']}" if score_checks is not None
+                     else str(r["checks"]))
         rows_html += "<tr>" + (
-            td(node_name, bold=True)
-            + td(escape(host_label), color=rst.MUTED)
+            td(escape(r["name"]), bold=True)
+            + td(escape(host_label(r)), color=rst.MUTED)
             + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>',
                nowrap=True)
             + td(f'{r["score"] if r["score"] is not None else "—"}',
                  color=rst.score_color(r["score"]), align="right", nowrap=True)
-            + td(str(r["checks"]), align="right", nowrap=True)
+            + td(weight_txt, align="right", nowrap=True)
+            + td(check_txt, align="right", nowrap=True)
             + td(str(r["issues"]), align="right",
                  color=rst.DANGER if r["issues"] else rst.OK, nowrap=True)
         ) + "</tr>"
     if not rows_html:
-        rows_html = "<tr>" + td("业务链暂无节点", color=rst.MUTED, colspan=6) + "</tr>"
+        rows_html = "<tr>" + td("本期无参与评分节点", color=rst.MUTED, colspan=7) + "</tr>"
+    scored_node_table = rst.data_table(
+        ["节点", "主机", "状态", "节点分", "权重", ("检查项", "评分/巡检"), "问题数"],
+        rows_html)
 
     # 根因路径：仅故障态渲染（健康/未知链的 blame_path 为自身，无传导可言）
     path = status.get("blame_path") or []
@@ -376,6 +449,44 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
         )
     else:
         blame_body = f'<div style="color:{rst.OK}">本期无故障传导，各节点状态正常 ✅</div>'
+
+    # 评分节点检查结果：仅已关联所选触发器、真正进入服务分的检查项
+    score_html = ""
+    for r in score_results:
+        sev_clr = rst.sev_color(r.get("severity", ""))
+        score_html += "<tr>" + (
+            td(escape(r["node_name"]), bold=True)
+            + td(escape(r["host_name"]))
+            + td(escape(r["check"]))
+            + td(escape(r["value"]), mono=True, color=rst.MUTED, nowrap=True)
+            + td(escape(str(r.get("threshold") or "—")), mono=True, color=rst.MUTED,
+                 nowrap=True)
+            + td(f'<b style="color:{sev_clr}">{escape(str(r.get("severity", "")).upper())}</b>',
+                 nowrap=True)
+        ) + "</tr>"
+    if score_html:
+        score_results_body = rst.data_table(
+            ["节点", "主机", "检查项", "当前值", "阈值", "级别"], score_html)
+    else:
+        score_results_body = (
+            '<div style="color:#8d8d8d;">参与评分节点暂无已关联触发器的检查结果。</div>'
+        )
+
+    # 群组主机汇总（仅参与评分的群组节点）
+    host_details_html = ""
+    for h in data.get("host_details") or []:
+        if h.get("node_id") not in scored_ids:
+            continue
+        hclr = _STATUS_COLOR.get(h["status"], rst.FAINT)
+        host_details_html += "<tr>" + (
+            td(escape(h["node_name"]), bold=True)
+            + td(escape(h["host_name"]), color=rst.MUTED)
+            + td(f'<b style="color:{hclr}">{_STATUS_LABEL.get(h["status"], h["status"])}</b>',
+                 nowrap=True)
+            + td(str(h["checks"]), align="right", nowrap=True)
+            + td(str(h["issues"]), align="right",
+                 color=rst.DANGER if h["issues"] else rst.OK, nowrap=True)
+        ) + "</tr>"
 
     # 影响面：共享主机的其他业务链
     impact_html = ""
@@ -392,10 +503,16 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     issues_html = ""
     for i in data["top_issues"]:
         sev_clr = rst.sev_color(i.get("severity", ""))
+        host_txt = escape(i["host"])
+        if i.get("score_participates") is False:
+            host_txt += (
+                f'<span style="font-size:11px;color:#8d8d8d;">'
+                f'（{escape(i.get("node_name") or "不参与评分")}·不参与评分）</span>'
+            )
         issues_html += "<tr>" + (
             td(f'<b style="color:{sev_clr}">{escape(str(i.get("severity", "")).upper())}</b>',
                nowrap=True)
-            + td(escape(i["host"]))
+            + td(host_txt)
             + td(escape(i["check"]))
             + td(escape(i["value"]), mono=True, color=rst.MUTED, nowrap=True)
             + td(escape(str(i.get("threshold") or "—")), mono=True, color=rst.MUTED,
@@ -404,60 +521,108 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     if not issues_html:
         issues_html = "<tr>" + td("本期无告警/错误/严重级别异常 ✅", color=rst.OK, colspan=5) + "</tr>"
 
+    # 不参与评分节点：折叠汇总，不展开逐主机/逐项结果
+    unscored_section = ""
+    if unscored_rows:
+        unscored_html = ""
+        for r in unscored_rows:
+            clr = _STATUS_COLOR.get(r["status"], rst.FAINT)
+            reasons = []
+            score_flag = r.get("score_enabled", True)
+            if isinstance(score_flag, str):
+                score_flag = score_flag.strip().lower() not in ("", "0", "false", "no", "off")
+            if not score_flag:
+                reasons.append("未启用评分")
+            propagate_flag = r.get("propagate_enabled", True)
+            if isinstance(propagate_flag, str):
+                propagate_flag = propagate_flag.strip().lower() not in ("", "0", "false", "no", "off")
+            if not propagate_flag:
+                reasons.append("未启用传播")
+            try:
+                weight_val = float(r.get("weight", 1))
+            except (TypeError, ValueError):
+                weight_val = 0.0
+            if weight_val <= 0:
+                reasons.append("权重为 0")
+            unscored_html += "<tr>" + (
+                td(escape(r["name"]), bold=True)
+                + td(escape(host_label(r, compact=True)), color=rst.MUTED)
+                + td(f'<b style="color:{clr}">{_STATUS_LABEL.get(r["status"], r["status"])}</b>',
+                     nowrap=True)
+                + td(str(r["checks"]), align="right", nowrap=True)
+                + td(str(r["issues"]), align="right",
+                     color=rst.DANGER if r["issues"] else rst.OK, nowrap=True)
+                + td(escape("、".join(reasons) or "不参与评分"), color=rst.MUTED)
+            ) + "</tr>"
+        unscored_table = rst.data_table(
+            ["节点", "主机", "状态", "检查项", "问题数", "不参与原因"], unscored_html)
+        unscored_details = (
+            '<details style="border:1px solid #e0e0e0;background:#fafafa;padding:10px 12px;">'
+            f'<summary style="cursor:pointer;font-size:13px;font-weight:600;color:#161616;">'
+            f'展开查看 {len(unscored_rows)} 个不参与评分节点的汇总（默认折叠）</summary>'
+            f'<div style="margin-top:8px;">{unscored_table}</div>'
+            '</details>'
+            '<div style="margin-top:8px;font-size:12px;color:#525252;">'
+            '不参与评分节点不展开逐主机/逐项明细；完整结果见明细 Excel 的「非评分明细」。</div>'
+        )
+        unscored_section = rst.section(
+            f"不参与评分节点（{len(unscored_rows)} 个）",
+            unscored_details,
+            note="不参与服务分计算，仅作参考",
+        )
+
     ai_body = digest.ai_overview or (
         '<p style="margin:0;color:#8d8d8d;">本周期暂无可展示的 AI 分析（AI 未启用或生成失败）。</p>'
     )
     pieces = rst.brand_header(title, meta)
     pieces += _chain_status_banner(status)
+    scope_parts = [
+        f"服务分仅统计参与评分的 {len(scored_rows)} 个节点"
+        f"（{score_host_count} 台主机、{score_check_count} 条评分检查项）。"
+    ]
+    if unscored_rows:
+        extra = []
+        if t.get("unscored_hosts") is not None:
+            extra.append(f"{t['unscored_hosts']} 台主机")
+        if t.get("unscored_checks") is not None:
+            extra.append(f"{t['unscored_checks']} 条巡检结果")
+        suffix = f"（{'、'.join(extra)}）" if extra else ""
+        scope_parts.append(
+            f"全链共 {t['node_count']} 个节点、{t['total_hosts']} 台主机、"
+            f"{t['total_checks']} 条巡检结果，其余 {len(unscored_rows)} 个节点{suffix}"
+            "不参与评分，仅作参考。"
+        )
+    else:
+        scope_parts.append(f"全链 {t['node_count']} 个节点均参与评分。")
     snapshot_note = (
         '<div style="font-size:12px;line-height:1.7;color:#525252;">'
-        f'本报告为 <b>{escape(snap_txt)}</b> 业务巡检快照；'
+        f'<div><b>评分口径：</b>{escape("".join(scope_parts))}</div>'
+        f'<div>本报告为 <b>{escape(snap_txt)}</b> 业务巡检快照；'
         '业务画布展示 Zabbix 实时触发器状态，'
-        '可能随之后变化，不回写本报告。</div>'
+        '可能随之后变化，不回写本报告。</div></div>'
     )
     pieces += rst.section("数据口径", snapshot_note)
     pieces += rst.section("AI 整体分析", ai_body)
     pieces += rst.kpi_row(kpis)
-    pieces += rst.section("节点明细", rst.data_table(
-        ["节点", "主机", "状态", "节点分", "检查项", "问题数"], rows_html))
+    pieces += rst.section(f"评分节点明细（{len(scored_rows)} 个）", scored_node_table,
+                          note="服务分仅由这些节点计算；检查项列为「评分检查项/巡检检查项」")
     pieces += rst.section("根因路径", blame_body)
-
-    # 群组主机汇总（每台主机一行）
-    host_details_html = ""
-    for h in data.get("host_details") or []:
-        hclr = _STATUS_COLOR.get(h["status"], rst.FAINT)
-        host_details_html += "<tr>" + (
-            td(escape(h["node_name"]), bold=True)
-            + td(escape(h["host_name"]), color=rst.MUTED)
-            + td(f'<b style="color:{hclr}">{_STATUS_LABEL.get(h["status"], h["status"])}</b>', nowrap=True)
-            + td(str(h["checks"]), align="right", nowrap=True)
-            + td(str(h["issues"]), align="right",
-                 color=rst.DANGER if h["issues"] else rst.OK, nowrap=True)
-        ) + "</tr>"
+    pieces += rst.section(
+        f"评分节点检查结果（{len(score_results)} 条）",
+        score_results_body,
+        note="仅展示参与节点评分、已关联所选触发器的检查结果",
+    )
     if host_details_html:
         pieces += rst.section("群组主机明细", rst.data_table(
-            ["节点", "主机", "状态", "检查项", "问题数"], host_details_html))
-
-    # 群组主机逐项巡检结果（每台主机展开）
-    group_results_html = ""
-    for r in data.get("group_results") or []:
-        sev_clr = rst.sev_color(r.get("severity", ""))
-        group_results_html += "<tr>" + (
-            td(escape(r["node_name"]), bold=True)
-            + td(escape(r["host_name"]))
-            + td(escape(r["check"]))
-            + td(escape(r["value"]), mono=True, color=rst.MUTED, nowrap=True)
-            + td(escape(str(r.get("threshold") or "—")), mono=True, color=rst.MUTED, nowrap=True)
-            + td(f'<b style="color:{sev_clr}">{escape(str(r.get("severity", "")).upper())}</b>', nowrap=True)
-        ) + "</tr>"
-    if group_results_html:
-        pieces += rst.section("群组主机巡检结果", rst.data_table(
-            ["节点", "主机", "检查项", "当前值", "阈值", "级别"], group_results_html))
-
+            ["节点", "主机", "状态", "检查项", "问题数"], host_details_html),
+            note="仅参与评分的群组节点")
     pieces += rst.section("影响面（共享主机的其他业务链）", rst.data_table(
         ["业务链", "共享主机"], impact_html))
     pieces += rst.section("异常明细（Top" + (f" {len(data['top_issues'])}" if data["top_issues"] else " 无") + "）",
-                          rst.data_table(["级别", "主机", "检查项", "当前值", "阈值"], issues_html))
+                          rst.data_table(["级别", "主机", "检查项", "当前值", "阈值"], issues_html),
+                          note="评分节点异常优先展示；非评分节点异常会标注")
+    if unscored_section:
+        pieces += unscored_section
 
     footer_note = ("本报告由 Zabbix 智能巡检平台自动生成 · "
                    f"{escape(plan.name)} 业务链{label}（{escape(chain.name)}）。")
@@ -477,7 +642,8 @@ def _chain_fallback_overview(data: dict, reason: str = "") -> str:
         f"<p><strong>AI 分析暂不可用{reason_txt}，以下为静态汇总。</strong></p>",
         f"<p>业务链「{escape(data['chain'].name)}」当前状态：{_STATUS_LABEL.get(st, st)}，"
         f"服务分 {score if score is not None else '—'}；"
-        f"节点 {t['node_count']} 个，主机 {t['total_hosts']} 台，"
+        f"节点 {t['node_count']} 个（评分节点 {t.get('score_nodes', t['node_count'])} 个），"
+        f"主机 {t['total_hosts']} 台，"
         f"检查 {t['total_checks']} 项，问题 {t['total_issues']} 个。</p>",
     ]
     path = status.get("blame_path") or []

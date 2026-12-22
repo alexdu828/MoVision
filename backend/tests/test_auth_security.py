@@ -306,3 +306,97 @@ def test_zabbix_client_token_validation_cached(db, monkeypatch):
         assert len(posts) == 2 and init_count == 2
     finally:
         m.invalidate_zabbix_client_cache()
+
+def test_zabbix_client_retries_transient_disconnect(db, monkeypatch):
+    """Zabbix 瞬时断连重试一次即成功，不误报凭据失效。"""
+    import app.database as database_mod
+    from sqlalchemy.orm import sessionmaker
+
+    db.add(SystemSetting(key="zabbix_api_url",
+                         value="https://zabbix.example/api_jsonrpc.php"))
+    db.add(SystemSetting(key="zabbix_api_token", value="tok-retry-test"))
+    db.commit()
+
+    engine = db.get_bind()
+    monkeypatch.setattr(database_mod, "SessionLocal",
+                        lambda: sessionmaker(bind=engine)())
+    monkeypatch.setattr(m, "ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS", 0)
+
+    calls = 0
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"result": [{"hostid": "1"}]}
+
+    class FakeAsyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise m.httpx.RemoteProtocolError("Server disconnected without sending a response.")
+            return FakeResp()
+
+    monkeypatch.setattr(m.httpx, "AsyncClient", FakeAsyncClient)
+    m.invalidate_zabbix_client_cache()
+    try:
+        client = _run(m.get_zabbix_client())
+        assert client._auth_token == "tok-retry-test"
+        assert calls == 2
+    finally:
+        m.invalidate_zabbix_client_cache()
+
+
+def test_zabbix_client_transient_disconnect_not_reported_as_bad_credentials(db, monkeypatch):
+    """持续断连返回 503 并保留网络原因，不能伪装成未配置凭据。"""
+    import app.database as database_mod
+    from sqlalchemy.orm import sessionmaker
+
+    db.add(SystemSetting(key="zabbix_api_url",
+                         value="https://zabbix.example/api_jsonrpc.php"))
+    db.add(SystemSetting(key="zabbix_api_token", value="tok-transient-test"))
+    db.commit()
+
+    engine = db.get_bind()
+    monkeypatch.setattr(database_mod, "SessionLocal",
+                        lambda: sessionmaker(bind=engine)())
+    monkeypatch.setattr(m, "ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS", 0)
+
+    calls = 0
+
+    class FakeAsyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            nonlocal calls
+            calls += 1
+            raise m.httpx.RemoteProtocolError("")
+
+    monkeypatch.setattr(m.httpx, "AsyncClient", FakeAsyncClient)
+    m.invalidate_zabbix_client_cache()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            _run(m.get_zabbix_client())
+        assert exc.value.status_code == 503
+        assert "暂时不可达" in exc.value.detail
+        assert "RemoteProtocolError" in exc.value.detail
+        assert calls == 2
+    finally:
+        m.invalidate_zabbix_client_cache()

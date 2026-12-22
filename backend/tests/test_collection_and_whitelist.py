@@ -156,3 +156,19 @@ def test_collect_logs_failed_task_and_does_not_advance_cursor(monkeypatch):
         assert db.query(CollectionCursor).count() == 0
     finally:
         db.close()
+
+
+def test_resolve_zabbix_conn_keeps_real_error(monkeypatch):
+    """凭据解析失败时上抛真实原因，供调度任务记录与通知。"""
+    import app.routers.auth as auth_mod
+
+    class FakeError(Exception):
+        detail = "Zabbix API 暂时不可达（RemoteProtocolError），请检查 Zabbix 服务/网络后重试。"
+
+    async def fake_client():
+        raise FakeError()
+
+    monkeypatch.setattr(auth_mod, "get_zabbix_client", fake_client)
+    with pytest.raises(RuntimeError) as exc:
+        asyncio.run(ss._resolve_zabbix_conn(None))
+    assert "暂时不可达" in str(exc.value)

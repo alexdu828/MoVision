@@ -4,6 +4,7 @@
 JWT 纯无状态（{sub, jti, role, pv, exp}），改密即踢通过 password_version 校验实现。
 """
 
+import asyncio
 import logging
 import time
 import uuid
@@ -40,7 +41,49 @@ LOGIN_FAIL_TTL_MINUTES = 60  # 局部失败记录 TTL 兜底（评审 P2#1），
 # Zabbix 凭据健康校验短缓存：避免每次列表/详情/状态请求都重复 host.get / user.login。
 # 键含 URL、凭据与 SSL 校验配置；配置变更或成功校验失败时不命中。
 ZABBIX_CLIENT_CACHE_TTL_SECONDS = 30.0
+ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS = 0.5
 _ZABBIX_CHOSEN_CACHE: dict[tuple, tuple[str, float]] = {}
+
+
+def _short_exc_text(exc: Exception) -> str:
+    """异常摘要：部分 httpx 断连异常 str() 为空，回退异常类名避免日志只剩冒号。"""
+    return (str(exc).strip() or type(exc).__name__)[:200]
+
+
+async def _zabbix_post_with_retry(hc, url: str, payload: dict, headers: dict | None = None):
+    """POST Zabbix API；对断连/超时/429/5xx 做一次短延迟重试。
+
+    返回 (response, transient_error)：解析/凭据失败由调用方依据响应体判定，
+    这里只负责网络层与 5xx 的瞬时错误，避免把一次链路抖动误判成凭据失效。
+    """
+    last_err = None
+    for attempt in range(2):
+        try:
+            resp = await hc.post(url, json=payload, headers=headers)
+            status_code = getattr(resp, "status_code", 200)
+            if status_code == 429 or 500 <= status_code < 600:
+                last_err = f"HTTP {status_code}"
+                logger.warning("Zabbix API 返回 %s（第 %s 次）", last_err, attempt + 1)
+            else:
+                return resp, None
+        except httpx.TransportError as exc:
+            last_err = _short_exc_text(exc)
+            logger.warning("Zabbix API 连接瞬时失败（第 %s 次）: %s", attempt + 1, last_err)
+        except Exception as exc:
+            return None, _short_exc_text(exc)
+        if attempt == 0:
+            await asyncio.sleep(ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS)
+    return None, last_err
+
+
+def _zabbix_json(resp) -> tuple[dict | None, str | None]:
+    try:
+        data = resp.json()
+    except Exception as exc:
+        return None, f"响应非 JSON（{_short_exc_text(exc)}）"
+    if not isinstance(data, dict):
+        return None, "响应格式异常"
+    return data, None
 
 
 def invalidate_zabbix_client_cache() -> None:
@@ -232,44 +275,78 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
             chosen = cached[0]
         else:
             _ZABBIX_CHOSEN_CACHE.pop(cache_key, None)
+    transient_error: str | None = None
     if not chosen:
         async with httpx.AsyncClient(timeout=timeout, verify=verify) as hc:
-            async def _token_valid(tok: str) -> bool:
-                """用一次轻量 host.get 校验 Bearer Token 是否有效。"""
+            async def _token_valid(tok: str) -> tuple[bool, str | None]:
+                """用一次轻量 host.get 校验 Bearer Token：返回 (有效, 瞬时错误)。"""
                 if not tok or not url:
-                    return False
-                try:
-                    resp = await hc.post(
-                        url,
-                        json={"jsonrpc": "2.0", "method": "host.get",
-                              "params": {"output": ["hostid"], "limit": 1}, "id": 1},
-                        headers={"Content-Type": "application/json-rpc",
-                                 "Authorization": f"Bearer {tok}"},
-                    )
-                    return "error" not in resp.json()
-                except Exception as e:
-                    logger.warning("Zabbix 凭据健康校验失败: %s", e)
-                    return False
+                    return False, None
+                resp, err = await _zabbix_post_with_retry(
+                    hc,
+                    url,
+                    {"jsonrpc": "2.0", "method": "host.get",
+                     "params": {"output": ["hostid"], "limit": 1}, "id": 1},
+                    headers={"Content-Type": "application/json-rpc",
+                             "Authorization": f"Bearer {tok}"},
+                )
+                if err:
+                    logger.warning("Zabbix 凭据健康校验失败: %s", err)
+                    return False, err
+                data, parse_err = _zabbix_json(resp)
+                if parse_err:
+                    logger.warning("Zabbix 凭据健康校验失败: %s", parse_err)
+                    return False, parse_err
+                if "error" in data:
+                    err_obj = data.get("error") or {}
+                    msg = (err_obj.get("data") if isinstance(err_obj, dict) else "") or \
+                          (err_obj.get("message") if isinstance(err_obj, dict) else "") or "API Token 无效"
+                    logger.warning("Zabbix API Token 校验未通过: %s", str(msg)[:200])
+                    return False, None
+                if "result" not in data:
+                    return False, "响应缺少 result/error"
+                return True, None
 
-            async def _login_userpass() -> str | None:
-                if not (uname and pwd):
-                    return None
-                try:
-                    resp = await hc.post(
-                        url,
-                        json={"jsonrpc": "2.0", "method": "user.login",
-                              "params": {"username": uname, "password": pwd}, "id": 1},
-                    )
-                    return resp.json().get("result")
-                except Exception as e:
-                    logger.warning("动态登录 Zabbix 失败: %s", e)
-                    return None
+            async def _login_userpass() -> tuple[str | None, str | None, bool]:
+                """用户名密码回退：返回 (token, 瞬时错误, API 是否已应答)。"""
+                if not (uname and pwd and url):
+                    return None, None, False
+                resp, err = await _zabbix_post_with_retry(
+                    hc,
+                    url,
+                    {"jsonrpc": "2.0", "method": "user.login",
+                     "params": {"username": uname, "password": pwd}, "id": 1},
+                )
+                if err:
+                    logger.warning("动态登录 Zabbix 失败: %s", err)
+                    return None, err, False
+                data, parse_err = _zabbix_json(resp)
+                if parse_err:
+                    logger.warning("动态登录 Zabbix 失败: %s", parse_err)
+                    return None, parse_err, False
+                if "error" in data:
+                    err_obj = data.get("error") or {}
+                    msg = (err_obj.get("data") if isinstance(err_obj, dict) else "") or \
+                          (err_obj.get("message") if isinstance(err_obj, dict) else "") or "登录失败"
+                    logger.warning("用户名密码登录 Zabbix 失败: %s", str(msg)[:200])
+                    return None, None, True
+                tok = data.get("result")
+                return (tok if isinstance(tok, str) and tok else None), None, True
 
             # 候选顺序：系统设置 API Token > 用户名密码（每个均做健康校验）
-            if apitok and await _token_valid(apitok.strip()):
-                chosen = apitok.strip()
+            if apitok:
+                ok, err = await _token_valid(apitok.strip())
+                if ok:
+                    chosen = apitok.strip()
+                elif err:
+                    transient_error = err
             if not chosen:
-                chosen = await _login_userpass()
+                chosen, login_err, api_reached = await _login_userpass()
+                if login_err and not transient_error:
+                    transient_error = login_err
+                if api_reached:
+                    # 用户名密码请求已被 API 正常应答：网络可达，失败属于凭据问题
+                    transient_error = None
         if chosen:
             _ZABBIX_CHOSEN_CACHE[cache_key] = (
                 chosen, time.monotonic() + ZABBIX_CLIENT_CACHE_TTL_SECONDS)
@@ -279,6 +356,11 @@ async def get_zabbix_client(user=None) -> ZabbixClient:
                     if exp <= now:
                         _ZABBIX_CHOSEN_CACHE.pop(key, None)
     if not chosen:
+        if transient_error:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Zabbix API 暂时不可达（{transient_error}），请检查 Zabbix 服务/网络后重试。",
+            )
         # 502 而非 401：这是「上游 Zabbix 凭据不可用」，不是本系统会话失效。
         # 401 会被前端拦截器当会话过期清 token 踢回登录页（点巡检报告即退登的根因）。
         raise HTTPException(

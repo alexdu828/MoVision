@@ -125,14 +125,19 @@ async def _resolve_zabbix_conn(db: Session) -> tuple[str, str, int, bool]:
     """每次执行时动态解析 Zabbix 连接（避免启动时固化，改凭据无需重启后端）。
 
     复用 get_zabbix_client 唯一解析入口（API Token 校验失败自动回退用户名/密码）；
-    无可用凭据时返回空 token，由调用方落失败状态。
+    解析失败时保留真实原因上抛，由调用方落失败状态并通知，避免把瞬时断连
+    统一伪装成「未配置有效 Zabbix 凭据」。
     """
     from app.routers.auth import get_zabbix_client
     try:
         client = await get_zabbix_client()
     except Exception as e:
-        logger.warning("定时巡检解析 Zabbix 凭据失败: %s", e)
-        return "", settings.ZABBIX_API_URL, settings.ZABBIX_API_TIMEOUT, settings.ZABBIX_VERIFY_SSL
+        detail = getattr(e, "detail", None)
+        msg = detail if isinstance(detail, str) and detail else (str(e).strip() or type(e).__name__)
+        logger.warning("定时巡检解析 Zabbix 凭据失败: %s", msg)
+        raise RuntimeError(msg) from e
+    if not client._auth_token:
+        raise RuntimeError("未配置有效 Zabbix 凭据")
     return client._auth_token, client.url, client.timeout, client.verify
 
 

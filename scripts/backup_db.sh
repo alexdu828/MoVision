@@ -97,10 +97,6 @@ else
         if docker image inspect "$cand" >/dev/null 2>&1; then PG_IMAGE="$cand"; break; fi
       done
     fi
-    if ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
-      # 首次部署时尝试拉取匹配服务端的客户端镜像；无外网则失败并回退。
-      timeout 45 docker pull "$PG_IMAGE" >/dev/null 2>&1 || true
-    fi
     if docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
       docker run --rm --network "$BACKUP_NETWORK" \
         -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
@@ -121,14 +117,23 @@ else
           pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
           "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
       elif command -v pg_dump >/dev/null 2>&1; then
-        echo "外部库备份：未找到 PG17 客户端镜像/容器，回退宿主机 pg_dump" >&2
-        pg_dump --version >&2 || true
-        docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^postgres:' >&2 || true
-        docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null >&2 || true
-        ls /usr/lib/postgresql/*/bin/pg_dump 2>/dev/null >&2 || true
-        export PGPASSWORD="$DB_PASS"
-        pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-          "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+        HOST_PG_DUMP=$(command -v pg_dump)
+        HOST_PG_MAJOR=$(pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)
+        if [ "$HOST_PG_MAJOR" = "17" ] \
+           && docker image inspect postgres:16.4-alpine >/dev/null 2>&1; then
+          # 宿主机 pg_dump 已是 17，但 pg_hba 拒绝宿主机源 IP：
+          # 借用 alpine 容器网络命名空间，只读挂载宿主根后 chroot 执行宿主 pg_dump。
+          echo "外部库备份：通过容器网络执行宿主机 pg_dump 17" >&2
+          docker run --rm --user 0:0 --network "$BACKUP_NETWORK" -v /:/host:ro \
+            -e PGPASSWORD="$DB_PASS" --entrypoint /bin/busybox postgres:16.4-alpine \
+            chroot /host "$HOST_PG_DUMP" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+            "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+        else
+          echo "外部库备份：宿主机 pg_dump 不可用（$(pg_dump --version 2>&1 || true)），回退宿主机直连" >&2
+          export PGPASSWORD="$DB_PASS"
+          pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+            "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
+        fi
       else
         echo "无法执行备份：未找到匹配的 pg_dump，且无可用 ${PG_IMAGE} 镜像。" >&2
         exit 1

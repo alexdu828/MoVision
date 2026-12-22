@@ -10,6 +10,7 @@
 #   PATROL_DB_HOST / PATROL_DB_PORT / PATROL_DB_USER / PATROL_DB_PASSWORD / PATROL_DB_NAME
 #   BACKUP_DIR（默认 /opt/patrol-backups）  BACKUP_RETENTION_DAYS（默认 30）
 #   PATROL_PG_CONTAINER（默认 patrol-postgres；仅 PATROL_DB_HOST=patrol-postgres 且容器存在时走 docker exec）
+#   PATROL_BACKUP_NETWORK（外部库备份客户端所在 Docker 网络，默认 PATROL_ZABBIX_NETWORK 或 zabbix74-net）
 #
 # 输出：
 #   patrol_full_YYYY-MM-DD_HH-MM-SS.dump.gz   全量（schema + data）
@@ -83,14 +84,17 @@ if [ "$USE_CONTAINER" = "1" ]; then
   docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
     pg_dump -U "$DB_USER" -d "$DB_NAME" "${DUMP_ARGS[@]}" \
     | gzip -9 > "$TMP"
+elif command -v docker >/dev/null 2>&1 \
+     && docker network inspect "${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}" >/dev/null 2>&1 \
+     && docker image inspect postgres:16.4-alpine >/dev/null 2>&1; then
+  # 外部库常只放通容器网段（pg_hba 拒绝宿主机源 IP）：在应用同网络内起 pg_dump 客户端。
+  docker run --rm --network "${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}" \
+    -e PGPASSWORD="$DB_PASS" postgres:16.4-alpine \
+    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
 elif command -v pg_dump >/dev/null 2>&1; then
   export PGPASSWORD="$DB_PASS"
   pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-    "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
-elif command -v docker >/dev/null 2>&1 && docker image inspect postgres:16.4-alpine >/dev/null 2>&1; then
-  # 宿主机未安装 PostgreSQL 客户端时，复用部署镜像做 TCP 备份。
-  docker run --rm --network host -e PGPASSWORD="$DB_PASS" postgres:16.4-alpine \
-    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
     "${DUMP_ARGS[@]}" | gzip -9 > "$TMP"
 else
   echo "无法执行备份：未找到 pg_dump，且无可用 postgres:16.4-alpine 镜像。" >&2

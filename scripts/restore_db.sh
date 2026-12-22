@@ -31,6 +31,7 @@ if [ "$DB_HOST" = "patrol-postgres" ] && command -v docker >/dev/null 2>&1 \
   USE_CONTAINER=1
 fi
 PG_IMAGE="postgres:16.4-alpine"
+PG_NETWORK="${PATROL_BACKUP_NETWORK:-${PATROL_ZABBIX_NETWORK:-zabbix74-net}}"
 
 MODE="${1:-}"
 FULL_FILE=""
@@ -61,11 +62,16 @@ psql_cmd() {
   local db="$1"; shift
   if [ "$USE_CONTAINER" = "1" ]; then
     docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" psql -U "$DB_USER" -d "$db" "$@"
+  elif command -v docker >/dev/null 2>&1 \
+       && docker network inspect "$PG_NETWORK" >/dev/null 2>&1 \
+       && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+    docker run --rm --network "$PG_NETWORK" -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+      psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" "$@"
   elif command -v psql >/dev/null 2>&1; then
     PGPASSWORD="$DB_PASS" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" "$@"
   else
-    docker run --rm --network host -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
-      psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" "$@"
+    echo "无法连接数据库：未找到 psql，且无可用 postgres 镜像/网络。" >&2
+    return 1
   fi
 }
 
@@ -74,12 +80,17 @@ pg_restore_pipe() {
   if [ "$USE_CONTAINER" = "1" ]; then
     gunzip -c "$file" | docker exec -i -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
       pg_restore -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
+  elif command -v docker >/dev/null 2>&1 \
+       && docker network inspect "$PG_NETWORK" >/dev/null 2>&1 \
+       && docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+    gunzip -c "$file" | docker run --rm --network "$PG_NETWORK" -i -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
+      pg_restore -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
   elif command -v pg_restore >/dev/null 2>&1; then
     gunzip -c "$file" | PGPASSWORD="$DB_PASS" pg_restore -h "$DB_HOST" -p "$DB_PORT" \
       -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
   else
-    gunzip -c "$file" | docker run --rm --network host -i -e PGPASSWORD="$DB_PASS" "$PG_IMAGE" \
-      pg_restore -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$db" --no-owner --no-privileges "$@"
+    echo "无法恢复数据库：未找到 pg_restore，且无可用 postgres 镜像/网络。" >&2
+    return 1
   fi
 }
 

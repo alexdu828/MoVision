@@ -9,7 +9,7 @@
       </template>
     </PageHeader>
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px"
-      title="汇总最新巡检结果、健康度趋势与巡检问题；右侧展示今日计划报告发送进度。数据随巡检任务与计划发送实时更新。" />
+      title="汇总最新巡检结果、健康度趋势与巡检问题；右侧展示今日计划报告发送进度与近期综合报告。数据随巡检任务与计划发送实时更新。" />
 
     <!-- KPI 指标卡（Carbon tile：语义色顶条 + 大数字 + 浅底标签） -->
     <div class="kpi-grid">
@@ -139,61 +139,45 @@
             </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <!-- 近期综合报告（全局周报/月报） -->
-    <div class="section-head" style="margin-top: 20px">
-      <div class="section-head-main">
-        <h2 class="section-title">近期综合报告</h2>
-        <span class="section-sub">全局周报 / 月报汇总</span>
-      </div>
-      <div class="section-tools">
-        <el-button size="small" @click="$router.push('/reports')">全部报告 →</el-button>
+        <!-- 近期综合报告（全局周报/月报）：右栏紧凑列表 -->
+        <div class="panel" v-loading="loading">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">近期综合报告</div>
+              <div class="panel-sub">全局周报 / 月报汇总</div>
+            </div>
+            <el-button link type="primary" size="small" @click="$router.push('/reports')">全部报告 →</el-button>
+          </div>
+          <div class="panel-body recent-reports" v-if="recentReports.length">
+            <router-link
+              v-for="row in recentReports.slice(0, 5)"
+              :key="row._id"
+              :to="`/reports/digest/${row._id}`"
+              class="rr-row"
+            >
+              <div class="rr-top">
+                <span class="rr-name">{{ row.template_name }}</span>
+                <span :class="['src-tag', 'src-' + row._type]">{{ ({ weekly: '周报', monthly: '月报' } as Record<string, string>)[row._type] || '综合报告' }}</span>
+              </div>
+              <div class="rr-meta">
+                <span class="rr-period">{{ formatDate(row._time) }} ~ {{ formatDate(row.date_end, -1) }}</span>
+                <span class="score-pill">
+                  <i class="sp-bar"><b :style="{ width: (row.overall_score ?? 0) + '%', background: scoreHex(row.overall_score) }" /></i>
+                  <span class="sp-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
+                </span>
+              </div>
+              <div class="rr-foot">
+                <span>主机 <b class="rr-num">{{ row.total_hosts || 0 }}</b></span>
+                <span>问题 <b class="rr-num" :class="row.issueCount ? 'warn-num' : 'ok-num'">{{ row.issueCount }}</b></span>
+              </div>
+            </router-link>
+            <div v-if="recentReports.length > 5" class="rr-more">…共 {{ recentReports.length }} 份报告</div>
+          </div>
+          <div class="panel-body empty" v-else>暂无全局综合报告（周报/月报）</div>
+        </div>
       </div>
     </div>
-    <el-table :data="recentReports" stripe style="width: 100%" v-loading="loading" empty-text="暂无全局综合报告（周报/月报）">
-      <el-table-column prop="template_name" label="报告名称" min-width="160">
-        <template #default="{ row }">
-          <span class="task-name">{{ row.template_name }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="类型" width="90" align="center">
-        <template #default="{ row }">
-          <span :class="['src-tag', 'src-' + row._type]">{{ ({ weekly: '周报', monthly: '月报' } as Record<string, string>)[row._type] || '综合报告' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="统计周期" width="180">
-        <template #default="{ row }">
-          <span class="mono-cell">{{ formatDate(row._time) }} ~ {{ formatDate(row.date_end, -1) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="综合评分" width="150">
-        <template #default="{ row }">
-          <span class="score-pill">
-            <i class="sp-bar"><b :style="{ width: (row.overall_score ?? 0) + '%', background: scoreHex(row.overall_score) }" /></i>
-            <span class="sp-num" :style="{ color: scoreColor(row.overall_score) }">{{ row.overall_score ?? '—' }}</span>
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="主机数" width="90" align="center">
-        <template #default="{ row }">
-          <span class="mono-cell num">{{ row.total_hosts || 0 }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="问题数" width="90" align="center">
-        <template #default="{ row }">
-          <span class="mono-cell num" :class="row.issueCount ? 'warn-num' : 'ok-num'">{{ row.issueCount }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="80" fixed="right">
-        <template #default="{ row }">
-          <div class="cell-ops">
-            <el-button link type="primary" @click="router.push('/reports/digest/' + row._id)">查看</el-button>
-          </div>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 </template>
 
@@ -363,9 +347,33 @@ function initTrendChart() {
   const axisColor = dark ? '#C6C6C6' : '#525252'
   const gridColor = dark ? '#393939' : '#E0E0E0'
   const lineColor = dark ? '#4589FF' : '#0F62FE'
-  const areaTop = dark ? 'rgba(69,137,255,0.16)' : 'rgba(15,98,254,0.08)'
-  const scores = scoreData.value.trend.map((t) => t.score)
+  const warnColor = dark ? '#F1C21B' : '#C48A00'
+  const dangerColor = dark ? '#FA4D56' : '#DA1E28'
+  const areaColors: [string, string, string] = dark
+    ? ['rgba(69,137,255,0.20)', 'rgba(241,194,27,0.16)', 'rgba(250,77,86,0.18)']
+    : ['rgba(15,98,254,0.10)', 'rgba(196,138,0,0.09)', 'rgba(218,30,40,0.10)']
   const { ok: okThreshold, warn: warnThreshold } = scoreThresholds.value
+  // 低于阈值换语义色；阈值上下各留半宽过渡带，竖向渐变避免颜色硬切
+  const fadeBand = Math.max(0.5, Math.min(4, (okThreshold - warnThreshold) / 4))
+  function buildStops(colors: [string, string, string]) {
+    const stops: { offset: number; color: string }[] = []
+    const pushStop = (score: number, color: string) => {
+      const offset = Math.min(1, Math.max(0, (100 - score) / 100))
+      const last = stops[stops.length - 1]
+      if (last && Math.abs(last.offset - offset) < 1e-6) last.color = color
+      else stops.push({ offset, color })
+    }
+    pushStop(100, colors[0])
+    pushStop(okThreshold + fadeBand, colors[0])
+    pushStop(okThreshold - fadeBand, colors[1])
+    pushStop(warnThreshold + fadeBand, colors[1])
+    pushStop(warnThreshold - fadeBand, colors[2])
+    pushStop(0, colors[2])
+    return stops
+  }
+  const lineGradient = new echarts.graphic.LinearGradient(0, 0, 0, 1, buildStops([lineColor, warnColor, dangerColor]))
+  const areaGradient = new echarts.graphic.LinearGradient(0, 0, 0, 1, buildStops(areaColors))
+  const pointColor = (v: number) => (v >= okThreshold ? lineColor : v >= warnThreshold ? warnColor : dangerColor)
   trendChart.setOption({
     tooltip: {
       trigger: 'axis',
@@ -421,10 +429,17 @@ function initTrendChart() {
       smooth: false,
       symbol: 'circle',
       symbolSize: 5,
-      data: scores,
-      lineStyle: { width: 2, color: lineColor },
-      itemStyle: { color: lineColor, borderColor: dark ? '#262626' : '#ffffff', borderWidth: 1.5 },
-      areaStyle: { color: areaTop, opacity: 0.6 },
+      data: scoreData.value.trend.map((t) => ({
+        value: t.score,
+        itemStyle: {
+          color: pointColor(Number(t.score)),
+          borderColor: dark ? '#262626' : '#ffffff',
+          borderWidth: 1.5,
+        },
+      })),
+      lineStyle: { width: 2, color: lineGradient },
+      itemStyle: { borderColor: dark ? '#262626' : '#ffffff', borderWidth: 1.5 },
+      areaStyle: { color: areaGradient, opacity: 0.6 },
       markLine: {
         silent: true,
         symbol: 'none',
@@ -684,7 +699,7 @@ onUnmounted(() => {
 }
 .lg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text-muted); }
 .lg-line { width: 16px; height: 2px; border-radius: 0; display: inline-block; }
-.lg-actual { background: var(--c-blue); }
+.lg-actual { background: linear-gradient(90deg, var(--c-blue) 0%, var(--c-blue) 35%, var(--c-warning) 65%, var(--c-danger) 100%); }
 .lg-ok { background: var(--c-ok); }
 .lg-warn { background: var(--c-warning); }
 
@@ -742,6 +757,42 @@ onUnmounted(() => {
 .ov-foot b.ov-failed { color: var(--c-danger); }
 .ov-note { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--c-text-muted); }
 .ov-actions { display: flex; gap: 4px; margin-top: 12px; margin-left: -8px; }
+
+/* 近期综合报告（右栏紧凑列表） */
+.recent-reports { padding-top: 6px; padding-bottom: 6px; }
+.rr-row {
+  display: block;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--c-border);
+  color: inherit;
+  text-decoration: none;
+}
+.rr-row:last-of-type { border-bottom: none; }
+.rr-row:hover .rr-name { color: var(--c-blue); }
+.rr-row:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; }
+.rr-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rr-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.rr-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.rr-period {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  color: var(--c-text-muted);
+  white-space: nowrap;
+}
+.rr-meta .score-pill { max-width: 96px; }
+.rr-foot { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; color: var(--c-text-muted); }
+.rr-num { font-family: 'IBM Plex Mono', Menlo, monospace; font-weight: 600; color: var(--c-text-secondary); }
+.rr-num.warn-num { color: var(--c-warning-text); }
+.rr-num.ok-num { color: var(--c-ok-deep); }
+.rr-more { padding: 6px 0 2px; font-size: 12px; color: var(--c-text-muted); text-align: center; }
 
 /* ─── 近期巡检表格 ─── */
 .table-panel { margin-bottom: 4px; }

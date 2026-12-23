@@ -84,6 +84,7 @@ export interface ScheduleJob {
   schedule_type: string
   cron_expression?: string
   interval_seconds?: number
+  run_at?: string | null
   enabled: boolean
   kind?: string
   plan_id?: number | null
@@ -113,6 +114,7 @@ export interface InspectionTask {
   critical_count: number
   overall_score?: number
   score_detail?: ScoreDetail | null
+  ai_overview?: string | null
   error_message?: string
   created_at: string
 }
@@ -571,6 +573,10 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   stats: ProblemSummaryStats
   /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
   html?: string
+  /** 模型输出达到长度上限时为 true，前端需提示并允许继续/重新生成 */
+  truncated?: boolean
+  finish_reason?: string
+  truncated_reason?: string
 }
 export interface ProblemSummaryFollowupToolCall {
   id: string
@@ -590,6 +596,12 @@ export interface ProblemSummaryFollowupResponse {
   tool_calls?: ProblemSummaryFollowupToolCall[]
   /** 是否已注册可用 MCP 客户端 */
   mcp_available?: boolean
+  /** 模型输出达到长度上限或超过字符硬上限时为 true */
+  truncated?: boolean
+  finish_reason?: string
+  truncated_reason?: string
+  /** 历史上下文按条数/字符裁剪时为 true */
+  history_truncated?: boolean
 }
 export interface PatrolIssue {
   id: number
@@ -631,6 +643,8 @@ export interface ReportPlan {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  wechat_webhook?: string
+  dingtalk_webhook?: string
   attach_detail_excel: boolean
   enabled: boolean
   created_at?: string | null
@@ -699,6 +713,8 @@ export interface ReportPlanForm {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  wechat_webhook?: string
+  dingtalk_webhook?: string
   attach_detail_excel?: boolean
   enabled?: boolean
 }

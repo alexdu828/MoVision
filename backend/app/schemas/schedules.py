@@ -11,6 +11,7 @@ class ScheduleCreate(BaseModel):
     schedule_type: str = "cron"
     cron_expression: str = "0 8 * * *"
     interval_seconds: int = 3600
+    run_at: datetime | None = None
     enabled: bool = True
 
 
@@ -18,8 +19,10 @@ class ScheduleUpdate(BaseModel):
     """更新调度任务"""
     name: str | None = None
     template_id: int | None = None
+    schedule_type: str | None = None
     cron_expression: str | None = None
     interval_seconds: int | None = None
+    run_at: datetime | None = None
     enabled: bool | None = None
 
 
@@ -34,6 +37,7 @@ class ScheduleOut(BaseModel):
     schedule_type: str
     cron_expression: str | None = None
     interval_seconds: int | None = None
+    run_at: datetime | None = None
     enabled: bool
     last_run_at: datetime | None = None
     last_run_status: str | None = None

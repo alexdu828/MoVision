@@ -9,7 +9,7 @@
 from typing import Any
 
 from app.models.models import InspectionResult, Severity
-from app.services.thresholds import get_health_score_level
+from app.services.thresholds import get_health_score_level, score_level_labels
 
 
 DEFAULT_DIMENSIONS: dict[str, dict[str, Any]] = {
@@ -206,7 +206,7 @@ class HealthScorer:
         forced_reasons = self._forced_downgrade_reasons(results)
         forced = bool(forced_reasons)
         overall_score = min(raw_score, 59.0) if forced else raw_score
-        level = "异常" if forced else get_health_score_level(overall_score)
+        level = score_level_labels()[2] if forced else get_health_score_level(overall_score)
 
         # 主机得分（按主机独立计算五维）
         host_results: dict[str, list[InspectionResult]] = {}
@@ -277,7 +277,7 @@ class HealthScorer:
         return {
             "host_name": name,
             "score": score,
-            "level": "异常" if reasons else get_health_score_level(score),
+            "level": score_level_labels()[2] if reasons else get_health_score_level(score),
             "forced_downgrade_reasons": reasons,
             "total": len(items),
             "healthy": sum(1 for r in items if _sev_name(r.severity) == "healthy"),
@@ -290,7 +290,7 @@ class HealthScorer:
         return {
             "overall_score": 0,
             "raw_score": 0,
-            "level": "异常",
+            "level": score_level_labels()[2],
             "forced_downgrade": False,
             "forced_downgrade_reasons": [],
             "dimension_scores": {},

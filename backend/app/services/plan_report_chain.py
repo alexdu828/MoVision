@@ -252,6 +252,8 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
             x["severity"], 9),
         x["node_id"], x["host_name"], x["check"],
     ))
+    from app.services.host_resource_top import build_host_resource_top
+    host_resource_top = build_host_resource_top(results, limit=5)
     scored_ids = {r["node_id"] for r in node_rows if node_participates_in_score(r)}
     scored_result_rows = [r for r in results if r.node_id in scored_ids]
     unscored_result_rows = [r for r in results if r.node_id not in scored_ids]
@@ -278,6 +280,7 @@ def _chain_report_data(db: Session, chain, task, now: datetime) -> dict:
         "chain": chain, "task": task, "status": status, "states": states,
         "node_rows": node_rows, "impact": impact, "top_issues": top_issues,
         "host_details": host_details, "score_results": score_results,
+        "host_resource_top": host_resource_top,
         "totals": {
             "node_count": len(nodes),
             "total_hosts": len({r.host_id for r in results}),
@@ -604,6 +607,12 @@ def _render_chain_plan_html(plan: ReportPlan, digest: DigestReport, data: dict,
     pieces += rst.section("数据口径", snapshot_note)
     pieces += rst.section("AI 整体分析", ai_body)
     pieces += rst.kpi_row(kpis)
+    from app.services.host_resource_top import render_host_resource_top_html
+    pieces += rst.section(
+        "主机资源使用率 Top 5",
+        render_host_resource_top_html(data.get("host_resource_top") or []),
+        note="按资源类型分别取主机峰值（可用内存取最低值）排序；同主机多实例合并统计",
+    )
     pieces += rst.section(f"评分节点明细（{len(scored_rows)} 个）", scored_node_table,
                           note="服务分仅由这些节点计算；检查项列为「评分检查项/巡检检查项」")
     pieces += rst.section("根因路径", blame_body)

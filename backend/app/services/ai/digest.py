@@ -45,7 +45,7 @@ score_participates=false 表示该异常来自不参与评分的节点，分析�
 
 ## 分类与五维健康分析
 对**每个有数据的分类维度**，分别给出：
-1. 该维度的健康状态判定（健康/关注/异常；边界与全站一致：≥85 健康、60~84 关注、<60 异常）及依据
+1. 该维度的健康状态判定（{score_boundary_text}）及依据
 2. 该维度下最突出的 1-2 个问题（具体主机、具体指标、具体值）
 3. 该维度今日可执行的处置建议
 
@@ -304,13 +304,23 @@ async def _call_llm(db, prompt: str, scene: str = "digest") -> Optional[str]:
 
 def _build_prompt(db, setting_key: str, default_prompt: str, digest_input: dict,
                   period_label: str = "") -> str:
-    base = _setting(db, setting_key) or default_prompt
+    base = _setting(db, setting_key)
+    # 兼容旧版全局报告单一提示词键：新键未配置时回退 ai_prompt_digest_trend
+    if not base and setting_key.startswith("ai_prompt_digest_global"):
+        base = _setting(db, "ai_prompt_digest_trend")
+    base = base or default_prompt
     if period_label:
         base = base.replace("{period_label}", period_label)
     try:
         payload = json.dumps(digest_input, ensure_ascii=False, default=str)
     except Exception:
         payload = str(digest_input)
+    from app.services.thresholds import score_level_labels, score_thresholds
+    ok, warn = score_thresholds()
+    labels = score_level_labels()
+    boundary_text = (f"边界与全站一致：≥{ok} {labels[0]}、"
+                     f"{warn}~{ok - 1} {labels[1]}、<{warn} {labels[2]}")
+    base = base.replace("{score_boundary_text}", boundary_text)
     # 用 str.replace 而非 re.sub：数据中的 \\uXXXX（C0 控制字符转义）在 re 替换串里会触发
     # "bad escape" 异常导致整次 AI 分析静默降级（v1.9.1 修复）
     return base.replace("{digest_input}", payload)

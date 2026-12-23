@@ -788,6 +788,8 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
     except Exception as e:
         logger.warning(f"[digest] 趋势风险读取失败（已降级）: {e}")
     score_dimensions = _dimension_summary(db, _cap_task_ids)
+    from app.services.host_resource_top import build_host_resource_top
+    host_resource_top = build_host_resource_top(_cap_results, limit=5)
 
     ai_input, trend = _trend_ai_input(
         period_type, win_start, win_end, entries, prev_entries,
@@ -821,6 +823,10 @@ async def _run_trend(db, period_type: str, manual: bool) -> Optional[DigestRepor
         system_title=get_product_name(db),
         anomaly_summary=anomaly_summary, trend_risks=trend_risks,
         score_dimensions=score_dimensions)
+    from app.services.report_export_service import build_global_report_json
+    digest.report_json = build_global_report_json(
+        digest, entries, trend, categories, capacity_forecasts,
+        anomaly_summary, trend_risks, score_dimensions, host_resource_top)
 
     # 先落库：唯一键冲突视为并发重复（另一实例已生成），幂等返回既有行且不再发送
     db.add(digest)

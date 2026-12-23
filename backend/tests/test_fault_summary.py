@@ -67,6 +67,30 @@ def test_summary_messages_require_aggregate_not_list():
     assert "故障链分析" in system_prompt and "处置建议" in system_prompt
 
 
+def test_summary_input_groups_large_problem_list():
+    problems = [
+        contract.normalize_summary_problem({
+            "source": "zabbix", "title": "CPU 使用率过高" if i % 2 else "磁盘空间不足",
+            "level": "crit" if i % 3 == 0 else "warn",
+            "hosts": f"host-{i}", "value": f"{90 + i}%", "context": "核心业务",
+            "time": f"2026-12-17 10:{i:02d}",
+        })
+        for i in range(180)
+    ]
+    grouped = contract.aggregate_summary_problems(problems)
+    assert len(grouped) <= contract.MAX_SUMMARY_INPUT_GROUPS
+    assert sum(item["count"] for item in grouped) == 180
+    assert all("host-" in item["hosts"] for item in grouped)
+    assert all("条" in item["value"] for item in grouped)
+    system_prompt, user_prompt = contract.build_summary_messages(
+        problems, contract.summarize_problem_stats(problems)
+    )
+    assert "聚合说明" in user_prompt
+    assert "原始问题数" in user_prompt
+    assert "实际传入" in user_prompt
+    assert "必须完整输出以上五个章节" in system_prompt
+
+
 def test_summary_endpoint_success(monkeypatch):
     captured = {}
 
@@ -215,6 +239,8 @@ def test_overall_generator_accepts_direct_markdown(monkeypatch):
     seen = {}
 
     class FakeProvider:
+        last_finish_reason = ""
+
         def __init__(self, *args, **kwargs):
             pass
 
@@ -237,4 +263,67 @@ def test_overall_generator_accepts_direct_markdown(monkeypatch):
     assert contract.build_summary_markdown(detail).startswith("## 一、故障概览")
     assert "不要输出 JSON" in seen["messages"][0]["content"]
     assert "不要输出问题清单" in seen["messages"][1]["content"]
-    assert seen["kwargs"]["max_tokens"] >= 1600
+    assert seen["kwargs"]["max_tokens"] >= tasks.SUMMARY_MIN_MAX_TOKENS
+    assert detail["truncated"] is False
+    assert detail["finish_reason"] == ""
+
+
+def test_overall_generator_marks_length_truncation_and_continues(monkeypatch):
+    seen = {}
+
+    class FakeProvider:
+        last_finish_reason = "length"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def chat_completion(self, messages, **kwargs):
+            seen["messages"] = messages
+            seen["kwargs"] = kwargs
+            return "## 三、影响范围\n\n继续补全的内容"
+
+    monkeypatch.setattr(tasks, "OpenAICompatibleProvider", FakeProvider)
+    gen = tasks.OverallSummaryGenerator(**{k: CFG[k] for k in ("api_url", "api_key", "model", "timeout", "max_tokens", "temperature")})
+    problems = [contract.normalize_summary_problem({"title": "问题A", "level": "crit"})]
+    previous = "风险等级：high\n\n## 一、故障概览\n\n已有内容"
+    detail = asyncio.run(gen.generate(
+        problems, contract.summarize_problem_stats(problems), continue_from=previous,
+    ))
+    assert detail["truncated"] is True
+    assert detail["finish_reason"] == "length"
+    assert detail["truncated_reason"] == "model_length"
+    assert detail["report_markdown"].startswith("## 一、故障概览")
+    assert "继续补全的内容" in detail["report_markdown"]
+    assert seen["messages"][1]["role"] == "user"
+    assert seen["messages"][2] == {"role": "assistant", "content": previous}
+    assert "继续输出" in seen["messages"][3]["content"]
+    assert seen["kwargs"]["max_tokens"] >= tasks.SUMMARY_MIN_MAX_TOKENS
+
+
+def test_summary_endpoint_passes_continue_from(monkeypatch):
+    captured = {}
+
+    class FakeGenerator:
+        def __init__(self, *args, **kwargs):
+            captured["max_tokens"] = kwargs.get("max_tokens")
+
+        async def generate(self, problems, stats, continue_from=""):
+            captured["continue_from"] = continue_from
+            return {
+                "summary": "续写完成。",
+                "risk_level": "high",
+                "report_markdown": "## 一、故障概览\n\n续写完成。",
+                "truncated": False,
+                "finish_reason": "stop",
+            }
+
+    monkeypatch.setattr(reports_router, "_load_ai_config", lambda db: CFG)
+    monkeypatch.setattr(reports_router, "OverallSummaryGenerator", FakeGenerator)
+    req = _req(1)
+    req.continue_from = "## 一、故障概览\n\n旧内容"
+    res = asyncio.run(reports_router.summarize_problems(req, db=None, user=None))
+    assert captured["continue_from"] == req.continue_from
+    assert captured["max_tokens"] >= tasks.SUMMARY_MIN_MAX_TOKENS
+    assert res["truncated"] is False
+    assert res["finish_reason"] == "stop"
+    assert res["suggestion"] == "续写完成。"

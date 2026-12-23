@@ -215,6 +215,7 @@ def test_plan_report_skeleton():
     assert "核心团队" in html and "计划日报" in html
     assert "模板得分" in html and "异常明细" in html
     assert "85.0" in html  # KPI 平均得分
+    assert "执行次数" in html
 
 
 def test_plan_report_category_section():
@@ -273,8 +274,8 @@ def test_digest_report_svg_trend():
     html = _render_digest_html(_digest(), {"prev_period": None}, [])
     assert "<svg" in html and "</svg>" in html
     assert "<polyline" in html or "<path" in html
-    # 85/60 参考线（A3 默认阈值）
-    assert "85" in html and "60" in html
+    # 80/60 参考线（A3 默认阈值）
+    assert "80" in html and "60" in html
 
 
 def test_digest_report_svg_empty_trend():
@@ -334,7 +335,7 @@ def test_plan_report_unknown_changes_verdict_and_category_text():
     html = _render_plan_html(_plan(), d, _snap(), [])
     assert "6 未知" in html
     assert "6 项未知（数据陈旧/无法判定）" in html
-    assert "总体判定：关注" in html
+    assert "总体判定：告警" in html
 
 
 def test_digest_report_empty_trend_explicit():

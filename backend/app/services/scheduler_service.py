@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.jobstores.base import ConflictingIdError
 from sqlalchemy.orm import Session
@@ -75,18 +76,19 @@ def digest_job_specs(cfg: dict) -> list:
 
 
 def validate_schedule_input(schedule_type: str, cron_expression: str | None,
-                            interval_seconds: int | None) -> str | None:
+                            interval_seconds: int | None,
+                            run_at: datetime | None = None,
+                            require_future: bool = True) -> str | None:
     """调度参数预校验（评审 M5）：返回错误信息，None 表示合法。
 
     cron 用与注册路径完全相同的 CronTrigger.from_crontab 解析，保证校验口径与
-    实际注册行为一致；调度类型仅支持 cron/interval（与 SchedulerService.add_job
-    的分支一致），其余（含遗留枚举值 once）一律拒绝——此前非法输入可入库，
-    注册时才抛错，产出"列表里有、永不触发"的僵尸任务。
+    实际注册行为一致；支持 cron / interval / once（与 SchedulerService.add_job
+    的分支一致）。once 必须提供晚于当前时间的 run_at，避免入库即错过。
     interval 仅拦负数（0/None 沿用注册路径的 3600 兜底语义）。
     """
     st = getattr(schedule_type, "value", schedule_type)
-    if st not in ("cron", "interval"):
-        return f"不支持的调度类型 {st!r}（仅支持 cron / interval）"
+    if st not in ("cron", "interval", "once"):
+        return f"不支持的调度类型 {st!r}（仅支持 cron / interval / once）"
     if st == "cron":
         expr = (cron_expression or "").strip()
         if not expr:
@@ -95,6 +97,11 @@ def validate_schedule_input(schedule_type: str, cron_expression: str | None,
             CronTrigger.from_crontab(expr)
         except Exception as e:
             return f"非法 cron 表达式 {expr!r}：{e}"
+    elif st == "once":
+        if run_at is None:
+            return "单次调度必须提供 run_at"
+        if require_future and run_at <= datetime.now():
+            return "单次执行时间必须晚于当前时间"
     else:
         if interval_seconds is not None and interval_seconds < 0:
             return f"interval_seconds 不能为负数（当前 {interval_seconds}）"
@@ -187,10 +194,13 @@ class SchedulerService:
                 trigger = CronTrigger.from_crontab(job.cron_expression)
             elif st == "interval":
                 trigger = IntervalTrigger(seconds=job.interval_seconds or 3600)
+            elif st == "once" and getattr(job, "run_at", None):
+                trigger = DateTrigger(run_date=job.run_at)
             else:
                 raise ValueError(
                     f"无法构建调度触发器: schedule_type={st!r}, "
-                    f"cron_expression={job.cron_expression!r}"
+                    f"cron_expression={job.cron_expression!r}, "
+                    f"run_at={getattr(job, 'run_at', None)!r}"
                 )
             self.scheduler.add_job(
                 func=_execute_inspection,
@@ -200,7 +210,8 @@ class SchedulerService:
                 # v1.9.1：与 digest/计划发送 job 对齐，防止长任务跨越触发点并发重入同一模板
                 max_instances=1,
                 coalesce=True,
-                misfire_grace_time=300,
+                # once 允许在服务重启后补执行一次，避免单次计划被静默跳过
+                misfire_grace_time=None if st == "once" else 300,
             )
             logger.info(f"调度任务已注册: {job.name} (id={job_id})")
             _persist_next_run(job.id)
@@ -528,6 +539,8 @@ async def collect_templates(db: Session, template_ids: list[int] | None = None,
                     cursor.last_task_id = task.id
                     cursor.last_collected_at = task.finished_at or task.started_at or datetime.now()
                     db.commit()
+                    from app.services.inspection_service import generate_inspection_ai
+                    await generate_inspection_ai(db, task)
                 else:
                     errors.append(f"{template.name}: {task.error_message or '执行失败'}")
         status = "failed" if errors else "success"
@@ -668,7 +681,6 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
 
             engine = InspectionEngine(token, api_url=api_url, timeout=api_timeout, verify=api_verify)
             task = await engine.run(template, db, trigger_type="scheduled")
-            # v1.5.0 P4：单次巡检不再触发任何 AI（建议/概览），报告统一由计划/综合层做一次性 AI
             # 将任务名称改为巡检计划名称，并记录触发它的调度计划/汇总分析计划 ID（M10）
             schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
             if schedule_job:
@@ -700,6 +712,8 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
                     _persist_next_run(schedule_job.id)
 
             # v1.5.0 P4：成功不再发送执行期通知（完整报告由汇总分析计划统一发送）
+            from app.services.inspection_service import generate_inspection_ai
+            await generate_inspection_ai(db, task)
 
             logger.info(f"定时巡检完成: task_id={task.id}, score={task.overall_score}")
         except Exception as e:
@@ -720,14 +734,21 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
             try:
                 sj = db.query(ScheduleJobModel).filter(
                     ScheduleJobModel.id == schedule_job_id).first()
-                if sj and getattr(sj, "retire_pending", False):
-                    sj.enabled = False
-                    sj.retire_pending = False
-                    db.commit()
-                    try:
-                        await SchedulerService().remove_job(sj.id)
-                    except Exception:
-                        pass
+                if sj:
+                    st = sj.schedule_type.value if isinstance(sj.schedule_type, ScheduleType) else sj.schedule_type
+                    if st == "once":
+                        # 单次调度触发后即消费：停用并清空下次执行时间，防止重启后重复触发
+                        sj.enabled = False
+                        sj.next_run_at = None
+                        db.commit()
+                    elif getattr(sj, "retire_pending", False):
+                        sj.enabled = False
+                        sj.retire_pending = False
+                        db.commit()
+                        try:
+                            await SchedulerService().remove_job(sj.id)
+                        except Exception:
+                            pass
             except Exception:
                 db.rollback()
             db.close()

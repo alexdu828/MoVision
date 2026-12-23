@@ -4,23 +4,31 @@
 router 层（如 get_health_score）必须引用本模块，禁止再硬编码 80/60 之外的边界。
 
 统一口径：全站（报告邮件 report_style、Dashboard、API level）一律
-健康 ≥85 / 关注 ≥60 / 异常 <60。
+正常 ≥80 / 告警 ≥60 / 严重 <60。
 """
 
 from typing import List, Tuple, Union
 
 from app.config import settings
 
-# (阈值下限, 级别标签)，按阈值从大到小排列（A3：默认 85/60，环境变量可配）
+# 评分级别标签：正常 / 告警 / 严重
+SCORE_LABELS: Tuple[str, str, str] = ("正常", "告警", "严重")
+
+# (阈值下限, 级别标签)，按阈值从大到小排列（A3：默认 80/60，环境变量可配）
 SCORE_LEVELS: List[Tuple[int, str]] = [
-    (settings.SCORE_OK_THRESHOLD, "健康"),
-    (settings.SCORE_WARN_THRESHOLD, "关注"),
+    (settings.SCORE_OK_THRESHOLD, SCORE_LABELS[0]),
+    (settings.SCORE_WARN_THRESHOLD, SCORE_LABELS[1]),
 ]
 
 
 def score_thresholds() -> Tuple[int, int]:
-    """返回 (健康下限, 关注下限)。"""
+    """返回 (正常下限, 告警下限)。"""
     return settings.SCORE_OK_THRESHOLD, settings.SCORE_WARN_THRESHOLD
+
+
+def score_level_labels() -> Tuple[str, str, str]:
+    """返回 (正常, 告警, 严重) 标签。"""
+    return SCORE_LABELS
 
 
 def format_result_threshold(warning: str | None, error: str | None,
@@ -41,17 +49,17 @@ def format_result_threshold(warning: str | None, error: str | None,
 def get_health_score_level(score: Union[int, float, None]) -> str:
     """根据综合健康分返回级别标签。
 
-    - score >= 健康下限（默认 85）→ 健康
-    - score >= 关注下限（默认 60）→ 关注
-    - 其它（含 None / 负数）→ 异常
+    - score >= 正常下限（默认 80）→ 正常
+    - score >= 告警下限（默认 60）→ 告警
+    - 其它（含 None / 负数）→ 严重
 
-    对 None 或负数不做异常抛出，统一降级为 "异常"，保证调用方健壮。
+    对 None 或负数不做异常抛出，统一降级为 "严重"，保证调用方健壮。
     """
     if score is None or not isinstance(score, (int, float)) or score < 0:
-        return "异常"
+        return SCORE_LABELS[2]
     ok, warn = score_thresholds()
     if score >= ok:
-        return "健康"
+        return SCORE_LABELS[0]
     if score >= warn:
-        return "关注"
-    return "异常"
+        return SCORE_LABELS[1]
+    return SCORE_LABELS[2]

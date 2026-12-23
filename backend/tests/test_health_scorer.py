@@ -26,7 +26,7 @@ def _full_healthy():
 def test_default_weights_and_healthy_score():
     res = HealthScorer().calculate(_full_healthy())
     assert res["overall_score"] == 100.0
-    assert res["level"] == "健康"
+    assert res["level"] == "正常"
     assert res["coverage"]["covered_dimensions"] == 5
     assert set(res["dimension_scores"]) == {
         "availability", "performance", "capacity", "hardware", "alert",
@@ -73,7 +73,7 @@ def test_forced_downgrade_rules():
         assert res["forced_downgrade"] is True
         assert reason in res["forced_downgrade_reasons"]
         assert res["overall_score"] <= 59.0
-        assert res["level"] == "异常"
+        assert res["level"] == "严重"
 
 
 def test_result_dimension_and_deduction_trace():

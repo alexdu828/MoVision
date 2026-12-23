@@ -74,6 +74,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="preview" :disabled="!row.enabled">巡检预览</el-dropdown-item>
+                  <el-dropdown-item command="once" :disabled="!row.enabled">定时单次</el-dropdown-item>
                   <el-dropdown-item command="copy">复制</el-dropdown-item>
                   <el-dropdown-item command="remove" divided>删除模板</el-dropdown-item>
                 </el-dropdown-menu>
@@ -86,6 +87,29 @@
     <el-empty v-if="!loading && !templates.length" description="还没有巡检模板，点击右上角「新建模板」开始" />
 
     <TemplatePreviewDialog v-model="previewVisible" :template="previewTemplate" />
+
+    <el-dialog v-model="onceVisible" title="单次定时巡检" :width="'min(420px, 94vw)'">
+      <el-form label-width="88px" label-position="left">
+        <el-form-item label="巡检模板">
+          <span>{{ onceTemplate?.name }}</span>
+        </el-form-item>
+        <el-form-item label="执行时间" required>
+          <el-date-picker
+            v-model="onceRunAt"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            placeholder="选择未来执行时间"
+            style="width:100%"
+            :disabled-date="disablePastDate"
+          />
+        </el-form-item>
+      </el-form>
+      <div class="once-tip">到点执行一次巡检，完成后任务自动停用；可在「巡检计划 → 独立任务」查看执行结果。</div>
+      <template #footer>
+        <el-button size="small" @click="onceVisible = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="onceSaving" @click="saveOnceSchedule">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -94,6 +118,7 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { templateAPI } from '@/api/templates'
+import { scheduleAPI } from '@/api/inspections'
 import type { CheckItem, InspectionTemplate } from '@/api/types'
 import TemplatePreviewDialog from '@/components/TemplatePreviewDialog.vue'
 
@@ -102,6 +127,51 @@ type TemplateRow = InspectionTemplate & { _togglingEnabled?: boolean }
 const previewVisible = ref(false)
 const previewTemplate = ref<{ id: number; name: string; checks?: CheckItem[] } | null>(null)
 
+const onceVisible = ref(false)
+const onceSaving = ref(false)
+const onceRunAt = ref('')
+const onceTemplate = ref<TemplateRow | null>(null)
+
+function disablePastDate(date: Date) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return date.getTime() < today.getTime()
+}
+
+function openOnce(row: TemplateRow) {
+  onceTemplate.value = row
+  onceRunAt.value = ''
+  onceVisible.value = true
+}
+
+async function saveOnceSchedule() {
+  if (!onceTemplate.value) return
+  if (!onceRunAt.value) {
+    ElMessage.warning('请选择执行时间')
+    return
+  }
+  if (new Date(onceRunAt.value).getTime() <= Date.now()) {
+    ElMessage.warning('执行时间必须晚于当前时间')
+    return
+  }
+  onceSaving.value = true
+  try {
+    await scheduleAPI.create({
+      name: `${onceTemplate.value.name}·单次巡检`,
+      template_id: onceTemplate.value.id,
+      schedule_type: 'once',
+      run_at: onceRunAt.value,
+      enabled: true,
+    })
+    ElMessage.success('单次定时任务已创建')
+    onceVisible.value = false
+  } catch {
+    // 错误已在拦截器处理
+  } finally {
+    onceSaving.value = false
+  }
+}
+
 function openPreview(row: TemplateRow) {
   previewTemplate.value = { id: row.id, name: row.name, checks: row.checks }
   previewVisible.value = true
@@ -109,6 +179,7 @@ function openPreview(row: TemplateRow) {
 
 function templateMore(cmd: string, row: TemplateRow) {
   if (cmd === 'preview') openPreview(row)
+  else if (cmd === 'once') openOnce(row)
   else if (cmd === 'copy') copyTemplate(row)
   else if (cmd === 'remove') removeTemplate(row)
 }
@@ -182,4 +253,5 @@ onMounted(loadTemplates)
 .cell-ops { display: flex; align-items: center; gap: 4px; }
 .cell-ops .el-button.is-link { padding: 0 2px; height: 26px; font-size: 13px; gap: 4px; }
 .cell-ops .el-button.is-link .el-icon { margin-right: 2px; }
+.once-tip { font-size:12px; color:var(--c-text-muted); line-height:1.5; }
 </style>

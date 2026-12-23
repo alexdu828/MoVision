@@ -10,7 +10,9 @@ import pytest
 
 from app.services.ai.provider import (
     AIProvider,
+    ChatResult,
     OpenAICompatibleProvider,
+    chat_completion_with_meta,
     message_has_output,
 )
 from app.services.ai_analyzer import AIAnalyzer
@@ -109,6 +111,46 @@ def test_thinking_model_empty_content_still_alive():
         assert asyncio.run(p.chat_completion([{"role": "user", "content": "回复 OK"}])) == ""
     finally:
         cleanup()
+
+
+def test_chat_completion_result_exposes_finish_reason():
+    """截断判断依赖 finish_reason：结果对象与兼容辅助都必须透出。"""
+    url, cleanup = _stub_server({
+        "choices": [{
+            "message": {"role": "assistant", "content": "半截回答"},
+            "finish_reason": "length",
+        }],
+        "usage": {"total_tokens": 42},
+    })
+    try:
+        p = OpenAICompatibleProvider(url, "k", "m", timeout=5)
+        result = asyncio.run(p.chat_completion_result([{"role": "user", "content": "hi"}]))
+        assert isinstance(result, ChatResult)
+        assert result.content == "半截回答"
+        assert result.finish_reason == "length"
+        assert result.usage["total_tokens"] == 42
+        assert p.last_finish_reason == "length"
+        text, finish = asyncio.run(
+            chat_completion_with_meta(p, [{"role": "user", "content": "hi"}])
+        )
+        assert text == "半截回答"
+        assert finish == "length"
+    finally:
+        cleanup()
+
+
+def test_chat_completion_with_meta_supports_legacy_provider():
+    class LegacyProvider:
+        last_finish_reason = "length"
+
+        async def chat_completion(self, messages, **opts):
+            return "旧实现"
+
+    text, finish = asyncio.run(
+        chat_completion_with_meta(LegacyProvider(), [{"role": "user", "content": "hi"}])
+    )
+    assert text == "旧实现"
+    assert finish == "length"
 
 
 def test_chat_completion_forwards_tools_and_tool_choice():

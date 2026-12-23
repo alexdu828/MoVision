@@ -29,8 +29,10 @@ def _smtp_deliver(subject: str, html_body: str, to_addr: str,
 class NotifyService:
     """通知推送服务"""
 
-    async def _db_webhook(self, kind: str) -> str:
-        """Webhook 优先读 DB(SystemSetting)，env 兜底。"""
+    async def _db_webhook(self, kind: str, explicit: str = "") -> str:
+        """Webhook 优先使用显式目标（计划级），否则读 DB(SystemSetting)，env 兜底。"""
+        if explicit and explicit.strip():
+            return explicit.strip()
         key = "wechat_webhook" if kind == "wechat" else "dingtalk_webhook"
         env = settings.WECHAT_WEBHOOK if kind == "wechat" else settings.DINGTALK_WEBHOOK
         try:
@@ -49,9 +51,9 @@ class NotifyService:
             logger.debug("读取 DB Webhook 失败，回退 env: %s", e)
         return env
 
-    async def send_wechat(self, title: str, content: str) -> bool:
-        """发送企业微信消息"""
-        webhook = await self._db_webhook("wechat")
+    async def send_wechat(self, title: str, content: str, webhook: str = "") -> bool:
+        """发送企业微信消息；webhook 为空时回退全局配置。"""
+        webhook = await self._db_webhook("wechat", webhook)
         if not webhook:
             logger.warning("企业微信 Webhook 未配置")
             return False
@@ -75,9 +77,9 @@ class NotifyService:
             logger.error(f"企业微信推送异常: {e}")
             return False
 
-    async def send_dingtalk(self, title: str, content: str) -> bool:
-        """发送钉钉消息"""
-        webhook = await self._db_webhook("dingtalk")
+    async def send_dingtalk(self, title: str, content: str, webhook: str = "") -> bool:
+        """发送钉钉消息；webhook 为空时回退全局配置。"""
+        webhook = await self._db_webhook("dingtalk", webhook)
         if not webhook:
             logger.warning("钉钉 Webhook 未配置")
             return False
@@ -183,16 +185,20 @@ class NotifyService:
                     results[ch] = await self.send_mail(
                         title, f"<p>{content.replace(chr(10), '<br>')}</p>", plan.notify_target or "")
                 elif ch == "wechat":
-                    results[ch] = await self.send_wechat(title, content)
+                    results[ch] = await self.send_wechat(
+                        title, content, getattr(plan, "wechat_webhook", "") or "")
                 elif ch == "dingtalk":
-                    results[ch] = await self.send_dingtalk(title, content)
+                    results[ch] = await self.send_dingtalk(
+                        title, content, getattr(plan, "dingtalk_webhook", "") or "")
             except Exception as e:
                 logger.error(f"执行失败提醒渠道 {ch} 异常: {e}")
                 results[ch] = False
         return results
 
     async def send_delivery_failure(self, title: str, content: str,
-                                    channels: list[str], email_to: str = "") -> dict:
+                                    channels: list[str], email_to: str = "",
+                                    wechat_webhook: str = "",
+                                    dingtalk_webhook: str = "") -> dict:
         """报告投递失败一行提醒（评审 M3）。
 
         与执行失败提醒不同，不受 exec_fail_notify 开关约束——"失败须告警不得
@@ -208,9 +214,9 @@ class NotifyService:
                     results[ch] = await self.send_mail(
                         title, f"<p>{content.replace(chr(10), '<br>')}</p>", email_to)
                 elif ch == "wechat":
-                    results[ch] = await self.send_wechat(title, content)
+                    results[ch] = await self.send_wechat(title, content, wechat_webhook)
                 elif ch == "dingtalk":
-                    results[ch] = await self.send_dingtalk(title, content)
+                    results[ch] = await self.send_dingtalk(title, content, dingtalk_webhook)
             except Exception as e:
                 logger.error(f"投递失败提醒渠道 {ch} 异常: {e}")
                 results[ch] = False

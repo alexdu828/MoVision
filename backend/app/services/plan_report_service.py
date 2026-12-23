@@ -154,9 +154,9 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
     prev_start, prev_end = _prev_window(pt, start, end)
     prev = _latest_tasks(db, tids, prev_start, prev_end)
 
-    daily_series, weekly_series, run_counts = (
-        _period_series(db, tids, start, end) if pt in ("weekly", "monthly") else ([], [], {})
-    )
+    all_daily, all_weekly, run_counts = _period_series(db, tids, start, end)
+    daily_series = all_daily if pt in ("weekly", "monthly") else []
+    weekly_series = all_weekly if pt in ("weekly", "monthly") else []
 
     # 一次取回本期任务的结果明细：同时供模板覆盖统计、UNKNOWN 明细与主机去重使用。
     cur_task_ids = [t.id for t in cur.values() if t is not None]
@@ -168,9 +168,13 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
                 InspectionResult.task_id.label("task_id"),
                 InspectionResult.host_id.label("host_id"),
                 InspectionResult.host_name.label("host_name"),
+                InspectionResult.check_type.label("check_type"),
                 InspectionResult.check_name.label("check_name"),
+                InspectionResult.instance.label("instance"),
                 InspectionResult.severity.label("severity"),
                 InspectionResult.current_value.label("current_value"),
+                InspectionResult.raw_value.label("raw_value"),
+                InspectionResult.unit.label("unit"),
             )
             .filter(InspectionResult.task_id.in_(cur_task_ids))
             .order_by(InspectionResult.task_id.asc(), InspectionResult.id.asc())
@@ -182,9 +186,13 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
                 "task_id": rr.task_id,
                 "host_id": rr.host_id,
                 "host_name": rr.host_name,
+                "check_type": rr.check_type,
                 "check_name": rr.check_name,
+                "instance": rr.instance,
                 "severity": rr.severity,
                 "current_value": rr.current_value,
+                "raw_value": rr.raw_value,
+                "unit": rr.unit,
             })
 
     rows, missing = [], []
@@ -213,7 +221,7 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
             "error": t.error_count or 0,
             "critical": t.critical_count or 0,
             "score_detail": getattr(t, "score_detail", None),
-            "runs": run_counts.get(tid, 1) if pt != "daily" else 1,
+            "runs": run_counts.get(tid, 0),
         }
         row.update(details)
         rows.append(row)
@@ -249,10 +257,15 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
         "total_issues": prev_issues,
     } if prev else None
 
+    from app.services.host_resource_top import build_host_resource_top
+    resource_results = [item for items in results_by_task.values() for item in items]
+    host_resource_top = build_host_resource_top(resource_results, limit=5)
+    total_runs = sum(run_counts.values()) if run_counts else len(rows)
     return {
         "rows": rows,
         "missing": missing,
         "task_ids": task_ids,
+        "host_resource_top": host_resource_top,
         "totals": {
             "template_count": len(tids),
             "covered": len(rows),
@@ -260,12 +273,12 @@ def _collect(db: Session, plan: ReportPlan, start: datetime, end: datetime,
             "total_issues": sum(r["issues"] for r in rows),
             "unknown": sum(int(r.get("unknown") or 0) for r in rows),
             "avg_score": round(sum(scores) / len(scores), 1) if scores else None,
-            "run_count": sum(run_counts.values()) if run_counts else len(rows),
+            "run_count": total_runs,
         },
         "prev_period": prev_period,
         "daily_series": daily_series,
         "weekly_series": weekly_series,
-        "run_count": sum(run_counts.values()) if run_counts else sum(r["runs"] for r in rows),
+        "run_count": total_runs,
     }
 
 
@@ -366,9 +379,13 @@ async def _send_plan_report(db: Session, plan: ReportPlan, digest: DigestReport,
             continue
         try:
             if ch == "wechat":
-                ok = await notify.send_wechat(f"📋 任务{label}: {plan.name}", im_text)
+                ok = await notify.send_wechat(
+                    f"📋 任务{label}: {plan.name}", im_text,
+                    getattr(plan, "wechat_webhook", "") or "")
             else:
-                ok = await notify.send_dingtalk(f"📋 任务{label}: {plan.name}", im_text)
+                ok = await notify.send_dingtalk(
+                    f"📋 任务{label}: {plan.name}", im_text,
+                    getattr(plan, "dingtalk_webhook", "") or "")
             if ok:
                 sent.append(f"{ch}:ok")
             else:
@@ -394,7 +411,9 @@ async def _alert_plan_send_failure(plan: ReportPlan, digest: DigestReport,
                 f"> **失败**: {'；'.join(failed)[:200]}")
     channels = [c.strip() for c in (plan.notify_method or "").split(",") if c.strip()]
     results = await NotifyService().send_delivery_failure(
-        title, content, channels, plan.notify_target or "")
+        title, content, channels, plan.notify_target or "",
+        wechat_webhook=getattr(plan, "wechat_webhook", "") or "",
+        dingtalk_webhook=getattr(plan, "dingtalk_webhook", "") or "")
     if not any(results.values()):
         logger.error(f"[plan] 计划报告投递失败且提醒未送达（渠道不可用）: "
                      f"{plan.name} id={digest.id} {failed}")
@@ -682,6 +701,10 @@ async def generate_plan_report(db: Session, plan: ReportPlan,
                                            anomaly_summary=anomaly_summary,
                                            trend_risks=trend_risks,
                                            system_title=get_product_name(db))
+    from app.services.report_export_service import build_plan_report_json
+    digest.report_json = build_plan_report_json(
+        plan, digest, snap, top_issues, capacity_forecasts,
+        anomaly_summary, trend_risks)
     # 先落库后发送；提交撞唯一键（同计划同周期并发触发）→ 幂等返回既有行，不再重复发送
     from sqlalchemy.exc import IntegrityError
     db.add(digest)
@@ -823,6 +846,8 @@ async def _generate_chain_plan_report(db: Session, plan: ReportPlan, now: dateti
     )
     digest.report_html = _render_chain_plan_html(
         plan, digest, data, system_title=get_product_name(db))
+    from app.services.report_export_service import build_chain_report_json
+    digest.report_json = build_chain_report_json(plan, digest, data)
     from sqlalchemy.exc import IntegrityError
     db.add(digest)
     try:
@@ -908,9 +933,13 @@ async def _send_chain_plan_report(db: Session, plan: ReportPlan, digest: DigestR
             continue
         try:
             if ch == "wechat":
-                ok = await notify.send_wechat(f"🔗 业务链{label}: {plan.name}", im_text)
+                ok = await notify.send_wechat(
+                    f"🔗 业务链{label}: {plan.name}", im_text,
+                    getattr(plan, "wechat_webhook", "") or "")
             else:
-                ok = await notify.send_dingtalk(f"🔗 业务链{label}: {plan.name}", im_text)
+                ok = await notify.send_dingtalk(
+                    f"🔗 业务链{label}: {plan.name}", im_text,
+                    getattr(plan, "dingtalk_webhook", "") or "")
             if ok:
                 sent.append(f"{ch}:ok")
             else:

@@ -118,6 +118,10 @@
               <div class="settings-hint">自动分析会处理加载到的 Zabbix 真实告警并跳过噪音；缓存结果在有效期内复用。</div>
             </div>
           </el-popover>
+          <span class="ai-count-hint"
+            :title="`当前筛选结果中非噪音 Zabbix 告警：已分析 ${aiAnalyzedCount} 组，未分析 ${aiUnanalyzedCount} 组`">
+            已分析 {{ aiAnalyzedCount }} · 未分析 {{ aiUnanalyzedCount }}
+          </span>
           <el-button size="small" type="primary" plain :loading="aiAllLoading"
             :disabled="aiAllLoading || !aiAllTargets.length"
             :title="`仅分析当前筛选结果中未被识别为噪音的 ${aiAllTargets.length} 组 Zabbix 告警`"
@@ -401,11 +405,18 @@
     </div>
 
     <!-- 深度根因分析抽屉：仅展示归并后的整体结论，不再逐条列出问题 -->
-    <el-drawer v-model="aiDrawerVisible" title="深度根因分析" size="min(560px, 96vw)" direction="rtl" append-to-body>
+    <el-drawer v-model="aiDrawerVisible" class="summary-drawer" :class="{ 'is-fullscreen': drawerFullscreen }"
+      title="深度根因分析" :size="drawerSize" direction="rtl" append-to-body>
       <template #header>
         <div class="summary-head">
           <span class="summary-title">深度根因分析</span>
           <span class="summary-sub">{{ summaryScopeText }}</span>
+          <span class="summary-sub ai-count-hint">Zabbix AI 已分析 {{ aiAnalyzedCount }} · 未分析 {{ aiUnanalyzedCount }}</span>
+          <div class="summary-head-actions">
+            <el-button size="small" text @click="toggleDrawerFullscreen">
+              {{ drawerFullscreen ? '恢复' : '全屏' }}
+            </el-button>
+          </div>
         </div>
       </template>
       <div v-if="summaryLoading" class="summary-state" v-loading="true">正在对当前范围生成深度根因分析…</div>
@@ -439,6 +450,17 @@
             :detail="summaryResult.detail || null" variant="card" />
         </div>
 
+        <div v-if="summaryResult.truncated" class="summary-truncated">
+          <el-alert type="warning" :closable="false" show-icon
+            title="初步分析达到模型输出上限，报告可能不完整"
+            description="当前已保留已生成内容；可点击「继续生成」补全剩余章节，或「重新生成」。" />
+          <div class="summary-truncated-actions">
+            <el-button size="small" type="warning" plain :loading="summaryContinuing"
+              @click="continueSummary">继续生成</el-button>
+            <el-button size="small" plain :loading="summaryLoading" @click="refreshSummary">重新生成</el-button>
+          </div>
+        </div>
+
         <div class="summary-followup">
           <div class="followup-head">
             <div class="followup-head-text">
@@ -455,6 +477,9 @@
             </div>
             <el-button v-if="followupMessages.length" size="small" text :disabled="followupLoading"
               @click="resetFollowup">清空对话</el-button>
+          </div>
+          <div v-if="followupHistoryTruncated" class="followup-history-warn">
+            历史对话超过长度限制，已仅保留最近消息作为上下文。
           </div>
 
           <div ref="followupScrollRef" class="followup-messages">
@@ -483,6 +508,11 @@
                         <pre class="followup-tool-pre">{{ tc.error || formatFollowupToolPayload(tc.result) }}</pre>
                       </div>
                     </details>
+                  </div>
+                  <div v-if="m.truncated" class="followup-truncated">
+                    <span>{{ m.truncatedReason === 'char_limit' ? '回答超过字符上限，已截断。' : '回答达到模型输出上限，内容可能不完整。' }}</span>
+                    <el-button v-if="m.id === lastAssistantMessageId" size="small" link type="primary"
+                      :loading="followupLoading" @click="continueFollowup">继续生成</el-button>
                   </div>
                 </template>
                 <template v-else>
@@ -536,6 +566,13 @@
         </el-button>
       </template>
     </el-drawer>
+
+    <Teleport to="body">
+      <div v-if="aiDrawerVisible && !drawerIsMobile && !drawerFullscreen" class="drawer-resize-handle"
+        :class="{ 'is-dragging': drawerResizing }" :style="{ right: drawerResizeRight }"
+        title="拖拽调整宽度，双击恢复默认宽度"
+        @pointerdown="startDrawerResize" @dblclick="resetDrawerWidth" />
+    </Teleport>
 
     <!-- 噪音规则弹窗 -->
     <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" :width="'min(520px, 94vw)'" append-to-body>
@@ -885,6 +922,19 @@ const aiAllTargets = computed<ZabbixGroup[]>(() => {
     .map((r) => r.title))
   return nonNoiseGroups.value.filter((g) => visibleNames.has(g.name))
 })
+// 已分析/未分析数量与批量分析目标一致：仅统计当前筛选的非噪音 Zabbix 告警，
+// 缓存缺失、失败或超过 TTL 均视为未分析。定时刷新 now 以让过期状态自动更新。
+const aiCacheNow = ref(Date.now())
+let aiCacheTimer: ReturnType<typeof setInterval> | undefined
+const aiAnalyzedCount = computed(() => {
+  const ttlMs = Math.max(1, aiCacheConfig.ttlMinutes || 10) * 60_000
+  const now = aiCacheNow.value
+  return aiAllTargets.value.filter((g) => {
+    const e = zabbixAiCache[g.name]
+    return !!e && !e.error && typeof e.ts === 'number' && now - e.ts <= ttlMs
+  }).length
+})
+const aiUnanalyzedCount = computed(() => aiAllTargets.value.length - aiAnalyzedCount.value)
 function resetActiveFilters() {
   keyword.value = ''
   levelFilter.value = 'all'
@@ -906,12 +956,96 @@ watch(filteredRows, (rows) => {
 // ─── 深度分析：分析已选问题，未选时分析当前筛选结果 ───
 const aiDrawerVisible = ref(false)
 const summaryLoading = ref(false)
+const summaryContinuing = ref(false)
 const summaryError = ref('')
 const summaryScopeText = ref('')
 const summaryResult = ref<ProblemSummaryResponse | null>(null)
 const summaryCache = new Map<string, { result: ProblemSummaryResponse; ts: number }>()
 let summaryRows: UnifiedRow[] = []
 let summarySeq = 0
+
+const DRAWER_DEFAULT_WIDTH = 720
+const DRAWER_MIN_WIDTH = 480
+const DRAWER_MAX_WIDTH = 1100
+const DRAWER_STORAGE_KEY = 'fault-analysis-ai-drawer-width'
+function readDrawerWidth() {
+  try {
+    const raw = localStorage.getItem(DRAWER_STORAGE_KEY)
+    const value = raw ? Number(raw) : NaN
+    if (Number.isFinite(value)) {
+      return Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, Math.round(value)))
+    }
+  } catch {
+    // 隐私模式或存储不可用时使用默认宽度
+  }
+  return DRAWER_DEFAULT_WIDTH
+}
+function persistDrawerWidth() {
+  try {
+    const width = Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, Math.round(drawerWidth.value)))
+    localStorage.setItem(DRAWER_STORAGE_KEY, String(width))
+  } catch {
+    // 忽略存储异常，不影响当前会话拖拽
+  }
+}
+const drawerWidth = ref(readDrawerWidth())
+const drawerFullscreen = ref(false)
+const drawerResizing = ref(false)
+const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const drawerIsMobile = computed(() => windowWidth.value < 768)
+const drawerMaxWidth = computed(() => Math.min(DRAWER_MAX_WIDTH, Math.floor(windowWidth.value * 0.92)))
+const drawerClampedWidth = computed(() =>
+  Math.max(DRAWER_MIN_WIDTH, Math.min(drawerWidth.value, Math.max(DRAWER_MIN_WIDTH, drawerMaxWidth.value))))
+const drawerSize = computed(() => {
+  if (drawerFullscreen.value) return '100vw'
+  if (drawerIsMobile.value) return '96vw'
+  return `${drawerClampedWidth.value}px`
+})
+const drawerResizeRight = computed(() => `calc(${drawerClampedWidth.value}px - 4px)`)
+let resizeStartX = 0
+let resizeStartWidth = DRAWER_DEFAULT_WIDTH
+function startDrawerResize(event: PointerEvent) {
+  if (drawerIsMobile.value || drawerFullscreen.value || event.button !== 0) return
+  event.preventDefault()
+  drawerResizing.value = true
+  resizeStartX = event.clientX
+  resizeStartWidth = drawerClampedWidth.value
+  document.body.classList.add('drawer-resizing')
+  window.addEventListener('pointermove', onDrawerResizeMove)
+  window.addEventListener('pointerup', stopDrawerResize)
+  window.addEventListener('pointercancel', stopDrawerResize)
+}
+function onDrawerResizeMove(event: PointerEvent) {
+  if (!drawerResizing.value) return
+  const maxWidth = Math.max(DRAWER_MIN_WIDTH, drawerMaxWidth.value)
+  const nextWidth = resizeStartWidth + (resizeStartX - event.clientX)
+  drawerWidth.value = Math.round(Math.max(DRAWER_MIN_WIDTH, Math.min(nextWidth, maxWidth)))
+}
+function stopDrawerResize() {
+  if (!drawerResizing.value) return
+  drawerResizing.value = false
+  document.body.classList.remove('drawer-resizing')
+  window.removeEventListener('pointermove', onDrawerResizeMove)
+  window.removeEventListener('pointerup', stopDrawerResize)
+  window.removeEventListener('pointercancel', stopDrawerResize)
+  persistDrawerWidth()
+}
+function resetDrawerWidth() {
+  drawerWidth.value = DRAWER_DEFAULT_WIDTH
+  persistDrawerWidth()
+}
+function toggleDrawerFullscreen() {
+  drawerFullscreen.value = !drawerFullscreen.value
+}
+function onWindowResize() {
+  windowWidth.value = window.innerWidth
+  if (drawerResizing.value && drawerIsMobile.value) stopDrawerResize()
+}
+watch(aiDrawerVisible, (visible) => {
+  if (visible) return
+  stopDrawerResize()
+  drawerFullscreen.value = false
+})
 
 interface FollowupDraft {
   id: number
@@ -933,6 +1067,9 @@ interface FollowupMessage {
   html?: string
   attachments?: FollowupSentAttachment[]
   toolCalls?: ProblemSummaryFollowupToolCall[]
+  truncated?: boolean
+  finishReason?: string
+  truncatedReason?: string
 }
 const FOLLOWUP_MAX_FILES = 4
 const FOLLOWUP_MAX_IMAGES = 3
@@ -949,6 +1086,7 @@ const followupDrafts = ref<FollowupDraft[]>([])
 const followupMessages = ref<FollowupMessage[]>([])
 const followupLoading = ref(false)
 const followupError = ref('')
+const followupHistoryTruncated = ref(false)
 const followupConversationId = ref('')
 const followupMcpAvailable = ref(false)
 const followupFileInput = ref<HTMLInputElement | null>(null)
@@ -958,6 +1096,12 @@ let followupSeq = 0
 let followupIdSeed = 0
 const canSendFollowup = computed(() =>
   !followupLoading.value && (!!followupQuestion.value.trim() || followupDrafts.value.length > 0))
+const lastAssistantMessageId = computed(() => {
+  for (let i = followupMessages.value.length - 1; i >= 0; i -= 1) {
+    if (followupMessages.value[i].role === 'assistant') return followupMessages.value[i].id
+  }
+  return 0
+})
 
 function followupFileExt(name: string) {
   const idx = name.lastIndexOf('.')
@@ -976,6 +1120,7 @@ function resetFollowup() {
   followupSeq += 1
   followupLoading.value = false
   followupError.value = ''
+  followupHistoryTruncated.value = false
   followupConversationId.value = ''
   followupMcpAvailable.value = false
   followupQuestion.value = ''
@@ -987,7 +1132,8 @@ function resetFollowup() {
 function scrollFollowupToBottom() {
   void nextTick(() => {
     const el = followupScrollRef.value
-    if (el) el.scrollTop = el.scrollHeight
+    const body = el?.closest('.el-drawer__body') as HTMLElement | null
+    if (body) body.scrollTop = body.scrollHeight
   })
 }
 function openFollowupFilePicker() {
@@ -1040,7 +1186,8 @@ function removeFollowupDraft(id: number) {
   if (removed.previewUrl) revokeFollowupPreview(removed.previewUrl)
 }
 function buildFollowupHistory() {
-  return followupMessages.value.slice(-12).map((m) => {
+  // 多带 1 条用于让后端识别「历史已裁剪」；后端最终只保留最近 12 条
+  return followupMessages.value.slice(-13).map((m) => {
     let content = m.content || ''
     if (m.role === 'user' && m.attachments?.length) {
       const names = m.attachments.map((a) => a.name).join('、')
@@ -1113,6 +1260,7 @@ async function sendFollowup() {
     if (seq !== followupSeq) return
     followupConversationId.value = res.conversation_id || followupConversationId.value
     followupMcpAvailable.value = !!res.mcp_available
+    followupHistoryTruncated.value = !!res.history_truncated
     const answer = (res.answer || '').trim()
     followupMessages.value.push({
       id: ++followupIdSeed,
@@ -1120,6 +1268,9 @@ async function sendFollowup() {
       content: answer,
       html: res.html || '',
       toolCalls: res.tool_calls || [],
+      truncated: !!res.truncated,
+      finishReason: res.finish_reason || '',
+      truncatedReason: res.truncated_reason || '',
     })
     if (!answer) followupError.value = 'AI 未返回有效回答，请重试'
   } catch (e: unknown) {
@@ -1137,6 +1288,12 @@ async function sendFollowup() {
       scrollFollowupToBottom()
     }
   }
+}
+
+function continueFollowup() {
+  if (followupLoading.value) return
+  followupQuestion.value = '请从你上一条回答被截断的位置继续输出剩余内容，不要重复已经输出的内容。'
+  void sendFollowup()
 }
 
 function toSummaryItem(row: UnifiedRow): ProblemSummaryItem {
@@ -1174,6 +1331,7 @@ function makeScopeText(rows: UnifiedRow[], selectedMode: boolean) {
 
 async function requestSummary(rows: UnifiedRow[], scope: string, force = false) {
   const seq = ++summarySeq
+  summaryContinuing.value = false
   const items = rows.map(toSummaryItem)
   const sig = JSON.stringify(items)
   const cached = summaryCache.get(sig)
@@ -1213,6 +1371,40 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
   }
 }
 
+async function continueSummary() {
+  if (!summaryResult.value || !summaryRows.length || summaryContinuing.value) return
+  const report = (summaryResult.value.detail?.report_markdown || '').trim()
+  if (!report) {
+    ElMessage.warning('当前结果缺少可续写的报告正文，请重新生成')
+    return
+  }
+  const risk = (summaryResult.value.detail?.risk_level || '').trim()
+  const previous = risk ? `风险等级：${risk}\n\n${report}` : report
+  const seq = summarySeq
+  summaryContinuing.value = true
+  try {
+    const items = summaryRows.map(toSummaryItem)
+    const res = await reportAPI.summarizeProblems({ problems: items, continue_from: previous })
+    if (seq !== summarySeq) return
+    const result: ProblemSummaryResponse = {
+      ...res,
+      suggestion: res.suggestion || res.detail?.summary || 'AI 未返回有效汇总',
+      detail: res.detail || null,
+      stats: res.stats,
+    }
+    summaryResult.value = result
+    summaryCache.set(JSON.stringify(items), { result, ts: Date.now() })
+  } catch (e: unknown) {
+    if (seq !== summarySeq) return
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    ElMessage.error((typeof detail === 'string' && detail)
+      ? detail
+      : '继续生成失败，请检查系统设置中的 AI 模型配置或稍后重试')
+  } finally {
+    if (seq === summarySeq) summaryContinuing.value = false
+  }
+}
+
 function openSummary() {
   const rows = summaryTargetRows.value.slice()
   if (!rows.length) {
@@ -1229,7 +1421,10 @@ function refreshSummary() {
 }
 
 onBeforeUnmount(() => {
+  if (aiCacheTimer) clearInterval(aiCacheTimer)
   followupSeq += 1
+  stopDrawerResize()
+  window.removeEventListener('resize', onWindowResize)
   for (const url of followupPreviewUrls) URL.revokeObjectURL(url)
   followupPreviewUrls.clear()
 })
@@ -1413,7 +1608,11 @@ async function httpGetRecentIssues() {
   return http.get<unknown, PatrolIssue[]>('/reports/recent-issues', { params: { limit: 100 } })
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  window.addEventListener('resize', onWindowResize)
+  void loadAll()
+  aiCacheTimer = setInterval(() => { aiCacheNow.value = Date.now() }, 30_000)
+})
 </script>
 
 <style scoped>
@@ -1461,6 +1660,18 @@ onMounted(loadAll)
 .summary-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .summary-title { font-weight: 600; font-size: 16px; color: var(--c-heading); }
 .summary-sub { font-size: 12px; color: var(--c-text-muted); }
+.summary-head-actions { margin-left: auto; display: flex; align-items: center; }
+.summary-truncated { margin-top: 14px; }
+.summary-truncated-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* 抽屉单层滚动：正文区域统一滚动，追问区不再套独立滚动条 */
+:global(.summary-drawer .el-drawer__body) { overflow-y: auto; overscroll-behavior: contain; }
+:global(.summary-drawer .el-drawer__header) { margin-bottom: 0; padding-bottom: 12px; border-bottom: 1px solid var(--c-border); }
+:global(body.drawer-resizing) { user-select: none; cursor: ew-resize; }
+:global(body.drawer-resizing .summary-drawer),
+:global(body.drawer-resizing .summary-drawer .el-drawer) { transition: none !important; }
+.drawer-resize-handle { position: fixed; top: 0; bottom: 0; width: 8px; z-index: 3000; cursor: ew-resize; touch-action: none; }
+.drawer-resize-handle::after { content: ''; position: absolute; top: 50%; left: 3px; width: 2px; height: 44px; transform: translateY(-50%); background: var(--c-border); transition: background .15s ease; }
+.drawer-resize-handle:hover::after, .drawer-resize-handle.is-dragging::after { background: var(--c-purple); }
 .summary-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--c-text-muted); font-size: 13px; }
 .summary-error { max-width: 420px; color: var(--c-danger); font-size: 13px; line-height: 1.7; text-align: center; word-break: break-all; }
 .summary-meta { margin-bottom: 14px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); border-left: 3px solid var(--c-purple); font-size: 12px; color: var(--c-text-sub); }
@@ -1510,6 +1721,7 @@ onMounted(loadAll)
 .summary-card :deep(.ai-sub-list li:last-child) { margin-bottom: 0; }
 .summary-card :deep(.ai-plain-note) { margin-top: 10px; }
 .summary-followup { min-width: 0; margin-top: 14px; padding: 14px 16px; background: var(--c-card); border: 1px solid var(--c-border); }
+.followup-history-warn { margin-bottom: 10px; padding: 6px 8px; background: var(--c-warn-soft); color: var(--c-warning-text); font-size: 12px; line-height: 1.6; }
 .followup-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .followup-head-text { flex: 1; min-width: 0; }
 .followup-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -1518,13 +1730,14 @@ onMounted(loadAll)
 .followup-mcp-chip.is-ready { border-style: solid; border-color: var(--c-purple); background: var(--c-purple-soft); color: var(--c-purple); }
 .followup-sub { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--c-text-muted); }
 .followup-empty { padding: 12px; background: var(--c-soft-bg); border: 1px dashed var(--c-border); font-size: 12px; line-height: 1.7; color: var(--c-text-muted); }
-.followup-messages { display: flex; flex-direction: column; gap: 10px; max-height: clamp(200px, 42vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
-.followup-msg { display: flex; align-items: flex-start; gap: 8px; }
+.followup-messages { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.followup-msg { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .followup-msg.is-user { flex-direction: row-reverse; }
 .followup-role { flex: 0 0 auto; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--c-text-muted); background: var(--c-soft-bg); border: 1px solid var(--c-border); }
 .followup-msg.is-user .followup-role { color: var(--c-purple); background: var(--c-purple-soft); border-color: var(--c-purple); }
-.followup-bubble { min-width: 0; max-width: calc(100% - 32px); padding: 8px 10px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 13px; line-height: 1.7; color: var(--c-text); overflow-wrap: anywhere; }
-.followup-msg.is-user .followup-bubble { background: var(--c-purple-soft); border-color: var(--c-purple); }
+.followup-bubble { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 8px 10px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 13px; line-height: 1.7; color: var(--c-text); overflow-wrap: anywhere; }
+.followup-msg.is-user .followup-bubble { flex: 0 1 auto; max-width: min(82%, 640px); background: var(--c-purple-soft); border-color: var(--c-purple); }
+.followup-truncated { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--c-border); font-size: 12px; line-height: 1.6; color: var(--c-warning-text); }
 .followup-text { white-space: pre-wrap; }
 .followup-pending { color: var(--c-text-muted); }
 .followup-bubble .summary-markdown { font-size: 13px; line-height: 1.7; }
@@ -1561,7 +1774,6 @@ onMounted(loadAll)
 @media (max-width: 480px) {
   .summary-followup { padding: 12px; }
   .followup-head { gap: 6px; }
-  .followup-messages { max-height: clamp(200px, 38vh, 320px); }
   .followup-actions { gap: 6px; }
 }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
@@ -1663,4 +1875,5 @@ onMounted(loadAll)
 .zbx-noise-fold:hover { background: var(--c-hover-bg); }
 .zbx-noise-ico { font-size: 14px; color: var(--c-warning-text); }
 .zbx-noise-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--c-blue-deep); font-weight: 400; }
+.ai-count-hint { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; }
 </style>

@@ -59,11 +59,11 @@ def alerts(monkeypatch):
         calls["email"].append((title, to))
         return True
 
-    async def _wechat(self, title, content):
+    async def _wechat(self, title, content, webhook=""):
         calls["wechat"].append((title, content))
         return True
 
-    async def _dingtalk(self, title, content):
+    async def _dingtalk(self, title, content, webhook=""):
         calls["dingtalk"].append((title, content))
         return True
 
@@ -154,7 +154,7 @@ def test_send_plan_report_partial_success(db, monkeypatch, alerts):
 
 def test_send_plan_report_im_failure_recorded(db, monkeypatch, alerts):
     """IM 发送返回 False（Webhook 未配置/失败）→ 计入 failed，不静默。"""
-    async def _wechat_fail(self, title, content):
+    async def _wechat_fail(self, title, content, webhook=""):
         alerts["wechat"].append((title, content))
         return False
 

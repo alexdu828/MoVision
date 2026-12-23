@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     AI_MONTHLY_TOKEN_BUDGET: int = 0
 
     # 评分阈值（A3）：正常 ≥ ok / 告警 ≥ warn / 严重 < warn；环境变量 PATROL_SCORE_* 可配置
-    SCORE_OK_THRESHOLD: int = 85
+    SCORE_OK_THRESHOLD: int = 80
     SCORE_WARN_THRESHOLD: int = 60
 
     # 通知配置

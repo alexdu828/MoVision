@@ -86,6 +86,8 @@ class ReportPlanBase(BaseModel):
     exec_lead_minutes: int = Field(60, ge=5, le=720)
     notify_method: str = ""
     notify_target: str = Field("", max_length=500)   # 对齐列 String(500)，超长 422 而非 DataError 500
+    wechat_webhook: str = Field("", max_length=500, description="计划级企业微信 Webhook；空=全局配置")
+    dingtalk_webhook: str = Field("", max_length=500, description="计划级钉钉 Webhook；空=全局配置")
     attach_detail_excel: bool = Field(True, description="日报邮件是否附带明细 Excel（周/月报不附带）")
 
     @field_validator("template_ids")
@@ -143,6 +145,8 @@ class ReportPlanUpdate(BaseModel):
     exec_lead_minutes: int | None = Field(None, ge=5, le=720)
     notify_method: str | None = None
     notify_target: str | None = Field(None, max_length=500)
+    wechat_webhook: str | None = Field(None, max_length=500)
+    dingtalk_webhook: str | None = Field(None, max_length=500)
     attach_detail_excel: bool | None = None
     enabled: bool | None = None
 

@@ -49,7 +49,8 @@ def _upload(name: str, data: bytes, content_type: str) -> UploadFile:
 
 
 def _patch_generator(monkeypatch, answer="## 判断\n\n- 倾向 **固件降频**", error=None,
-                     tool_calls=None, mcp_clients=None, captured=None):
+                     tool_calls=None, mcp_clients=None, captured=None,
+                     finish_reason="", truncated=None):
     calls = []
 
     class FakeGenerator:
@@ -61,6 +62,8 @@ def _patch_generator(monkeypatch, answer="## 判断\n\n- 倾向 **固件降频**
             calls.append(list(messages))
             if error:
                 raise RuntimeError(error)
+            self.last_finish_reason = finish_reason
+            self.last_truncated = finish_reason == "length" if truncated is None else truncated
             return answer, list(tool_calls or [])
 
         async def answer(self, messages):
@@ -193,6 +196,37 @@ def test_followup_passes_registered_mcp_clients_and_returns_tool_calls(monkeypat
     assert res["mcp_available"] is True
     assert res["tool_calls"] == records
     assert captured[0]["mcp_clients"] == [client]
+
+
+def test_followup_exposes_finish_reason_truncation(monkeypatch):
+    captured = []
+    _patch_generator(monkeypatch, answer="半截回答", finish_reason="length", captured=captured)
+    res = _call()
+    assert res["truncated"] is True
+    assert res["finish_reason"] == "length"
+    assert res["truncated_reason"] == "model_length"
+    assert res["history_truncated"] is False
+    assert captured[0]["max_tokens"] >= followup.FOLLOWUP_MIN_MAX_TOKENS
+
+
+def test_followup_marks_char_limit_truncation(monkeypatch):
+    _patch_generator(monkeypatch, answer="0123456789")
+    monkeypatch.setattr(reports_router, "MAX_ANSWER_CHARS", 5)
+    res = _call()
+    assert res["answer"] == "01234"
+    assert res["truncated"] is True
+    assert res["truncated_reason"] == "char_limit"
+    assert res["finish_reason"] == ""
+
+
+def test_followup_marks_history_truncation(monkeypatch):
+    _patch_generator(monkeypatch)
+    history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"消息 {i}"}
+        for i in range(followup.MAX_HISTORY_MESSAGES + 1)
+    ]
+    res = _call(history=json.dumps(history, ensure_ascii=False))
+    assert res["history_truncated"] is True
 
 
 def test_followup_provider_error_mentions_vision_and_tools(monkeypatch):

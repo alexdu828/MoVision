@@ -4,9 +4,19 @@
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+
+
+@dataclass
+class ChatResult:
+    """一次对话补全的统一结果，供需要判断截断的调用方使用。"""
+
+    content: str
+    finish_reason: str = ""
+    usage: dict = field(default_factory=dict)
 
 
 def message_has_output(message: dict) -> bool:
@@ -62,6 +72,7 @@ class OpenAICompatibleProvider(AIProvider):
         self.model = model
         self.timeout = timeout
         self.last_usage: dict = {}
+        self.last_finish_reason: str = ""
 
     async def chat_completion_message(self, messages: list[dict], **opts: Any) -> dict:
         """发起对话补全，返回 ``choices[0].message`` 原始字典。
@@ -100,7 +111,12 @@ class OpenAICompatibleProvider(AIProvider):
 
         usage = data.get("usage") if isinstance(data, dict) else None
         self.last_usage = usage if isinstance(usage, dict) else {}
-        return data["choices"][0]["message"]
+        choices = data.get("choices") if isinstance(data, dict) else None
+        choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        finish_reason = choice.get("finish_reason")
+        self.last_finish_reason = str(finish_reason or "")
+        message = choice.get("message")
+        return message if isinstance(message, dict) else {}
 
     async def list_models(self) -> list[str]:
         """拉取网关可用模型 id 列表（OpenAI 兼容 ``GET {base}/models``，不计费）。
@@ -138,6 +154,15 @@ class OpenAICompatibleProvider(AIProvider):
         detail = str(detail).strip()
         return f"{base}: {detail[:300]}" if detail else base
 
+    async def chat_completion_result(self, messages: list[dict], **opts: Any) -> ChatResult:
+        """返回统一结果对象（content / finish_reason / usage）。"""
+        message = await self.chat_completion_message(messages, **opts)
+        return ChatResult(
+            content=message.get("content") or "",
+            finish_reason=self.last_finish_reason,
+            usage=dict(self.last_usage or {}),
+        )
+
     async def chat_completion(self, messages: list[dict], **opts: Any) -> str:
         """发起对话补全请求，返回 ``choices[0].message.content`` 纯文本。
 
@@ -147,3 +172,19 @@ class OpenAICompatibleProvider(AIProvider):
         """
         message = await self.chat_completion_message(messages, **opts)
         return message.get("content") or ""
+
+
+async def chat_completion_with_meta(
+    provider: Any, messages: list[dict], **opts: Any,
+) -> tuple[str, str]:
+    """兼容旧 Provider 的补全辅助：返回 ``(content, finish_reason)``。
+
+    新 Provider 提供 ``chat_completion_result`` 时优先使用；测试或旧实现只实现
+    ``chat_completion`` 时退回读取其 ``last_finish_reason``，保持兼容。
+    """
+    result_method = getattr(provider, "chat_completion_result", None)
+    if callable(result_method):
+        result = await result_method(messages, **opts)
+        return (getattr(result, "content", "") or "", getattr(result, "finish_reason", "") or "")
+    text = await provider.chat_completion(messages, **opts)
+    return (text or "", getattr(provider, "last_finish_reason", "") or "")

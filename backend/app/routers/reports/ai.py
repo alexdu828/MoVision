@@ -21,6 +21,7 @@ from app.services.ai.contract import (
 )
 from app.services.ai.followup import (
     FollowUpGenerator,
+    FOLLOWUP_MIN_MAX_TOKENS,
     MAX_ANSWER_CHARS,
     MAX_FOLLOWUP_FILES,
     MAX_FOLLOWUP_IMAGES,
@@ -29,12 +30,13 @@ from app.services.ai.followup import (
     build_followup_system_prompt,
     build_followup_user_message,
     build_initial_followup_messages,
+    followup_history_truncated,
     load_followup_session,
     parse_followup_attachment,
     save_followup_session,
 )
 from app.services.ai.mcp import get_mcp_clients
-from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator
+from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator, SUMMARY_MIN_MAX_TOKENS
 from app.services.ai_analyzer import AIAnalyzer
 
 logger = logging.getLogger(__name__)
@@ -114,6 +116,8 @@ class ProblemSummaryItem(BaseModel):
 class ProblemSummaryReq(BaseModel):
     """整体分析请求：前端已按「选中优先，否则当前筛选结果」收敛问题范围。"""
     problems: list[ProblemSummaryItem] = []
+    # 截断后「继续生成」：上一次已生成的 Markdown 报告正文
+    continue_from: str = ""
 
 
 @router.post("/zabbix-problems/ai-analyze")
@@ -177,14 +181,20 @@ async def summarize_problems(
     stats = summarize_problem_stats(problems)
     generator = OverallSummaryGenerator(
         cfg["api_url"], cfg["api_key"], cfg["model"],
-        temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
+        temperature=cfg["temperature"], max_tokens=max(cfg["max_tokens"], SUMMARY_MIN_MAX_TOKENS),
+        timeout=cfg["timeout"],
     )
-    detail = await generator.generate(problems, stats)
+    continue_from = (body.continue_from or "").strip()
+    if continue_from:
+        detail = await generator.generate(problems, stats, continue_from=continue_from)
+    else:
+        detail = await generator.generate(problems, stats)
     if not detail or not (detail.get("summary") or "").strip():
         raise HTTPException(status_code=502, detail="AI 未返回有效汇总，请检查系统设置中的 AI 模型配置")
     # 统一将结构化结果归一化为标准 Markdown 故障链报告，再走现有白名单转换；
     # 前端仍会经 DOMPurify 兜底消毒后渲染。
     report_markdown = build_summary_markdown(detail)
+    detail["report_markdown"] = report_markdown
     report_html = AIAnalyzer(
         cfg["api_url"], cfg["api_key"], cfg["model"],
     )._markdown_to_html(report_markdown)
@@ -193,6 +203,9 @@ async def summarize_problems(
         "detail": detail,
         "stats": stats,
         "html": report_html,
+        "truncated": bool(detail.get("truncated")),
+        "finish_reason": detail.get("finish_reason") or "",
+        "truncated_reason": detail.get("truncated_reason") or "",
     }
 
 
@@ -262,10 +275,12 @@ async def followup_problem_summary(
     system_prompt = build_followup_system_prompt(context_obj)
     stored_cid = (conversation_id or "").strip()
     stored_messages = load_followup_session(stored_cid, owner) if stored_cid else None
+    history_truncated = False
     if stored_messages is not None:
         messages = stored_messages
         cid = stored_cid
     else:
+        history_truncated = followup_history_truncated(history_items)
         messages = build_initial_followup_messages(system_prompt, history_items)
         cid = ""
     messages.append(build_followup_user_message(q, attachments))
@@ -273,8 +288,8 @@ async def followup_problem_summary(
     mcp_clients = get_mcp_clients()
     generator = FollowUpGenerator(
         cfg["api_url"], cfg["api_key"], cfg["model"],
-        temperature=cfg["temperature"], max_tokens=cfg["max_tokens"], timeout=cfg["timeout"],
-        mcp_clients=mcp_clients,
+        temperature=cfg["temperature"], max_tokens=max(cfg["max_tokens"], FOLLOWUP_MIN_MAX_TOKENS),
+        timeout=cfg["timeout"], mcp_clients=mcp_clients,
     )
     try:
         answer, tool_calls = await generator.answer_with_tools(messages)
@@ -309,7 +324,14 @@ async def followup_problem_summary(
             )
         db.commit()
 
-    answer = answer[:MAX_ANSWER_CHARS]
+    finish_reason = str(getattr(generator, "last_finish_reason", "") or "")
+    model_truncated = bool(getattr(generator, "last_truncated", False)) or finish_reason == "length"
+    truncated = model_truncated
+    truncated_reason = "model_length" if model_truncated else ""
+    if len(answer) > MAX_ANSWER_CHARS:
+        answer = answer[:MAX_ANSWER_CHARS]
+        truncated = True
+        truncated_reason = "char_limit"
     messages.append({"role": "assistant", "content": answer})
     cid = save_followup_session(cid, owner, messages)
     answer_html = AIAnalyzer(
@@ -321,4 +343,8 @@ async def followup_problem_summary(
         "html": answer_html,
         "tool_calls": tool_calls,
         "mcp_available": bool(mcp_clients),
+        "truncated": truncated,
+        "finish_reason": finish_reason,
+        "truncated_reason": truncated_reason,
+        "history_truncated": history_truncated,
     }

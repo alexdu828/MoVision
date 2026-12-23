@@ -129,6 +129,8 @@ SUMMARY_SOURCE_LABELS = {
     "zabbix": "Zabbix 活跃告警",
 }
 MAX_SUMMARY_PROBLEMS = 200
+# 传给模型的明细上限：超过后按「问题 + 级别」归并，避免 200 条逐条展开占满上下文
+MAX_SUMMARY_INPUT_GROUPS = 60
 
 
 def _clip_text(value, limit: int) -> str:
@@ -169,8 +171,66 @@ def summarize_problem_stats(problems: list[dict]) -> dict:
     return {"total": len(problems), "by_level": by_level, "by_source": by_source}
 
 
+def aggregate_summary_problems(problems: list[dict], limit: int = MAX_SUMMARY_INPUT_GROUPS) -> list[dict]:
+    """把大量问题按「问题标题 + 级别」归并，保留主机/数值/时间摘要。
+
+    小规模输入原样返回；超过上限时每组合并为一条代表性样本，并附出现次数，
+    避免把 200 条问题逐条展开给模型。
+    """
+    if len(problems) <= limit:
+        return list(problems)
+
+    grouped: dict[tuple[str, str], dict] = {}
+    order: list[tuple[str, str]] = []
+    for p in problems:
+        key = (str(p.get("title") or ""), str(p.get("level") or "info"))
+        group = grouped.get(key)
+        if group is None:
+            group = {
+                "source": p.get("source") or "patrol",
+                "title": p.get("title") or "",
+                "level": p.get("level") or "info",
+                "level_label": p.get("level_label") or "",
+                "hosts": [],
+                "values": [],
+                "contexts": [],
+                "times": [],
+                "count": 0,
+            }
+            grouped[key] = group
+            order.append(key)
+        group["count"] += 1
+        for field, target in (
+            ("hosts", "hosts"), ("value", "values"),
+            ("context", "contexts"), ("time", "times"),
+        ):
+            value = str(p.get(field) or "").strip()
+            if value and value not in group[target]:
+                group[target].append(value)
+
+    aggregated = []
+    for key in order[:limit]:
+        group = grouped[key]
+        value_parts = [f"{group['count']} 条"]
+        if group["values"]:
+            value_parts.append("；".join(group["values"]))
+        aggregated.append({
+            "source": group["source"],
+            "title": group["title"],
+            "level": group["level"],
+            "level_label": group["level_label"],
+            "hosts": _clip_text("、".join(group["hosts"]), 140),
+            "value": _clip_text("；".join(value_parts), 100),
+            "context": _clip_text("；".join(group["contexts"]), 140),
+            "time": _clip_text(group["times"][-1] if group["times"] else "", 40),
+            "count": group["count"],
+        })
+    return aggregated
+
+
 def build_summary_messages(problems: list[dict], stats: dict):
     """构造「整体分析」prompt：要求归并共性问题，而不是逐条复述清单。"""
+    model_problems = aggregate_summary_problems(problems)
     items = [{
         "来源": SUMMARY_SOURCE_LABELS.get(p.get("source"), p.get("source", "")),
         "级别": p.get("level_label") or p.get("level", ""),
@@ -179,8 +239,15 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "数值/次数": p.get("value", ""),
         "上下文": p.get("context", ""),
         "发生时间": p.get("time", ""),
-    } for p in problems]
-    payload = json.dumps({"统计": stats, "问题": items}, ensure_ascii=False)
+    } for p in model_problems]
+    payload_obj = {"统计": stats, "问题": items}
+    if len(model_problems) < len(problems):
+        payload_obj["聚合说明"] = {
+            "原始问题数": len(problems),
+            "传入分组数": len(model_problems),
+            "已归并组数": max(0, len({(p.get("title"), p.get("level")) for p in problems}) - len(model_problems)),
+        }
+    payload = json.dumps(payload_obj, ensure_ascii=False)
     system_prompt = (
         "你是一名资深 IT 运维与 SRE 专家，负责输出专业化的故障链分析报告。"
         "用户会给你一批从故障分析问题清单中筛选出的问题（可能同时包含巡检报告问题与 Zabbix 活跃告警）。"
@@ -197,10 +264,13 @@ def build_summary_messages(problems: list[dict], stats: dict):
         "## 三、影响范围与风险\n（用无序列表列出受影响对象/业务、扩散风险及需优先确认的边界）\n"
         "## 四、处置建议\n（按 P0/P1/P2 优先级用有序列表给出 4-6 条可执行动作，每条包含动作与验证点）\n"
         "## 五、验证与复盘\n（用无序列表给出 2-3 条验证方式、监控/防复发与复盘要点）\n"
-        "要求：中文、专业、精炼，总量约 600-900 字；不要输出原始问题清单，不要输出 HTML 标签，不要输出 JSON。"
+        "要求：中文、专业、精炼，总量约 600-900 字；必须完整输出以上五个章节，不得提前结束；"
+        "主机较多时只输出数量、分组和代表性主机，不要逐台罗列；每条故障链控制在 2-3 句；"
+        "不要输出原始问题清单，不要输出 HTML 标签，不要输出 JSON。"
     )
     user_prompt = (
-        f"以下是筛选出的 {len(problems)} 条问题及其统计信息。请归并同类问题、识别共性根因、"
+        f"以下是筛选出的 {len(problems)} 条问题及其统计信息（已按问题与级别归并，"
+        f"实际传入 {len(model_problems)} 组代表性样本）。请归并同类问题、识别共性根因、"
         f"风险等级、影响面与可能的故障链，并给出整体处置优先级；不要输出问题清单。"
         f"数据：{payload}"
     )

@@ -22,7 +22,7 @@ from typing import Optional
 from app.database import SessionLocal
 from app.models.models import InspectionResult, InspectionSuggestion
 from app.services.ai.config import load_ai_config
-from app.services.ai.provider import OpenAICompatibleProvider
+from app.services.ai.provider import OpenAICompatibleProvider, chat_completion_with_meta
 from app.services.ai.contract import (
     MAX_SUGGESTION_LEN,
     build_suggestion_messages,
@@ -33,6 +33,12 @@ from app.services.ai.contract import (
 )
 
 logger = logging.getLogger(__name__)
+
+SUMMARY_MIN_MAX_TOKENS = 4000
+SUMMARY_CONTINUE_PROMPT = (
+    "请从上述报告的中断处继续输出剩余内容，不要重复已经输出的内容，也不要重复输出风险等级行；"
+    "必须补全剩余章节，保持标准 Markdown 结构，直接输出续写正文，不要输出解释文字。"
+)
 
 
 # ─── 单条告警一句话处置建议生成器 ─────────────────────────────────
@@ -95,19 +101,38 @@ class OverallSummaryGenerator:
         self.temperature = temperature
         self.max_tokens = max_tokens
 
-    async def generate(self, problems: list[dict], stats: dict) -> Optional[dict]:
+    async def generate(self, problems: list[dict], stats: dict,
+                       continue_from: str = "") -> Optional[dict]:
         system_prompt, user_prompt = build_summary_messages(problems, stats)
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
+        previous = (continue_from or "").strip()
+        if previous:
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+                {"role": "assistant", "content": previous},
+                {"role": "user", "content": SUMMARY_CONTINUE_PROMPT},
+            ]
+        else:
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
         try:
-            text = await self._provider.chat_completion(
-                messages, max_tokens=max(self.max_tokens, 1600), temperature=self.temperature,
+            text, finish_reason = await chat_completion_with_meta(
+                self._provider,
+                messages,
+                max_tokens=max(self.max_tokens, SUMMARY_MIN_MAX_TOKENS),
+                temperature=self.temperature,
             )
+            if previous:
+                text = f"{previous.rstrip()}\n\n{(text or '').lstrip()}".strip()
             if not text:
                 return None
-            return parse_summary_report(text)
+            detail = parse_summary_report(text)
+            detail["finish_reason"] = finish_reason
+            detail["truncated"] = finish_reason == "length"
+            detail["truncated_reason"] = "model_length" if finish_reason == "length" else ""
+            return detail
         except Exception as e:
             logger.warning("OverallSummaryGenerator 生成失败 count=%d: %s", len(problems), e)
             return None

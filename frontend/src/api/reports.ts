@@ -38,7 +38,7 @@ export const reportAPI = {
 
   analyzeZabbixProblem: (payload: { name: string; severity_label: string; hosts: { name: string; host?: string; hostid?: string }[]; count?: number }) =>
     http.post<unknown, ZabbixProblemAIResponse>('/reports/zabbix-problems/ai-analyze', payload),
-  summarizeProblems: (payload: { problems: ProblemSummaryItem[] }) =>
+  summarizeProblems: (payload: { problems: ProblemSummaryItem[]; continue_from?: string }) =>
     http.post<unknown, ProblemSummaryResponse>('/reports/problems/ai-summary', payload),
   followupSummary: (form: FormData) =>
     http.post<unknown, ProblemSummaryFollowupResponse>('/reports/problems/ai-summary/followup', form, {

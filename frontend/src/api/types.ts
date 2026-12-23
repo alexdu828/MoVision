@@ -573,6 +573,10 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   stats: ProblemSummaryStats
   /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
   html?: string
+  /** 模型输出达到长度上限时为 true，前端需提示并允许继续/重新生成 */
+  truncated?: boolean
+  finish_reason?: string
+  truncated_reason?: string
 }
 export interface ProblemSummaryFollowupToolCall {
   id: string
@@ -592,6 +596,12 @@ export interface ProblemSummaryFollowupResponse {
   tool_calls?: ProblemSummaryFollowupToolCall[]
   /** 是否已注册可用 MCP 客户端 */
   mcp_available?: boolean
+  /** 模型输出达到长度上限或超过字符硬上限时为 true */
+  truncated?: boolean
+  finish_reason?: string
+  truncated_reason?: string
+  /** 历史上下文按条数/字符裁剪时为 true */
+  history_truncated?: boolean
 }
 export interface PatrolIssue {
   id: number

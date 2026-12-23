@@ -52,13 +52,16 @@ class FakeProvider:
         self.responses = list(responses)
         self.message_calls = []
         self.completion_calls = []
+        self.last_finish_reason = ""
 
     async def chat_completion_message(self, messages, **opts):
         self.message_calls.append({
             "messages": [dict(m) for m in messages],
             "opts": dict(opts),
         })
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        self.last_finish_reason = str(response.get("finish_reason") or "")
+        return response
 
     async def chat_completion(self, messages, **opts):
         self.completion_calls.append((messages, opts))
@@ -244,6 +247,29 @@ def test_generator_without_mcp_keeps_single_text_completion():
     assert records == []
     assert provider.message_calls == []
     assert len(provider.completion_calls) == 1
+    assert provider.completion_calls[0][1]["max_tokens"] >= 4000
+
+
+def test_generator_exposes_mcp_final_finish_reason():
+    mcp = FakeMCP()
+    provider = FakeProvider([
+        {
+            "role": "assistant",
+            "content": "半截回答",
+            "finish_reason": "length",
+        },
+    ])
+    generator = FollowUpGenerator("http://ai.test/v1", "k", "m", mcp_clients=[mcp])
+    generator._provider = provider
+
+    text, records = asyncio.run(
+        generator.answer_with_tools([{"role": "user", "content": "hi"}])
+    )
+
+    assert text == "半截回答"
+    assert records == []
+    assert generator.last_finish_reason == "length"
+    assert generator.last_truncated is True
 
 
 def test_generator_list_tools_failure_falls_back_to_text_completion():

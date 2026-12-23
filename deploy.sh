@@ -424,6 +424,45 @@ ensure_dedicated_db() {
   echo "     ✓ 已同步 patrol-postgres 角色/库凭据"
 }
 
+# 预拉构建基础镜像（带退避重试）
+# BuildKit 解析 FROM 时会向镜像加速器请求 manifest；加速器偶发超时会让构建直接失败。
+# 先由 docker pull 带重试把基础镜像落到本地镜像库，构建阶段直接复用本地镜像。
+prepull_build_bases() {
+  local imgs img attempt ok
+  imgs=$(
+    {
+      grep -hE '^[[:space:]]*FROM[[:space:]]+' docker/backend.Dockerfile docker/frontend.Dockerfile 2>/dev/null || true
+      grep -hE '^[[:space:]]*image:[[:space:]]*[^$]' docker-compose.yml 2>/dev/null || true
+    } | awk '
+      $1 == "FROM" { print $2; next }
+      $1 == "image:" { print $2; next }
+    ' | sed -E 's/@sha256:.*$//' | grep -vE '^patrol-|^\$' | sort -u || true
+  )
+  [ -z "$imgs" ] && return 0
+  for img in $imgs; do
+    if docker image inspect "$img" >/dev/null 2>&1; then
+      echo "     基础镜像已缓存: ${img}"
+      continue
+    fi
+    ok=0
+    for attempt in 1 2 3 4; do
+      echo "     预拉基础镜像 ${img}（第 ${attempt}/4 次）..."
+      if docker pull "$img"; then
+        ok=1
+        break
+      fi
+      if [ "$attempt" -lt 4 ]; then
+        echo "     第 ${attempt} 次拉取失败，$((attempt * 5)) 秒后重试 ..." >&2
+        sleep $((attempt * 5))
+      fi
+    done
+    if [ "$ok" -ne 1 ]; then
+      echo "错误: 基础镜像 ${img} 拉取失败（已重试 4 次）。请检查 Docker 镜像加速器或网络。" >&2
+      exit 1
+    fi
+  done
+}
+
 start_services() {
   ensure_dedicated_db
   docker compose up -d
@@ -469,7 +508,10 @@ elif [ "$FINAL_MODE" = "pull" ]; then
     exit 1
   fi
 else
-  # build 模式：--no-cache 仅作用于 build（Compose v5 的 up 不支持 --no-cache）
+  # build 模式：先带重试预拉基础镜像，避免 BuildKit 解析 FROM 时被镜像加速器偶发超时打断
+  echo "     预检查并缓存构建基础镜像 ..."
+  prepull_build_bases
+  # --no-cache 仅作用于 build（Compose v5 的 up 不支持 --no-cache）
   if [ -n "$NO_CACHE" ]; then
     echo "     强制无缓存重建 (docker compose build --no-cache) ..."
     docker compose build --no-cache patrol-backend patrol-frontend

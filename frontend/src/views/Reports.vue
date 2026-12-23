@@ -21,6 +21,9 @@
             :label="p.deleted ? p.name + '（历史计划）' : p.name" />
         </el-select>
         <el-checkbox v-if="planView === 'group'" v-model="hideHistory" size="small" @change="onHideHistoryChange">隐藏历史计划</el-checkbox>
+        <el-button size="small" plain :disabled="!selectedCount" @click="exportSelected">
+          批量导出{{ selectedCount ? `（${selectedCount}）` : '' }}
+        </el-button>
         <el-button size="small" type="danger" plain :disabled="!selectedCount" @click="removeSelected">
           批量删除{{ selectedCount ? `（${selectedCount}）` : '' }}
         </el-button>
@@ -88,7 +91,8 @@
                       <template #dropdown>
                         <el-dropdown-menu>
                           <el-dropdown-item command="records">记录</el-dropdown-item>
-                          <el-dropdown-item command="export">导出</el-dropdown-item>
+                          <el-dropdown-item command="export">导出 HTML</el-dropdown-item>
+                          <el-dropdown-item command="export-json">导出 JSON</el-dropdown-item>
                           <el-dropdown-item command="remove" divided>删除报告</el-dropdown-item>
                         </el-dropdown-menu>
                       </template>
@@ -203,7 +207,8 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="records">记录</el-dropdown-item>
-                  <el-dropdown-item command="export">导出</el-dropdown-item>
+                  <el-dropdown-item command="export">导出 HTML</el-dropdown-item>
+                  <el-dropdown-item command="export-json">导出 JSON</el-dropdown-item>
                   <el-dropdown-item command="remove" divided>删除报告</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -319,7 +324,8 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="detail">详情</el-dropdown-item>
                   <el-dropdown-item command="records">记录</el-dropdown-item>
-                  <el-dropdown-item command="export">导出</el-dropdown-item>
+                  <el-dropdown-item command="export">导出 HTML</el-dropdown-item>
+                  <el-dropdown-item command="export-json">导出 JSON</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -1155,6 +1161,7 @@ function viewFullDetail(row: DigestRow) { router.push(`/reports/digest/${row.id}
 function onPlanReportMore(cmd: string, row: DigestRow) {
   if (cmd === 'records') openRecords(row, 'plan')
   else if (cmd === 'export') exportDigest(row)
+  else if (cmd === 'export-json') exportDigestJson(row)
   else if (cmd === 'remove') removeOne(row)
 }
 
@@ -1162,11 +1169,21 @@ function onGlobalReportMore(cmd: string, row: DigestRow) {
   if (cmd === 'detail') viewFullDetail(row)
   else if (cmd === 'records') openRecords(row, 'global')
   else if (cmd === 'export') exportDigest(row)
+  else if (cmd === 'export-json') exportDigestJson(row)
 }
 
 function exportDigest(row: DigestRow) {
   // 尊重后端 Content-Disposition 文件名；window.open(blob) 会丢文件名，改走 downloadWithAuth
   downloadWithAuth(`/digests/${row.id}/export`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.html`)
+}
+function exportDigestJson(row: DigestRow) {
+  downloadWithAuth(`/digests/${row.id}/export-json`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${row.id}.json`)
+}
+function exportSelected() {
+  const ids = Array.from(new Set(selectedPlanRows.value.map((r) => r.id)))
+  if (!ids.length) return
+  downloadWithAuth(`/digests/batch-export?ids=${ids.join(',')}&format=both`,
+    localStorage.getItem('patrol_token') || '', '综合巡检报告.zip')
 }
 
 onMounted(() => {

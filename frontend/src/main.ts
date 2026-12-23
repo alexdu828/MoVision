@@ -24,13 +24,16 @@ useAuthStore().restoreSession()
 // 品牌 Logo / favicon 未登录也可读取，首屏即加载
 initBranding()
 
-// A3：评分阈值由后端配置（默认 85/60），登录态下异步同步到前端着色
+// A3：评分阈值与标签由后端配置（默认 80/60），登录态下异步同步到前端着色
 if (localStorage.getItem('patrol_token')) {
   http.get('/settings/score-thresholds')
     .then((r: unknown) => {
       if (r && typeof r === 'object') {
-        const d = r as { ok?: unknown; warn?: unknown }
-        setScoreThresholds(Number(d.ok), Number(d.warn))
+        const d = r as { ok?: unknown; warn?: unknown; labels?: unknown }
+        const labels = d.labels && typeof d.labels === 'object'
+          ? d.labels as { ok?: string; warn?: string; err?: string }
+          : undefined
+        setScoreThresholds(Number(d.ok), Number(d.warn), labels)
       }
     })
     .catch(() => {})

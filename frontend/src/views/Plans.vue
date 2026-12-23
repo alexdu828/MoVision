@@ -228,6 +228,12 @@
         <el-form-item v-if="notifyChannels.includes('email')" label="收件邮箱">
           <el-input v-model="emailTargets" placeholder="逗号分隔多个，如 ops@a.com, db@a.com" />
         </el-form-item>
+        <el-form-item v-if="notifyChannels.includes('wechat')" label="企业微信 Webhook">
+          <el-input v-model="wechatWebhook" placeholder="留空使用全局配置；也可填写本任务专用群机器人地址" />
+        </el-form-item>
+        <el-form-item v-if="notifyChannels.includes('dingtalk')" label="钉钉 Webhook">
+          <el-input v-model="dingtalkWebhook" placeholder="留空使用全局配置；也可填写本任务专用群机器人地址" />
+        </el-form-item>
         <el-form-item v-if="notifyChannels.includes('email')" label="日报明细附件">
           <el-checkbox v-model="form.attach_detail_excel">日报邮件附带明细 Excel</el-checkbox>
           <div class="tip" style="margin-left:0;margin-top:4px">仅每日周期生效，周报/月报始终只发汇总正文；附件含摘要、设备×指标明细（业务链按评分/非评分分表）、异常明细、覆盖与未知。</div>
@@ -371,6 +377,8 @@ const plans = ref<ReportPlan[]>([])
 const templates = ref<InspectionTemplate[]>([])
 const groups = ref<PlanGroup[]>([])
 const drawer = ref(false)
+const wechatWebhook = ref('')
+const dingtalkWebhook = ref('')
 
 const emptyForm = () => ({
   id: 0, name: '', description: '', template_ids: [] as number[],
@@ -596,6 +604,8 @@ function openCreate() {
   periodCfg.value = defaultCfg()
   notifyChannels.value = ['email']
   emailTargets.value = ''
+  wechatWebhook.value = ''
+  dingtalkWebhook.value = ''
   drawer.value = true
 }
 
@@ -619,6 +629,8 @@ function openEdit(row: ReportPlan) {
   periodCfg.value = { daily: pick('daily', []), weekly: pick('weekly', [0]), monthly: pick('monthly', [1]) }
   notifyChannels.value = (row.notify_method || '').split(',').filter(Boolean)
   emailTargets.value = notifyChannels.value.includes('email') ? row.notify_target : ''
+  wechatWebhook.value = row.wechat_webhook || ''
+  dingtalkWebhook.value = row.dingtalk_webhook || ''
   drawer.value = true
 }
 
@@ -648,6 +660,8 @@ async function save() {
     group_id: f.group_id ?? null, periods,
     exec_lead_minutes: f.exec_lead_minutes ?? 60,
     notify_method: method, notify_target: target,
+    wechat_webhook: notifyChannels.value.includes('wechat') ? wechatWebhook.value.trim() : '',
+    dingtalk_webhook: notifyChannels.value.includes('dingtalk') ? dingtalkWebhook.value.trim() : '',
     attach_detail_excel: f.attach_detail_excel !== false, enabled: f.enabled,
   }
   saving.value = true

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 class HealthScoreSummary(BaseModel):
     """健康度评分概览"""
     overall_score: float
-    level: str  # 健康/亚健康/告警/严重
+    level: str  # 正常/告警/严重
     dimension_scores: dict = {}
     host_scores: list[dict] = []
     trend: list[dict] = []  # 历史评分趋势

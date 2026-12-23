@@ -160,10 +160,22 @@
         <el-form label-width="140px" style="max-width: 600px">
           <h3 class="section-title settings-h3">消息推送</h3>
           <el-form-item label="企业微信 Webhook">
-            <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
+            <div style="display:flex;gap:8px;width:100%">
+              <el-input v-model="notify.wechat" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
+              <el-button size="small" :loading="testingWechat" @click="testWebhook('wechat')">测试</el-button>
+            </div>
+            <div v-if="wechatTestResult" :style="{ marginTop: '4px', fontSize: '12px', color: wechatTestResult === 'ok' ? 'var(--el-color-success)' : 'var(--el-color-danger)' }">
+              {{ wechatTestResult === 'ok' ? '✓ ' : '✗ ' }}{{ wechatTestMsg }}
+            </div>
           </el-form-item>
           <el-form-item label="钉钉 Webhook">
-            <el-input v-model="notify.dingtalk" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
+            <div style="display:flex;gap:8px;width:100%">
+              <el-input v-model="notify.dingtalk" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
+              <el-button size="small" :loading="testingDingtalk" @click="testWebhook('dingtalk')">测试</el-button>
+            </div>
+            <div v-if="dingtalkTestResult" :style="{ marginTop: '4px', fontSize: '12px', color: dingtalkTestResult === 'ok' ? 'var(--el-color-success)' : 'var(--el-color-danger)' }">
+              {{ dingtalkTestResult === 'ok' ? '✓ ' : '✗ ' }}{{ dingtalkTestMsg }}
+            </div>
           </el-form-item>
 
           <el-divider />
@@ -288,9 +300,19 @@
           <el-form-item label="总览提示词">
             <el-input v-model="ai.ai_prompt_overview" type="textarea" :rows="4" />
             <div style="margin-top: 4px">
-              <el-button size="small" link type="primary" @click="ai.ai_prompt_overview = DEFAULT_PROMPT_OVERVIEW">恢复默认</el-button>
+              <el-button size="small" link type="primary" @click="resetPrompt('ai_prompt_overview')">恢复默认</el-button>
             </div>
           </el-form-item>
+          <el-collapse style="margin-bottom: 18px">
+            <el-collapse-item title="报告分析提示词（计划日报 / 周报 / 月报 / 全局周月报）" name="report-prompts">
+              <el-form-item v-for="f in REPORT_PROMPT_FIELDS" :key="f.key" :label="f.label">
+                <el-input v-model="ai[f.key]" type="textarea" :rows="7" />
+                <div style="margin-top: 4px">
+                  <el-button size="small" link type="primary" @click="resetPrompt(f.key)">恢复默认</el-button>
+                </div>
+              </el-form-item>
+            </el-collapse-item>
+          </el-collapse>
           <el-form-item label="生成总览分析">
             <el-switch v-model="ai.ai_use_overview" active-value="true" inactive-value="false" />
             <div style="color: var(--c-text-muted); font-size: 12px; margin-top: 4px">开启后巡检报告生成 Markdown 总览分析</div>
@@ -360,6 +382,11 @@ interface SettingsPayload {
   ai_max_tokens?: number | string
   ai_timeout?: number | string
   ai_prompt_overview?: string
+  ai_prompt_digest_daily?: string
+  ai_prompt_digest_plan_weekly?: string
+  ai_prompt_digest_plan_monthly?: string
+  ai_prompt_digest_global_weekly?: string
+  ai_prompt_digest_global_monthly?: string
   ai_use_overview?: string
   ai_use_suggestions?: string
   wechat_webhook?: string
@@ -384,8 +411,18 @@ function errorText(e: unknown): string {
   return err?.response?.data?.detail || err?.message || ''
 }
 
-// 提示词默认值，与后端 DEFAULT_SETTINGS 保持一致（用于「恢复默认」）
-const DEFAULT_PROMPT_OVERVIEW = '你是一名资深的IT运维专家。根据巡检数据生成简洁、准确的分析报告和可操作的优化建议。使用中文回复，语言精炼，不用客套话。返回 Markdown 格式。'
+// 提示词默认值由后端 /settings/prompt-defaults 下发，避免前端重复维护长提示词
+const REPORT_PROMPT_FIELDS = [
+  { key: 'ai_prompt_digest_daily', label: '计划日报提示词' },
+  { key: 'ai_prompt_digest_plan_weekly', label: '计划周报提示词' },
+  { key: 'ai_prompt_digest_plan_monthly', label: '计划月报提示词' },
+  { key: 'ai_prompt_digest_global_weekly', label: '全局周报提示词' },
+  { key: 'ai_prompt_digest_global_monthly', label: '全局月报提示词' },
+] as const
+const promptDefaults = ref<Record<string, string>>({})
+function resetPrompt(key: 'ai_prompt_overview' | typeof REPORT_PROMPT_FIELDS[number]['key']) {
+  ai[key] = promptDefaults.value[key] || ''
+}
 
 const activeTab = ref('config')
 const testing = ref(false)
@@ -397,6 +434,12 @@ const aiTestMsg = ref<string | undefined>('')
 const testingSMTP = ref(false)
 const smtpResult = ref('')
 const smtpInfo = ref('')
+const testingWechat = ref(false)
+const wechatTestResult = ref<'' | 'ok' | 'fail'>('')
+const wechatTestMsg = ref('')
+const testingDingtalk = ref(false)
+const dingtalkTestResult = ref<'' | 'ok' | 'fail'>('')
+const dingtalkTestMsg = ref('')
 const editingPass = ref(false)
 const editingToken = ref(false)
 const editingAIKey = ref(false)
@@ -506,7 +549,12 @@ const ai = reactive({
   ai_temperature: 0.3,
   ai_max_tokens: 1500,
   ai_timeout: 60,
-  ai_prompt_overview: DEFAULT_PROMPT_OVERVIEW,
+  ai_prompt_overview: '',
+  ai_prompt_digest_daily: '',
+  ai_prompt_digest_plan_weekly: '',
+  ai_prompt_digest_plan_monthly: '',
+  ai_prompt_digest_global_weekly: '',
+  ai_prompt_digest_global_monthly: '',
   ai_use_overview: 'true',
   ai_use_suggestions: 'false',
 })
@@ -582,6 +630,9 @@ async function loadAllSettings() {
   if (res.ai_max_tokens) ai.ai_max_tokens = Number(res.ai_max_tokens)
   if (res.ai_timeout) ai.ai_timeout = Number(res.ai_timeout)
   if (res.ai_prompt_overview) ai.ai_prompt_overview = res.ai_prompt_overview
+  for (const f of REPORT_PROMPT_FIELDS) {
+    if (res[f.key]) ai[f.key] = String(res[f.key])
+  }
   if (res.ai_use_overview) ai.ai_use_overview = res.ai_use_overview
   if (res.ai_use_suggestions) ai.ai_use_suggestions = res.ai_use_suggestions
   notify.wechat = res.wechat_webhook || ''
@@ -595,6 +646,9 @@ async function loadAllSettings() {
   notify.global_recipients = res.global_digest_recipients || ''
   notify.smtp_tls_mode = res.smtp_tls_mode === 'off' ? 'off' : 'required'
   refreshRecipientPreview()
+  http.get('/settings/prompt-defaults')
+    .then((r: unknown) => { promptDefaults.value = (r || {}) as Record<string, string> })
+    .catch(() => {})
   http.get('/settings/ai-usage')
     .then((r: unknown) => { aiUsage.value = r as AiUsageData })
     .catch(() => {})
@@ -747,6 +801,7 @@ async function saveAI() {
       ai_max_tokens: String(ai.ai_max_tokens),
       ai_timeout: String(ai.ai_timeout),
       ai_prompt_overview: ai.ai_prompt_overview,
+      ...Object.fromEntries(REPORT_PROMPT_FIELDS.map((f) => [f.key, ai[f.key]])),
       ai_use_overview: ai.ai_use_overview,
       ai_use_suggestions: ai.ai_use_suggestions,
     })
@@ -754,6 +809,22 @@ async function saveAI() {
     ElMessage.success('AI 设置已保存')
   } catch { /* 拦截器已统一提示 */ }
   finally { savingAI.value = false }
+}
+
+async function testWebhook(channel: 'wechat' | 'dingtalk') {
+  const testing = channel === 'wechat' ? testingWechat : testingDingtalk
+  const result = channel === 'wechat' ? wechatTestResult : dingtalkTestResult
+  const msg = channel === 'wechat' ? wechatTestMsg : dingtalkTestMsg
+  const webhook = channel === 'wechat' ? notify.wechat : notify.dingtalk
+  testing.value = true; result.value = ''; msg.value = ''
+  try {
+    const res = await http.post<unknown, TestResult>('/settings/test-notify', { channel, webhook })
+    result.value = res.success ? 'ok' : 'fail'
+    msg.value = res.message || (res.success ? '发送成功' : '发送失败')
+  } catch (e: unknown) {
+    result.value = 'fail'
+    msg.value = errorText(e) || '请求异常'
+  } finally { testing.value = false }
 }
 
 async function testSMTP() {

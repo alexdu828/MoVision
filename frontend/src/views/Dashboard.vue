@@ -46,15 +46,15 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">健康度趋势</div>
-              <div class="panel-sub">近 7 日综合评分 · 参考线：健康 ≥{{ scoreThresholds.ok }} / 关注 ≥{{ scoreThresholds.warn }}</div>
+              <div class="panel-sub">近 7 日综合评分 · 参考线：{{ scoreThresholds.labels.ok }} ≥{{ scoreThresholds.ok }} / {{ scoreThresholds.labels.warn }} ≥{{ scoreThresholds.warn }}</div>
             </div>
           </div>
           <div class="panel-body">
             <div v-loading="loading" ref="trendChartRef" style="width:100%;height:260px"></div>
             <div class="trend-legend" v-if="scoreData.trend?.length">
               <span class="lg"><i class="lg-line lg-actual" />实际评分</span>
-              <span class="lg"><i class="lg-line lg-ok" />健康线 ≥{{ scoreThresholds.ok }}</span>
-              <span class="lg"><i class="lg-line lg-warn" />关注线 ≥{{ scoreThresholds.warn }}</span>
+              <span class="lg"><i class="lg-line lg-ok" />{{ scoreThresholds.labels.ok }}线 ≥{{ scoreThresholds.ok }}</span>
+              <span class="lg"><i class="lg-line lg-warn" />{{ scoreThresholds.labels.warn }}线 ≥{{ scoreThresholds.warn }}</span>
             </div>
           </div>
         </div>
@@ -252,8 +252,8 @@ const { isDark } = useTheme()
 const { scoreHex, scoreColor, scoreLevel, scoreCls, scoreBand } = useScoreColor()
 const scoreThresholds = computed(() => getScoreThresholds())
 const { formatDate } = useTimeFormat()
-// Dashboard KPI 徽章文案（正常/暂无），分级口径与 composable 一致
-const KPI_LABELS = { ok: '健康', warn: '关注', err: '异常', none: '暂无' } as const
+// Dashboard KPI 徽章文案（暂无），分级口径与 composable 一致
+const KPI_LABELS = { none: '暂无' } as const
 const loading = ref(false)
 const trendChartRef = ref<HTMLElement>()
 const issueChartRef = ref<HTMLElement>()
@@ -430,8 +430,8 @@ function initTrendChart() {
         symbol: 'none',
         lineStyle: { type: 'dashed', width: 1 },
         data: [
-          { yAxis: okThreshold, label: { formatter: `健康 ≥${okThreshold}`, position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
-          { yAxis: warnThreshold, label: { formatter: `关注 ≥${warnThreshold}`, position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
+          { yAxis: okThreshold, label: { formatter: `${scoreThresholds.value.labels.ok} ≥${okThreshold}`, position: 'insideEndTop', color: dark ? '#42BE65' : '#24A148', fontSize: 12 }, lineStyle: { color: dark ? '#42BE65' : '#24A148', opacity: 0.65 } },
+          { yAxis: warnThreshold, label: { formatter: `${scoreThresholds.value.labels.warn} ≥${warnThreshold}`, position: 'insideEndTop', color: dark ? '#F1C21B' : '#8E6A00', fontSize: 12 }, lineStyle: { color: '#F1C21B', opacity: dark ? 0.6 : 0.9 } },
         ],
       },
     }],

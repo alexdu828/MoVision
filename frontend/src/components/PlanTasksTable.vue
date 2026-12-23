@@ -62,6 +62,9 @@ const { formatShort: fmtShort } = useTimeFormat()
 
 // cron → 人话（与 Plans 抽屉旧实现一致）
 function cronText(row: ScheduleJob) {
+  if (row.schedule_type === 'once') {
+    return row.run_at ? `单次 ${fmtShort(row.run_at)}` : '单次未设置时间'
+  }
   const c = row.cron_expression || ''
   const m = c.match(/^(\d+)\s+(\d+)\s+(\S+)\s+\*\s+(\S+)$/)
   if (m && row.schedule_type === 'cron') {

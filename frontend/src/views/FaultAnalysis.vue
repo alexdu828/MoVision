@@ -118,6 +118,10 @@
               <div class="settings-hint">自动分析会处理加载到的 Zabbix 真实告警并跳过噪音；缓存结果在有效期内复用。</div>
             </div>
           </el-popover>
+          <span class="ai-count-hint"
+            :title="`当前筛选结果中非噪音 Zabbix 告警：已分析 ${aiAnalyzedCount} 组，未分析 ${aiUnanalyzedCount} 组`">
+            已分析 {{ aiAnalyzedCount }} · 未分析 {{ aiUnanalyzedCount }}
+          </span>
           <el-button size="small" type="primary" plain :loading="aiAllLoading"
             :disabled="aiAllLoading || !aiAllTargets.length"
             :title="`仅分析当前筛选结果中未被识别为噪音的 ${aiAllTargets.length} 组 Zabbix 告警`"
@@ -406,6 +410,7 @@
         <div class="summary-head">
           <span class="summary-title">深度根因分析</span>
           <span class="summary-sub">{{ summaryScopeText }}</span>
+          <span class="summary-sub ai-count-hint">Zabbix AI 已分析 {{ aiAnalyzedCount }} · 未分析 {{ aiUnanalyzedCount }}</span>
         </div>
       </template>
       <div v-if="summaryLoading" class="summary-state" v-loading="true">正在对当前范围生成深度根因分析…</div>
@@ -885,6 +890,19 @@ const aiAllTargets = computed<ZabbixGroup[]>(() => {
     .map((r) => r.title))
   return nonNoiseGroups.value.filter((g) => visibleNames.has(g.name))
 })
+// 已分析/未分析数量与批量分析目标一致：仅统计当前筛选的非噪音 Zabbix 告警，
+// 缓存缺失、失败或超过 TTL 均视为未分析。定时刷新 now 以让过期状态自动更新。
+const aiCacheNow = ref(Date.now())
+let aiCacheTimer: ReturnType<typeof setInterval> | undefined
+const aiAnalyzedCount = computed(() => {
+  const ttlMs = Math.max(1, aiCacheConfig.ttlMinutes || 10) * 60_000
+  const now = aiCacheNow.value
+  return aiAllTargets.value.filter((g) => {
+    const e = zabbixAiCache[g.name]
+    return !!e && !e.error && typeof e.ts === 'number' && now - e.ts <= ttlMs
+  }).length
+})
+const aiUnanalyzedCount = computed(() => aiAllTargets.value.length - aiAnalyzedCount.value)
 function resetActiveFilters() {
   keyword.value = ''
   levelFilter.value = 'all'
@@ -1229,6 +1247,7 @@ function refreshSummary() {
 }
 
 onBeforeUnmount(() => {
+  if (aiCacheTimer) clearInterval(aiCacheTimer)
   followupSeq += 1
   for (const url of followupPreviewUrls) URL.revokeObjectURL(url)
   followupPreviewUrls.clear()
@@ -1413,7 +1432,10 @@ async function httpGetRecentIssues() {
   return http.get<unknown, PatrolIssue[]>('/reports/recent-issues', { params: { limit: 100 } })
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  void loadAll()
+  aiCacheTimer = setInterval(() => { aiCacheNow.value = Date.now() }, 30_000)
+})
 </script>
 
 <style scoped>
@@ -1663,4 +1685,5 @@ onMounted(loadAll)
 .zbx-noise-fold:hover { background: var(--c-hover-bg); }
 .zbx-noise-ico { font-size: 14px; color: var(--c-warning-text); }
 .zbx-noise-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--c-blue-deep); font-weight: 400; }
+.ai-count-hint { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; }
 </style>

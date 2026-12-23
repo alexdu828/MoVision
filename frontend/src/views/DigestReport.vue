@@ -7,6 +7,7 @@
           <el-button size="small" @click="$router.push('/reports')"><el-icon><ArrowLeft /></el-icon>返回列表</el-button>
           <el-button v-if="canExportDetail" size="small" @click="exportDetailExcel">导出明细 Excel</el-button>
           <el-button v-if="digest.report_html" size="small" @click="exportPDF">导出 PDF</el-button>
+          <el-button size="small" @click="exportJSON">导出 JSON</el-button>
           <el-button size="small" type="primary" @click="exportHTML">导出 HTML</el-button>
         </template>
       </PageHeader>
@@ -301,6 +302,9 @@ function exportPDF() {
 }
 function exportDetailExcel() {
   downloadWithAuth(`/digests/${digestId}/export-detail`, localStorage.getItem('patrol_token') || '', `任务报告明细_${digestId}.xlsx`)
+}
+function exportJSON() {
+  downloadWithAuth(`/digests/${digestId}/export-json`, localStorage.getItem('patrol_token') || '', `综合巡检报告_${digestId}.json`)
 }
 function openSubReport(row: DigestChild) {
   previewWithAuth(`/digests/${digestId}/attachment/${row.id}?inline=1`, localStorage.getItem('patrol_token') || '')

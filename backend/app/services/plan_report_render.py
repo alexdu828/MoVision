@@ -327,8 +327,7 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
         ("缺失模板", str(len(snap["missing"])),
          rst.DANGER if snap["missing"] else rst.OK),
     ]
-    if period in ("weekly", "monthly"):
-        kpis.insert(1, ("执行次数", str(snap.get("run_count", t.get("run_count", 0))), rst.INK))
+    kpis.insert(1, ("执行次数", str(snap.get("run_count", t.get("run_count", 0))), rst.INK))
 
     trend_sec = ""
     empty_trend_html = (
@@ -586,6 +585,13 @@ def _render_plan_html(plan: ReportPlan, digest: DigestReport, snap: dict,
     anomaly_body = _anomaly_body(anomaly_summary or {})
     if anomaly_body:
         pieces += rst.section("六类异常与 Top N", anomaly_body)
+    from app.services.host_resource_top import render_host_resource_top_html
+    resource_top = snap.get("host_resource_top") or []
+    pieces += rst.section(
+        "主机资源使用率 Top 5",
+        render_host_resource_top_html(resource_top),
+        note="按资源类型分别取主机峰值（可用内存取最低值）排序；多模板/多实例同主机合并统计",
+    )
     trend_body = _trend_risk_body(trend_risks or [])
     if trend_body:
         pieces += rst.section("七类趋势风险与预测", trend_body)

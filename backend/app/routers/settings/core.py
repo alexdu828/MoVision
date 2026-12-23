@@ -206,6 +206,20 @@ async def get_settings(
     return result
 
 
+@router.get("/prompt-defaults")
+async def get_prompt_defaults(_user=Depends(get_current_user)):
+    """返回报告分析提示词的出厂默认值，供前端逐项恢复默认（不读库内覆盖值）。"""
+    keys = [
+        "ai_prompt_overview",
+        "ai_prompt_digest_daily",
+        "ai_prompt_digest_plan_weekly",
+        "ai_prompt_digest_plan_monthly",
+        "ai_prompt_digest_global_weekly",
+        "ai_prompt_digest_global_monthly",
+    ]
+    return {k: DEFAULT_SETTINGS.get(k, "") for k in keys}
+
+
 @router.get("/branding")
 async def get_branding(db: Session = Depends(get_db)):
     """公开品牌信息（登录页/ favicon 未登录时也需要读取 Logo）。"""
@@ -347,8 +361,14 @@ async def setup_complete(
 async def get_score_thresholds(
     _user: TokenPayload = Depends(get_current_user),
 ):
-    """A3：评分阈值（正常下限/告警下限），前端评分着色统一读取。"""
-    return {"ok": settings.SCORE_OK_THRESHOLD, "warn": settings.SCORE_WARN_THRESHOLD}
+    """A3：评分阈值（正常下限/告警下限）与级别标签，前端评分着色统一读取。"""
+    from app.services.thresholds import score_level_labels
+    labels = score_level_labels()
+    return {
+        "ok": settings.SCORE_OK_THRESHOLD,
+        "warn": settings.SCORE_WARN_THRESHOLD,
+        "labels": {"ok": labels[0], "warn": labels[1], "err": labels[2]},
+    }
 
 
 @router.get("/ai-usage")

@@ -259,6 +259,63 @@ def digests_overview(
     }
 
 
+@router.get("/batch-export")
+def batch_export_digests(
+    ids: str = Query(..., description="逗号分隔的报告 ID"),
+    format: str = Query("both", description="json / html / both"),
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """批量导出报告 zip：每个报告包含 JSON 快照与 HTML（按 format 选择）。"""
+    import io
+    import zipfile
+    from datetime import datetime
+    from app.services.report_export_service import (
+        dump_json, report_export_basename, report_json_for,
+    )
+
+    if format not in ("json", "html", "both"):
+        raise HTTPException(status_code=400, detail="format 仅支持 json/html/both")
+    try:
+        id_list = [int(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="报告 ID 格式无效")
+    id_list = list(dict.fromkeys(id_list))
+    if not id_list:
+        raise HTTPException(status_code=400, detail="请选择要导出的报告")
+    if len(id_list) > 200:
+        raise HTTPException(status_code=400, detail="单次最多导出 200 份报告")
+    rows = db.query(DigestReport).filter(DigestReport.id.in_(id_list)).all()
+    by_id = {d.id: d for d in rows}
+    missing = [i for i in id_list if i not in by_id]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"报告不存在: {missing}")
+    plans = {
+        p.id: p for p in db.query(ReportPlan).filter(
+            ReportPlan.id.in_({d.plan_id for d in rows if d.plan_id})).all()
+    } if any(d.plan_id for d in rows) else {}
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for did in id_list:
+            d = by_id[did]
+            plan = plans.get(d.plan_id)
+            base = report_export_basename(d, plan)
+            if format in ("json", "both"):
+                zf.writestr(f"{base}.json", dump_json(report_json_for(d, plan)))
+            if format in ("html", "both") and d.report_html:
+                zf.writestr(f"{base}.html", d.report_html)
+    from app.services.audit_service import audit
+    audit(db, "digest_export_zip", _user.sub, ",".join(map(str, id_list)),
+          f"count={len(id_list)} format={format}", commit=True)
+    filename = f"综合巡检报告_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
+    )
+
+
 @router.get("/{digest_id}")
 def get_digest(
     digest_id: int,
@@ -302,6 +359,32 @@ def export_digest(
     return Response(
         content=d.report_html,
         media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
+    )
+
+
+@router.get("/{digest_id}/export-json")
+def export_digest_json(
+    digest_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """导出报告 JSON（优先读取生成时快照，历史报告兼容已落库字段）。"""
+    from app.services.report_export_service import (
+        dump_json, report_export_basename, report_json_for,
+    )
+    d = db.query(DigestReport).filter(DigestReport.id == digest_id).first()
+    if not d:
+        raise HTTPException(status_code=404, detail="综合报告不存在")
+    plan = db.query(ReportPlan).filter(ReportPlan.id == d.plan_id).first() if d.plan_id else None
+    content = dump_json(report_json_for(d, plan))
+    from app.services.audit_service import audit
+    audit(db, "digest_export_json", _user.sub, str(digest_id),
+          f"plan_id={d.plan_id}", commit=True)
+    filename = f"{report_export_basename(d, plan)}.json"
+    return Response(
+        content=content,
+        media_type="application/json; charset=utf-8",
         headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"},
     )
 

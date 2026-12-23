@@ -248,7 +248,7 @@
         <el-alert title="评分口径" type="info" :closable="false" show-icon style="margin-bottom: 16px">
           <template #default>
             <p style="margin: 4px 0; line-height: 1.6">综合健康度 = &Sigma;(维度得分 &times; 维度权重) &divide; 100；维度得分 = max(0, 100 - &Sigma;扣分)。各维度权重总和必须为 100%。</p>
-            <p style="margin: 4px 0; color: var(--c-text-sub); font-size: 13px">等级：健康 ≥85 / 关注 60–84 / 异常 &lt;60。命中一级告警未恢复、硬件异常、数据冗余丧失、对象不可达任一项时强制降级为异常（封顶 59 分）。</p>
+            <p style="margin: 4px 0; color: var(--c-text-sub); font-size: 13px">等级：正常 ≥80 / 告警 60–79 / 严重 &lt;60。命中一级告警未恢复、硬件异常、数据冗余丧失、对象不可达任一项时强制降级为严重（封顶 59 分）。</p>
           </template>
         </el-alert>
         <el-row :gutter="16">

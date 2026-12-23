@@ -137,6 +137,7 @@ class ScheduleJob(Base):
     schedule_type = Column(SAEnum(ScheduleType, native_enum=False), default=ScheduleType.CRON, comment="调度类型")
     cron_expression = Column(String(100), default="0 8 * * *", comment="cron 表达式（默认每天早上8点）")
     interval_seconds = Column(Integer, default=3600, comment="间隔秒数（interval 类型时使用）")
+    run_at = Column(DateTime, nullable=True, comment="单次执行时间（once 类型时使用）")
     enabled = Column(Boolean, default=True, comment="是否启用")
     retire_pending = Column(Boolean, nullable=False, default=False, server_default="false",
                              comment="旧执行任务：再运行一个周期后自动停用")
@@ -187,6 +188,7 @@ class InspectionTask(Base):
     error_count = Column(Integer, default=0, comment="错误项数")
     critical_count = Column(Integer, default=0, comment="严重项数")
     overall_score = Column(Float, nullable=True, comment="综合健康度评分(0-100)")
+    ai_overview = Column(Text, nullable=True, comment="单次巡检 AI 概览（HTML片段；失败时静态汇总）")
 
 
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
@@ -372,6 +374,10 @@ class ReportPlan(Base):
     exec_lead_minutes = Column(Integer, default=60, comment="执行提前量（分钟）：自动排巡检 = 发送时刻 - N 分钟，多模板逐 +2min 错峰")
     notify_method = Column(String(60), default="", comment="通知渠道，逗号分隔 email/wechat/dingtalk")
     notify_target = Column(String(500), default="", comment="收件人（邮箱/群机器人目标）")
+    wechat_webhook = Column(String(500), nullable=False, default="", server_default="",
+                            comment="计划级企业微信 Webhook；空=回退全局配置")
+    dingtalk_webhook = Column(String(500), nullable=False, default="", server_default="",
+                              comment="计划级钉钉 Webhook；空=回退全局配置")
     attach_detail_excel = Column(Boolean, nullable=False, default=True, server_default="true",
                                  comment="日报邮件是否附带明细 Excel（周/月报不附带）")
     created_at = Column(DateTime, default=datetime.now)
@@ -422,6 +428,7 @@ class DigestReport(Base):
                             comment="业务链计划报告对应的业务巡检任务ID（明细导出/附件复用）")
     # Phase 2：分类聚合数据（按 infra/service/capacity 维度，跨计划汇总）
     category_json = Column(JSON, nullable=True, comment="分类分析数据 {infra:{score,host_stats,...}, service:{...}, capacity:{...}}")
+    report_json = Column(JSON, nullable=True, comment="周期/计划报告 JSON 导出快照（生成时固化）")
     created_at = Column(DateTime, default=datetime.now)
 
 

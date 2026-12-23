@@ -14,6 +14,76 @@ from app.routers.settings.core import DEFAULT_SETTINGS
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+_WEBHOOK_TEST_HOSTS = {
+    "wechat": "qyapi.weixin.qq.com",
+    "dingtalk": "oapi.dingtalk.com",
+}
+
+
+def _masked_secret(value: str) -> bool:
+    return bool(value) and len(value) >= 3 and set(value) <= set("*•")
+
+
+@router.post("/test-notify")
+async def test_notify_webhook(
+    body: dict,
+    db: Session = Depends(get_db),
+    _r: TokenPayload = Depends(require_role("admin")),
+):
+    """测试企业微信/钉钉 Webhook（仅 admin；不写发送记录、不改配置）。
+
+    支持传入未保存的 Webhook；空值或脱敏占位符回查已存全局配置。
+    """
+    import httpx
+    from urllib.parse import urlparse
+
+    channel = str(body.get("channel") or "").strip().lower()
+    if channel not in _WEBHOOK_TEST_HOSTS:
+        return {"success": False, "message": "不支持的推送渠道"}
+    webhook = str(body.get("webhook") or "").strip()
+    if not webhook or _masked_secret(webhook):
+        key = "wechat_webhook" if channel == "wechat" else "dingtalk_webhook"
+        row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+        from app.services.secret_box import decrypt_setting
+        webhook = decrypt_setting(key, row.value).strip() if row and row.value else ""
+    if not webhook:
+        return {"success": False, "message": "Webhook 未配置"}
+
+    parsed = urlparse(webhook)
+    expected_host = _WEBHOOK_TEST_HOSTS[channel]
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != expected_host:
+        return {"success": False, "message": f"Webhook 地址无效：需为 https://{expected_host}/... 开头"}
+
+    title = "巡检平台 Webhook 测试"
+    content = "这是一条测试消息，用于验证企业微信/钉钉机器人配置是否可用。"
+    if channel == "wechat":
+        payload = {"msgtype": "markdown", "markdown": {"content": f"## {title}\n{content}"}}
+    else:
+        payload = {"msgtype": "markdown", "markdown": {"title": title, "text": f"# {title}\n\n{content}"}}
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(webhook, json=payload)
+        if resp.status_code < 200 or resp.status_code >= 300:
+            return {"success": False, "message": f"HTTP {resp.status_code}"}
+        try:
+            result = resp.json()
+        except Exception:
+            return {"success": False, "message": "响应不是有效 JSON"}
+        errcode = result.get("errcode")
+        success = result.get("success")
+        if (errcode is not None and errcode != 0) or (success is not None and success is False):
+            detail = result.get("errmsg") or result.get("message") or ""
+            return {"success": False, "message": f"机器人返回失败{('：' + str(detail)) if detail else ''}"}
+        return {"success": True, "message": "测试消息发送成功"}
+    except httpx.TimeoutException:
+        return {"success": False, "message": "请求超时（10s）"}
+    except httpx.HTTPError as e:
+        return {"success": False, "message": f"网络错误：{type(e).__name__}"}
+    except Exception as e:
+        logger.error("test webhook err: %s: %s", type(e).__name__, e)
+        return {"success": False, "message": f"测试失败：{type(e).__name__}"}
+
 
 @router.get("/zabbix-info")
 async def get_zabbix_info(

@@ -63,6 +63,8 @@ def _plan_out(db: Session, plan: ReportPlan) -> dict:
         "exec_lead_minutes": plan.exec_lead_minutes if plan.exec_lead_minutes is not None else 60,
         "notify_method": plan.notify_method or "",
         "notify_target": plan.notify_target or "",
+        "wechat_webhook": "******" if plan.wechat_webhook else "",
+        "dingtalk_webhook": "******" if plan.dingtalk_webhook else "",
         "attach_detail_excel": bool(
             True if plan.attach_detail_excel is None else plan.attach_detail_excel),
         "enabled": bool(plan.enabled),
@@ -173,6 +175,8 @@ async def create_plan(
         periods=[p.model_dump() for p in data.periods],
         exec_lead_minutes=data.exec_lead_minutes,
         notify_method=data.notify_method, notify_target=data.notify_target,
+        wechat_webhook=data.wechat_webhook,
+        dingtalk_webhook=data.dingtalk_webhook,
         attach_detail_excel=data.attach_detail_excel,
     )
     db.add(plan)
@@ -225,6 +229,9 @@ async def update_plan(
     merged_method = patch.get("notify_method", plan.notify_method) or ""
     merged_target_notify = patch.get("notify_target", plan.notify_target) or ""
     _validate_notify(db, merged_method, merged_target_notify)
+    for wk in ("wechat_webhook", "dingtalk_webhook"):
+        if patch.get(wk) == "******":
+            patch.pop(wk)
     # v1.11.0 周期整体替换：入参强校验（至少 1 个/类型去重/weekly、monthly 发送日）
     if "periods" in patch:
         try:

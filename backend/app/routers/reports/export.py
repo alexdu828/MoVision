@@ -182,7 +182,7 @@ async def get_health_score(
     ]
     overall_score = round(sum(scores) / len(scores), 1) if scores else None
     # 级别统一由 thresholds.get_health_score_level 计算，禁止再硬编码 90/70/60
-    level = "健康" if overall_score is None else get_health_score_level(overall_score)
+    level = "暂无数据" if overall_score is None else get_health_score_level(overall_score)
 
     def _sum(field: str) -> int:
         return sum(int(getattr(t, field) or 0) for t in latest_tasks)

@@ -84,6 +84,7 @@ export interface ScheduleJob {
   schedule_type: string
   cron_expression?: string
   interval_seconds?: number
+  run_at?: string | null
   enabled: boolean
   kind?: string
   plan_id?: number | null
@@ -113,6 +114,7 @@ export interface InspectionTask {
   critical_count: number
   overall_score?: number
   score_detail?: ScoreDetail | null
+  ai_overview?: string | null
   error_message?: string
   created_at: string
 }
@@ -631,6 +633,8 @@ export interface ReportPlan {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  wechat_webhook?: string
+  dingtalk_webhook?: string
   attach_detail_excel: boolean
   enabled: boolean
   created_at?: string | null
@@ -699,6 +703,8 @@ export interface ReportPlanForm {
   exec_lead_minutes: number
   notify_method: string
   notify_target: string
+  wechat_webhook?: string
+  dingtalk_webhook?: string
   attach_detail_excel?: boolean
   enabled?: boolean
 }

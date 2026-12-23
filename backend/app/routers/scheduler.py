@@ -64,7 +64,7 @@ async def create_schedule(
         raise HTTPException(status_code=400, detail="所选巡检模板已禁用，请先启用模板或更换其他模板")
 
     # 评审 M5：预校验调度参数（与注册路径同一解析器），非法直接 400，不留僵尸 DB 行
-    err = validate_schedule_input(data.schedule_type, data.cron_expression, data.interval_seconds)
+    err = validate_schedule_input(data.schedule_type, data.cron_expression, data.interval_seconds, data.run_at)
     if err:
         raise HTTPException(status_code=400, detail=err)
 
@@ -75,6 +75,7 @@ async def create_schedule(
         schedule_type=data.schedule_type,
         cron_expression=data.cron_expression,
         interval_seconds=data.interval_seconds,
+        run_at=data.run_at if data.schedule_type == "once" else None,
         enabled=data.enabled,
     )
     db.add(job)
@@ -126,12 +127,20 @@ async def update_schedule(
     # 评审 M5：更新后的调度配置预校验（与注册路径同一解析器），非法 400。
     # 校验合并后的生效配置：遗留坏行在任何编辑时都会被要求修正，僵尸任务无法续命
     err = validate_schedule_input(
-        job.schedule_type,
+        update_data.get("schedule_type", job.schedule_type),
         update_data.get("cron_expression", job.cron_expression),
         update_data.get("interval_seconds", job.interval_seconds),
+        update_data.get("run_at", job.run_at),
+        require_future=("run_at" in update_data or "schedule_type" in update_data),
     )
     if err:
         raise HTTPException(status_code=400, detail=err)
+
+    # 切换到非单次类型时清空 run_at，避免遗留字段干扰展示/重排
+    effective_type = update_data.get("schedule_type", job.schedule_type)
+    effective_type = getattr(effective_type, "value", effective_type)
+    if effective_type != "once":
+        update_data["run_at"] = None
 
     for key, value in update_data.items():
         setattr(job, key, value)

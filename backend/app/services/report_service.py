@@ -456,7 +456,18 @@ class ReportService:
         else:
             alert_html = '<div class="no-alert"><div class="no-alert-icon">\u2014</div><p>本次巡检未发现任何告警</p></div>'
 
-
+        # 单次巡检 AI 概览：新任务已由巡检链路同步写入；历史报告无概览时展示静态汇总。
+        from app.services.ai.overview import build_static_overview_html
+        _stored_ai = getattr(task, "ai_overview", None)
+        _ai_html = _stored_ai or build_static_overview_html(task, results)
+        _ai_badge = (
+            '<span class="ai-badge">分析摘要</span>' if _stored_ai
+            else '<span class="ai-badge ai-badge-static">静态概览</span>'
+        )
+        ai_section = (
+            f'<div class="section"><h2>AI 智能分析 {_ai_badge}</h2>'
+            f'<div class="ai-content">{_ai_html}</div></div>'
+        )
 
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -753,6 +764,31 @@ body {{
 }}
 .no-alert-icon {{ font-size: 30px; margin-bottom: 6px; opacity: 0.7; }}
 
+/* ─── AI 分析 ────────────────────────────────────────── */
+.ai-badge {{
+  display: inline-block; padding: 1px 8px; border-radius: 0;
+  font-size: 10px; font-weight: 600; color: var(--blue-deep);
+  background: #edf5ff; border: 1px solid #a6c8ff;
+}}
+.ai-badge-static {{ color: var(--muted); background: var(--soft); border-color: var(--line); }}
+.ai-content {{
+  background: #f8fbff; border: 1px solid #d0e2ff; border-left: 4px solid var(--blue);
+  padding: 14px 18px; font-size: 12px; line-height: 1.75; color: var(--text);
+}}
+.ai-content h3 {{
+  color: var(--blue-deep); font-size: 12.5px; font-weight: 600;
+  margin: 12px 0 5px; padding-bottom: 4px; border-bottom: 1px solid #d0e2ff;
+}}
+.ai-content h3:first-child {{ margin-top: 0; }}
+.ai-content p {{ margin: 4px 0; }}
+.ai-content ul {{ margin: 4px 0; padding-left: 18px; }}
+.ai-content li {{ margin: 2px 0; }}
+.ai-content strong {{ font-weight: 600; }}
+.ai-content code {{
+  font-family: 'IBM Plex Mono', Menlo, Consolas, monospace;
+  background: var(--soft); padding: 1px 4px; font-size: 11px;
+}}
+
 /* ─── 页脚 ───────────────────────────────────────────── */
 .footer {{
   background: var(--soft); color: var(--muted); padding: 14px 36px;
@@ -924,6 +960,7 @@ body {{
     <!-- Capacity Forecast -->
     {capacity_html}
 
+    {ai_section}
 
     <!-- Footer -->
     <div class="footer">
@@ -989,6 +1026,7 @@ function downloadReport(fmt) {{
             "executed_at": task.started_at.isoformat() if task.started_at else None,
             "duration_seconds": task.duration_seconds,
             "trigger_type": task.trigger_type, "overall_score": task.overall_score,
+            "ai_overview": getattr(task, "ai_overview", None) or "",
             "summary": {
                 "total_hosts": task.total_hosts, "total_checks": task.total_checks,
                 "healthy": task.healthy_count, "warning": task.warning_count,

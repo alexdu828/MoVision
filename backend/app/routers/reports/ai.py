@@ -41,6 +41,7 @@ from app.services.ai.artifact_renderer import (
     analysis_result_from_context,
     build_analysis_result,
     detect_artifact_request,
+    normalize_format,
     wants_last_answer,
 )
 from app.services.ai.artifact_types import (
@@ -104,6 +105,21 @@ def _artifact_warning(exc: Exception) -> str:
     return "文件生成失败，请稍后重试"
 
 
+def _parse_artifact_formats(raw_formats: list[str] | None) -> list[str]:
+    """规范化初始分析请求的格式列表；默认保持阶段三的 md+html。"""
+    formats: list[str] = []
+    for raw in raw_formats or []:
+        try:
+            fmt = normalize_format(str(raw))
+        except ArtifactLimitError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if fmt not in formats:
+            formats.append(fmt)
+    if not formats:
+        return ["md", "html"]
+    return formats[: max(1, int(settings.ARTIFACT_MAX_PER_TURN))]
+
+
 def _load_ai_config_for_scene(db: Session, scene: str = ""):
     """场景化 AI 配置：followup 受独立开关 ai_followup_enabled 控制。"""
     cfg = _load_ai_config(db)
@@ -145,6 +161,8 @@ class ProblemSummaryReq(BaseModel):
     continue_from: str = ""
     # 本次分析范围（用于文件元数据与追问上下文）
     scope: str = ""
+    # 初步分析确定性生成的文件格式；留空保持 md+html
+    formats: list[str] = []
 
 
 @router.post("/zabbix-problems/ai-analyze")
@@ -206,6 +224,7 @@ async def summarize_problems(
                             detail=f"一次整体分析最多支持 {MAX_SUMMARY_PROBLEMS} 条问题，请缩小筛选范围或减少勾选")
     problems = [normalize_summary_problem(x) for x in raw_items]
     stats = summarize_problem_stats(problems)
+    requested_formats = _parse_artifact_formats(body.formats)
     generator = OverallSummaryGenerator(
         cfg["api_url"], cfg["api_key"], cfg["model"],
         temperature=cfg["temperature"], max_tokens=max(cfg["max_tokens"], SUMMARY_MIN_MAX_TOKENS),
@@ -244,8 +263,14 @@ async def summarize_problems(
                 warnings=[],
             )
             specs = [
-                ArtifactSpec(format="md", title="深度根因分析报告", source_ref="summary_report"),
-                ArtifactSpec(format="html", title="深度根因分析报告", source_ref="summary_report"),
+                ArtifactSpec(
+                    kind="spreadsheet" if fmt == "xlsx" else "document",
+                    format=fmt,
+                    title="深度根因分析问题清单" if fmt == "xlsx" else "深度根因分析报告",
+                    source_ref="selected_problems" if fmt == "xlsx" else "summary_report",
+                    dataset_ref="selected_problems" if fmt == "xlsx" else "",
+                )
+                for fmt in requested_formats
             ]
             refs = create_artifacts_for_analysis(
                 db,
@@ -374,10 +399,12 @@ async def followup_problem_summary(
             title = "追问回答" if source_ref == "last_answer" else "深度根因分析报告"
             specs = [
                 ArtifactSpec(
+                    kind="spreadsheet" if fmt == "xlsx" else "document",
                     format=fmt,
-                    title=title,
+                    title="深度根因分析问题清单" if fmt == "xlsx" else title,
                     source_ref=source_ref,
                     filename="",
+                    dataset_ref="selected_problems" if fmt == "xlsx" else "",
                 )
                 for fmt in formats[: max(1, int(settings.ARTIFACT_MAX_PER_TURN))]
             ]
@@ -406,7 +433,7 @@ async def followup_problem_summary(
             for warning in ref.warnings:
                 if warning not in warnings:
                     warnings.append(warning)
-        answer = f"已根据当前分析结果生成 {len(refs)} 个文件：{names}。可在下方文件卡片中预览或下载。"
+        answer = f"已根据当前分析结果生成 {len(refs)} 个文件：{names}。可在下方文件卡片中查看或下载。"
         if warnings:
             answer += "\n\n> 注意：" + "；".join(warnings)
         messages.append({"role": "assistant", "content": answer})
@@ -424,6 +451,7 @@ async def followup_problem_summary(
             "history_truncated": history_truncated,
             "analysis_id": result.analysis_id,
             "artifacts": [ref.to_dict() for ref in refs],
+            "artifact_warnings": warnings,
         }
 
     cfg = _load_ai_config_for_scene(db, "followup")

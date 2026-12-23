@@ -11,4 +11,5 @@ apscheduler==3.10.4
 pyjwt==2.9.0
 weasyprint==66.0
 openpyxl==3.1.5
+python-docx==1.1.2
 premailer==3.10.0

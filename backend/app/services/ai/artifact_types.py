@@ -55,8 +55,9 @@ class AnalysisResult:
 class ArtifactSpec:
     """渲染一个 Artifact 的规格。
 
-    阶段三只支持 ``kind='document'`` 与 ``format in {'md', 'html'}``；
-    ``source_ref`` 预留给后续阶段复用已有内容（summary_report/last_answer/...）。
+    阶段四支持 ``document``（md/html/pdf/docx）与 ``spreadsheet``（xlsx）；
+    ``source_ref`` 指定内容来源，``dataset_ref`` 指定结构化数据来源
+    （如 ``selected_problems``）。
     """
 
     kind: str = "document"
@@ -65,6 +66,7 @@ class ArtifactSpec:
     source_ref: str = "summary_report"
     filename: str = ""
     warnings: tuple[str, ...] = ()
+    dataset_ref: str = ""
 
 
 @dataclass

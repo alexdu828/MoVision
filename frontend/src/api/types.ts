@@ -571,14 +571,14 @@ export interface ProblemSummaryStats {
 }
 export interface ArtifactRef {
   id: string
-  kind: 'document' | string
-  format: 'md' | 'html' | string
+  kind: 'document' | 'spreadsheet' | string
+  format: 'md' | 'html' | 'pdf' | 'docx' | 'xlsx' | string
   filename: string
   mime: string
   size_bytes: number
   status: 'ready' | 'expired' | 'failed' | string
   preview?: {
-    type?: string
+    type?: 'html' | 'table' | 'download_only' | string
     url?: string
   }
   download_url: string
@@ -599,7 +599,7 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   truncated_reason?: string
   /** 本次分析的关联 ID，用于 Artifact 持久化与追问上下文 */
   analysis_id?: string
-  /** 初步分析确定性生成的 Markdown/HTML 文件 */
+  /** 初步分析确定性生成的 Markdown/HTML/PDF/Word/Excel 文件 */
   artifacts?: ArtifactRef[]
   /** Artifact 生成失败时的提示（不影响分析正文） */
   artifact_warnings?: string[]
@@ -630,8 +630,10 @@ export interface ProblemSummaryFollowupResponse {
   history_truncated?: boolean
   /** 本轮追问关联的分析 ID */
   analysis_id?: string
-  /** 本轮追问确定性生成的文件（如“生成 Markdown 文件”） */
+  /** 本轮追问确定性生成的文件（如“生成 PDF/Word/Excel 文件”） */
   artifacts?: ArtifactRef[]
+  /** 文件生成警告（如源报告截断） */
+  artifact_warnings?: string[]
 }
 export interface PatrolIssue {
   id: number

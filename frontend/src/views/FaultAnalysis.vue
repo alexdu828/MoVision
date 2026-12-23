@@ -128,6 +128,14 @@
             @click="runAiAll()">
             <el-icon><MagicStick /></el-icon> 批量分析 Zabbix
           </el-button>
+          <el-select v-model="summaryFormats" size="small" multiple collapse-tags collapse-tags-tooltip
+            :multiple-limit="4" style="width:150px" placeholder="输出格式">
+            <el-option label="Markdown" value="md" />
+            <el-option label="HTML" value="html" />
+            <el-option label="PDF" value="pdf" />
+            <el-option label="Word" value="docx" />
+            <el-option label="Excel" value="xlsx" />
+          </el-select>
           <el-button size="small" plain type="primary" :disabled="!summaryTargetRows.length"
             :title="selectedRows.length ? `对已选的 ${selectedRows.length} 条问题进行整体分析` : `对当前筛选的 ${filteredRows.length} 条问题进行整体分析`"
             @click="openSummary">
@@ -602,6 +610,7 @@
       v-model:visible="previewVisible"
       :artifact="previewArtifact"
       :html="previewHtml"
+      :preview-type="previewType"
       :loading="previewLoading"
       :error="previewError"
       @download="downloadArtifact"
@@ -996,9 +1005,14 @@ const summaryContinuing = ref(false)
 const summaryError = ref('')
 const summaryScopeText = ref('')
 const summaryResult = ref<ProblemSummaryResponse | null>(null)
+const summaryFormats = ref<string[]>(['md', 'html'])
 const summaryCache = new Map<string, { result: ProblemSummaryResponse; ts: number }>()
 let summaryRows: UnifiedRow[] = []
 let summarySeq = 0
+
+function summaryCacheKey(items: ProblemSummaryItem[]) {
+  return JSON.stringify({ items, formats: summaryFormats.value })
+}
 
 // ─── AI Artifact：文件卡片、跨会话历史、安全预览 ───
 const historyArtifacts = ref<ArtifactRef[]>([])
@@ -1006,6 +1020,7 @@ const historyArtifactsLoading = ref(false)
 const previewVisible = ref(false)
 const previewArtifact = ref<ArtifactRef | null>(null)
 const previewHtml = ref('')
+const previewType = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 let previewSeq = 0
@@ -1032,6 +1047,7 @@ async function openArtifactPreview(artifact: ArtifactRef) {
   const seq = ++previewSeq
   previewArtifact.value = artifact
   previewHtml.value = ''
+  previewType.value = ''
   previewError.value = ''
   previewLoading.value = true
   previewVisible.value = true
@@ -1039,6 +1055,7 @@ async function openArtifactPreview(artifact: ArtifactRef) {
     const res = await reportAPI.previewArtifact(artifact.id)
     if (seq !== previewSeq) return
     previewHtml.value = res.html || ''
+    previewType.value = res.preview_type || artifact.preview?.type || ''
     if (!previewHtml.value) previewError.value = '文件预览内容为空'
   } catch (e: unknown) {
     if (seq !== previewSeq) return
@@ -1336,6 +1353,7 @@ async function sendFollowup() {
     risk_level: result.detail?.risk_level || '',
     report_markdown: result.detail?.report_markdown || result.suggestion || '',
     stats: result.stats || null,
+    problems: summaryRows.map(toSummaryItem),
     truncated: !!result.truncated,
     finish_reason: result.finish_reason || '',
   }
@@ -1439,7 +1457,7 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
   const seq = ++summarySeq
   summaryContinuing.value = false
   const items = rows.map(toSummaryItem)
-  const sig = JSON.stringify(items)
+  const sig = summaryCacheKey(items)
   const cached = summaryCache.get(sig)
   const ttlMs = Math.max(1, aiCacheConfig.ttlMinutes || 10) * 60_000
   if (!force && cached && Date.now() - cached.ts <= ttlMs) {
@@ -1457,7 +1475,11 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
   summaryError.value = ''
   summaryResult.value = null
   try {
-    const res = await reportAPI.summarizeProblems({ problems: items, scope })
+    const res = await reportAPI.summarizeProblems({
+      problems: items,
+      scope,
+      formats: summaryFormats.value,
+    })
     if (seq !== summarySeq) return
     const result: ProblemSummaryResponse = {
       ...res,
@@ -1496,6 +1518,7 @@ async function continueSummary() {
       problems: items,
       continue_from: previous,
       scope: summaryScopeText.value,
+      formats: summaryFormats.value,
     })
     if (seq !== summarySeq) return
     const result: ProblemSummaryResponse = {
@@ -1505,7 +1528,7 @@ async function continueSummary() {
       stats: res.stats,
     }
     summaryResult.value = result
-    summaryCache.set(JSON.stringify(items), { result, ts: Date.now() })
+    summaryCache.set(summaryCacheKey(items), { result, ts: Date.now() })
     void loadArtifactHistory()
   } catch (e: unknown) {
     if (seq !== summarySeq) return

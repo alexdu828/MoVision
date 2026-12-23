@@ -36,6 +36,9 @@ const formatLabel = computed(() => {
   const fmt = (props.artifact.format || '').toLowerCase()
   if (fmt === 'md' || fmt === 'markdown') return 'MD'
   if (fmt === 'html' || fmt === 'htm') return 'HTML'
+  if (fmt === 'pdf') return 'PDF'
+  if (fmt === 'docx' || fmt === 'word') return 'DOCX'
+  if (fmt === 'xlsx' || fmt === 'excel') return 'XLSX'
   return fmt.toUpperCase() || 'FILE'
 })
 const isReady = computed(() => (props.artifact.status || 'ready') === 'ready')
@@ -90,6 +93,9 @@ const expiresText = computed(() => formatDate(props.artifact.expires_at))
 }
 .artifact-icon.fmt-md { background: #3b82f6; }
 .artifact-icon.fmt-html { background: #f97316; }
+.artifact-icon.fmt-pdf { background: #dc2626; }
+.artifact-icon.fmt-docx { background: #2563eb; }
+.artifact-icon.fmt-xlsx { background: #16a34a; }
 .artifact-main { min-width: 0; flex: 1; }
 .artifact-name {
   font-size: 13px;

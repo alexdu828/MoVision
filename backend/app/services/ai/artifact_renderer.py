@@ -1,27 +1,36 @@
-"""Artifact 确定性渲染器（阶段三：Markdown / HTML）。
+"""Artifact 确定性渲染器（阶段三/四：文档与结构化表格）。
 
 模型只提供 Markdown 正文；这里负责：
 - 从 ``AnalysisResult`` 生成统一的 Markdown 文档（含元数据与截断警告）；
 - Markdown → HTML 后经过严格白名单消毒，绝不直接信任模型 HTML；
-- 生成固定模板的独立 HTML 文档（无脚本、无外部资源）；
+- 生成固定模板的独立 HTML/PDF/DOCX 文档（无脚本、无外部资源）；
+- 基于后端结构化问题数据生成多 Sheet XLSX（公式注入防护、行数限制）；
 - 识别追问中的简单文件生成请求，供路由走确定性生成路径。
+
+PDF 渲染器通过 ``_render_pdf_bytes`` 隔离，当前实现为 WeasyPrint：
+生产镜像已安装 Pango/Cairo 与 WenQuanYi Zen Hei 中文字体，且无 Chromium；
+后续替换渲染器只需改这一处，业务层不依赖具体库。
 """
 
 from __future__ import annotations
 
 import html
+import io
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
-from typing import Iterable
+from typing import Any, Iterable
 
+from app.config import settings
 from app.services.ai_analyzer import AIAnalyzer
 from app.services.ai.artifact_types import AnalysisResult, ArtifactSpec, ArtifactLimitError
 
 TRUNCATED_WARNING = "源报告因模型输出上限被截断，文件内容可能不完整"
-ALLOWED_FORMATS = ("md", "html")
+ALLOWED_FORMATS = ("md", "html", "pdf", "docx", "xlsx")
 DEFAULT_TITLE = "深度根因分析报告"
+XLSX_PREVIEW_ROWS = 20
+XLSX_PREVIEW_COLS = 12
 
 _ALLOWED_TAGS = {
     "p", "br", "strong", "em", "b", "i", "code", "pre", "del",
@@ -180,9 +189,10 @@ def build_html_document(title: str, body_html: str) -> str:
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"  <title>{safe_title}</title>\n"
         "  <style>\n"
+        "    @page{size:A4;margin:18mm 16mm;}\n"
         "    body{margin:0;padding:28px;background:#f6f7f9;color:#1f2933;"
         "font:14px/1.75 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',"
-        "'Microsoft YaHei',sans-serif;}\n"
+        "'Microsoft YaHei','WenQuanYi Zen Hei',sans-serif;}\n"
         "    main.doc{max-width:960px;margin:0 auto;padding:28px 32px;background:#fff;"
         "border:1px solid #e4e7ec;box-shadow:0 1px 3px rgba(16,24,40,.06);}\n"
         "    h1{font-size:22px;line-height:1.4;margin:0 0 14px;}\n"
@@ -210,6 +220,8 @@ def build_html_document(title: str, body_html: str) -> str:
         "    .ai-table tr:last-child td{border-bottom:0;}\n"
         "    .ai-table th:last-child,.ai-table td:last-child{border-right:0;}\n"
         "    .md-align-center{text-align:center;} .md-align-right{text-align:right;}\n"
+        "    @media print{body{padding:0;background:#fff;}main.doc{max-width:none;border:0;"
+        "box-shadow:none;padding:0;}tr{page-break-inside:avoid;}thead{display:table-header-group;}}\n"
         "    @media(max-width:640px){body{padding:0;}main.doc{padding:18px 16px;border:0;}}\n"
         "  </style>\n"
         "</head>\n"
@@ -303,11 +315,28 @@ def build_markdown_document(result: AnalysisResult, spec: ArtifactSpec | None = 
 
 def normalize_format(fmt: str) -> str:
     value = (fmt or "").strip().lower()
-    if value in ("md", "markdown"):
-        return "md"
-    if value in ("html", "htm"):
-        return "html"
-    raise ArtifactLimitError(f"阶段三暂不支持文件格式：{fmt}")
+    value = {
+        "markdown": "md",
+        "htm": "html",
+        "word": "docx",
+        "excel": "xlsx",
+    }.get(value, value)
+    if value in ALLOWED_FORMATS:
+        return value
+    raise ArtifactLimitError(f"暂不支持文件格式：{fmt}")
+
+
+def kind_for_format(fmt: str) -> str:
+    return "spreadsheet" if normalize_format(fmt) == "xlsx" else "document"
+
+
+def normalize_kind(kind: str, fmt: str) -> str:
+    """按格式确定 Artifact kind；允许 xlsx 调用方沿用默认 document。"""
+    expected = kind_for_format(fmt)
+    value = (kind or "").strip().lower()
+    if value in ("", expected) or (value == "document" and expected == "spreadsheet"):
+        return expected
+    raise ArtifactLimitError(f"文件类型与格式不匹配：{kind}/{fmt}")
 
 
 def default_extension(fmt: str) -> str:
@@ -318,13 +347,16 @@ def mime_for_format(fmt: str) -> str:
     return {
         "md": "text/markdown; charset=utf-8",
         "html": "text/html; charset=utf-8",
+        "pdf": "application/pdf",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }[normalize_format(fmt)]
 
 
 def default_filename(title: str, fmt: str, created_at) -> str:
     base = (title or DEFAULT_TITLE).strip()
     # 去掉标题里已有的扩展名，避免生成 xxx.md_2026...md
-    for ext in (".md", ".markdown", ".html", ".htm"):
+    for ext in (".md", ".markdown", ".html", ".htm", ".pdf", ".docx", ".xlsx"):
         if base.lower().endswith(ext):
             base = base[: -len(ext)].rstrip()
     stamp = created_at.strftime("%Y%m%d_%H%M%S")
@@ -340,31 +372,507 @@ class RenderedArtifact:
     extension: str
     filename: str
     warnings: list[str]
+    kind: str = "document"
+    preview_json: dict[str, Any] | None = None
+
+
+def _render_pdf_bytes(html_document: str) -> bytes:
+    """WeasyPrint PDF 渲染入口；替换渲染器只需替换本函数实现。"""
+    try:
+        from weasyprint import HTML
+    except Exception as exc:
+        raise ArtifactLimitError("PDF 渲染器不可用，请检查 WeasyPrint 依赖与系统字体") from exc
+    try:
+        return HTML(string=html_document).write_pdf()
+    except Exception as exc:
+        raise ArtifactLimitError(f"PDF 渲染失败：{exc}") from exc
+
+
+class _DocxHTMLParser(HTMLParser):
+    """把白名单 HTML 片段转换为 DOCX 段落、列表与表格。"""
+
+    def __init__(self, document) -> None:
+        super().__init__(convert_charrefs=True)
+        self.doc = document
+        self._para = None
+        self._bold = 0
+        self._italic = 0
+        self._code = 0
+        self._pre = 0
+        self._quote = 0
+        self._list_stack: list[str] = []
+        self._in_table = False
+        self._table_rows: list[list[tuple[list[tuple[str, bool, bool, bool]], bool]]] = []
+        self._row = None
+        self._cell_runs = None
+        self._cell_header = False
+
+    def _new_paragraph(self, style: str | None = None):
+        if style:
+            try:
+                return self.doc.add_paragraph(style=style)
+            except KeyError:
+                pass
+        return self.doc.add_paragraph()
+
+    def _ensure_para(self):
+        if self._para is None:
+            style = "Quote" if self._quote else None
+            self._para = self._new_paragraph(style)
+        return self._para
+
+    def _append_text(self, text: str, *, bold: bool, italic: bool, code: bool) -> None:
+        if self._cell_runs is not None:
+            self._cell_runs.append((text, bold, italic, code))
+            return
+        para = self._ensure_para()
+        run = para.add_run(text)
+        run.bold = bool(bold)
+        run.italic = bool(italic)
+        if code:
+            run.font.name = "Consolas"
+
+    def _flush_table(self) -> None:
+        rows = [row for row in self._table_rows if row]
+        if not rows:
+            return
+        cols = max(len(row) for row in rows)
+        table = self.doc.add_table(rows=len(rows), cols=cols)
+        table.style = "Table Grid"
+        for r_idx, row in enumerate(rows):
+            for c_idx, (runs, is_header) in enumerate(row):
+                para = table.cell(r_idx, c_idx).paragraphs[0]
+                for text, bold, italic, code in runs:
+                    run = para.add_run(text)
+                    run.bold = bool(bold or is_header)
+                    run.italic = bool(italic)
+                    if code:
+                        run.font.name = "Consolas"
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        name = tag.lower()
+        if name in ("h1", "h2", "h3", "h4"):
+            self._para = self._new_paragraph(f"Heading {name[1]}")
+            return
+        if name == "p":
+            self._para = None if self._cell_runs is not None else self._new_paragraph(
+                "Quote" if self._quote else None
+            )
+            return
+        if name in ("ul", "ol"):
+            self._list_stack.append("bullet" if name == "ul" else "number")
+            return
+        if name == "li":
+            depth = min(len(self._list_stack), 3)
+            kind = self._list_stack[-1] if self._list_stack else "bullet"
+            base = "List Bullet" if kind == "bullet" else "List Number"
+            self._para = self._new_paragraph(base if depth <= 1 else f"{base} {depth}")
+            return
+        if name in ("strong", "b"):
+            self._bold += 1
+            return
+        if name in ("em", "i"):
+            self._italic += 1
+            return
+        if name == "code":
+            self._code += 1
+            return
+        if name == "pre":
+            self._pre += 1
+            self._para = self.doc.add_paragraph()
+            return
+        if name == "blockquote":
+            self._quote += 1
+            return
+        if name == "br":
+            if self._cell_runs is not None:
+                self._cell_runs.append(("\n", False, False, False))
+            else:
+                self._ensure_para().add_run().add_break()
+            return
+        if name == "hr":
+            self._para = self._new_paragraph()
+            self._para.add_run("—" * 20)
+            return
+        if name == "table":
+            self._in_table = True
+            self._table_rows = []
+            self._row = None
+            self._cell_runs = None
+            return
+        if name == "tr":
+            if self._in_table:
+                self._row = []
+            return
+        if name in ("th", "td"):
+            if self._in_table:
+                self._cell_runs = []
+                self._cell_header = name == "th"
+            return
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name in ("h1", "h2", "h3", "h4", "p", "li"):
+            self._para = None
+            return
+        if name in ("ul", "ol"):
+            if self._list_stack:
+                self._list_stack.pop()
+            return
+        if name in ("strong", "b"):
+            self._bold = max(0, self._bold - 1)
+            return
+        if name in ("em", "i"):
+            self._italic = max(0, self._italic - 1)
+            return
+        if name == "code":
+            self._code = max(0, self._code - 1)
+            return
+        if name == "pre":
+            self._pre = max(0, self._pre - 1)
+            self._para = None
+            return
+        if name == "blockquote":
+            self._quote = max(0, self._quote - 1)
+            return
+        if name in ("th", "td"):
+            if self._in_table and self._row is not None and self._cell_runs is not None:
+                self._row.append((self._cell_runs, self._cell_header))
+            self._cell_runs = None
+            return
+        if name == "tr":
+            if self._in_table and self._row is not None:
+                self._table_rows.append(self._row)
+            self._row = None
+            return
+        if name == "table":
+            if self._in_table:
+                self._flush_table()
+            self._in_table = False
+            self._table_rows = []
+            self._para = None
+            return
+
+    def handle_startendtag(self, tag: str, attrs) -> None:
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_data(self, data: str) -> None:
+        if self._cell_runs is not None:
+            text = data if self._pre else re.sub(r"\s+", " ", data)
+            if text.strip():
+                self._append_text(
+                    text,
+                    bold=self._bold > 0,
+                    italic=self._italic > 0,
+                    code=self._code > 0 or self._pre > 0,
+                )
+            return
+        if self._pre:
+            para = self._ensure_para()
+            for idx, line in enumerate(data.split("\n")):
+                if idx:
+                    para.add_run().add_break()
+                if line:
+                    self._append_text(
+                        line, bold=self._bold > 0, italic=self._italic > 0, code=True
+                    )
+            return
+        text = re.sub(r"\s+", " ", data)
+        if not text.strip():
+            return
+        self._append_text(
+            text,
+            bold=self._bold > 0,
+            italic=self._italic > 0,
+            code=self._code > 0,
+        )
+
+
+def _render_docx_bytes(title: str, body_html: str) -> bytes:
+    try:
+        from docx import Document
+        from docx.oxml.ns import qn
+        from docx.shared import Pt
+    except Exception as exc:
+        raise ArtifactLimitError("DOCX 渲染器不可用，请检查 python-docx 依赖") from exc
+    doc = Document()
+    doc.core_properties.title = title or DEFAULT_TITLE
+    normal = doc.styles["Normal"]
+    normal.font.name = "Microsoft YaHei"
+    normal.font.size = Pt(10.5)
+    try:
+        normal._element.rPr.rFonts.set(qn("w:eastAsia"), "Microsoft YaHei")
+    except Exception:
+        pass
+    for level in range(1, 5):
+        try:
+            style = doc.styles[f"Heading {level}"]
+            style.font.name = "Microsoft YaHei"
+            style._element.rPr.rFonts.set(qn("w:eastAsia"), "Microsoft YaHei")
+        except Exception:
+            pass
+    parser = _DocxHTMLParser(doc)
+    parser.feed(body_html or "")
+    parser.close()
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _safe_excel_value(value: Any) -> Any:
+    """防止 Excel 公式注入：危险前缀一律转为文本，并额外加单引号。"""
+    if value is None:
+        return ""
+    if isinstance(value, (int, float, bool)):
+        return value
+    text = str(value)
+    if text and text.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _set_excel_cell(ws, row: int, col: int, value: Any):
+    cell = ws.cell(row=row, column=col)
+    safe = _safe_excel_value(value)
+    cell.value = safe
+    if isinstance(safe, str):
+        cell.data_type = "s"
+    return cell
+
+
+def _sheet_preview(ws) -> dict[str, Any]:
+    rows: list[list[str]] = []
+    max_row = min(int(ws.max_row or 1), XLSX_PREVIEW_ROWS + 1)
+    max_col = min(int(ws.max_column or 1), XLSX_PREVIEW_COLS)
+    for row in ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col, values_only=True):
+        rows.append(["" if value is None else str(value) for value in row])
+    return {
+        "name": ws.title,
+        "rows": rows,
+        "total_rows": int(ws.max_row or 0),
+        "total_cols": int(ws.max_column or 0),
+    }
+
+
+def _render_xlsx(
+    result: AnalysisResult,
+    spec: ArtifactSpec,
+    title: str,
+    base_warnings: list[str],
+) -> tuple[bytes, dict[str, Any], list[str]]:
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+    except Exception as exc:
+        raise ArtifactLimitError("XLSX 渲染器不可用，请检查 openpyxl 依赖") from exc
+
+    structured = result.structured_data if isinstance(result.structured_data, dict) else {}
+    dataset = (spec.dataset_ref or "selected_problems").strip()
+    if dataset not in ("selected_problems", "conversation"):
+        raise ArtifactLimitError(f"未知的结构化数据来源：{dataset}")
+    problems = structured.get("problems")
+    if not isinstance(problems, list) or not problems:
+        raise ArtifactLimitError("当前分析结果缺少结构化问题清单，无法生成 Excel")
+    max_rows = max(1, int(settings.ARTIFACT_MAX_XLSX_ROWS))
+    extra_warnings: list[str] = []
+    if len(problems) > max_rows:
+        problems = problems[:max_rows]
+        extra_warnings.append(f"问题清单超过 {max_rows} 行，仅导出前 {max_rows} 行")
+    warnings = _dedupe([*base_warnings, *extra_warnings])
+
+    wb = Workbook()
+    wb.properties.title = title or DEFAULT_TITLE
+    stats = structured.get("stats") if isinstance(structured.get("stats"), dict) else {}
+    risk = str(structured.get("risk_level") or "")
+    by_level = stats.get("by_level") if isinstance(stats.get("by_level"), dict) else {}
+    by_source = stats.get("by_source") if isinstance(stats.get("by_source"), dict) else {}
+
+    ws_stats = wb.active
+    ws_stats.title = "统计概览"
+    stats_rows = [
+        ["项目", "值"],
+        ["分析 ID", result.analysis_id or ""],
+        ["分析范围", result.scope or ""],
+        ["风险等级", _risk_label(risk)],
+        ["问题总数", stats.get("total", len(problems))],
+        ["严重/高风险", int(by_level.get("crit", 0) or 0) + int(by_level.get("high", 0) or 0)],
+        ["警告", int(by_level.get("warn", 0) or 0)],
+        ["信息", int(by_level.get("info", 0) or 0)],
+        ["巡检报告", int(by_source.get("patrol", 0) or 0)],
+        ["Zabbix", int(by_source.get("zabbix", 0) or 0)],
+        ["生成时间", result.created_at.strftime("%Y-%m-%d %H:%M:%S")],
+        ["注意", "；".join(warnings)],
+    ]
+    for r_idx, row in enumerate(stats_rows, start=1):
+        for c_idx, value in enumerate(row, start=1):
+            _set_excel_cell(ws_stats, r_idx, c_idx, value)
+
+    ws_problems = wb.create_sheet("问题清单")
+    problem_rows = [["序号", "来源", "级别", "问题", "影响对象", "数值/次数", "上下文", "发生时间"]]
+    exported = 0
+    for problem in problems:
+        if not isinstance(problem, dict):
+            continue
+        exported += 1
+        source = str(problem.get("source") or "")
+        source_label = {"patrol": "巡检报告", "zabbix": "Zabbix"}.get(source, source or "巡检报告")
+        problem_rows.append([
+            exported,
+            source_label,
+            problem.get("level_label") or problem.get("level") or "",
+            problem.get("title") or "",
+            problem.get("hosts") or "",
+            problem.get("value") or "",
+            problem.get("context") or "",
+            problem.get("time") or "",
+        ])
+    if exported == 0:
+        raise ArtifactLimitError("当前分析结果缺少结构化问题清单，无法生成 Excel")
+    for r_idx, row in enumerate(problem_rows, start=1):
+        for c_idx, value in enumerate(row, start=1):
+            _set_excel_cell(ws_problems, r_idx, c_idx, value)
+
+    ws_report = wb.create_sheet("报告摘要")
+    report_rows: list[list[Any]] = [["章节", "内容"]]
+    if result.summary:
+        report_rows.append(["摘要", result.summary])
+    report_text = (result.markdown_report or "").strip()
+    for idx in range(0, len(report_text), 30000):
+        report_rows.append([
+            "报告正文" if idx == 0 else "报告正文（续）",
+            report_text[idx:idx + 30000],
+        ])
+    if warnings:
+        report_rows.append(["注意", "；".join(warnings)])
+    for r_idx, row in enumerate(report_rows, start=1):
+        for c_idx, value in enumerate(row, start=1):
+            _set_excel_cell(ws_report, r_idx, c_idx, value)
+
+    header_fill = PatternFill("solid", fgColor="EEF2F7")
+    widths = {
+        "统计概览": [22, 72],
+        "问题清单": [7, 12, 10, 42, 28, 24, 36, 20],
+        "报告摘要": [18, 100],
+    }
+    for ws in (ws_stats, ws_problems, ws_report):
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+        for row in ws.iter_rows():
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+        for idx, width in enumerate(widths.get(ws.title, []), start=1):
+            ws.column_dimensions[get_column_letter(idx)].width = width
+        ws.freeze_panes = "A2"
+    ws_problems.auto_filter.ref = ws_problems.dimensions
+
+    preview_json = {
+        "sheets": [
+            _sheet_preview(ws_stats),
+            _sheet_preview(ws_problems),
+            _sheet_preview(ws_report),
+        ]
+    }
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), preview_json, warnings
+
+
+def build_xlsx_preview_document(title: str, preview_json: dict[str, Any] | None) -> str:
+    """把持久化的 XLSX 前 N 行结构渲染为安全 HTML 表格预览。"""
+    preview = preview_json if isinstance(preview_json, dict) else {}
+    sheets = preview.get("sheets") if isinstance(preview.get("sheets"), list) else []
+    parts: list[str] = []
+    for sheet in sheets:
+        if not isinstance(sheet, dict):
+            continue
+        name = str(sheet.get("name") or "Sheet")
+        rows = sheet.get("rows") if isinstance(sheet.get("rows"), list) else []
+        parts.append(f"<h2>{html.escape(name)}</h2>")
+        if not rows:
+            parts.append("<p>（无数据）</p>")
+            continue
+        parts.append('<div class="md-table-wrap"><table class="ai-table"><tbody>')
+        for r_idx, row in enumerate(rows):
+            cells = row if isinstance(row, list) else [row]
+            tag = "th" if r_idx == 0 else "td"
+            parts.append(
+                "<tr>"
+                + "".join(f"<{tag}>{html.escape(str(cell))}</{tag}>" for cell in cells)
+                + "</tr>"
+            )
+        parts.append("</tbody></table></div>")
+        total_rows = int(sheet.get("total_rows") or 0)
+        shown = max(0, len(rows) - 1)
+        if total_rows > shown + 1:
+            parts.append(f"<p>仅预览前 {shown} 行，完整内容请下载文件查看。</p>")
+    if not parts:
+        parts.append("<p>（暂无表格预览）</p>")
+    return build_html_document(title, "".join(parts))
+
+
+def build_download_only_document(title: str, filename: str, fmt: str) -> str:
+    label = {"pdf": "PDF", "docx": "Word"}.get((fmt or "").lower(), (fmt or "文件").upper())
+    body = (
+        f"<h1>{html.escape(title or DEFAULT_TITLE, quote=False)}</h1>"
+        f"<p>该文件为 {html.escape(label)} 格式，当前以下载查看为主，不在线渲染内容。</p>"
+        f"<p>文件名：{html.escape(filename or '', quote=False)}</p>"
+    )
+    return build_html_document(title, body)
 
 
 def render_artifact(result: AnalysisResult, spec: ArtifactSpec) -> RenderedArtifact:
-    """渲染单个 Artifact；阶段三仅支持 document 的 md/html。"""
-    if spec.kind != "document":
-        raise ArtifactLimitError(f"阶段三暂不支持文件类型：{spec.kind}")
+    """渲染单个 Artifact；支持文档 md/html/pdf/docx 与表格 xlsx。"""
     fmt = normalize_format(spec.format)
+    kind = normalize_kind(spec.kind, fmt)
     if spec.source_ref not in ("summary_report", "last_answer", "selected_problems", "conversation"):
         raise ArtifactLimitError(f"未知的内容来源：{spec.source_ref}")
-    markdown = build_markdown_document(result, spec)
-    warnings = collect_warnings(result, spec)
     title = (spec.title or result.title or DEFAULT_TITLE).strip() or DEFAULT_TITLE
+    warnings = collect_warnings(result, spec)
+    if fmt == "xlsx":
+        content, preview_json, xlsx_warnings = _render_xlsx(result, spec, title, warnings)
+        return RenderedArtifact(
+            format=fmt,
+            content=content,
+            preview_body_html="",
+            mime=mime_for_format(fmt),
+            extension=default_extension(fmt),
+            filename=(spec.filename or default_filename(title, fmt, result.created_at)).strip(),
+            warnings=xlsx_warnings,
+            kind=kind,
+            preview_json=preview_json,
+        )
+
+    markdown = build_markdown_document(result, spec)
     body_html = _markdown_to_safe_fragment(markdown)
     if fmt == "md":
         content = markdown.encode("utf-8")
-    else:
+        preview_json = {"body_html": body_html}
+        preview_body_html = body_html
+    elif fmt == "html":
         content = build_html_document(title, body_html).encode("utf-8")
+        preview_json = {"body_html": body_html}
+        preview_body_html = body_html
+    elif fmt == "pdf":
+        content = _render_pdf_bytes(build_html_document(title, body_html))
+        preview_json = {"download_only": True, "format": fmt}
+        preview_body_html = ""
+    else:  # docx
+        content = _render_docx_bytes(title, body_html)
+        preview_json = {"download_only": True, "format": fmt}
+        preview_body_html = ""
     return RenderedArtifact(
         format=fmt,
         content=content,
-        preview_body_html=body_html,
+        preview_body_html=preview_body_html,
         mime=mime_for_format(fmt),
         extension=default_extension(fmt),
         filename=(spec.filename or default_filename(title, fmt, result.created_at)).strip(),
         warnings=warnings,
+        kind=kind,
+        preview_json=preview_json,
     )
 
 
@@ -451,11 +959,16 @@ _NEGATIVE_RE = re.compile(r"(不要|不用|无需|别|不需要).{0,8}(生成|�
 _HOWTO_RE = re.compile(r"^(如何|怎么|怎样|为什么|what|how)\b", re.I)
 
 
+_FORMAT_PDF_RE = re.compile(r"(pdf\b|\.pdf\b)", re.I)
+_FORMAT_DOCX_RE = re.compile(r"(docx\b|(?<![A-Za-z])word(?![A-Za-z])|\.docx\b)", re.I)
+_FORMAT_XLSX_RE = re.compile(r"(xlsx\b|(?<![A-Za-z])excel(?![A-Za-z])|\.xlsx\b|电子表格)", re.I)
+
+
 def detect_artifact_request(question: str) -> list[str]:
     """识别追问中的简单文件生成请求，返回需要生成的格式列表。
 
     仅处理明确请求（生成/导出/下载 + 格式或文件），不处理解释类问题；
-    阶段三不引入完整 ReAct，识别成功后由后端确定性渲染。
+    阶段四仍不引入完整 ReAct，识别成功后由后端确定性渲染。
     """
     q = (question or "").strip()
     if not q or len(q) > 500:
@@ -466,15 +979,20 @@ def detect_artifact_request(question: str) -> list[str]:
         return []
     if not _ACTION_RE.search(q):
         return []
-    wants_md = bool(_FORMAT_MD_RE.search(q))
-    wants_html = bool(_FORMAT_HTML_RE.search(q))
-    if wants_md and wants_html:
-        return ["md", "html"]
-    if wants_html:
-        return ["html"]
-    if wants_md:
-        return ["md"]
-    # 泛化“生成文件/导出报告”默认给 Markdown；HTML 必须显式指定
+    formats: list[str] = []
+    if _FORMAT_MD_RE.search(q):
+        formats.append("md")
+    if _FORMAT_HTML_RE.search(q):
+        formats.append("html")
+    if _FORMAT_PDF_RE.search(q):
+        formats.append("pdf")
+    if _FORMAT_DOCX_RE.search(q):
+        formats.append("docx")
+    if _FORMAT_XLSX_RE.search(q):
+        formats.append("xlsx")
+    if formats:
+        return formats
+    # 泛化“生成文件/导出报告”默认给 Markdown；其他格式必须显式指定
     if re.search(r"(文件|文档|报告|file|document|report)", q, re.I):
         return ["md"]
     return []

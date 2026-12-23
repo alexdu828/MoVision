@@ -17,6 +17,7 @@ from app.services.ai.artifacts import (
     cleanup_expired_artifacts,
     get_owned_artifact,
     list_owned_artifacts,
+    preview_type_for_format,
 )
 
 router = APIRouter()
@@ -72,9 +73,12 @@ def preview_artifact(
         raise HTTPException(status_code=404, detail=str(exc))
     except ArtifactPathError:
         raise HTTPException(status_code=404, detail="Artifact 文件不可用")
+    preview_type = preview_type_for_format(row.format)
     return {
         "artifact": artifact_to_ref(row).to_dict(),
         "html": build_preview_html(row),
+        "preview_type": preview_type,
+        "preview": row.preview_json if row.format == "xlsx" else None,
     }
 
 

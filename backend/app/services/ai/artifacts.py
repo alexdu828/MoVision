@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.models import AIArtifact
 from app.services.ai.artifact_renderer import (
+    build_download_only_document,
+    build_xlsx_preview_document,
     default_filename,
     normalize_format,
     render_artifact,
@@ -90,9 +92,18 @@ def _artifact_id() -> str:
     return uuid.uuid4().hex
 
 
-def _urls(artifact_id: str) -> tuple[dict, str]:
+def preview_type_for_format(fmt: str) -> str:
+    value = (fmt or "").strip().lower()
+    if value in ("pdf", "docx"):
+        return "download_only"
+    if value == "xlsx":
+        return "table"
+    return "html"
+
+
+def _urls(artifact_id: str, fmt: str = "") -> tuple[dict, str]:
     preview = {
-        "type": "html",
+        "type": preview_type_for_format(fmt),
         "url": f"{API_PREFIX}/{artifact_id}/preview",
     }
     download = f"{API_PREFIX}/{artifact_id}/download"
@@ -100,7 +111,7 @@ def _urls(artifact_id: str) -> tuple[dict, str]:
 
 
 def artifact_to_ref(row: AIArtifact) -> ArtifactRef:
-    preview, download = _urls(row.id)
+    preview, download = _urls(row.id, row.format)
     return ArtifactRef(
         id=row.id,
         kind=row.kind,
@@ -214,7 +225,7 @@ def create_artifacts_for_analysis(
                 owner=owner,
                 analysis_id=(result.analysis_id or "").strip()[:64],
                 conversation_id=(conversation_id or "").strip()[:64],
-                kind=spec.kind,
+                kind=rendered.kind,
                 format=fmt,
                 title=(spec.title or result.title or "深度根因分析报告")[:200],
                 filename=filename,
@@ -222,7 +233,11 @@ def create_artifacts_for_analysis(
                 size_bytes=len(rendered.content),
                 status="ready",
                 storage_path=relative,
-                preview_json={"body_html": rendered.preview_body_html},
+                preview_json=(
+                    rendered.preview_json
+                    if rendered.preview_json is not None
+                    else {"body_html": rendered.preview_body_html}
+                ),
                 warnings_json=rendered.warnings,
                 created_at=now,
                 expires_at=expires_at,
@@ -343,9 +358,14 @@ def get_owned_artifact(
 
 
 def build_preview_html(row: AIArtifact) -> str:
-    """从持久化的安全预览片段重建完整 HTML 文档（再次消毒）。"""
+    """按格式重建安全预览 HTML；PDF/DOCX 仅返回下载提示，不伪造缩略图。"""
     from app.services.ai.artifact_renderer import build_html_document, sanitize_html_fragment
 
     preview = row.preview_json if isinstance(row.preview_json, dict) else {}
+    fmt = (row.format or "").strip().lower()
+    if fmt == "xlsx":
+        return build_xlsx_preview_document(row.title or "表格预览", preview)
+    if fmt in ("pdf", "docx"):
+        return build_download_only_document(row.title or "文件预览", row.filename or "", fmt)
     body_html = preview.get("body_html") or ""
     return build_html_document(row.title or "文件预览", sanitize_html_fragment(body_html))

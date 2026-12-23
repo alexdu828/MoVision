@@ -215,7 +215,7 @@ def test_migration_chain_head_0035():
         chain[mod.revision] = mod.down_revision
         assert mod.down_revision == prev, f"{f.name} 链断裂"
         prev = mod.revision
-    assert prev == "0044" and chain["0041"] == "0040" and chain["0042"] == "0041" and chain["0043"] == "0042" and chain["0044"] == "0043" and chain["0040"] == "0039" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033" and chain["0035"] == "0034" and chain["0036"] == "0035" and chain["0037"] == "0036" and chain["0038"] == "0037" and chain["0039"] == "0038", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
+    assert prev == "0045" and chain["0045"] == "0044" and chain["0041"] == "0040" and chain["0042"] == "0041" and chain["0043"] == "0042" and chain["0044"] == "0043" and chain["0040"] == "0039" and chain["0031"] == "0029" and chain["0032"] == "0031" and chain["0033"] == "0032" and chain["0034"] == "0033" and chain["0035"] == "0034" and chain["0036"] == "0035" and chain["0037"] == "0036" and chain["0038"] == "0037" and chain["0039"] == "0038", "迁移链头已变化：新增迁移后请同步更新本哨兵（含 test_migration_smoke.py 同名哨兵）"
 
 
 # ─── 模型默认值（双轨哨兵 plan_id=0）────────────────────

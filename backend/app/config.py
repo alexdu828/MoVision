@@ -98,6 +98,13 @@ class Settings(BaseSettings):
     # AI 月度 Token 额度（0=不预警）；超过时日志告警并在设置页标记超额
     AI_MONTHLY_TOKEN_BUDGET: int = 0
 
+    # 阶段三 AI Artifact 受控存储：根目录、TTL、单文件大小与用户数量上限
+    ARTIFACT_DIR: str = "data/ai-artifacts"
+    ARTIFACT_TTL_HOURS: int = 168
+    ARTIFACT_MAX_BYTES: int = 2 * 1024 * 1024
+    ARTIFACT_MAX_PER_USER: int = 200
+    ARTIFACT_MAX_PER_TURN: int = 4
+
     # 评分阈值（A3）：正常 ≥ ok / 告警 ≥ warn / 严重 < warn；环境变量 PATROL_SCORE_* 可配置
     SCORE_OK_THRESHOLD: int = 80
     SCORE_WARN_THRESHOLD: int = 60

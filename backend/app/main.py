@@ -75,6 +75,22 @@ def _cleanup_old_data() -> None:
         logger.warning("业务数据保留期清理失败: %s", e)
 
 
+def _cleanup_expired_artifacts() -> None:
+    """启动时清理已过期的 AI Artifact 文件（阶段三）。"""
+    try:
+        from app.database import SessionLocal
+        from app.services.ai.artifacts import cleanup_expired_artifacts
+        db = SessionLocal()
+        try:
+            result = cleanup_expired_artifacts(db)
+            if result.get("expired"):
+                logger.info("启动清理过期 AI Artifact: %s", result)
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning("AI Artifact 过期清理失败: %s", e)
+
+
 def _encrypt_existing_secrets() -> None:
     """A4：启动时把存量明文敏感配置原地加密（幂等）。"""
     try:
@@ -156,6 +172,7 @@ async def lifespan(app: FastAPI):
     _encrypt_existing_secrets()
     _cleanup_old_audit_logs()
     _cleanup_old_data()
+    _cleanup_expired_artifacts()
     _load_mcp_clients()
     _reconcile_orphan_tasks()
     # 启动定时任务调度器并加载已启用的计划

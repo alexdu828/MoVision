@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter
 
-from . import ai, export, zabbix
+from . import ai, artifacts, export, zabbix
 
 router = APIRouter()
 router.include_router(export.router)
 router.include_router(zabbix.router)
+router.include_router(artifacts.router)
 router.include_router(ai.router)

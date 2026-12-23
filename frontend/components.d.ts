@@ -7,6 +7,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AiArtifactCard: typeof import('./src/components/AiArtifactCard.vue')['default']
+    AiArtifactPreviewDialog: typeof import('./src/components/AiArtifactPreviewDialog.vue')['default']
     AiSuggestionCard: typeof import('./src/components/AiSuggestionCard.vue')['default']
     CategoryAnalysis: typeof import('./src/components/CategoryAnalysis.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']

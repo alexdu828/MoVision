@@ -320,6 +320,12 @@ class SchedulerService:
         except Exception as e:
             db.rollback()
             logger.error("业务数据保留期清理任务失败: %s", e)
+        try:
+            from app.services.ai.artifacts import cleanup_expired_artifacts
+            cleanup_expired_artifacts(db)
+        except Exception as e:
+            db.rollback()
+            logger.warning("AI Artifact 过期清理任务失败: %s", e)
         finally:
             db.close()
 

@@ -79,7 +79,7 @@ COPY --chown=appuser:appuser app/ app/
 COPY --chown=appuser:appuser alembic.ini ./
 COPY --chown=appuser:appuser migrations/ migrations/
 COPY --chown=appuser:appuser entrypoint.sh ./
-RUN chmod +x entrypoint.sh
+RUN chmod +x entrypoint.sh && mkdir -p /app/artifacts && chown appuser:appuser /app/artifacts
 
 # 清理 macOS 打包（tar/scp）可能带入的 AppleDouble 元数据文件（._*），
 # 避免 alembic 加载 ._*0001_*.py 时报 “null bytes” 导致后端容器重启循环

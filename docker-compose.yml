@@ -58,6 +58,14 @@ services:
       - PATROL_ADMIN_PASSWORD=${PATROL_ADMIN_PASSWORD:-}
       # M8：登录页初始账密提示公开端点开关（默认关；仅受控演示/内网环境显式开启）
       - PATROL_EXPOSE_DEFAULT_CREDENTIALS=${PATROL_EXPOSE_DEFAULT_CREDENTIALS:-false}
+      # 深度根因分析 Artifact 文件存储（元数据在数据库，文件在命名卷）
+      - PATROL_ARTIFACT_DIR=${PATROL_ARTIFACT_DIR:-/app/artifacts}
+      - PATROL_ARTIFACT_TTL_HOURS=${PATROL_ARTIFACT_TTL_HOURS:-168}
+      - PATROL_ARTIFACT_MAX_BYTES=${PATROL_ARTIFACT_MAX_BYTES:-2097152}
+      - PATROL_ARTIFACT_MAX_PER_USER=${PATROL_ARTIFACT_MAX_PER_USER:-200}
+      - PATROL_ARTIFACT_MAX_PER_TURN=${PATROL_ARTIFACT_MAX_PER_TURN:-4}
+    volumes:
+      - patrol-artifacts:/app/artifacts
     restart: unless-stopped
     depends_on:
       patrol-postgres:
@@ -112,6 +120,7 @@ services:
 
 volumes:
   patrol-pgdata:
+  patrol-artifacts:
 
 networks:
   # 前端 ↔ 后端

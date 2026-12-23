@@ -569,6 +569,26 @@ export interface ProblemSummaryStats {
   by_level: Record<string, number>
   by_source: Record<string, number>
 }
+export interface ArtifactRef {
+  id: string
+  kind: 'document' | string
+  format: 'md' | 'html' | string
+  filename: string
+  mime: string
+  size_bytes: number
+  status: 'ready' | 'expired' | 'failed' | string
+  preview?: {
+    type?: string
+    url?: string
+  }
+  download_url: string
+  created_at?: string
+  expires_at?: string
+  warnings?: string[]
+  analysis_id?: string
+  conversation_id?: string
+  title?: string
+}
 export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   stats: ProblemSummaryStats
   /** 后端将 Markdown 故障链报告经白名单转换后的 HTML，前端再经 DOMPurify 消毒 */
@@ -577,6 +597,12 @@ export interface ProblemSummaryResponse extends ZabbixProblemAIResponse {
   truncated?: boolean
   finish_reason?: string
   truncated_reason?: string
+  /** 本次分析的关联 ID，用于 Artifact 持久化与追问上下文 */
+  analysis_id?: string
+  /** 初步分析确定性生成的 Markdown/HTML 文件 */
+  artifacts?: ArtifactRef[]
+  /** Artifact 生成失败时的提示（不影响分析正文） */
+  artifact_warnings?: string[]
 }
 export interface ProblemSummaryFollowupToolCall {
   id: string
@@ -602,6 +628,10 @@ export interface ProblemSummaryFollowupResponse {
   truncated_reason?: string
   /** 历史上下文按条数/字符裁剪时为 true */
   history_truncated?: boolean
+  /** 本轮追问关联的分析 ID */
+  analysis_id?: string
+  /** 本轮追问确定性生成的文件（如“生成 Markdown 文件”） */
+  artifacts?: ArtifactRef[]
 }
 export interface PatrolIssue {
   id: number

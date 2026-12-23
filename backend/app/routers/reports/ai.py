@@ -2,12 +2,14 @@
 
 import json
 import logging
+import uuid
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models.models import SystemSetting
 from app.routers.auth import TokenPayload, get_current_user
@@ -35,6 +37,19 @@ from app.services.ai.followup import (
     parse_followup_attachment,
     save_followup_session,
 )
+from app.services.ai.artifact_renderer import (
+    analysis_result_from_context,
+    build_analysis_result,
+    detect_artifact_request,
+    wants_last_answer,
+)
+from app.services.ai.artifact_types import (
+    ArtifactLimitError,
+    ArtifactPathError,
+    ArtifactSizeError,
+    ArtifactSpec,
+)
+from app.services.ai.artifacts import create_artifacts_for_analysis
 from app.services.ai.mcp import get_mcp_clients
 from app.services.ai.tasks import BriefSuggestionGenerator, OverallSummaryGenerator, SUMMARY_MIN_MAX_TOKENS
 from app.services.ai_analyzer import AIAnalyzer
@@ -79,6 +94,16 @@ def _load_ai_config(db: Session):
     }
 
 
+def _artifact_owner(user) -> str:
+    return getattr(user, "sub", "") or ""
+
+
+def _artifact_warning(exc: Exception) -> str:
+    if isinstance(exc, (ArtifactLimitError, ArtifactSizeError, ArtifactPathError)):
+        return str(exc)
+    return "文件生成失败，请稍后重试"
+
+
 def _load_ai_config_for_scene(db: Session, scene: str = ""):
     """场景化 AI 配置：followup 受独立开关 ai_followup_enabled 控制。"""
     cfg = _load_ai_config(db)
@@ -118,6 +143,8 @@ class ProblemSummaryReq(BaseModel):
     problems: list[ProblemSummaryItem] = []
     # 截断后「继续生成」：上一次已生成的 Markdown 报告正文
     continue_from: str = ""
+    # 本次分析范围（用于文件元数据与追问上下文）
+    scope: str = ""
 
 
 @router.post("/zabbix-problems/ai-analyze")
@@ -198,6 +225,38 @@ async def summarize_problems(
     report_html = AIAnalyzer(
         cfg["api_url"], cfg["api_key"], cfg["model"],
     )._markdown_to_html(report_markdown)
+    analysis_id = uuid.uuid4().hex
+    artifacts: list[dict] = []
+    artifact_warnings: list[str] = []
+    owner = _artifact_owner(user)
+    if db is not None and owner:
+        try:
+            result = build_analysis_result(
+                analysis_id=analysis_id,
+                markdown_report=report_markdown,
+                summary=detail["summary"],
+                scope=(body.scope or "").strip(),
+                risk_level=str(detail.get("risk_level") or ""),
+                stats=stats,
+                problems=problems,
+                truncated=bool(detail.get("truncated")),
+                finish_reason=str(detail.get("finish_reason") or ""),
+                warnings=[],
+            )
+            specs = [
+                ArtifactSpec(format="md", title="深度根因分析报告", source_ref="summary_report"),
+                ArtifactSpec(format="html", title="深度根因分析报告", source_ref="summary_report"),
+            ]
+            refs = create_artifacts_for_analysis(
+                db,
+                owner,
+                result,
+                specs,
+            )
+            artifacts = [ref.to_dict() for ref in refs]
+        except Exception as exc:
+            logger.warning("初步分析 Artifact 生成失败 analysis_id=%s: %s", analysis_id, exc)
+            artifact_warnings.append(_artifact_warning(exc))
     return {
         "suggestion": detail["summary"],
         "detail": detail,
@@ -206,6 +265,9 @@ async def summarize_problems(
         "truncated": bool(detail.get("truncated")),
         "finish_reason": detail.get("finish_reason") or "",
         "truncated_reason": detail.get("truncated_reason") or "",
+        "analysis_id": analysis_id,
+        "artifacts": artifacts,
+        "artifact_warnings": artifact_warnings,
     }
 
 
@@ -225,10 +287,6 @@ async def followup_problem_summary(
     - 日志/配置/CSV 等文本附件提取文本后随本次追问发送；
     - 返回 answer（Markdown）与经白名单转换的 html，前端仍经 DOMPurify 消毒。
     """
-    cfg = _load_ai_config_for_scene(db, "followup")
-    if cfg is None:
-        raise HTTPException(status_code=400, detail="AI 追问未启用或未配置，请在 「系统设置 → AI 分析」中开启并配置模型后重试")
-
     q = (question or "").strip()
     if len(q) > MAX_QUESTION_CHARS:
         raise HTTPException(status_code=400, detail=f"追问内容不能超过 {MAX_QUESTION_CHARS} 字")
@@ -284,6 +342,93 @@ async def followup_problem_summary(
         messages = build_initial_followup_messages(system_prompt, history_items)
         cid = ""
     messages.append(build_followup_user_message(q, attachments))
+
+    # 确定性文件生成：识别明确的「生成/导出/下载 + 格式」请求，直接由后端渲染，
+    # 不依赖模型是否支持工具调用；阶段三不引入 ReAct。
+    formats = detect_artifact_request(q)
+    if formats:
+        source_ref = "last_answer" if wants_last_answer(q) else "summary_report"
+        last_answer = ""
+        if source_ref == "last_answer":
+            for item in reversed(messages[:-1]):
+                if (
+                    isinstance(item, dict)
+                    and item.get("role") == "assistant"
+                    and isinstance(item.get("content"), str)
+                    and item["content"].strip()
+                ):
+                    last_answer = item["content"].strip()
+                    break
+        try:
+            result = analysis_result_from_context(
+                context_obj,
+                analysis_id=(context_obj.get("analysis_id") or "").strip(),
+                last_answer=last_answer,
+                source_ref=source_ref,
+            )
+            if not result.analysis_id:
+                result.analysis_id = uuid.uuid4().hex
+            # 新建会话先落一次用户消息，确保 Artifact 能关联到本次 conversation_id。
+            if not cid:
+                cid = save_followup_session("", owner, messages)
+            title = "追问回答" if source_ref == "last_answer" else "深度根因分析报告"
+            specs = [
+                ArtifactSpec(
+                    format=fmt,
+                    title=title,
+                    source_ref=source_ref,
+                    filename="",
+                )
+                for fmt in formats[: max(1, int(settings.ARTIFACT_MAX_PER_TURN))]
+            ]
+            refs = create_artifacts_for_analysis(
+                db,
+                owner,
+                result,
+                specs,
+                conversation_id=cid,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ArtifactSizeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc))
+        except ArtifactLimitError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ArtifactPathError as exc:
+            logger.warning("追问 Artifact 路径校验失败: %s", exc)
+            raise HTTPException(status_code=400, detail="文件生成失败，请稍后重试")
+        except Exception as exc:
+            logger.exception("追问确定性文件生成失败: %s", exc)
+            raise HTTPException(status_code=500, detail="文件生成失败，请稍后重试")
+        names = "、".join(ref.filename for ref in refs)
+        warnings: list[str] = []
+        for ref in refs:
+            for warning in ref.warnings:
+                if warning not in warnings:
+                    warnings.append(warning)
+        answer = f"已根据当前分析结果生成 {len(refs)} 个文件：{names}。可在下方文件卡片中预览或下载。"
+        if warnings:
+            answer += "\n\n> 注意：" + "；".join(warnings)
+        messages.append({"role": "assistant", "content": answer})
+        cid = save_followup_session(cid, owner, messages)
+        answer_html = AIAnalyzer("", "", "")._markdown_to_html(answer)
+        return {
+            "conversation_id": cid,
+            "answer": answer,
+            "html": answer_html,
+            "tool_calls": [],
+            "mcp_available": False,
+            "truncated": bool(result.truncated),
+            "finish_reason": result.finish_reason,
+            "truncated_reason": "model_length" if result.truncated else "",
+            "history_truncated": history_truncated,
+            "analysis_id": result.analysis_id,
+            "artifacts": [ref.to_dict() for ref in refs],
+        }
+
+    cfg = _load_ai_config_for_scene(db, "followup")
+    if cfg is None:
+        raise HTTPException(status_code=400, detail="AI 追问未启用或未配置，请在 「系统设置 → AI 分析」中开启并配置模型后重试")
 
     mcp_clients = get_mcp_clients()
     generator = FollowUpGenerator(
@@ -347,4 +492,6 @@ async def followup_problem_summary(
         "finish_reason": finish_reason,
         "truncated_reason": truncated_reason,
         "history_truncated": history_truncated,
+        "analysis_id": str(context_obj.get("analysis_id") or ""),
+        "artifacts": [],
     }

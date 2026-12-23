@@ -1,6 +1,7 @@
 /** 报告 API */
 import http from './http'
 import type {
+  ArtifactRef,
   HealthScoreData,
   ProblemSummaryFollowupResponse,
   ProblemSummaryItem,
@@ -38,11 +39,18 @@ export const reportAPI = {
 
   analyzeZabbixProblem: (payload: { name: string; severity_label: string; hosts: { name: string; host?: string; hostid?: string }[]; count?: number }) =>
     http.post<unknown, ZabbixProblemAIResponse>('/reports/zabbix-problems/ai-analyze', payload),
-  summarizeProblems: (payload: { problems: ProblemSummaryItem[]; continue_from?: string }) =>
+  summarizeProblems: (payload: { problems: ProblemSummaryItem[]; continue_from?: string; scope?: string }) =>
     http.post<unknown, ProblemSummaryResponse>('/reports/problems/ai-summary', payload),
   followupSummary: (form: FormData) =>
     http.post<unknown, ProblemSummaryFollowupResponse>('/reports/problems/ai-summary/followup', form, {
       timeout: 120000,
       silent: true,
     }),
+  listArtifacts: (params?: { analysis_id?: string; conversation_id?: string; limit?: number }) =>
+    http.get<unknown, { items: ArtifactRef[]; total: number }>('/reports/artifacts', { params, silent: true }),
+  previewArtifact: (id: string) =>
+    http.get<unknown, { artifact: ArtifactRef; html: string }>(
+      `/reports/artifacts/${encodeURIComponent(id)}/preview`, { silent: true }),
+  cleanupArtifacts: () =>
+    http.post<unknown, { expired: number; files_removed: number }>('/reports/artifacts/cleanup'),
 }

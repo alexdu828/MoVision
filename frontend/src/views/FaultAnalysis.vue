@@ -448,6 +448,14 @@
             v-html="sanitizeHtml(summaryResult.html)" />
           <AiSuggestionCard v-else :suggestion="summaryResult.suggestion || ''"
             :detail="summaryResult.detail || null" variant="card" />
+          <div v-if="summaryResult.artifacts?.length" class="summary-artifacts">
+            <div class="summary-artifacts-title">已生成文件</div>
+            <AiArtifactCard v-for="a in summaryResult.artifacts" :key="a.id" :artifact="a"
+              @preview="openArtifactPreview" @download="downloadArtifact" />
+          </div>
+          <div v-if="summaryResult.artifact_warnings?.length" class="artifact-warning">
+            {{ summaryResult.artifact_warnings.join('；') }}
+          </div>
         </div>
 
         <div v-if="summaryResult.truncated" class="summary-truncated">
@@ -514,6 +522,10 @@
                     <el-button v-if="m.id === lastAssistantMessageId" size="small" link type="primary"
                       :loading="followupLoading" @click="continueFollowup">继续生成</el-button>
                   </div>
+                  <div v-if="m.artifacts?.length" class="followup-artifacts">
+                    <AiArtifactCard v-for="a in m.artifacts" :key="a.id" :artifact="a" compact
+                      @preview="openArtifactPreview" @download="downloadArtifact" />
+                  </div>
                 </template>
                 <template v-else>
                   <div v-if="m.content" class="followup-text">{{ m.content }}</div>
@@ -559,6 +571,18 @@
         </div>
       </template>
       <div v-else class="summary-state">暂无汇总结果</div>
+      <div v-if="visibleHistoryArtifacts.length" class="artifact-history">
+        <div class="artifact-history-head">
+          <span class="artifact-history-title">历史文件</span>
+          <span class="artifact-history-sub">跨会话保存，过期自动失效</span>
+          <el-button size="small" text :loading="historyArtifactsLoading"
+            @click="loadArtifactHistory">刷新</el-button>
+        </div>
+        <div class="artifact-history-list">
+          <AiArtifactCard v-for="a in visibleHistoryArtifacts" :key="a.id" :artifact="a" compact
+            @preview="openArtifactPreview" @download="downloadArtifact" />
+        </div>
+      </div>
       <template #footer>
         <el-button size="small" @click="aiDrawerVisible = false">关闭</el-button>
         <el-button size="small" type="primary" :loading="summaryLoading" @click="refreshSummary">
@@ -573,6 +597,15 @@
         title="拖拽调整宽度，双击恢复默认宽度"
         @pointerdown="startDrawerResize" @dblclick="resetDrawerWidth" />
     </Teleport>
+
+    <AiArtifactPreviewDialog
+      v-model:visible="previewVisible"
+      :artifact="previewArtifact"
+      :html="previewHtml"
+      :loading="previewLoading"
+      :error="previewError"
+      @download="downloadArtifact"
+    />
 
     <!-- 噪音规则弹窗 -->
     <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" :width="'min(520px, 94vw)'" append-to-body>
@@ -603,11 +636,14 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
 import { reportAPI } from '@/api/reports'
 import { noiseRuleAPI } from '@/api/settings'
-import type { PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
+import type { ArtifactRef, PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
   ProblemSummaryItem, ProblemSummaryResponse, ProblemSummaryFollowupToolCall } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale, riskLabel } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
+import AiArtifactCard from '@/components/AiArtifactCard.vue'
+import AiArtifactPreviewDialog from '@/components/AiArtifactPreviewDialog.vue'
 import { sanitizeHtml } from '@/utils/sanitize'
+import { downloadWithAuth } from '@/utils/download'
 import { useTimeFormat } from '@/composables/useTimeFormat'
 
 const { formatTs } = useTimeFormat()
@@ -964,6 +1000,57 @@ const summaryCache = new Map<string, { result: ProblemSummaryResponse; ts: numbe
 let summaryRows: UnifiedRow[] = []
 let summarySeq = 0
 
+// ─── AI Artifact：文件卡片、跨会话历史、安全预览 ───
+const historyArtifacts = ref<ArtifactRef[]>([])
+const historyArtifactsLoading = ref(false)
+const previewVisible = ref(false)
+const previewArtifact = ref<ArtifactRef | null>(null)
+const previewHtml = ref('')
+const previewLoading = ref(false)
+const previewError = ref('')
+let previewSeq = 0
+async function loadArtifactHistory() {
+  if (historyArtifactsLoading.value) return
+  historyArtifactsLoading.value = true
+  try {
+    const res = await reportAPI.listArtifacts({ limit: 20 })
+    historyArtifacts.value = res.items || []
+  } catch {
+    // 历史文件加载失败不影响当前分析展示
+  } finally {
+    historyArtifactsLoading.value = false
+  }
+}
+function downloadArtifact(artifact: ArtifactRef) {
+  void downloadWithAuth(
+    `/reports/artifacts/${encodeURIComponent(artifact.id)}/download`,
+    localStorage.getItem('patrol_token') || '',
+    artifact.filename,
+  )
+}
+async function openArtifactPreview(artifact: ArtifactRef) {
+  const seq = ++previewSeq
+  previewArtifact.value = artifact
+  previewHtml.value = ''
+  previewError.value = ''
+  previewLoading.value = true
+  previewVisible.value = true
+  try {
+    const res = await reportAPI.previewArtifact(artifact.id)
+    if (seq !== previewSeq) return
+    previewHtml.value = res.html || ''
+    if (!previewHtml.value) previewError.value = '文件预览内容为空'
+  } catch (e: unknown) {
+    if (seq !== previewSeq) return
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    previewError.value = (typeof detail === 'string' && detail)
+      ? detail
+      : '文件预览失败，文件可能已过期或不存在'
+  } finally {
+    if (seq === previewSeq) previewLoading.value = false
+  }
+}
+
 const DRAWER_DEFAULT_WIDTH = 720
 const DRAWER_MIN_WIDTH = 480
 const DRAWER_MAX_WIDTH = 1100
@@ -1042,9 +1129,14 @@ function onWindowResize() {
   if (drawerResizing.value && drawerIsMobile.value) stopDrawerResize()
 }
 watch(aiDrawerVisible, (visible) => {
-  if (visible) return
+  if (visible) {
+    void loadArtifactHistory()
+    return
+  }
   stopDrawerResize()
   drawerFullscreen.value = false
+  previewVisible.value = false
+  previewSeq += 1
 })
 
 interface FollowupDraft {
@@ -1070,6 +1162,7 @@ interface FollowupMessage {
   truncated?: boolean
   finishReason?: string
   truncatedReason?: string
+  artifacts?: ArtifactRef[]
 }
 const FOLLOWUP_MAX_FILES = 4
 const FOLLOWUP_MAX_IMAGES = 3
@@ -1084,6 +1177,14 @@ const FOLLOWUP_TEXT_EXTS = new Set([
 const followupQuestion = ref('')
 const followupDrafts = ref<FollowupDraft[]>([])
 const followupMessages = ref<FollowupMessage[]>([])
+const visibleHistoryArtifacts = computed(() => {
+  const currentIds = new Set<string>()
+  for (const a of summaryResult.value?.artifacts || []) currentIds.add(a.id)
+  for (const m of followupMessages.value) {
+    for (const a of m.artifacts || []) currentIds.add(a.id)
+  }
+  return historyArtifacts.value.filter((a) => !currentIds.has(a.id))
+})
 const followupLoading = ref(false)
 const followupError = ref('')
 const followupHistoryTruncated = ref(false)
@@ -1128,6 +1229,7 @@ function resetFollowup() {
   followupMessages.value = []
   for (const url of followupPreviewUrls) URL.revokeObjectURL(url)
   followupPreviewUrls.clear()
+  if (aiDrawerVisible.value) void loadArtifactHistory()
 }
 function scrollFollowupToBottom() {
   void nextTick(() => {
@@ -1228,11 +1330,14 @@ async function sendFollowup() {
   const drafts = followupDrafts.value.slice()
   const result = summaryResult.value
   const context = {
+    analysis_id: result.analysis_id || '',
     scope: summaryScopeText.value,
     summary: result.detail?.summary || result.suggestion || '',
     risk_level: result.detail?.risk_level || '',
     report_markdown: result.detail?.report_markdown || result.suggestion || '',
     stats: result.stats || null,
+    truncated: !!result.truncated,
+    finish_reason: result.finish_reason || '',
   }
   const history = buildFollowupHistory()
   const form = new FormData()
@@ -1271,6 +1376,7 @@ async function sendFollowup() {
       truncated: !!res.truncated,
       finishReason: res.finish_reason || '',
       truncatedReason: res.truncated_reason || '',
+      artifacts: res.artifacts || [],
     })
     if (!answer) followupError.value = 'AI 未返回有效回答，请重试'
   } catch (e: unknown) {
@@ -1342,6 +1448,7 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
     summaryResult.value = cached.result
     summaryError.value = ''
     summaryLoading.value = false
+    void loadArtifactHistory()
     return
   }
   resetFollowup()
@@ -1350,7 +1457,7 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
   summaryError.value = ''
   summaryResult.value = null
   try {
-    const res = await reportAPI.summarizeProblems({ problems: items })
+    const res = await reportAPI.summarizeProblems({ problems: items, scope })
     if (seq !== summarySeq) return
     const result: ProblemSummaryResponse = {
       ...res,
@@ -1360,6 +1467,7 @@ async function requestSummary(rows: UnifiedRow[], scope: string, force = false) 
     }
     summaryResult.value = result
     summaryCache.set(sig, { result, ts: Date.now() })
+    void loadArtifactHistory()
   } catch (e: unknown) {
     if (seq !== summarySeq) return
     const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
@@ -1384,7 +1492,11 @@ async function continueSummary() {
   summaryContinuing.value = true
   try {
     const items = summaryRows.map(toSummaryItem)
-    const res = await reportAPI.summarizeProblems({ problems: items, continue_from: previous })
+    const res = await reportAPI.summarizeProblems({
+      problems: items,
+      continue_from: previous,
+      scope: summaryScopeText.value,
+    })
     if (seq !== summarySeq) return
     const result: ProblemSummaryResponse = {
       ...res,
@@ -1394,6 +1506,7 @@ async function continueSummary() {
     }
     summaryResult.value = result
     summaryCache.set(JSON.stringify(items), { result, ts: Date.now() })
+    void loadArtifactHistory()
   } catch (e: unknown) {
     if (seq !== summarySeq) return
     const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
@@ -1876,4 +1989,13 @@ onMounted(() => {
 .zbx-noise-ico { font-size: 14px; color: var(--c-warning-text); }
 .zbx-noise-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--c-blue-deep); font-weight: 400; }
 .ai-count-hint { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; }
+.summary-artifacts { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--c-border); }
+.summary-artifacts-title { margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--c-text-sub); }
+.artifact-warning { margin-top: 8px; padding: 6px 10px; border: 1px solid var(--c-warning-border, var(--c-border)); background: var(--c-warning-bg, var(--c-soft-bg)); font-size: 12px; line-height: 1.5; color: var(--c-warning-text, var(--c-text-sub)); }
+.followup-artifacts { margin-top: 8px; }
+.artifact-history { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--c-border); }
+.artifact-history-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.artifact-history-title { font-size: 13px; font-weight: 600; color: var(--c-text); }
+.artifact-history-sub { flex: 1; font-size: 11px; color: var(--c-text-muted); }
+.artifact-history-list { max-height: 260px; overflow-y: auto; padding-right: 2px; }
 </style>

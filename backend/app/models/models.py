@@ -8,7 +8,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column, Integer, String, Text, Float, Boolean, DateTime, Date,
-    JSON, ForeignKey, Enum as SAEnum, UniqueConstraint, LargeBinary,
+    JSON, ForeignKey, Enum as SAEnum, UniqueConstraint, LargeBinary, Index,
 )
 from sqlalchemy.orm import relationship
 
@@ -687,3 +687,29 @@ class CollectionRun(Base):
     skipped_count = Column(Integer, nullable=False, default=0)
     task_ids = Column(JSON, nullable=False, default=list)
     error = Column(Text, nullable=True)
+
+class AIArtifact(Base):
+    """AI 生成文件 Artifact 元数据（阶段三：Markdown/HTML 最小闭环）。"""
+    __tablename__ = "patrol_ai_artifacts"
+    __table_args__ = (
+        Index("ix_patrol_ai_artifacts_owner_created", "owner", "created_at"),
+        Index("ix_patrol_ai_artifacts_analysis", "analysis_id"),
+        {"schema": "public", "comment": "AI 生成文件元数据（受控存储目录）"},
+    )
+
+    id = Column(String(40), primary_key=True, comment="Artifact 唯一 ID")
+    owner = Column(String(100), nullable=False, default="", index=True, comment="所属用户")
+    analysis_id = Column(String(64), nullable=False, default="", comment="所属分析 ID")
+    conversation_id = Column(String(64), nullable=False, default="", comment="所属追问会话 ID")
+    kind = Column(String(30), nullable=False, default="document", comment="document/spreadsheet/presentation")
+    format = Column(String(20), nullable=False, comment="md/html")
+    title = Column(String(200), nullable=False, default="", comment="文档标题")
+    filename = Column(String(200), nullable=False, comment="展示/下载文件名")
+    mime = Column(String(100), nullable=False, comment="MIME 类型")
+    size_bytes = Column(Integer, nullable=False, default=0, comment="文件字节数")
+    status = Column(String(20), nullable=False, default="ready", comment="ready/expired/failed")
+    storage_path = Column(String(500), nullable=False, comment="受控存储根目录下的相对路径")
+    preview_json = Column(JSON, nullable=False, default=dict, comment="安全预览内容 {body_html}")
+    warnings_json = Column(JSON, nullable=False, default=list, comment="生成警告列表")
+    created_at = Column(DateTime, default=datetime.now, index=True, comment="创建时间")
+    expires_at = Column(DateTime, nullable=True, index=True, comment="过期时间")

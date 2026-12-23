@@ -27,10 +27,14 @@ def _sig(sev, score=None):
 # ─── 主机分判级（全站 80/60 口径）─────────────────────────
 
 
-def test_score_to_severity():
+def test_score_to_severity(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "SCORE_OK_THRESHOLD", 80)
+    monkeypatch.setattr(settings, "SCORE_WARN_THRESHOLD", 60)
     assert score_to_severity(90) == "healthy"
-    assert score_to_severity(85) == "healthy"
-    assert score_to_severity(84) == "warning"
+    assert score_to_severity(80) == "healthy"
+    assert score_to_severity(79) == "warning"
     assert score_to_severity(60) == "warning"
     assert score_to_severity(59) == "critical"
     assert score_to_severity(None) == "unknown"

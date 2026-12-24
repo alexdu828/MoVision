@@ -316,7 +316,9 @@ class SchedulerService:
         db = SessionLocal()
         try:
             from app.services.retention_service import cleanup_expired_data
+            from app.services.patrol_fault_service import cleanup_fault_history
             cleanup_expired_data(db)
+            cleanup_fault_history(db)
         except Exception as e:
             db.rollback()
             logger.error("业务数据保留期清理任务失败: %s", e)
@@ -326,6 +328,33 @@ class SchedulerService:
         except Exception as e:
             db.rollback()
             logger.warning("AI Artifact 过期清理任务失败: %s", e)
+        finally:
+            db.close()
+
+    def add_zabbix_recovery_sync_job(self):
+        """注册 Zabbix 恢复历史增量同步 job（默认每 5 分钟，可由配置调整）。"""
+        try:
+            minutes = max(1, int(getattr(settings, "ZABBIX_RECOVERY_SYNC_MINUTES", 5)))
+            self.scheduler.add_job(
+                func=self._run_zabbix_recovery_sync_safe,
+                trigger=IntervalTrigger(minutes=minutes),
+                id="zabbix_recovery_sync", name="Zabbix 恢复历史同步",
+                replace_existing=True, max_instances=1, coalesce=True,
+                misfire_grace_time=300,
+            )
+            logger.info("Zabbix 恢复历史同步调度已注册: 每 %d 分钟", minutes)
+        except Exception as e:
+            logger.error("注册 Zabbix 恢复历史同步调度失败: %s", e)
+            raise
+
+    @staticmethod
+    async def _run_zabbix_recovery_sync_safe():
+        db = SessionLocal()
+        try:
+            from app.services.zabbix_recovery_service import sync_recovery_history
+            await sync_recovery_history(db)
+        except Exception as e:
+            logger.warning("Zabbix 恢复历史同步任务失败: %s", e)
         finally:
             db.close()
 

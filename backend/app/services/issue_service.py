@@ -8,7 +8,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import List
 
-from app.models.models import InspectionResult, InspectionTask, InspectionSuggestion, TaskStatus
+from app.models.models import (
+    InspectionResult, InspectionTask, InspectionSuggestion, TaskStatus, PatrolFaultCase,
+)
+from app.services.patrol_fault_service import issue_source_key, serialize_case
 
 
 from app.routers.auth import TokenPayload
@@ -42,6 +45,7 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
     agg: dict = {}
     # 单条 IN 查询取回窗口内全部异常结果，本地按 task 分组（替代逐任务 N+1）
     results_by_task: dict[int, list] = {}
+    result_by_id: dict[int, object] = {}
     if tasks:
         rows = db.query(InspectionResult).filter(
             InspectionResult.task_id.in_([t.id for t in tasks]),
@@ -49,11 +53,18 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
         ).all()
         for r in rows:
             results_by_task.setdefault(r.task_id, []).append(r)
+            if getattr(r, "id", None) is not None:
+                result_by_id[r.id] = r
     for t in tasks:
         res = results_by_task.get(t.id, [])
         entries, _ = compute_report_alerts(res, t.finished_at or datetime.now())
         for e in entries:
-            key = (e.host_name, e.check_name)
+            meta = result_by_id.get(e.result_id)
+            key = issue_source_key(
+                getattr(meta, "host_id", None), e.host_name,
+                getattr(meta, "item_key", None), e.check_name,
+                getattr(meta, "instance", None),
+            )
             cur = agg.get(key)
             if cur is None:
                 agg[key] = {
@@ -63,6 +74,9 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
                     "task_name": t.template_name or "", "task_id": t.id,
                     "triggered_at": e.triggered_at, "is_resolved": e.is_resolved,
                     "duration_hours": e.duration_hours,
+                    "host_id": getattr(meta, "host_id", None),
+                    "item_key": getattr(meta, "item_key", "") or "",
+                    "instance": getattr(meta, "instance", "") or "",
                 }
             else:
                 cur["count"] += 1
@@ -81,8 +95,15 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
 
     issues = []
     for cur in agg.values():
+        skey = issue_source_key(
+            cur.get("host_id"), cur["host"], cur.get("item_key"),
+            cur["check"], cur.get("instance"),
+        )
         issues.append({
             "id": cur["result_id"], "severity": cur["severity"],
+            "source_key": skey,
+            "host_id": cur.get("host_id"), "item_key": cur.get("item_key", ""),
+            "instance": cur.get("instance", ""),
             "severity_label": severity_label.get(cur["severity"], cur["severity"]),
             "description": f"{cur['host']} — {cur['check']}：{cur['val']}",
             "host_name": cur["host"], "check_name": cur["check"],
@@ -101,6 +122,37 @@ async def build_recent_issues(db, user: TokenPayload, limit: int) -> List[dict]:
         if not (i["severity"] == "warning" and i["alert_count"] == 1)
     ]
     all_issues.sort(key=lambda i: (-i["alert_count"], SEV_RANK.get(i["severity"], 9), -i.get("_max_id", 0)))
+    # 故障单状态覆盖：已结单的巡检问题不再留在活跃列表；活跃单带出处置状态。
+    try:
+        keys = [i["source_key"] for i in all_issues]
+        latest_cases = {}
+        if keys:
+            for c in db.query(PatrolFaultCase).filter(
+                PatrolFaultCase.source_key.in_(keys)
+            ).order_by(PatrolFaultCase.id.asc()).all():
+                latest_cases[c.source_key] = c
+        filtered = []
+        for i in all_issues:
+            c = latest_cases.get(i["source_key"])
+            if c is not None and c.closed_at is not None:
+                continue  # 已有结单周期 → 已处理故障页展示
+            if c is not None:
+                i.update({
+                    "fault_case_id": c.id, "fault_status": c.status,
+                    "fault_owner": c.owner or "", "fault_action": c.action or "",
+                    "fault_root_cause": c.root_cause or "",
+                    "fault_verify_note": c.verify_note or "",
+                    "fault_disposed_at": c.disposed_at.strftime("%Y-%m-%d %H:%M") if c.disposed_at else "",
+                })
+            else:
+                i.update({"fault_case_id": None, "fault_status": "pending",
+                          "fault_owner": "", "fault_action": "", "fault_root_cause": "",
+                          "fault_verify_note": "", "fault_disposed_at": ""})
+            filtered.append(i)
+        all_issues = filtered
+    except Exception as e:
+        logger.warning("附加巡检故障单状态失败: %s", e)
+
     all_issues = all_issues[:limit]
     for i in all_issues:
         i.pop("_max_id", None)

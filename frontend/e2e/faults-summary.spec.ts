@@ -52,6 +52,10 @@ async function mockApi(page: Page) {
     if (path === '/api/v1/reports/recent-issues') return json(PATROL_ISSUES)
     if (path === '/api/v1/reports/zabbix-problems') return json({ items: ZABBIX_PROBLEMS, total: ZABBIX_PROBLEMS.length })
     if (path === '/api/v1/reports/zabbix-problem-groups') return json({ items: [] })
+    if (path === '/api/v1/faults/resolved')
+      return json({ items: [], total: 0, page: 1, page_size: 50, days: 7, source_counts: { patrol: 0, zabbix: 0 }, stats: { patrol_count: 0, zabbix_count: 0, total: 0, mttr_seconds: null }, sync: { cursor_clock: 0, backfill_done: true, status: 'idle', last_error: '', last_synced_at: '', total_events: 0 } })
+    if (path === '/api/v1/faults/sync-status')
+      return json({ cursor_clock: 0, backfill_done: true, status: 'idle', last_error: '', last_synced_at: '', total_events: 0 })
     if (path === '/api/v1/reports/problems/ai-summary/followup' && method === 'POST') {
       seen.followupBodies.push(route.request().postDataBuffer()?.toString('utf8') || '')
       const turn = seen.followupBodies.length

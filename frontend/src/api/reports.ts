@@ -6,6 +6,9 @@ import type {
   ProblemSummaryFollowupResponse,
   ProblemSummaryItem,
   ProblemSummaryResponse,
+  PatrolFaultCase,
+  ResolvedFaultResponse,
+  FaultSyncState,
   ZabbixProblem,
   ZabbixProblemAIResponse,
   ZabbixProblemGroup,
@@ -41,6 +44,24 @@ export const reportAPI = {
         limit,
       },
     }),
+
+  // ─── 故障处置与历史 ───
+  getResolvedFaults: (params: {
+    days?: number; page?: number; page_size?: number; source?: string
+    keyword?: string; level?: string; host_group_ids?: string; include_dismissed?: boolean
+  }) => http.get<unknown, ResolvedFaultResponse>('/faults/resolved', { params, silent: true }),
+  disposePatrolCase: (payload: Record<string, unknown>) =>
+    http.post<unknown, PatrolFaultCase>('/faults/patrol-cases', payload),
+  updatePatrolCase: (id: number, payload: Record<string, unknown>) =>
+    http.patch<unknown, PatrolFaultCase>(`/faults/patrol-cases/${id}`, payload),
+  dismissPatrolCase: (id: number, reason: string) =>
+    http.post<unknown, PatrolFaultCase>(`/faults/patrol-cases/${id}/dismiss`, { reason }),
+  syncZabbixHistory: (forceFull = false) =>
+    http.post<unknown, FaultSyncState & { synced?: boolean; skipped?: boolean }>('/faults/zabbix-sync', null, {
+      params: { force_full: forceFull }, timeout: 120000, silent: true,
+    }),
+  getFaultSyncStatus: () =>
+    http.get<unknown, FaultSyncState>('/faults/sync-status', { silent: true }),
   getZabbixProblemGroups: () =>
     http.get<unknown, { items?: ZabbixProblemGroup[] }>('/reports/zabbix-problem-groups'),
 

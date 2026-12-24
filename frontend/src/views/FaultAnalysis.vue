@@ -28,7 +28,7 @@
       </div>
       <div class="stat-strip-group is-resolved">
         <div class="stat-strip-item">
-          <div class="stat-strip-value">{{ resolvedProblems.length }}</div>
+          <div class="stat-strip-value">{{ resolvedStats.total }}</div>
           <div class="stat-strip-label">已处理故障</div>
         </div>
         <div class="stat-strip-item">
@@ -37,7 +37,7 @@
         </div>
       </div>
       <div class="stat-strip-aside">
-        <el-tooltip content="问题项按 Zabbix 问题名聚合；Zabbix 活跃告警为原始条数；已处理故障与平均 MTTR 统计近 7 天已恢复的 Zabbix 事件。" placement="top">
+        <el-tooltip content="问题项按 Zabbix 问题名聚合；Zabbix 活跃告警为原始条数；已处理故障按当前时间范围合并巡检处置记录与 Zabbix 自动恢复历史；平均 MTTR 为已知恢复时长均值。" placement="top">
           <button type="button" class="stat-info-btn" aria-label="统计口径说明"><el-icon><QuestionFilled /></el-icon></button>
         </el-tooltip>
       </div>
@@ -53,7 +53,7 @@
             <template #label><span>现有问题 <small>{{ unifiedAll.length }}</small></span></template>
           </el-tab-pane>
           <el-tab-pane name="resolved">
-            <template #label><span>已处理故障 <small>{{ resolvedRows.length }}</small></span></template>
+            <template #label><span>已处理故障 <small>{{ resolvedTotal }}</small></span></template>
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -61,8 +61,8 @@
       <div class="panel-card-head fault-panel-head">
         <div class="panel-card-title">
           <h2>问题清单</h2>
-          <span v-if="activeTab === 'active'">显示 {{ filteredRows.length }} / 共 {{ unifiedAll.length }} 项</span>
-          <span v-else>显示 {{ filteredResolvedRows.length }} / 共 {{ resolvedRows.length }} 项</span>
+          <span v-if="activeTab === 'active'">显示 {{ pagedRows.length }} / 共 {{ filteredRows.length }} 项（总 {{ unifiedAll.length }} 项）</span>
+          <span v-else>显示 {{ resolvedItems.length }} / 共 {{ resolvedTotal }} 项</span>
           <template v-if="activeTab === 'active' && selectedRows.length">
             <span class="sel-info">已选 {{ selectedRows.length }} 条</span>
           </template>
@@ -145,9 +145,7 @@
       </div>
       <div v-else class="fault-toolbar">
         <div class="toolbar-filters">
-          <el-input v-model="resolvedKeyword" size="small" clearable placeholder="搜索已处理故障或主机" class="toolbar-search">
-            <template #prefix><el-icon><Search /></el-icon></template>
-          </el-input>
+          <el-input v-model="resolvedKeyword" size="small" clearable placeholder="搜索已处理故障或主机" class="toolbar-search" />
           <el-select v-model="resolvedLevelFilter" size="small" style="width:132px">
             <el-option label="全部级别" value="all" />
             <el-option label="严重" value="crit" />
@@ -155,6 +153,17 @@
             <el-option label="警告" value="warn" />
             <el-option label="信息" value="info" />
           </el-select>
+          <el-select v-model="resolvedDays" size="small" style="width:118px">
+            <el-option :value="7" label="近 7 天" />
+            <el-option :value="30" label="近 30 天" />
+            <el-option :value="90" label="近 90 天" />
+            <el-option :value="180" label="近 180 天" />
+          </el-select>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" :class="{ 'is-active': resolvedSource === 'all' }" @click="resolvedSource = 'all'">全部</button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': resolvedSource === 'patrol' }" @click="resolvedSource = 'patrol'">巡检处置</button>
+            <button type="button" class="seg-btn" :class="{ 'is-active': resolvedSource === 'zabbix' }" @click="resolvedSource = 'zabbix'">Zabbix 恢复</button>
+          </div>
           <el-select v-model="selectedGroupIds" size="small" multiple collapse-tags collapse-tags-tooltip
             filterable clearable placeholder="选择主机组(空=全局)" style="width:168px" @change="onGroupChange">
             <el-option v-for="g in problemGroups" :key="g.groupid"
@@ -162,7 +171,11 @@
           </el-select>
         </div>
         <div class="toolbar-actions">
-          <span class="resolved-window-note">近 {{ resolvedDays }} 天已恢复</span>
+          <span v-if="resolvedSync.last_synced_at" class="resolved-window-note">同步于 {{ resolvedSync.last_synced_at }}</span>
+          <span v-else-if="!resolvedSync.backfill_done" class="resolved-window-note">Zabbix 历史尚未同步</span>
+          <el-button size="small" :loading="syncLoading" @click="triggerZabbixSync">
+            <el-icon><Refresh /></el-icon>{{ resolvedSync.backfill_done ? '立即同步' : '同步历史' }}
+          </el-button>
         </div>
       </div>
 
@@ -178,7 +191,7 @@
       </div>
 
       <div v-if="activeTab === 'active'" class="fault-table-wrap">
-        <el-table ref="tableRef" :data="filteredRows" v-loading="tableLoading" style="width:100%" row-key="key"
+        <el-table ref="tableRef" :data="pagedRows" v-loading="tableLoading" style="width:100%" row-key="key"
           :default-sort="{ prop: 'timeValue', order: 'descending' }" @selection-change="onSelectionChange"
           @row-click="onActiveRowClick" row-class-name="fault-row-clickable">
         <template #empty>
@@ -193,7 +206,7 @@
             </template>
           </div>
         </template>
-        <el-table-column type="selection" width="40" />
+        <el-table-column type="selection" width="40" reserve-selection />
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div class="issue-detail">
@@ -211,8 +224,21 @@
                   <span class="detail-label">处理建议</span>
                   <span>{{ row.raw.ai_suggestion || row.raw.suggestion || '暂无建议' }}</span>
                 </div>
+                <div class="detail-grid">
+                  <div><span class="detail-label">处置状态</span>
+                    <span class="fault-status" :class="'fs-' + (row.raw.fault_status || 'pending')">{{ faultStatusLabel(row.raw.fault_status) }}</span>
+                  </div>
+                  <div v-if="row.raw.fault_owner"><span class="detail-label">处置人</span><span>{{ row.raw.fault_owner }}</span></div>
+                  <div v-if="row.raw.fault_disposed_at"><span class="detail-label">登记时间</span><span class="mono">{{ row.raw.fault_disposed_at }}</span></div>
+                </div>
+                <div v-if="row.raw.fault_action" class="detail-suggest">
+                  <span class="detail-label">已登记措施</span><span>{{ row.raw.fault_action }}</span>
+                </div>
                 <div class="detail-actions">
                   <el-button size="small" @click="router.push('/reports')">查看巡检报告</el-button>
+                  <el-button v-if="row.raw.fault_case_id" size="small" type="primary" plain @click="openDispose(row)">
+                    {{ row.raw.fault_status === 'disposing' || row.raw.fault_status === 'pending_recovery' ? '更新处置' : '登记处置' }}
+                  </el-button>
                 </div>
               </template>
 
@@ -324,11 +350,17 @@
           :sort-orders="['descending', 'ascending']">
           <template #default="{ row }"><span class="mono muted">{{ row.timeText }}</span></template>
         </el-table-column>
-        <el-table-column label="操作" width="96">
+        <el-table-column label="操作" width="128">
           <template #default="{ row }">
             <el-button v-if="row.source !== 'patrol'" size="small" link type="primary" :loading="aiLoading[row.raw.name]" @click="analyzeRow(row)">
               <el-icon><MagicStick /></el-icon> AI 分析
             </el-button>
+            <el-button v-else size="small" link type="primary" @click="openDispose(row)">
+              {{ row.raw.fault_case_id ? '处置' : '登记处置' }}
+            </el-button>
+            <div v-if="row.source === 'patrol'" class="fault-status-cell">
+              <span class="fault-status" :class="'fs-' + (row.raw.fault_status || 'pending')">{{ faultStatusLabel(row.raw.fault_status) }}</span>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -341,12 +373,24 @@
       </div>
       </div>
 
+      <div v-if="activeTab === 'active'" class="fault-pager">
+        <el-pagination
+          v-model:current-page="activePage"
+          v-model:page-size="activePageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="filteredRows.length"
+          layout="total, sizes, prev, pager, next"
+          small
+          background
+        />
+      </div>
+
       <div v-else class="fault-table-wrap">
-        <el-table ref="resolvedTableRef" :data="filteredResolvedRows" v-loading="resolvedTableLoading" style="width:100%" row-key="key"
-          :default-sort="{ prop: 'r_clock', order: 'descending' }" @row-click="onResolvedRowClick" row-class-name="fault-row-clickable">
+        <el-table ref="resolvedTableRef" :data="resolvedItems" v-loading="resolvedTableLoading" style="width:100%" row-key="key"
+          @row-click="onResolvedRowClick" row-class-name="fault-row-clickable">
           <template #empty>
             <div class="fault-empty">
-              <template v-if="!resolvedRows.length">近 {{ resolvedDays }} 天无已处理故障</template>
+              <template v-if="!resolvedTotal">近 {{ resolvedDays }} 天无已处理故障</template>
               <template v-else>
                 <div>没有符合当前筛选条件的已处理故障</div>
                 <div class="fault-empty-actions">
@@ -358,57 +402,104 @@
           <el-table-column type="expand" width="40">
             <template #default="{ row }">
               <div class="issue-detail">
-                <div class="detail-grid">
-                  <div><span class="detail-label">问题名称</span><span>{{ row.title }}</span></div>
-                  <div><span class="detail-label">级别</span><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></div>
-                  <div><span class="detail-label">发生时间</span><span class="mono">{{ formatTs(row.clock) }}</span></div>
-                  <div><span class="detail-label">恢复时间</span><span class="mono">{{ formatTs(row.r_clock) }}</span></div>
-                  <div><span class="detail-label">持续时长</span><span>{{ row.durationText }}</span></div>
-                  <div><span class="detail-label">确认情况</span><span>{{ row.raw.acknowledged ? '已确认' : '未确认' }}</span></div>
-                  <div><span class="detail-label">事件 ID</span><span class="mono">{{ row.raw.eventid }}</span></div>
-                  <div><span class="detail-label">恢复事件 ID</span><span class="mono">{{ row.raw.recovery_eventid ?? '—' }}</span></div>
-                </div>
-                <div class="detail-block">
-                  <div class="block-head">
-                    <span class="block-title">影响主机</span>
-                    <span class="block-count">{{ row.hosts.length }} 台</span>
+                <template v-if="row.source === 'patrol'">
+                  <div class="detail-grid">
+                    <div><span class="detail-label">问题名称</span><span>{{ row.title }}</span></div>
+                    <div><span class="detail-label">主机 / 检查项</span><span>{{ row.host_name }} · {{ row.check_name }}</span></div>
+                    <div><span class="detail-label">首次异常</span><span class="mono">{{ row.first_seen_at || '—' }}</span></div>
+                    <div><span class="detail-label">恢复时间</span><span class="mono">{{ row.recovered_at || '—' }}</span></div>
+                    <div><span class="detail-label">结单时间</span><span class="mono">{{ row.closed_at || '—' }}</span></div>
+                    <div><span class="detail-label">状态</span><span class="fault-status" :class="'fs-' + (row.status || '')">{{ faultStatusLabel(row.status) }}</span></div>
+                    <div v-if="row.owner"><span class="detail-label">处置人</span><span>{{ row.owner }}</span></div>
+                    <div v-if="row.disposed_at"><span class="detail-label">登记时间</span><span class="mono">{{ row.disposed_at }}</span></div>
                   </div>
-                  <div class="detail-hosts">
-                    <span v-for="(h, i) in row.hosts" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
-                    <span v-if="!row.hosts.length" class="muted">—</span>
+                  <div v-if="row.root_cause" class="detail-suggest"><span class="detail-label">根因</span><span>{{ row.root_cause }}</span></div>
+                  <div v-if="row.action" class="detail-suggest"><span class="detail-label">处置措施</span><span>{{ row.action }}</span></div>
+                  <div v-if="row.verify_note" class="detail-suggest"><span class="detail-label">验证/忽略说明</span><span>{{ row.verify_note }}</span></div>
+                </template>
+                <template v-else>
+                  <div class="detail-grid">
+                    <div><span class="detail-label">问题名称</span><span>{{ row.title }}</span></div>
+                    <div><span class="detail-label">级别</span><span class="sev-chip" :class="'sev-' + row.severity">{{ row.severity_label || '—' }}</span></div>
+                    <div><span class="detail-label">发生时间</span><span class="mono">{{ formatTs(row.clock) || '未知' }}</span></div>
+                    <div><span class="detail-label">恢复时间</span><span class="mono">{{ formatTs(row.r_clock) }}</span></div>
+                    <div><span class="detail-label">持续时长</span><span>{{ durationText(row.duration_seconds) }}</span></div>
+                    <div><span class="detail-label">确认情况</span><span>{{ row.acknowledged ? '已确认' : '未确认' }}</span></div>
+                    <div><span class="detail-label">问题事件 ID</span><span class="mono">{{ row.problem_eventid || '—' }}</span></div>
+                    <div><span class="detail-label">恢复事件 ID</span><span class="mono">{{ row.recovery_eventid || '—' }}</span></div>
                   </div>
-                </div>
+                  <div class="detail-block">
+                    <div class="block-head">
+                      <span class="block-title">影响主机</span>
+                      <span class="block-count">{{ (row.hosts || []).length }} 台</span>
+                    </div>
+                    <div class="detail-hosts">
+                      <span v-for="(h, i) in (row.hosts || [])" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
+                      <span v-if="!(row.hosts || []).length" class="muted">—</span>
+                    </div>
+                  </div>
+                </template>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="级别" width="88">
-            <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.level">{{ row.levelLabel }}</span></template>
+          <el-table-column label="来源" width="120">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.source === 'patrol' ? 'primary' : 'success'">
+                {{ row.source === 'patrol' ? '巡检处置' : 'Zabbix 恢复' }}
+              </el-tag>
+            </template>
           </el-table-column>
-          <el-table-column label="问题描述" min-width="280">
+          <el-table-column label="级别" width="88">
+            <template #default="{ row }"><span class="sev-chip" :class="'sev-' + row.severity">{{ row.severity_label || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="问题描述" min-width="260">
             <template #default="{ row }">
               <div class="issue-title">{{ row.title }}</div>
-              <div class="issue-sub">{{ row.subtitle }}</div>
+              <div class="issue-sub">{{ row.source === 'patrol' ? (row.owner ? `处置人：${row.owner}` : '未登记处置人') : '来源：Zabbix 已恢复事件' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="主机 / 对象" min-width="160">
+          <el-table-column label="主机 / 对象" min-width="150">
             <template #default="{ row }">
-              <span v-for="(h, i) in row.hosts.slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
-              <el-tooltip v-if="row.hosts.length > 2" :content="row.hosts.slice(2).map((h: ZabbixProblemHost) => h.name).join('、')" placement="top">
-                <span class="host-pill more">+{{ row.hosts.length - 2 }}</span>
+              <span v-for="(h, i) in (row.hosts || []).slice(0, 2)" :key="h.hostid || i" class="host-pill">{{ h.name }}</span>
+              <el-tooltip v-if="(row.hosts || []).length > 2" :content="(row.hosts || []).slice(2).map((h: any) => h.name).join('、')" placement="top">
+                <span class="host-pill more">+{{ (row.hosts || []).length - 2 }}</span>
               </el-tooltip>
-              <span v-if="!row.hosts.length" class="muted">—</span>
+              <span v-if="!(row.hosts || []).length" class="muted">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="发生时间" prop="clock" width="140" sortable :sort-orders="['descending', 'ascending']">
-            <template #default="{ row }"><span class="mono muted">{{ formatTs(row.clock) }}</span></template>
+          <el-table-column label="处置 / 结果" min-width="170">
+            <template #default="{ row }">
+              <template v-if="row.source === 'patrol'">
+                <div class="cell-strong">{{ actionSummary(row.action) }}</div>
+                <div class="cell-sub">{{ faultStatusLabel(row.status) }}{{ row.close_reason === 'auto_handled' ? ' · 巡检恢复自动结单' : '' }}</div>
+              </template>
+              <template v-else>
+                <div class="cell-strong">自动恢复</div>
+                <div class="cell-sub">{{ row.acknowledged ? 'Zabbix 已确认' : 'Zabbix 未确认' }}</div>
+              </template>
+            </template>
           </el-table-column>
-          <el-table-column label="恢复时间" prop="r_clock" width="140" sortable :sort-orders="['descending', 'ascending']">
+          <el-table-column label="发生时间" width="140">
+            <template #default="{ row }"><span class="mono muted">{{ formatTs(row.clock) || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="恢复时间" width="140">
             <template #default="{ row }"><span class="mono muted">{{ formatTs(row.r_clock) }}</span></template>
           </el-table-column>
-          <el-table-column label="持续时长" prop="durationSeconds" width="112" sortable :sort-orders="['descending', 'ascending']">
-            <template #default="{ row }"><span class="cell-strong">{{ row.durationText }}</span></template>
+          <el-table-column label="持续时长" width="112">
+            <template #default="{ row }"><span class="cell-strong">{{ durationText(row.duration_seconds) }}</span></template>
           </el-table-column>
         </el-table>
+      </div>
+      <div v-if="activeTab === 'resolved'" class="fault-pager">
+        <el-pagination
+          v-model:current-page="resolvedPage"
+          v-model:page-size="resolvedPageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="resolvedTotal"
+          layout="total, sizes, prev, pager, next"
+          small
+          background
+        />
       </div>
     </div>
 
@@ -616,6 +707,36 @@
       @download="downloadArtifact"
     />
 
+    <!-- 巡检故障单处置弹窗 -->
+    <el-dialog v-model="disposeVisible" :title="disposeForm.case_id ? '更新故障处置' : '登记故障处置'" :width="'min(560px, 94vw)'" append-to-body>
+      <div class="dispose-case-head">
+        <div class="dispose-case-title">{{ disposeForm.title }}</div>
+        <div class="dispose-case-sub">{{ disposeForm.host_name }} · {{ disposeForm.check_name }} · 稳定键 {{ disposeForm.source_key }}</div>
+      </div>
+      <el-alert v-if="disposeForm.fault_status === 'recovered_unhandled'" type="warning" :closable="false" show-icon
+        title="该故障已恢复但未登记处置，补录后将从「已恢复未登记」转为「已处理」，恢复时间保持不变。" class="dispose-alert" />
+      <el-form label-width="86px" label-position="top">
+        <el-form-item label="根因（可选）">
+          <el-input v-model="disposeForm.root_cause" maxlength="1000" placeholder="例如：磁盘日志未清理 / 业务流量突增" />
+        </el-form-item>
+        <el-form-item label="处置措施（必填）">
+          <el-input v-model="disposeForm.action" type="textarea" :rows="3" maxlength="2000" show-word-limit
+            placeholder="记录已执行或计划执行的处置动作" />
+        </el-form-item>
+        <el-form-item label="验证说明（可选）">
+          <el-input v-model="disposeForm.verify_note" maxlength="1000" placeholder="例如：观察 10 分钟指标恢复正常" />
+        </el-form-item>
+        <el-form-item v-if="disposeForm.fault_status !== 'recovered_unhandled'" label="处置进度">
+          <el-checkbox v-model="disposeForm.completed">措施已执行完成，等待巡检结果恢复（待恢复）</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="disposeVisible = false">取消</el-button>
+        <el-button v-if="disposeForm.case_id && disposeForm.fault_status !== 'recovered_unhandled' && isAdmin" type="danger" plain :loading="disposeSaving" @click="handleDismiss">忽略该故障</el-button>
+        <el-button type="primary" :loading="disposeSaving" @click="submitDispose">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 噪音规则弹窗 -->
     <el-dialog v-model="noiseCfgVisible" title="噪音规则配置" :width="'min(520px, 94vw)'" append-to-body>
       <div style="font-size:12px;color:var(--c-text-muted);line-height:1.6;margin-bottom:12px">
@@ -641,12 +762,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
 import { reportAPI } from '@/api/reports'
 import { noiseRuleAPI } from '@/api/settings'
 import type { ArtifactRef, PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
-  ProblemSummaryItem, ProblemSummaryResponse, ProblemSummaryFollowupToolCall } from '@/api/types'
+  ProblemSummaryItem, ProblemSummaryResponse, ProblemSummaryFollowupToolCall,
+  PatrolFaultCase, ResolvedFaultItem, FaultSyncState } from '@/api/types'
 import { zabbixAiCache, aiCacheConfig, isStale, riskLabel } from '@/store/zabbixAiCache'
 import AiSuggestionCard from '@/components/AiSuggestionCard.vue'
 import AiArtifactCard from '@/components/AiArtifactCard.vue'
@@ -654,9 +776,12 @@ import AiArtifactPreviewDialog from '@/components/AiArtifactPreviewDialog.vue'
 import { sanitizeHtml } from '@/utils/sanitize'
 import { downloadWithAuth } from '@/utils/download'
 import { useTimeFormat } from '@/composables/useTimeFormat'
+import { useAuthStore } from '@/store/auth'
 
 const { formatTs } = useTimeFormat()
 const router = useRouter()
+const authStore = useAuthStore()
+const isAdmin = computed(() => authStore.isAdmin)
 
 const loading = ref(false)
 const updatedAt = ref<Date | null>(null)
@@ -673,8 +798,21 @@ const resolvedTableLoading = computed(() => loading.value || resolvedLoading.val
 const loadErrors = computed(() => [patrolError.value, zabbixError.value, resolvedError.value].filter(Boolean))
 type ActiveTab = 'active' | 'resolved'
 const activeTab = ref<ActiveTab>('active')
-const resolvedDays = 7
-const resolvedProblems = ref<ZabbixResolvedProblem[]>([])
+const resolvedDays = ref(7)
+const resolvedSource = ref<'all' | 'patrol' | 'zabbix'>('all')
+const resolvedPage = ref(1)
+const resolvedPageSize = ref(50)
+const resolvedTotal = ref(0)
+const resolvedItems = ref<ResolvedFaultItem[]>([])
+const resolvedStats = ref<{ patrol_count: number; zabbix_count: number; total: number; mttr_seconds: number | null }>({
+  patrol_count: 0, zabbix_count: 0, total: 0, mttr_seconds: null,
+})
+const resolvedSync = ref<FaultSyncState>({
+  cursor_clock: 0, backfill_done: false, status: 'idle', last_error: '', last_synced_at: '', total_events: null,
+})
+const syncLoading = ref(false)
+const activePage = ref(1)
+const activePageSize = ref(50)
 
 interface ZabbixGroup {
   name: string
@@ -708,6 +846,17 @@ interface UnifiedRaw {
   suggestion?: string
   ai_suggestion?: string
   suggestion_source?: string
+  source_key?: string
+  host_id?: number | null
+  item_key?: string
+  instance?: string
+  fault_case_id?: number | null
+  fault_status?: string
+  fault_owner?: string
+  fault_action?: string
+  fault_root_cause?: string
+  fault_verify_note?: string
+  fault_disposed_at?: string
 }
 const patrolIssues = ref<PatrolIssue[]>([])
 const zabbixProblems = ref<ZabbixProblem[]>([])
@@ -815,65 +964,38 @@ const zabbixLevel = (sev: number): UnifiedRow['level'] =>
   sev >= 4 ? 'crit' : sev === 3 ? 'high' : sev === 2 ? 'warn' : 'info'
 const LEVEL_RANK: Record<string, number> = { crit: 0, high: 1, warn: 2, info: 3 }
 
-// ─── 已处理故障（近期已恢复的 Zabbix 问题，独立于当前活跃统计）───
-interface ResolvedRow {
-  key: string
-  level: UnifiedRow['level']
-  levelLabel: string
-  title: string
-  subtitle: string
-  hosts: ZabbixProblemHost[]
-  hostsText: string
-  clock: number
-  r_clock: number
-  durationSeconds: number
-  durationText: string
-  searchText: string
-  raw: ZabbixResolvedProblem
-}
-function formatDuration(seconds?: number) {
+// ─── 已处理故障（本地巡检处置 + 本地 Zabbix 恢复历史，服务端分页）───
+function formatDuration(seconds?: number | null) {
   const s = Math.max(0, Math.round(Number(seconds) || 0))
   if (s < 60) return `${s} 秒`
   if (s < 3600) return `${Math.floor(s / 60)} 分钟`
   if (s < 86400) return `${(s / 3600).toFixed(1)} 小时`
   return `${(s / 86400).toFixed(1)} 天`
 }
+function durationText(seconds?: number | null) {
+  return seconds == null ? '—' : formatDuration(seconds)
+}
+const FAULT_STATUS_LABELS: Record<string, string> = {
+  pending: '待处置',
+  disposing: '处置中',
+  pending_recovery: '待恢复',
+  handled: '已处理',
+  recovered_unhandled: '已恢复未登记',
+  dismissed: '已忽略',
+}
+function faultStatusLabel(status?: string) {
+  return FAULT_STATUS_LABELS[status || 'pending'] || (status || '待处置')
+}
+function actionSummary(action?: string) {
+  const text = (action || '').trim()
+  if (!text) return '未登记措施'
+  return text.length > 24 ? text.slice(0, 24) + '…' : text
+}
 const resolvedKeyword = ref('')
 const resolvedLevelFilter = ref<'all' | UnifiedRow['level']>('all')
-const resolvedRows = computed<ResolvedRow[]>(() => resolvedProblems.value.map((p) => {
-  const hosts = p.hosts || []
-  const hostsText = hosts.map((h) => h.name).join('、')
-  const clock = Number(p.clock) || 0
-  const rClock = Number(p.r_clock) || 0
-  const durationSeconds = Math.max(0, Math.round(Number(p.duration_seconds ?? (rClock - clock)) || 0))
-  return {
-    key: `resolved-${p.eventid}`,
-    level: zabbixLevel(Number(p.severity)),
-    levelLabel: p.severity_label || '未知',
-    title: p.name,
-    subtitle: '来源：Zabbix 已恢复事件',
-    hosts,
-    hostsText,
-    clock,
-    r_clock: rClock,
-    durationSeconds,
-    durationText: formatDuration(durationSeconds),
-    searchText: [p.name, p.severity_label, hostsText].filter(Boolean).join(' ').toLowerCase(),
-    raw: p,
-  }
-}))
 const averageMttrText = computed(() => {
-  if (!resolvedRows.value.length) return '—'
-  const total = resolvedRows.value.reduce((sum, r) => sum + r.durationSeconds, 0)
-  return formatDuration(total / resolvedRows.value.length)
-})
-const filteredResolvedRows = computed(() => {
-  const q = resolvedKeyword.value.trim().toLowerCase()
-  return resolvedRows.value.filter((r) => {
-    if (resolvedLevelFilter.value !== 'all' && r.level !== resolvedLevelFilter.value) return false
-    if (q && !r.searchText.includes(q)) return false
-    return true
-  })
+  const v = resolvedStats.value.mttr_seconds
+  return v == null ? '—' : formatDuration(v)
 })
 
 const unifiedAll = computed<UnifiedRow[]>(() => {
@@ -943,6 +1065,15 @@ const filteredRows = computed(() => {
     return true
   })
 })
+const pagedRows = computed(() => {
+  const start = (activePage.value - 1) * activePageSize.value
+  return filteredRows.value.slice(start, start + activePageSize.value)
+})
+watch([keyword, levelFilter, sourceFilter, showNoise], () => { activePage.value = 1 })
+watch([activePageSize, () => filteredRows.value.length], () => {
+  const max = Math.max(1, Math.ceil(filteredRows.value.length / activePageSize.value))
+  if (activePage.value > max) activePage.value = max
+})
 
 // ─── 选择与表头排序（前五列：来源/级别/问题描述/主机对象/数值次数）───
 const selectedRows = ref<UnifiedRow[]>([])
@@ -988,6 +1119,8 @@ function resetActiveFilters() {
 function resetResolvedFilters() {
   resolvedKeyword.value = ''
   resolvedLevelFilter.value = 'all'
+  resolvedSource.value = 'all'
+  resolvedPage.value = 1
 }
 watch(filteredRows, (rows) => {
   if (!selectedRows.value.length) return
@@ -1558,6 +1691,7 @@ function refreshSummary() {
 
 onBeforeUnmount(() => {
   if (aiCacheTimer) clearInterval(aiCacheTimer)
+  if (resolvedKeywordTimer) clearTimeout(resolvedKeywordTimer)
   followupSeq += 1
   stopDrawerResize()
   window.removeEventListener('resize', onWindowResize)
@@ -1647,7 +1781,7 @@ function maybeAutoTrigger() {
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
 
 const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded?: boolean): void; clearSelection(): void } | null>(null)
-const resolvedTableRef = ref<{ toggleRowExpansion(row: ResolvedRow, expanded?: boolean): void } | null>(null)
+const resolvedTableRef = ref<{ toggleRowExpansion(row: ResolvedFaultItem, expanded?: boolean): void } | null>(null)
 function shouldIgnoreRowClick(column: { type?: string } | undefined, event: Event) {
   if (column?.type === 'selection' || column?.type === 'expand') return true
   const target = event.target as HTMLElement | null
@@ -1657,7 +1791,7 @@ function onActiveRowClick(row: UnifiedRow, column: { type?: string } | undefined
   if (shouldIgnoreRowClick(column, event)) return
   tableRef.value?.toggleRowExpansion(row)
 }
-function onResolvedRowClick(row: ResolvedRow, column: { type?: string } | undefined, event: Event) {
+function onResolvedRowClick(row: ResolvedFaultItem, column: { type?: string } | undefined, event: Event) {
   if (shouldIgnoreRowClick(column, event)) return
   resolvedTableRef.value?.toggleRowExpansion(row)
 }
@@ -1684,25 +1818,179 @@ async function loadZabbix() {
   }
 }
 
-async function loadResolvedZabbix() {
+let resolvedLoadSeq = 0
+async function loadResolvedFaults() {
+  const seq = ++resolvedLoadSeq
   resolvedLoading.value = true
   resolvedError.value = ''
   try {
-    const data = await reportAPI.getZabbixResolvedProblems(
-      selectedGroupIds.value.length ? selectedGroupIds.value : undefined, resolvedDays, 500)
-    resolvedProblems.value = data?.items || []
+    const data = await reportAPI.getResolvedFaults({
+      days: resolvedDays.value,
+      page: resolvedPage.value,
+      page_size: resolvedPageSize.value,
+      source: resolvedSource.value,
+      keyword: resolvedKeyword.value.trim() || undefined,
+      level: resolvedLevelFilter.value,
+      host_group_ids: selectedGroupIds.value.length ? selectedGroupIds.value.join(',') : undefined,
+    })
+    if (seq !== resolvedLoadSeq) return
+    resolvedItems.value = data?.items || []
+    resolvedTotal.value = data?.total || 0
+    if (data?.stats) resolvedStats.value = data.stats
+    if (data?.sync) resolvedSync.value = data.sync
+    const maxPage = Math.max(1, Math.ceil(resolvedTotal.value / resolvedPageSize.value))
+    if (resolvedPage.value > maxPage && resolvedTotal.value > 0) {
+      resolvedPage.value = maxPage
+    }
   } catch (e: unknown) {
-    resolvedProblems.value = []
+    if (seq !== resolvedLoadSeq) return
+    resolvedItems.value = []
+    resolvedTotal.value = 0
     const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-    resolvedError.value = `Zabbix 已处理故障加载失败${detail ? '：' + detail : ''}`
+    resolvedError.value = `已处理故障加载失败${detail ? '：' + detail : ''}`
   } finally {
-    resolvedLoading.value = false
+    if (seq === resolvedLoadSeq) resolvedLoading.value = false
+  }
+}
+
+async function triggerZabbixSync() {
+  if (syncLoading.value) return
+  syncLoading.value = true
+  try {
+    const res = await reportAPI.syncZabbixHistory(false)
+    if (res?.skipped) ElMessage.info('已有同步任务正在执行，请稍后刷新')
+    else ElMessage.success('Zabbix 恢复历史同步完成')
+    await loadResolvedFaults()
+  } catch (e: unknown) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    ElMessage.error(`同步失败${detail ? '：' + detail : ''}`)
+  } finally {
+    syncLoading.value = false
   }
 }
 
 async function onGroupChange() {
-  await Promise.all([loadZabbix(), loadResolvedZabbix()])
+  await Promise.all([loadZabbix(), loadResolvedFaults()])
   updatedAt.value = new Date()
+}
+
+let resolvedKeywordTimer: ReturnType<typeof setTimeout> | undefined
+function onResolvedKeywordChange() {
+  if (resolvedKeywordTimer) clearTimeout(resolvedKeywordTimer)
+  resolvedKeywordTimer = setTimeout(() => {
+    resolvedPage.value = 1
+    void loadResolvedFaults()
+  }, 300)
+}
+watch([resolvedDays, resolvedSource, resolvedLevelFilter, resolvedPageSize], () => {
+  resolvedPage.value = 1
+  void loadResolvedFaults()
+})
+watch(resolvedPage, () => { void loadResolvedFaults() })
+watch(resolvedKeyword, () => { onResolvedKeywordChange() })
+
+// ─── 巡检故障处置弹窗 ───
+interface DisposeForm {
+  case_id: number | null
+  source_key: string
+  title: string
+  host_id: number | null
+  host_name: string
+  check_name: string
+  item_key: string
+  instance: string
+  severity: string
+  current_value: string
+  triggered_at: string
+  root_cause: string
+  action: string
+  verify_note: string
+  completed: boolean
+  fault_status: string
+}
+const disposeVisible = ref(false)
+const disposeSaving = ref(false)
+const disposeForm = ref<DisposeForm>({
+  case_id: null, source_key: '', title: '', host_id: null, host_name: '', check_name: '',
+  item_key: '', instance: '', severity: 'warning', current_value: '', triggered_at: '',
+  root_cause: '', action: '', verify_note: '', completed: false, fault_status: 'pending',
+})
+function openDispose(row: UnifiedRow) {
+  if (row.source !== 'patrol') return
+  const raw = row.raw as PatrolIssue
+  const fallbackKey = `${raw.host_id ?? raw.host_name ?? ''}:${raw.item_key || raw.check_name || ''}:${raw.instance || ''}`
+  disposeForm.value = {
+    case_id: raw.fault_case_id ?? null,
+    source_key: raw.source_key || fallbackKey,
+    title: raw.description || row.title,
+    host_id: raw.host_id ?? null,
+    host_name: raw.host_name || '',
+    check_name: raw.check_name || '',
+    item_key: raw.item_key || '',
+    instance: raw.instance || '',
+    severity: raw.severity || 'warning',
+    current_value: String(raw.current_value ?? ''),
+    triggered_at: raw.triggered_at || '',
+    root_cause: raw.fault_root_cause || '',
+    action: raw.fault_action || '',
+    verify_note: raw.fault_verify_note || '',
+    completed: raw.fault_status === 'pending_recovery',
+    fault_status: raw.fault_status || 'pending',
+  }
+  disposeVisible.value = true
+}
+async function submitDispose() {
+  const f = disposeForm.value
+  if (!f.action.trim()) {
+    ElMessage.warning('请填写处置措施')
+    return
+  }
+  disposeSaving.value = true
+  try {
+    if (f.case_id && f.fault_status === 'recovered_unhandled') {
+      await reportAPI.updatePatrolCase(f.case_id, {
+        root_cause: f.root_cause, action: f.action, verify_note: f.verify_note,
+      })
+    } else {
+      await reportAPI.disposePatrolCase({
+        source_key: f.source_key, title: f.title, host_id: f.host_id,
+        host_name: f.host_name, check_name: f.check_name, item_key: f.item_key,
+        instance: f.instance, severity: f.severity, current_value: f.current_value,
+        triggered_at: f.triggered_at || undefined, root_cause: f.root_cause,
+        action: f.action, verify_note: f.verify_note, completed: f.completed,
+      })
+    }
+    ElMessage.success('处置已保存')
+    disposeVisible.value = false
+    await loadAll()
+    if (activeTab.value === 'resolved') await loadResolvedFaults()
+  } catch (e: unknown) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    if (detail) ElMessage.error(detail)
+  } finally {
+    disposeSaving.value = false
+  }
+}
+async function handleDismiss() {
+  const f = disposeForm.value
+  if (!f.case_id) return
+  try {
+    const { value } = await ElMessageBox.prompt('请输入忽略原因（如误报/指标已下线）', '忽略故障', {
+      confirmButtonText: '确认忽略', cancelButtonText: '取消', inputValidator: (v: string) => !!v.trim() || '原因不能为空',
+    })
+    disposeSaving.value = true
+    await reportAPI.dismissPatrolCase(f.case_id, value.trim())
+    ElMessage.success('已忽略该故障')
+    disposeVisible.value = false
+    await loadAll()
+  } catch (e: unknown) {
+    if (e !== 'cancel' && e !== 'close') {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      if (detail) ElMessage.error(detail)
+    }
+  } finally {
+    disposeSaving.value = false
+  }
 }
 
 async function loadAll() {
@@ -1730,7 +2018,7 @@ async function loadAll() {
     const r = groupsRes.value
     if (Array.isArray(r?.items)) problemGroups.value = r.items
   }
-  await Promise.all([loadZabbix(), loadResolvedZabbix()])
+  await Promise.all([loadZabbix(), loadResolvedFaults()])
   updatedAt.value = new Date()
   loading.value = false
 }

@@ -653,6 +653,107 @@ export interface PatrolIssue {
   suggestion_source?: string
   is_resolved?: boolean
   duration_hours?: number | null
+  source_key?: string
+  host_id?: number | null
+  item_key?: string
+  instance?: string
+  fault_case_id?: number | null
+  fault_status?: string
+  fault_owner?: string
+  fault_action?: string
+  fault_root_cause?: string
+  fault_verify_note?: string
+  fault_disposed_at?: string
+}
+
+export interface PatrolFaultLog {
+  id: number
+  at: string
+  actor: string
+  kind: string
+  detail: string
+}
+
+export interface PatrolFaultCase {
+  id: number
+  source_key: string
+  host_id?: number | null
+  host_name: string
+  check_name: string
+  item_key?: string
+  instance?: string
+  title: string
+  severity: string
+  severity_label?: string
+  current_value?: string
+  first_seen_at?: string
+  last_seen_at?: string
+  recovered_at?: string
+  closed_at?: string
+  status: string
+  owner: string
+  root_cause: string
+  action: string
+  verify_note: string
+  disposed_at?: string
+  close_reason?: string
+  prev_case_id?: number | null
+  logs?: PatrolFaultLog[]
+}
+
+export interface ResolvedFaultItem {
+  source: 'patrol' | 'zabbix'
+  key: string
+  title: string
+  severity: 'crit' | 'high' | 'warn' | 'info'
+  severity_raw: string | number
+  severity_label?: string
+  clock: number
+  r_clock: number
+  duration_seconds?: number | null
+  hosts: { hostid?: string | number | null; name: string }[]
+  host_name?: string
+  check_name?: string
+  // 巡检处置
+  case_id?: number
+  status?: string
+  owner?: string
+  root_cause?: string
+  action?: string
+  verify_note?: string
+  disposed_at?: string
+  close_reason?: string
+  first_seen_at?: string
+  recovered_at?: string
+  closed_at?: string
+  prev_case_id?: number | null
+  // Zabbix 恢复
+  eventid?: string
+  recovery_eventid?: string
+  problem_eventid?: string | null
+  triggerid?: string
+  acknowledged?: boolean | null
+  host_group_ids?: string[]
+}
+
+export interface FaultSyncState {
+  cursor_clock: number
+  backfill_done: boolean
+  status: string
+  last_error: string
+  last_synced_at: string
+  total_events?: number | null
+}
+
+export interface ResolvedFaultResponse {
+  items: ResolvedFaultItem[]
+  total: number
+  page: number
+  page_size: number
+  days: number
+  source_counts: { patrol: number; zabbix: number }
+  stats: { patrol_count: number; zabbix_count: number; total: number; mttr_seconds: number | null }
+  sync: FaultSyncState
 }
 
 /** 任务分组（v1.11.0：纯组织概念，不影响执行与报告发送） */

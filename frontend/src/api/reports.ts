@@ -12,7 +12,14 @@ import type {
   ZabbixResolvedProblem,
 } from './types'
 
+export interface NavBadges {
+  active_problems: number | null
+  failed_reports: number
+}
+
 export const reportAPI = {
+  getNavBadges: () =>
+    http.get<unknown, NavBadges>('/reports/nav-badges', { silent: true }),
   getHealthScore: (days?: number) =>
     http.get<unknown, HealthScoreData>('/reports/health-score', { params: { days } }),
 

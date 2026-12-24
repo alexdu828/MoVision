@@ -1,96 +1,71 @@
 <template>
   <div class="layout app-shell">
-    <!-- 左侧深色图标导航栏（参考稿风格） -->
-    <aside class="rail">
-      <router-link to="/dashboard" class="rail-logo" aria-label="巡检概览">
-        <span
-          class="rail-logo-tile"
-          :class="{ 'has-logo': !!branding.logo_url, 'is-dark-backdrop': branding.logo_backdrop === 'dark' }"
-        >
-          <img v-if="branding.logo_url" :src="branding.logo_url" alt="" class="rail-logo-img" />
-          <svg v-else width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="1" y="1" width="6" height="6" fill="#0F62FE"/>
-            <rect x="9" y="1" width="6" height="6" fill="#78A9FF"/>
-            <rect x="1" y="9" width="6" height="6" fill="#78A9FF"/>
-            <rect x="9" y="9" width="6" height="6" fill="#0F62FE"/>
-          </svg>
-        </span>
-      </router-link>
+    <!-- 移动端抽屉遮罩 -->
+    <div v-if="isMobile && mobileNavOpen" class="sidebar-backdrop" aria-hidden="true" @click="closeMobileNav"></div>
 
-      <nav class="rail-nav" aria-label="主导航">
-        <el-tooltip content="巡检概览" placement="right" :show-after="300">
-          <router-link to="/dashboard" class="rail-item" :class="{ 'is-active': route.path.startsWith('/dashboard') }" aria-label="巡检概览">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <rect x="1" y="1" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.9"/>
-              <rect x="9.5" y="1" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.5"/>
-              <rect x="1" y="9.5" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.5"/>
-              <rect x="9.5" y="9.5" width="6.5" height="6.5" rx="1.5" fill="currentColor" opacity="0.3"/>
+    <!-- 侧边导航：≥1200px 可展开/收起；900–1199px 自动收为图标栏；<900px 抽屉 -->
+    <aside
+      class="sidebar"
+      :class="{ 'is-collapsed': !isMobile && !desktopExpanded, 'is-mobile': isMobile, 'is-mobile-open': mobileNavOpen }"
+      aria-label="侧边导航"
+    >
+      <div class="sidebar-head">
+        <router-link to="/dashboard" class="sidebar-logo" aria-label="首页">
+          <span
+            class="sidebar-logo-tile"
+            :class="{ 'has-logo': !!branding.logo_url, 'is-dark-backdrop': branding.logo_backdrop === 'dark' }"
+          >
+            <img v-if="branding.logo_url" :src="branding.logo_url" alt="" class="sidebar-logo-img" />
+            <svg v-else width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1" y="1" width="6" height="6" fill="#0F62FE"/>
+              <rect x="9" y="1" width="6" height="6" fill="#78A9FF"/>
+              <rect x="1" y="9" width="6" height="6" fill="#78A9FF"/>
+              <rect x="9" y="9" width="6" height="6" fill="#0F62FE"/>
             </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip v-if="canManageInspection" content="巡检模板" placement="right" :show-after="300">
-          <router-link to="/templates" class="rail-item" :class="{ 'is-active': route.path.startsWith('/templates') }" aria-label="巡检模板">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <rect x="1.5" y="1" width="14" height="15" rx="2" stroke="currentColor" stroke-width="1.4"/>
-              <line x1="4.5" y1="5.5" x2="12.5" y2="5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-              <line x1="4.5" y1="8.5" x2="12.5" y2="8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.7"/>
-              <line x1="4.5" y1="11.5" x2="9" y2="11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.5"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip v-if="canManageInspection" content="业务视图" placement="right" :show-after="300">
-          <router-link to="/business" class="rail-item" :class="{ 'is-active': route.path.startsWith('/business') }" aria-label="业务视图">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <circle cx="3.5" cy="13.5" r="2" stroke="currentColor" stroke-width="1.4"/>
-              <circle cx="8.5" cy="3.5" r="2" stroke="currentColor" stroke-width="1.4"/>
-              <circle cx="13.5" cy="13.5" r="2" stroke="currentColor" stroke-width="1.4" opacity="0.6"/>
-              <path d="M4.5 11.7L7.5 5.3M9.5 5.3l3 6.4M5.5 13.5h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip v-if="canManageInspection" content="巡检计划" placement="right" :show-after="300">
-          <router-link to="/plans" class="rail-item" :class="{ 'is-active': route.path.startsWith('/plans') || route.path.startsWith('/schedules') }" aria-label="巡检计划">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <path d="M2.5 4.5h12M2.5 8.5h12M2.5 12.5h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip content="巡检报告" placement="right" :show-after="300">
-          <router-link to="/reports" class="rail-item" :class="{ 'is-active': route.path.startsWith('/reports') }" aria-label="巡检报告">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <path d="M2 3h13v9a2 2 0 01-2 2H4a2 2 0 01-2-2V3z" stroke="currentColor" stroke-width="1.4"/>
-              <polyline points="5,8 7,10 12,6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip content="故障分析" placement="right" :show-after="300">
-          <router-link to="/faults" class="rail-item" :class="{ 'is-active': route.path.startsWith('/faults') }" aria-label="故障分析">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <path d="M8.5 1.6L15.8 14.4H1.2L8.5 1.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-              <line x1="8.5" y1="6.4" x2="8.5" y2="9.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-              <circle cx="8.5" cy="12.1" r="0.85" fill="currentColor"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
-        <el-tooltip v-if="authStore.isAdmin" content="用户管理" placement="right" :show-after="300">
-          <router-link to="/users" class="rail-item" :class="{ 'is-active': route.path.startsWith('/users') }" aria-label="用户管理">
-            <svg width="18" height="18" viewBox="0 0 17 17" fill="none">
-              <circle cx="8.5" cy="5.5" r="3" stroke="currentColor" stroke-width="1.4"/>
-              <path d="M2 15c0-3.314 2.91-6 6.5-6s6.5 2.686 6.5 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-            </svg>
-          </router-link>
-        </el-tooltip>
+          </span>
+          <span class="sidebar-logo-text">{{ systemTitle }}</span>
+        </router-link>
+        <button v-if="isMobile" class="nav-item sidebar-close" type="button" aria-label="关闭导航" @click="closeMobileNav">
+          <el-icon :size="18"><Close /></el-icon>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="主导航">
+        <div v-for="group in navGroups" :key="group.title" class="nav-group">
+          <div class="nav-group-title">{{ group.title }}</div>
+          <el-tooltip
+            v-for="item in group.items"
+            :key="item.to"
+            :content="item.label"
+            placement="right"
+            :show-after="300"
+            :disabled="showLabels"
+          >
+            <router-link
+              :to="item.to"
+              class="nav-item"
+              :class="{ 'is-active': item.active(route.path) }"
+              :aria-label="item.label"
+              :aria-current="item.active(route.path) ? 'page' : undefined"
+            >
+              <el-icon :size="18"><component :is="item.icon" /></el-icon>
+              <span class="nav-label">{{ item.label }}</span>
+            </router-link>
+          </el-tooltip>
+        </div>
       </nav>
 
-      <div class="rail-foot">
-        <el-tooltip v-if="authStore.isAdmin" content="系统设置" placement="right" :show-after="300">
-          <router-link to="/settings" class="rail-item" :class="{ 'is-active': route.path.startsWith('/settings') }" aria-label="系统设置">
-            <el-icon :size="18"><Setting /></el-icon>
-          </router-link>
+      <div class="sidebar-foot">
+        <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300" :disabled="showLabels">
+          <button class="nav-item nav-btn" type="button" @click="toggleTheme" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
+            <el-icon :size="18"><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
+            <span class="nav-label">{{ isDark ? '浅色模式' : '深色模式' }}</span>
+          </button>
         </el-tooltip>
-        <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300">
-          <button class="rail-item rail-btn" @click="toggleTheme" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
-            <el-icon :size="17"><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
+        <el-tooltip v-if="!isNarrow" :content="sidebarCollapsed ? '展开导航' : '收起导航'" placement="right" :show-after="300" :disabled="showLabels">
+          <button class="nav-item nav-btn" type="button" @click="toggleSidebar" :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'">
+            <el-icon :size="18"><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
+            <span class="nav-label">{{ sidebarCollapsed ? '展开导航' : '收起导航' }}</span>
           </button>
         </el-tooltip>
       </div>
@@ -100,7 +75,13 @@
     <div class="shell-main">
       <header class="topbar">
         <div class="topbar-left">
-          <span class="topbar-title">{{ systemTitle }}</span>
+          <button v-if="isMobile" class="topbar-menu" type="button" aria-label="打开导航" @click="openMobileNav">
+            <el-icon :size="18"><Menu /></el-icon>
+          </button>
+          <div class="topbar-heading">
+            <span class="topbar-title">{{ pageTitle }}</span>
+            <span v-if="systemTitle && systemTitle !== pageTitle" class="topbar-brand">{{ systemTitle }}</span>
+          </div>
           <div class="topbar-status" aria-label="Zabbix 与 AI 状态">
             <span
               v-if="zabbixInfo"
@@ -193,9 +174,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Moon, Sunny, Setting } from '@element-plus/icons-vue'
+import {
+  Moon, Sunny, Setting, DataAnalysis, List, Share, Timer, TrendCharts, Warning, User,
+  Fold, Expand, Menu, Close,
+} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -221,13 +206,67 @@ const { isDark, toggleTheme } = useTheme()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const isCollapsed = ref(false)
 const clock = ref('')
 const zabbixInfo = ref<ZabbixInfo | null>(null)
 const systemTitle = ref('Sentinel')
 
+// 侧边栏：≥1200px 可手动收起并持久化；900–1199px 自动收为图标栏；<900px 移动抽屉
+const SIDEBAR_STORAGE_KEY = 'patrol-sidebar-collapsed'
+const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1')
+const isNarrow = ref(window.matchMedia('(max-width: 1199px)').matches)
+const isMobile = ref(window.matchMedia('(max-width: 899px)').matches)
+const mobileNavOpen = ref(false)
+const desktopExpanded = computed(() => !sidebarCollapsed.value && !isNarrow.value)
+const showLabels = computed(() => (isMobile.value ? mobileNavOpen.value : desktopExpanded.value))
+
 // 管理性菜单（巡检模板/巡检计划）按角色过滤：viewer 无权访问，隐藏避免被守卫弹回首页
 const canManageInspection = computed(() => ['admin', 'operator'].includes(authStore.userRole))
+
+interface NavItem {
+  to: string
+  label: string
+  icon: Component
+  active: (path: string) => boolean
+}
+interface NavGroup {
+  title: string
+  items: NavItem[]
+}
+
+const navGroups = computed<NavGroup[]>(() => {
+  const inspection: NavItem[] = [
+    { to: '/dashboard', label: '巡检概览', icon: DataAnalysis, active: p => p.startsWith('/dashboard') },
+  ]
+  if (canManageInspection.value) {
+    inspection.push(
+      { to: '/templates', label: '巡检模板', icon: List, active: p => p.startsWith('/templates') },
+      { to: '/business', label: '业务视图', icon: Share, active: p => p.startsWith('/business') },
+      { to: '/plans', label: '巡检计划', icon: Timer, active: p => p.startsWith('/plans') || p.startsWith('/schedules') },
+    )
+  }
+  const groups: NavGroup[] = [
+    { title: '巡检', items: inspection },
+    {
+      title: '分析',
+      items: [
+        { to: '/reports', label: '巡检报告', icon: TrendCharts, active: p => p.startsWith('/reports') },
+        { to: '/faults', label: '故障分析', icon: Warning, active: p => p.startsWith('/faults') },
+      ],
+    },
+  ]
+  if (authStore.isAdmin) {
+    groups.push({
+      title: '系统',
+      items: [
+        { to: '/users', label: '用户管理', icon: User, active: p => p.startsWith('/users') },
+        { to: '/settings', label: '系统设置', icon: Setting, active: p => p.startsWith('/settings') },
+      ],
+    })
+  }
+  return groups
+})
+
+const pageTitle = computed(() => (route.meta.title as string | undefined) || systemTitle.value)
 
 // AI 分析状态（顶栏展示：启用状态 + 服务商:模型）
 const aiEnabled = ref(false)
@@ -245,11 +284,27 @@ const zabbixConnected = computed(() => zabbixInfo.value?.server_status === 'conn
 const aiTitle = computed(() => `AI 分析已启用：${aiProviderName.value}${aiModel.value ? ` ${aiModel.value}` : ''}`)
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let narrowMq: MediaQueryList | null = null
+let mobileMq: MediaQueryList | null = null
 
-// P2-lite：≤900px 视口自动折叠侧栏（保留用户手动展开/折叠的后续控制）
-function applyNarrowCollapse() {
-  if (narrowMq && narrowMq.matches) isCollapsed.value = true
+function syncViewport() {
+  isNarrow.value = !!narrowMq?.matches
+  isMobile.value = !!mobileMq?.matches
+  if (!isMobile.value) mobileNavOpen.value = false
 }
+function openMobileNav() { mobileNavOpen.value = true }
+function closeMobileNav() { mobileNavOpen.value = false }
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed.value ? '1' : '0')
+}
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileNavOpen.value) closeMobileNav()
+}
+
+watch([isMobile, mobileNavOpen], ([mobile, open]) => {
+  document.body.style.overflow = mobile && open ? 'hidden' : ''
+})
+watch(() => route.fullPath, () => { mobileNavOpen.value = false })
 
 function updateClock() {
   const now = new Date()
@@ -283,15 +338,21 @@ onMounted(() => {
   fetchSettings()
   fetchZabbixInfo()
   window.addEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
-  narrowMq = window.matchMedia('(max-width: 900px)')
-  applyNarrowCollapse()
-  narrowMq.addEventListener?.('change', applyNarrowCollapse)
+  narrowMq = window.matchMedia('(max-width: 1199px)')
+  mobileMq = window.matchMedia('(max-width: 899px)')
+  syncViewport()
+  narrowMq.addEventListener?.('change', syncViewport)
+  mobileMq.addEventListener?.('change', syncViewport)
+  window.addEventListener('keydown', handleKeydown)
 })
 
 onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
   window.removeEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
-  narrowMq?.removeEventListener?.('change', applyNarrowCollapse)
+  narrowMq?.removeEventListener?.('change', syncViewport)
+  mobileMq?.removeEventListener?.('change', syncViewport)
+  window.removeEventListener('keydown', handleKeydown)
+  document.body.style.overflow = ''
 })
 
 // ─── 自助改密 ───────────────────────────────────────────
@@ -355,44 +416,93 @@ async function handleCommand(command: string) {
   background: var(--c-bg);
 }
 
-/* ─── 深色图标侧栏 ─── */
-.rail {
-  width: 60px;
+/* ─── 侧边导航（Carbon 令牌：表面/激活/hover 随主题） ─── */
+.sidebar {
+  width: 232px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 14px 0 12px;
-  background: #101114;
-  gap: 10px;
-  z-index: 20;
+  padding: 12px 0;
+  background: var(--c-sidebar);
+  border-right: 1px solid var(--c-border);
+  z-index: 30;
+  overflow: hidden;
+  transition: width 0.18s ease;
 }
-.rail-logo { display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
-.rail-logo-tile {
-  width: 32px; height: 32px;
+.sidebar.is-collapsed { width: 64px; }
+.sidebar-head { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 20px; margin-bottom: 10px; }
+.sidebar.is-collapsed .sidebar-head { justify-content: center; padding: 0; }
+.sidebar-logo {
+  display: flex; align-items: center; gap: 10px;
+  flex: 1; min-width: 0; height: 44px;
+  color: var(--c-heading); text-decoration: none;
+}
+.sidebar-logo:hover { opacity: 1; }
+.sidebar.is-collapsed .sidebar-logo { flex: 0 0 auto; justify-content: center; }
+.sidebar-logo-tile {
+  width: 32px; height: 32px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: #FFFFFF;
-  border-radius: 0;
 }
-.rail-logo-tile.has-logo { padding: 0; box-sizing: border-box; background: transparent; }
-.rail-logo-tile.is-dark-backdrop { background: #161616; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
-.rail-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.rail-nav { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }
-.rail-foot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.rail-item {
-  width: 38px; height: 38px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 0;
-  color: #8E929C;
-  background: transparent;
-  border: none;
+.sidebar-logo-tile.has-logo { padding: 0; box-sizing: border-box; }
+.sidebar-logo-tile.is-dark-backdrop { background: #161616; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.sidebar-logo-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.sidebar-logo-text { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar.is-collapsed .sidebar-logo-text { display: none; }
+
+.sidebar-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 12px; }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-group-title {
+  padding: 4px 20px;
+  font-size: 11px; font-weight: 500; letter-spacing: 0.06em;
+  color: var(--c-text-muted); white-space: nowrap;
+}
+.sidebar.is-collapsed .nav-group-title {
+  height: 1px; padding: 0; margin: 6px 16px;
+  font-size: 0; line-height: 0; overflow: hidden;
+  background: var(--c-border);
+}
+
+.nav-item {
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; height: 44px;
+  padding: 0 20px;
+  border: none; background: transparent;
+  color: var(--c-text-sub);
+  font: inherit; font-size: 13px; font-weight: 400;
+  text-align: left; text-decoration: none; white-space: nowrap;
   cursor: pointer;
-  text-decoration: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-.rail-item:hover { background: rgba(255, 255, 255, 0.09); color: #FFFFFF; }
-.rail-item.is-active { background: #FFFFFF; color: #16181D; }
-.rail-btn { padding: 0; }
+.nav-item:hover { background: var(--c-nav-hover); color: var(--c-text); }
+.nav-item.is-active { background: var(--c-active-bg); color: var(--c-active-color); font-weight: 600; }
+.nav-item.is-active::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--c-active-border);
+}
+.nav-item .el-icon { flex-shrink: 0; }
+.nav-label { overflow: hidden; text-overflow: ellipsis; }
+.nav-item:focus-visible { outline: 2px solid var(--c-active-border); outline-offset: -2px; }
+.sidebar.is-collapsed .nav-item { justify-content: center; padding: 0; gap: 0; }
+.sidebar.is-collapsed .nav-label { display: none; }
+
+.sidebar-close { width: 44px; flex: 0 0 44px; padding: 0; justify-content: center; }
+.sidebar-foot { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--c-border); }
+.nav-btn { flex: none; }
+
+.sidebar-backdrop { position: fixed; inset: 0; z-index: 29; background: var(--el-mask-color); }
+
+/* <900px：抽屉从左侧滑入，始终显示标签 */
+.sidebar.is-mobile {
+  position: fixed; top: 0; bottom: 0; left: 0;
+  width: 232px; max-width: 86vw;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-shadow: var(--shadow-overlay);
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 0.18s ease, visibility 0.18s;
+}
+.sidebar.is-mobile.is-mobile-open { transform: none; visibility: visible; }
 
 /* ─── 主区域 ─── */
 .shell-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--c-bg); }
@@ -409,10 +519,21 @@ async function handleCommand(command: string) {
   border-bottom: 1px solid var(--c-border);
 }
 .topbar-left { display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
+.topbar-menu {
+  width: 36px; height: 36px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--c-border);
+  background: transparent; color: var(--c-text);
+  cursor: pointer;
+}
+.topbar-menu:hover { background: var(--c-nav-hover); }
+.topbar-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .topbar-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
-  font-size: 14px; font-weight: 500; color: var(--c-heading); white-space: nowrap;
+  font-size: 14px; font-weight: 600; color: var(--c-heading);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.topbar-brand { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .h-pill {
   display: inline-flex;
@@ -473,15 +594,13 @@ async function handleCommand(command: string) {
 .app-footer-version { font-family: 'IBM Plex Mono', Menlo, Consolas, monospace; font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
 .app-footer-desc { margin: 3px 0 0; font-size: 11px; line-height: 1.6; color: var(--c-text-muted); }
 
-@media (max-width: 900px) {
+@media (max-width: 899px) {
   .topbar { padding: 0 16px; gap: 8px; }
   .topbar-left { gap: 10px; }
-  .topbar-status { gap: 6px; }
-  .h-pill { height: 26px; padding: 0 8px; gap: 5px; }
-  .h-pill-model { max-width: 140px; }
+  .topbar-brand { display: none; }
+  .topbar-status { display: none; }
+  .user-name { display: none; }
   .header-clock { display: none; }
-  .rail { width: 52px; }
-  .rail-item { width: 34px; height: 34px; }
   .app-footer { padding: 14px 16px 18px; }
 }
 </style>

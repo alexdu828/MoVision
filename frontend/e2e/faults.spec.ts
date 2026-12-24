@@ -34,7 +34,7 @@ const RESOLVED_PROBLEMS = [
   { eventid: 3002, recovery_eventid: 4002, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765900000, r_clock: 1765907200, duration_seconds: 7200, acknowledged: false, hosts: [{ hostid: 'a', name: 'erp-app-01' }, { hostid: 'b', name: 'erp-app-02' }] },
 ]
 
-function mockApi(page: Page, seen: { ai?: any }, resolved: typeof RESOLVED_PROBLEMS = RESOLVED_PROBLEMS) {
+function mockApi(page: Page, seen: { ai?: any; dispose?: any }, resolved: typeof RESOLVED_PROBLEMS = RESOLVED_PROBLEMS) {
   return page.route('**/api/v1/**', (route) => {
     const url = route.request().url()
     const path = new URL(url).pathname
@@ -46,10 +46,51 @@ function mockApi(page: Page, seen: { ai?: any }, resolved: typeof RESOLVED_PROBL
     if (path === '/api/v1/reports/recent-issues') return json(PATROL_ISSUES)
     if (path === '/api/v1/reports/zabbix-problems') return json({ items: ZABBIX_PROBLEMS, total: ZABBIX_PROBLEMS.length })
     if (path === '/api/v1/reports/zabbix-resolved-problems') return json({ items: resolved, total: resolved.length, days: 7 })
+    if (path === '/api/v1/faults/resolved') {
+      const sp = new URL(url).searchParams
+      const kw = (sp.get('keyword') || '').toLowerCase()
+      const src = sp.get('source') || 'all'
+      const lv = sp.get('level') || 'all'
+      const sevMap: Record<number, string> = { 4: 'crit', 3: 'high', 2: 'warn', 1: 'info', 0: 'info' }
+      let items = resolved.map((r) => ({
+        source: 'zabbix', key: `zabbix-rec-${r.recovery_eventid}`,
+        title: r.name, severity: sevMap[Number(r.severity)] || 'info', severity_raw: r.severity,
+        severity_label: r.severity_label, clock: r.clock, r_clock: r.r_clock,
+        duration_seconds: r.duration_seconds, acknowledged: r.acknowledged,
+        hosts: r.hosts, eventid: String(r.eventid), recovery_eventid: String(r.recovery_eventid),
+        problem_eventid: String(r.eventid), host_group_ids: [],
+      }))
+      if (src !== 'all') items = items.filter((i) => i.source === src)
+      if (lv !== 'all') items = items.filter((i) => i.severity === lv)
+      if (kw) items = items.filter((i) => (i.title + ' ' + (i.hosts || []).map((h: any) => h.name).join(' ')).toLowerCase().includes(kw))
+      items.sort((a, b) => b.r_clock - a.r_clock)
+      const page = Number(sp.get('page') || 1)
+      const size = Number(sp.get('page_size') || 50)
+      const total = items.length
+      items = items.slice((page - 1) * size, page * size)
+      return json({
+        items, total, page, page_size: size, days: Number(sp.get('days') || 7),
+        source_counts: { patrol: 0, zabbix: total },
+        stats: { patrol_count: 0, zabbix_count: total, total, mttr_seconds: total === 2 ? 5400 : null },
+        sync: { cursor_clock: 0, backfill_done: true, status: 'idle', last_error: '', last_synced_at: '2026-12-17 12:00:00', total_events: total },
+      })
+    }
+    if (path === '/api/v1/faults/sync-status')
+      return json({ cursor_clock: 0, backfill_done: true, status: 'idle', last_error: '', last_synced_at: '2026-12-17 12:00:00', total_events: resolved.length })
     if (path === '/api/v1/reports/zabbix-problem-groups') return json({ items: [] })
     if (path === '/api/v1/reports/zabbix-problems/ai-analyze' && method === 'POST') {
       seen.ai = route.request().postDataJSON()
       return json({ suggestion: 'AI 建议：优先排查 erp-app-01 高负载进程并观察 10 分钟。', detail: null })
+    }
+    if (path === '/api/v1/faults/patrol-cases' && method === 'POST') {
+      const body = route.request().postDataJSON()
+      seen.dispose = body
+      return json({
+        id: 1, source_key: body.source_key, title: body.title, host_name: body.host_name,
+        check_name: body.check_name, severity: body.severity, status: body.completed ? 'pending_recovery' : 'disposing',
+        owner: 'admin', root_cause: body.root_cause || '', action: body.action || '',
+        verify_note: body.verify_note || '', disposed_at: '2026-12-24 10:00:00', logs: [],
+      })
     }
     if (path === '/api/v1/settings/noise-rules') return json({ rules: ['虚拟机未运行', 'VMware Tools 未运行'] })
     if (path.startsWith('/api/v1/settings')) return json({})
@@ -193,4 +234,22 @@ test('FA4 故障分析：已处理故障空态提示', async ({ page }) => {
   const statStrip = page.locator('.stat-strip')
   await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '已处理故障' })).toContainText('0')
   await expect(statStrip.locator('.stat-strip-item').filter({ hasText: '平均 MTTR' })).toContainText('—')
+})
+
+test('FA6 故障分析：巡检问题登记处置并提交', async ({ page }) => {
+  const seen: { dispose?: any } = {}
+  await mockApi(page, seen)
+  await login(page)
+  await page.goto('/faults')
+
+  const row = page.locator('.panel-card .el-table__body .el-table__row').filter({ hasText: 'db-master — 磁盘使用率：94.2%' })
+  await row.getByRole('button', { name: '登记处置' }).click()
+  const dialog = page.locator('.el-dialog').filter({ hasText: '登记故障处置' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByPlaceholder('例如：磁盘日志未清理 / 业务流量突增').fill('日志未清理')
+  await dialog.getByPlaceholder('记录已执行或计划执行的处置动作').fill('清理日志并扩容')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => seen.dispose?.action).toBe('清理日志并扩容')
+  expect(seen.dispose?.root_cause).toBe('日志未清理')
+  expect(seen.dispose?.source_key).toContain('db-master:磁盘使用率')
 })

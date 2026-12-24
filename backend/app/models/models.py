@@ -9,6 +9,7 @@ from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Text, Float, Boolean, DateTime, Date,
     JSON, ForeignKey, Enum as SAEnum, UniqueConstraint, LargeBinary, Index,
+    BigInteger, text,
 )
 from sqlalchemy.orm import relationship
 
@@ -713,3 +714,100 @@ class AIArtifact(Base):
     warnings_json = Column(JSON, nullable=False, default=list, comment="生成警告列表")
     created_at = Column(DateTime, default=datetime.now, index=True, comment="创建时间")
     expires_at = Column(DateTime, nullable=True, index=True, comment="过期时间")
+
+
+class PatrolFaultCase(Base):
+    """巡检故障单：单个巡检检查项的故障周期与处置记录。"""
+    __tablename__ = "patrol_fault_cases"
+    __table_args__ = (
+        Index("ix_patrol_fault_cases_source_key", "source_key"),
+        Index("ix_patrol_fault_cases_status", "status"),
+        Index("ix_patrol_fault_cases_closed_at", "closed_at"),
+        Index("ux_patrol_fault_cases_active_key", "source_key", unique=True,
+              postgresql_where=text("closed_at IS NULL"),
+              sqlite_where=text("closed_at IS NULL")),
+        {"schema": "public", "comment": "巡检故障单（处置生命周期）"},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    source_key = Column(String(400), nullable=False, comment="稳定身份键 host_id:item_key:instance")
+    host_id = Column(Integer, nullable=True, comment="Zabbix 主机ID")
+    host_name = Column(String(200), nullable=False, default="", comment="主机名称")
+    check_name = Column(String(200), nullable=False, default="", comment="检查项名称")
+    item_key = Column(String(512), nullable=False, default="", comment="监控项 key")
+    instance = Column(String(200), nullable=False, default="", comment="实例标签")
+    title = Column(String(500), nullable=False, default="", comment="问题描述快照")
+    severity = Column(String(20), nullable=False, default="warning", comment="severity: warning/error/critical")
+    current_value = Column(String(200), nullable=False, default="", comment="最近异常值")
+    first_seen_at = Column(DateTime, nullable=False, default=datetime.now, comment="首次异常时间")
+    last_seen_at = Column(DateTime, nullable=False, default=datetime.now, comment="最近异常时间")
+    recovered_at = Column(DateTime, nullable=True, comment="恢复健康时间")
+    closed_at = Column(DateTime, nullable=True, comment="结单时间；NULL=活跃")
+    status = Column(String(20), nullable=False, default="pending",
+                    comment="pending/disposing/pending_recovery/handled/recovered_unhandled/dismissed")
+    owner = Column(String(100), nullable=False, default="", comment="处置人")
+    root_cause = Column(String(1000), nullable=False, default="", comment="根因")
+    action = Column(String(2000), nullable=False, default="", comment="处置措施")
+    verify_note = Column(String(1000), nullable=False, default="", comment="验证说明")
+    disposed_at = Column(DateTime, nullable=True, comment="登记处置时间")
+    close_reason = Column(String(30), nullable=False, default="", comment="auto_handled/manual/dismissed")
+    prev_case_id = Column(Integer, nullable=True, comment="上一故障周期ID（复发关联）")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
+
+
+class PatrolFaultLog(Base):
+    """巡检故障单处置时间线（只追加）。"""
+    __tablename__ = "patrol_fault_logs"
+    __table_args__ = (
+        Index("ix_patrol_fault_logs_case_id", "case_id"),
+        {"schema": "public", "comment": "巡检故障单处置时间线"},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    case_id = Column(Integer, ForeignKey("public.patrol_fault_cases.id", ondelete="CASCADE"),
+                     nullable=False, comment="故障单ID")
+    at = Column(DateTime, nullable=False, default=datetime.now, comment="发生时间")
+    actor = Column(String(100), nullable=False, default="", comment="操作人")
+    kind = Column(String(30), nullable=False, default="", comment="created/disposed/updated/recovered/closed/dismissed/reopened")
+    detail = Column(Text, nullable=False, default="", comment="详情")
+
+
+class ZabbixRecoveryEvent(Base):
+    """Zabbix 已恢复事件本地只读镜像（用于超过 7 天的历史查询）。"""
+    __tablename__ = "zabbix_recovery_events"
+    __table_args__ = (
+        Index("ix_zabbix_recovery_events_recovery_clock", "recovery_clock"),
+        Index("ix_zabbix_recovery_events_triggerid", "triggerid"),
+        {"schema": "public", "comment": "Zabbix 已恢复事件历史镜像"},
+    )
+
+    recovery_eventid = Column(String(40), primary_key=True, comment="恢复事件ID")
+    problem_eventid = Column(String(40), nullable=True, comment="对应问题事件ID")
+    triggerid = Column(String(40), nullable=False, default="", comment="触发器ID")
+    name = Column(String(500), nullable=False, default="", comment="问题名称快照")
+    severity = Column(Integer, nullable=False, default=0, comment="Zabbix 严重度 0-5")
+    problem_clock = Column(BigInteger, nullable=True, comment="问题发生时间（Unix秒）")
+    recovery_clock = Column(BigInteger, nullable=False, default=0, comment="恢复时间（Unix秒）")
+    duration_seconds = Column(Integer, nullable=True, comment="持续秒数；未知为空")
+    acknowledged = Column(Boolean, nullable=False, default=False, comment="问题是否已确认")
+    hosts = Column(JSON, nullable=False, default=list, comment="影响主机快照")
+    host_group_ids = Column(JSON, nullable=False, default=list, comment="主机组ID快照")
+    synced_at = Column(DateTime, nullable=False, default=datetime.now, comment="同步时间")
+
+
+class ZabbixSyncState(Base):
+    """Zabbix 恢复历史同步状态（单行 id=1）。"""
+    __tablename__ = "zabbix_sync_state"
+    __table_args__ = (
+        {"schema": "public", "comment": "Zabbix 恢复历史同步状态"},
+    )
+
+    id = Column(Integer, primary_key=True, comment="固定为1")
+    cursor_clock = Column(BigInteger, nullable=False, default=0, comment="下次增量起点（Unix秒）")
+    backfill_done = Column(Boolean, nullable=False, default=False, comment="首次回溯是否完成")
+    status = Column(String(20), nullable=False, default="idle", comment="idle/syncing/error")
+    last_error = Column(Text, nullable=True, comment="最近错误")
+    last_synced_at = Column(DateTime, nullable=True, comment="最后成功同步时间")
+    lease_until = Column(DateTime, nullable=True, comment="同步租约到期时间")
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")

@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import apply_app_timezone, settings
-from app.routers import auth, templates, inspections, scheduler, reports, periodic_reports
+from app.routers import auth, templates, inspections, scheduler, reports, periodic_reports, faults
 from app.routers import settings as settings_router
 from app.routers import users as users_router
 from app.routers import report_plans as report_plans_router
@@ -69,6 +69,8 @@ def _cleanup_old_data() -> None:
         db = SessionLocal()
         try:
             cleanup_expired_data(db)
+            from app.services.patrol_fault_service import cleanup_fault_history
+            cleanup_fault_history(db)
         finally:
             db.close()
     except Exception as e:
@@ -211,7 +213,8 @@ async def lifespan(app: FastAPI):
                 svc.add_collection_job()
                 svc.add_retention_job()
                 svc.add_availability_job()
-                logger.info("综合报告、每日采集、保留期清理与可用率探针调度已加载")
+                svc.add_zabbix_recovery_sync_job()
+                logger.info("综合报告、每日采集、保留期清理、可用率探针与恢复历史同步调度已加载")
             except Exception as e:
                 logger.error(f"加载综合报告调度失败: {e}")
             # 注册汇总分析计划的报告发送调度（v1.5.0，计划执行任务已含在上方 ScheduleJob 装载中）
@@ -276,6 +279,7 @@ app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["系
 app.include_router(business_router.router, prefix="/api/v1/business", tags=["业务链"])
 app.include_router(trends_router.router, prefix="/api/v1/trends", tags=["趋势分析"])
 app.include_router(collection_router.router, prefix="/api/v1/collection", tags=["collection"])
+app.include_router(faults.router, prefix="/api/v1/faults", tags=["故障处置与历史"])
 
 
 @app.get("/api/v1/health")

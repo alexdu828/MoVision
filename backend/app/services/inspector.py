@@ -202,6 +202,14 @@ class InspectionEngine:
                 }
                 db.commit()
 
+            # 故障单生命周期同步：巡检结果即恢复信号（预览任务不参与；失败不影响巡检结果落库）
+            if trigger_type != "test":
+                try:
+                    from app.services.patrol_fault_service import apply_hook
+                    apply_hook(db, results)
+                except Exception:
+                    logger.exception("巡检故障单同步异常（已忽略）")
+
         except Exception as e:
             logger.exception("巡检执行失败")
             task.status = TaskStatus.FAILED

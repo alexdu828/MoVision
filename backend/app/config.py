@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     COLLECTION_INCREMENTAL_INTERVAL_SECONDS: int = 300
     # 巡检任务/结果/趋势等业务数据保留天数
     DATA_RETENTION_DAYS: int = 90
+    # 故障历史（巡检故障单 / Zabbix 恢复事件）保留天数
+    FAULT_HISTORY_RETENTION_DAYS: int = 180
+    # Zabbix 恢复历史同步：首次回溯天数、增量重叠窗口（秒）、调度间隔（分钟）
+    ZABBIX_RECOVERY_BACKFILL_DAYS: int = 30
+    ZABBIX_RECOVERY_OVERLAP_SECONDS: int = 300
+    ZABBIX_RECOVERY_SYNC_MINUTES: int = 5
+    # 恢复事件匹配问题事件的最大回看天数
+    ZABBIX_RECOVERY_PROBLEM_LOOKBACK_DAYS: int = 180
 
     # 巡检引擎配置
     INSPECTION_CONCURRENCY: int = 10  # 并发检查数

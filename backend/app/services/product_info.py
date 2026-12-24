@@ -7,7 +7,7 @@
 from app.config import settings
 
 PRODUCT_DESCRIPTION = (
-    "面向 Zabbix 的日报与故障分析平台。"
+    "智能巡检与故障分析平台。"
     "把噪声收束成判断，让每一次异常都有清晰的落点。"
 )
 

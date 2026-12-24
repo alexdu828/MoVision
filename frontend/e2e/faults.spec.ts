@@ -34,7 +34,7 @@ const RESOLVED_PROBLEMS = [
   { eventid: 3002, recovery_eventid: 4002, name: 'CPU 使用率过高', severity: 4, severity_label: '严重', clock: 1765900000, r_clock: 1765907200, duration_seconds: 7200, acknowledged: false, hosts: [{ hostid: 'a', name: 'erp-app-01' }, { hostid: 'b', name: 'erp-app-02' }] },
 ]
 
-function mockApi(page: Page, seen: { ai?: any; dispose?: any }, resolved: typeof RESOLVED_PROBLEMS = RESOLVED_PROBLEMS) {
+function mockApi(page: Page, seen: { ai?: any; dispose?: any; batch?: any }, resolved: typeof RESOLVED_PROBLEMS = RESOLVED_PROBLEMS) {
   return page.route('**/api/v1/**', (route) => {
     const url = route.request().url()
     const path = new URL(url).pathname
@@ -81,6 +81,11 @@ function mockApi(page: Page, seen: { ai?: any; dispose?: any }, resolved: typeof
     if (path === '/api/v1/reports/zabbix-problems/ai-analyze' && method === 'POST') {
       seen.ai = route.request().postDataJSON()
       return json({ suggestion: 'AI 建议：优先排查 erp-app-01 高负载进程并观察 10 分钟。', detail: null })
+    }
+    if (path === '/api/v1/faults/patrol-cases/batch' && method === 'POST') {
+      const body = route.request().postDataJSON()
+      seen.batch = body
+      return json({ saved: (body.items || []).length, ids: (body.items || []).map((_: any, i: number) => i + 1) })
     }
     if (path === '/api/v1/faults/patrol-cases' && method === 'POST') {
       const body = route.request().postDataJSON()
@@ -252,4 +257,24 @@ test('FA6 故障分析：巡检问题登记处置并提交', async ({ page }) =>
   await expect.poll(() => seen.dispose?.action).toBe('清理日志并扩容')
   expect(seen.dispose?.root_cause).toBe('日志未清理')
   expect(seen.dispose?.source_key).toContain('db-master:磁盘使用率')
+})
+
+test('FA7 故障分析：批量选择巡检问题并统一处置', async ({ page }) => {
+  const seen: { batch?: any } = {}
+  await mockApi(page, seen)
+  await login(page)
+  await page.goto('/faults')
+
+  await page.getByRole('button', { name: /选择巡检问题（2）/ }).click()
+  await expect(page.locator('.selection-bar')).toContainText('巡检问题 2 条可批量处置')
+  await page.getByRole('button', { name: /批量处置（2）/ }).click()
+  const dialog = page.locator('.el-dialog').filter({ hasText: '批量处置巡检故障' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('本次共处置 2 条')
+  await dialog.getByPlaceholder('例如：批量机器日志未清理').fill('巡检策略原因')
+  await dialog.getByPlaceholder('记录适用于这批问题的处置动作').fill('批量清理并扩容')
+  await dialog.getByRole('button', { name: '批量保存' }).click()
+  await expect.poll(() => seen.batch?.action).toBe('批量清理并扩容')
+  expect(seen.batch?.items?.length).toBe(2)
+  expect(seen.batch?.root_cause).toBe('巡检策略原因')
 })

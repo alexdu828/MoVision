@@ -61,6 +61,27 @@ class CaseUpdatePayload(BaseModel):
 class DismissPayload(BaseModel):
     reason: str = Field(..., min_length=1, max_length=1000)
 
+class BatchCaseItem(BaseModel):
+    source_key: str = Field(..., min_length=1, max_length=400)
+    title: str = Field(default="", max_length=500)
+    host_id: int | None = None
+    host_name: str = Field(default="", max_length=200)
+    check_name: str = Field(default="", max_length=200)
+    item_key: str = Field(default="", max_length=512)
+    instance: str = Field(default="", max_length=200)
+    severity: str = Field(default="warning", max_length=20)
+    current_value: str = Field(default="", max_length=200)
+    triggered_at: str | None = Field(default=None, max_length=40)
+
+
+class BatchDispositionPayload(BaseModel):
+    items: list[BatchCaseItem] = Field(..., min_length=1, max_length=200)
+    root_cause: str = Field(default="", max_length=1000)
+    action: str = Field(..., min_length=1, max_length=2000)
+    verify_note: str = Field(default="", max_length=1000)
+    owner: str = Field(default="", max_length=100)
+    completed: bool = False
+
 
 def _dt_to_epoch(dt: datetime | None) -> int:
     if dt is None:
@@ -302,6 +323,45 @@ def create_or_update_case(
           f"status={case.status} action={case.action[:80]}", commit=True)
     logs = db.query(PatrolFaultLog).filter(PatrolFaultLog.case_id == case.id).order_by(PatrolFaultLog.id.asc()).all()
     return svc.serialize_case(case, logs)
+
+
+@router.post("/patrol-cases/batch")
+def batch_dispose_cases(
+    payload: BatchDispositionPayload,
+    db: Session = Depends(get_db),
+    user: TokenPayload = Depends(require_role("operator")),
+):
+    """批量登记巡检故障处置：同一组措施应用到多条巡检问题，单事务全成功或全回滚。"""
+    shared = {
+        "root_cause": payload.root_cause,
+        "action": payload.action,
+        "verify_note": payload.verify_note,
+        "completed": payload.completed,
+        "owner": payload.owner,
+    }
+    ids: list[int] = []
+    try:
+        for attempt in range(2):
+            try:
+                ids = []
+                for item in payload.items:
+                    data = {**item.model_dump(), **shared}
+                    case = svc.dispose_case(db, data, user.sub)
+                    ids.append(case.id)
+                db.commit()
+                break
+            except IntegrityError:
+                db.rollback()
+                if attempt == 1:
+                    raise
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="批量处置存在并发冲突，请重试")
+    audit(db, "patrol_fault_batch_dispose", user.sub, f"count={len(ids)}",
+          f"ids={','.join(str(i) for i in ids)[:300]} action={payload.action[:100]}", commit=True)
+    return {"saved": len(ids), "ids": ids}
 
 
 @router.patch("/patrol-cases/{case_id}")

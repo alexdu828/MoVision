@@ -346,3 +346,63 @@ def test_dispose_api_endpoint_upserts_case():
         assert len(res2["logs"]) >= 2
     finally:
         db.close()
+
+
+def test_batch_dispose_endpoint_applies_shared_fields():
+    db = _session()
+    try:
+        items = [
+            faults_router.BatchCaseItem(
+                source_key="1:cpu:", title="web-01 — CPU：95%",
+                host_id=1, host_name="web-01", check_name="CPU",
+                item_key="cpu", severity="warning",
+            ),
+            faults_router.BatchCaseItem(
+                source_key="2:cpu:", title="web-02 — CPU：96%",
+                host_id=2, host_name="web-02", check_name="CPU",
+                item_key="cpu", severity="error",
+            ),
+        ]
+        payload = faults_router.BatchDispositionPayload(
+            items=items, root_cause="CPU 负载高", action="扩容并观察", verify_note="观察 10 分钟", completed=True,
+        )
+        res = faults_router.batch_dispose_cases(payload, db=db, user=SimpleNamespace(sub="op1", role="operator"))
+        assert res["saved"] == 2
+        cases = db.query(PatrolFaultCase).order_by(PatrolFaultCase.id).all()
+        assert len(cases) == 2
+        assert all(c.status == "pending_recovery" for c in cases)
+        assert all(c.action == "扩容并观察" for c in cases)
+        assert all(c.owner == "op1" for c in cases)
+
+        # 再次批量登记同一批 source_key → 更新原故障单，不新增
+        payload2 = faults_router.BatchDispositionPayload(
+            items=items, action="调整阈值", completed=False,
+        )
+        res2 = faults_router.batch_dispose_cases(payload2, db=db, user=SimpleNamespace(sub="op2", role="operator"))
+        assert res2["saved"] == 2
+        cases = db.query(PatrolFaultCase).all()
+        assert len(cases) == 2
+        assert all(c.status == "disposing" for c in cases)
+        assert all(c.action == "调整阈值" for c in cases)
+    finally:
+        db.close()
+
+
+def test_batch_dispose_rolls_back_on_invalid_item():
+    db = _session()
+    try:
+        items = [
+            faults_router.BatchCaseItem(source_key="1:cpu:", title="a", check_name="CPU"),
+            faults_router.BatchCaseItem(source_key="2:cpu:", title="b", check_name="CPU"),
+        ]
+        payload = faults_router.BatchDispositionPayload(items=items, action="   ")
+        from fastapi import HTTPException
+        try:
+            faults_router.batch_dispose_cases(payload, db=db, user=SimpleNamespace(sub="op1", role="operator"))
+            assert False, "纯空白措施应失败"
+        except HTTPException as e:
+            assert e.status_code == 400
+        db.rollback()
+        assert db.query(PatrolFaultCase).count() == 0
+    finally:
+        db.close()

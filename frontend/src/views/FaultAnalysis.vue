@@ -128,6 +128,11 @@
             @click="runAiAll()">
             <el-icon><MagicStick /></el-icon> 批量分析 Zabbix
           </el-button>
+          <el-button v-if="filteredPatrolRows.length" size="small" plain :disabled="!filteredPatrolRows.length"
+            :title="`勾选当前筛选结果中的全部 ${filteredPatrolRows.length} 条巡检问题，便于批量处置`"
+            @click="selectFilteredPatrol">
+            <el-icon><Select /></el-icon> 选择巡检问题（{{ filteredPatrolRows.length }}）
+          </el-button>
           <el-select v-model="summaryFormats" size="small" multiple collapse-tags collapse-tags-tooltip
             :multiple-limit="4" style="width:150px" placeholder="输出格式">
             <el-option label="Markdown" value="md" />
@@ -186,7 +191,10 @@
       </div>
 
       <div v-if="activeTab === 'active' && selectedRows.length" class="selection-bar">
-        <span class="selection-hint">后续汇总仅分析已选问题</span>
+        <span class="selection-hint">已选 {{ selectedRows.length }} 条{{ selectedPatrolRows.length ? `（巡检问题 ${selectedPatrolRows.length} 条可批量处置）` : '' }}；汇总分析仅分析已选问题</span>
+        <el-button v-if="selectedPatrolRows.length && canOperate" size="small" type="primary" plain @click="openBatchDispose">
+          批量处置（{{ selectedPatrolRows.length }}）
+        </el-button>
         <el-button size="small" link type="primary" @click="clearSelection">清空选择</el-button>
       </div>
 
@@ -707,6 +715,46 @@
       @download="downloadArtifact"
     />
 
+    <!-- 巡检故障批量处置弹窗 -->
+    <el-dialog v-model="batchDisposeVisible" title="批量处置巡检故障" :width="'min(600px, 94vw)'" append-to-body>
+      <div class="dispose-case-head">
+        <div class="dispose-case-title">已选 {{ selectedPatrolRows.length }} 条巡检问题</div>
+        <div class="dispose-case-sub">同一组根因与措施将应用到以下故障单；已恢复的故障可再次进入已处理故障查看。</div>
+      </div>
+      <el-alert v-if="selectedRows.length > selectedPatrolRows.length" type="info" :closable="false" show-icon
+        class="dispose-alert" :title="`已自动忽略 ${selectedRows.length - selectedPatrolRows.length} 条 Zabbix 告警（仅巡检问题支持平台处置）`" />
+      <el-checkbox v-model="batchForm.includeSimilar" class="batch-similar-toggle">
+        同时纳入当前筛选结果中相同检查项的其它巡检问题（额外 {{ extraSimilarRows.length }} 条）
+      </el-checkbox>
+      <div class="batch-target-list">
+        <div class="batch-target-count">本次共处置 {{ batchTargetRows.length }} 条</div>
+        <div v-for="r in batchTargetRows.slice(0, 8)" :key="r.key" class="batch-target-item">
+          <span class="batch-target-host">{{ r.hostsText }}</span>
+          <span class="batch-target-title">{{ r.title }}</span>
+        </div>
+        <div v-if="batchTargetRows.length > 8" class="muted">…另有 {{ batchTargetRows.length - 8 }} 条</div>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="根因（可选）">
+          <el-input v-model="batchForm.root_cause" maxlength="1000" placeholder="例如：批量机器日志未清理" />
+        </el-form-item>
+        <el-form-item label="处置措施（必填）">
+          <el-input v-model="batchForm.action" type="textarea" :rows="3" maxlength="2000" show-word-limit
+            placeholder="记录适用于这批问题的处置动作" />
+        </el-form-item>
+        <el-form-item label="验证说明（可选）">
+          <el-input v-model="batchForm.verify_note" maxlength="1000" placeholder="例如：观察 10 分钟指标恢复正常" />
+        </el-form-item>
+        <el-form-item label="处置进度">
+          <el-checkbox v-model="batchForm.completed">措施已执行完成，等待巡检结果恢复（待恢复）</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchDisposeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchDisposeSaving" @click="submitBatchDispose">批量保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 巡检故障单处置弹窗 -->
     <el-dialog v-model="disposeVisible" :title="disposeForm.case_id ? '更新故障处置' : '登记故障处置'" :width="'min(560px, 94vw)'" append-to-body>
       <div class="dispose-case-head">
@@ -763,7 +811,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled } from '@element-plus/icons-vue'
+import { Refresh, Search, MagicStick, Setting, WarningFilled, ArrowDown, QuestionFilled, Select } from '@element-plus/icons-vue'
 import { reportAPI } from '@/api/reports'
 import { noiseRuleAPI } from '@/api/settings'
 import type { ArtifactRef, PatrolIssue, ZabbixProblem, ZabbixResolvedProblem, ZabbixProblemHost, ZabbixProblemAIResponse, ZabbixProblemGroup,
@@ -782,6 +830,7 @@ const { formatTs } = useTimeFormat()
 const router = useRouter()
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.isAdmin)
+const canOperate = computed(() => ['admin', 'operator'].includes(authStore.role))
 
 const loading = ref(false)
 const updatedAt = ref<Date | null>(null)
@@ -1780,7 +1829,7 @@ function maybeAutoTrigger() {
 }
 watch(() => aiCacheConfig.autoTrigger, (v) => { if (v) maybeAutoTrigger() })
 
-const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded?: boolean): void; clearSelection(): void } | null>(null)
+const tableRef = ref<{ toggleRowExpansion(row: UnifiedRow, expanded?: boolean): void; clearSelection(): void; toggleRowSelection(row: UnifiedRow, selected?: boolean): void } | null>(null)
 const resolvedTableRef = ref<{ toggleRowExpansion(row: ResolvedFaultItem, expanded?: boolean): void } | null>(null)
 function shouldIgnoreRowClick(column: { type?: string } | undefined, event: Event) {
   if (column?.type === 'selection' || column?.type === 'expand') return true
@@ -1798,6 +1847,83 @@ function onResolvedRowClick(row: ResolvedFaultItem, column: { type?: string } | 
 function analyzeRow(row: UnifiedRow) {
   tableRef.value?.toggleRowExpansion(row, true)
   if (row.source === 'zabbix') runZabbixAi(row.raw as ZabbixGroup)
+}
+
+// ─── 批量处置 ───
+const selectedPatrolRows = computed(() => selectedRows.value.filter((r) => r.source === 'patrol'))
+const filteredPatrolRows = computed(() => filteredRows.value.filter((r) => r.source === 'patrol'))
+const extraSimilarRows = computed(() => {
+  const chosen = new Set(selectedPatrolRows.value.map((r) => String((r.raw as PatrolIssue).check_name || '')))
+  const keys = new Set(selectedPatrolRows.value.map((r) => r.key))
+  if (!chosen.size) return []
+  return filteredPatrolRows.value.filter((r) => !keys.has(r.key)
+    && chosen.has(String((r.raw as PatrolIssue).check_name || '')))
+})
+const batchTargetRows = computed(() => batchForm.value.includeSimilar
+  ? [...selectedPatrolRows.value, ...extraSimilarRows.value]
+  : selectedPatrolRows.value)
+const batchDisposeVisible = ref(false)
+const batchDisposeSaving = ref(false)
+const batchForm = ref({
+  root_cause: '', action: '', verify_note: '', completed: false, includeSimilar: true,
+})
+function selectFilteredPatrol() {
+  tableRef.value?.clearSelection()
+  for (const row of filteredPatrolRows.value) tableRef.value?.toggleRowSelection(row, true)
+}
+function openBatchDispose() {
+  if (!selectedPatrolRows.value.length) {
+    ElMessage.info('请先勾选需要批量处置的巡检问题')
+    return
+  }
+  batchForm.value = { root_cause: '', action: '', verify_note: '', completed: false, includeSimilar: extraSimilarRows.value.length > 0 }
+  batchDisposeVisible.value = true
+}
+function batchItemPayload(row: UnifiedRow) {
+  const raw = row.raw as PatrolIssue
+  const fallbackKey = `${raw.host_id ?? raw.host_name ?? ''}:${raw.item_key || raw.check_name || ''}:${raw.instance || ''}`
+  return {
+    source_key: raw.source_key || fallbackKey,
+    title: raw.description || row.title,
+    host_id: raw.host_id ?? null,
+    host_name: raw.host_name || '',
+    check_name: raw.check_name || '',
+    item_key: raw.item_key || '',
+    instance: raw.instance || '',
+    severity: raw.severity || 'warning',
+    current_value: String(raw.current_value ?? ''),
+    triggered_at: raw.triggered_at || undefined,
+  }
+}
+async function submitBatchDispose() {
+  const f = batchForm.value
+  if (!f.action.trim()) {
+    ElMessage.warning('请填写处置措施')
+    return
+  }
+  const seen = new Set<string>()
+  const items: Record<string, unknown>[] = []
+  for (const row of batchTargetRows.value) {
+    const item = batchItemPayload(row)
+    if (seen.has(item.source_key)) continue
+    seen.add(item.source_key)
+    items.push(item)
+  }
+  if (!items.length) return
+  batchDisposeSaving.value = true
+  try {
+    const res = await reportAPI.batchDisposePatrolCases({
+      items, root_cause: f.root_cause, action: f.action, verify_note: f.verify_note, completed: f.completed,
+    })
+    ElMessage.success(`已批量处置 ${res.saved} 条巡检故障`)
+    batchDisposeVisible.value = false
+    await loadAll()
+  } catch (e: unknown) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+    if (detail) ElMessage.error(detail)
+  } finally {
+    batchDisposeSaving.value = false
+  }
 }
 
 // ─── 加载 ───
@@ -2200,6 +2326,17 @@ onMounted(() => {
   .followup-head { gap: 6px; }
   .followup-actions { gap: 6px; }
 }
+.dispose-case-head { margin-bottom: 12px; padding: 10px 12px; background: var(--c-soft-bg); border: 1px solid var(--c-border); }
+.dispose-case-title { font-weight: 600; font-size: 13px; color: var(--c-heading); word-break: break-word; }
+.dispose-case-sub { margin-top: 4px; font-size: 12px; color: var(--c-text-muted); line-height: 1.6; }
+.dispose-alert { margin-bottom: 10px; }
+.batch-similar-toggle { margin-bottom: 8px; }
+.batch-target-list { max-height: 160px; overflow-y: auto; margin-bottom: 12px; padding: 8px 10px; background: var(--c-soft-bg); border: 1px solid var(--c-border); font-size: 12px; }
+.batch-target-count { margin-bottom: 6px; font-weight: 600; color: var(--c-heading); }
+.batch-target-item { display: flex; gap: 8px; padding: 3px 0; line-height: 1.5; }
+.batch-target-host { flex: 0 0 auto; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-blue-deep); }
+.batch-target-title { flex: 1; min-width: 0; color: var(--c-text-sub); word-break: break-word; }
+.fault-status-cell { margin-top: 2px; }
 .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--c-text-muted); }
 .issue-title { font-weight: 500; color: var(--c-heading); line-height: 20px; word-break: break-word; }

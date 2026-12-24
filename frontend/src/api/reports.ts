@@ -52,6 +52,8 @@ export const reportAPI = {
   }) => http.get<unknown, ResolvedFaultResponse>('/faults/resolved', { params, silent: true }),
   disposePatrolCase: (payload: Record<string, unknown>) =>
     http.post<unknown, PatrolFaultCase>('/faults/patrol-cases', payload),
+  batchDisposePatrolCases: (payload: Record<string, unknown>) =>
+    http.post<unknown, { saved: number; ids: number[] }>('/faults/patrol-cases/batch', payload),
   updatePatrolCase: (id: number, payload: Record<string, unknown>) =>
     http.patch<unknown, PatrolFaultCase>(`/faults/patrol-cases/${id}`, payload),
   dismissPatrolCase: (id: number, reason: string) =>

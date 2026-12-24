@@ -59,6 +59,28 @@
       </nav>
 
       <div class="sidebar-foot">
+        <el-dropdown
+          trigger="click"
+          :placement="showLabels ? 'top-start' : 'right-end'"
+          @command="handleCommand"
+        >
+          <button
+            class="nav-item nav-btn user-info"
+            type="button"
+            :aria-label="`账户菜单：${accountName}`"
+            :title="showLabels ? undefined : accountName"
+          >
+            <span class="user-avatar" aria-hidden="true">{{ accountName[0].toUpperCase() }}</span>
+            <span class="nav-label user-name">{{ accountName }}</span>
+            <el-icon v-if="showLabels" class="user-caret" :size="12"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="changePassword">修改密码</el-dropdown-item>
+              <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-tooltip v-if="!showLabels" :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300">
           <button class="nav-item nav-btn" type="button" @click="toggleTheme" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
             <el-icon :size="18"><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
@@ -139,21 +161,6 @@
         </div>
         <div class="topbar-right">
           <span class="header-clock" v-if="clock">{{ clock }}</span>
-          <el-dropdown @command="handleCommand">
-            <span class="user-info">
-              <span class="user-avatar">{{ (authStore.username || 'A')[0].toUpperCase() }}</span>
-              <span class="user-name">{{ authStore.username || '用户' }}</span>
-              <svg class="user-caret" width="10" height="10" viewBox="0 0 10 10" fill="none">
-                <path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="changePassword">修改密码</el-dropdown-item>
-                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
         </div>
       </header>
       <main class="main-content">
@@ -200,7 +207,7 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Moon, Sunny, Setting, DataAnalysis, List, Share, Timer, TrendCharts, Warning, User,
-  Fold, Expand, Menu, Close,
+  Fold, Expand, Menu, Close, ArrowDown,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -231,6 +238,7 @@ const authStore = useAuthStore()
 const clock = ref('')
 const zabbixInfo = ref<ZabbixInfo | null>(null)
 const systemTitle = ref('Sentinel')
+const accountName = computed(() => authStore.username || '用户')
 
 // 侧边栏：≥1200px 可手动收起并持久化；900–1199px 自动收为图标栏；<900px 移动抽屉
 const SIDEBAR_STORAGE_KEY = 'patrol-sidebar-collapsed'
@@ -662,15 +670,17 @@ async function handleCommand(command: string) {
 }
 .topbar-right { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
 .header-clock { font-size: 12px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.user-info { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--c-text); outline: none; }
+
+/* 侧栏底部账户菜单 */
+.user-info { gap: 10px; }
 .user-avatar {
-  width: 28px; height: 28px; border-radius: 50%;
+  width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--c-blue-soft); color: var(--c-blue-deep);
   font-size: 12px; font-weight: 600;
 }
-.user-name { font-size: 13px; color: var(--c-text-sub); }
-.user-caret { color: var(--c-text-muted); }
+.user-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--c-text-sub); }
+.user-caret { margin-left: auto; flex-shrink: 0; color: var(--c-text-muted); }
 
 .main-content { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
 .readonly-banner { margin: 16px 28px 0; width: auto; }
@@ -692,7 +702,6 @@ async function handleCommand(command: string) {
   .topbar { padding: 0 16px; gap: 8px; }
   .topbar-left { gap: 10px; }
   .topbar-status { display: none; }
-  .user-name { display: none; }
   .header-clock { display: none; }
   .app-footer { padding: 14px 16px 18px; }
 }

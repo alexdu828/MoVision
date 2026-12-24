@@ -78,10 +78,7 @@
           <button v-if="isMobile" class="topbar-menu" type="button" aria-label="打开导航" @click="openMobileNav">
             <el-icon :size="18"><Menu /></el-icon>
           </button>
-          <div class="topbar-heading">
-            <span class="topbar-title">{{ pageTitle }}</span>
-            <span v-if="systemTitle && systemTitle !== pageTitle" class="topbar-brand">{{ systemTitle }}</span>
-          </div>
+          <span class="topbar-title">{{ pageTitle }}</span>
           <div class="topbar-status" aria-label="Zabbix 与 AI 状态">
             <span
               v-if="zabbixInfo"
@@ -527,13 +524,11 @@ async function handleCommand(command: string) {
   cursor: pointer;
 }
 .topbar-menu:hover { background: var(--c-nav-hover); }
-.topbar-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .topbar-title {
   font-family: 'IBM Plex Sans', 'MiSans', sans-serif;
   font-size: 14px; font-weight: 600; color: var(--c-heading);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.topbar-brand { font-size: 12px; color: var(--c-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .h-pill {
   display: inline-flex;
@@ -597,7 +592,6 @@ async function handleCommand(command: string) {
 @media (max-width: 899px) {
   .topbar { padding: 0 16px; gap: 8px; }
   .topbar-left { gap: 10px; }
-  .topbar-brand { display: none; }
   .topbar-status { display: none; }
   .user-name { display: none; }
   .header-clock { display: none; }

@@ -108,10 +108,19 @@
             <span>深色</span>
           </button>
         </div>
-        <el-tooltip v-if="!isNarrow" :content="sidebarCollapsed ? '展开导航' : '收起导航'" placement="right" :show-after="300" :disabled="showLabels">
-          <button class="nav-item nav-btn" type="button" @click="toggleSidebar" :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'">
-            <el-icon :size="18"><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
-            <span class="nav-label">{{ sidebarCollapsed ? '展开导航' : '收起导航' }}</span>
+      </div>
+
+      <!-- 侧栏右缘悬浮收起/展开按钮 -->
+      <div v-if="!isNarrow" class="sidebar-toggle-wrap">
+        <el-tooltip :content="sidebarCollapsed ? '展开导航' : '收起导航'" placement="right" :show-after="300">
+          <button
+            class="sidebar-toggle"
+            type="button"
+            @click="toggleSidebar"
+            :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'"
+            :aria-expanded="!sidebarCollapsed"
+          >
+            <el-icon :size="13"><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
           </button>
         </el-tooltip>
       </div>
@@ -493,8 +502,9 @@ async function handleCommand(command: string) {
   padding: 12px 0;
   background: var(--c-sidebar);
   border-right: 1px solid var(--c-border);
+  position: relative;
   z-index: 30;
-  overflow: hidden;
+  overflow: visible;
   transition: width 0.18s ease;
 }
 .sidebar.is-collapsed { width: 64px; }
@@ -571,6 +581,28 @@ async function handleCommand(command: string) {
 .sidebar-foot { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--c-border); }
 .nav-btn { flex: none; }
 
+.sidebar-toggle-wrap {
+  position: absolute;
+  top: 50%; right: -13px;
+  transform: translateY(-50%);
+  z-index: 31;
+  display: flex;
+}
+.sidebar-toggle {
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0;
+  border: 1px solid var(--c-border);
+  border-radius: 50%;
+  background: var(--c-sidebar);
+  color: var(--c-text-sub);
+  cursor: pointer;
+  box-shadow: var(--shadow-overlay);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.sidebar-toggle:hover { background: var(--c-nav-hover); color: var(--c-text); border-color: var(--c-active-border); }
+.sidebar-toggle:focus-visible { outline: 2px solid var(--c-active-border); outline-offset: 2px; }
+
 .theme-switch {
   display: flex; gap: 2px;
   margin: 4px 12px 0; padding: 2px;
@@ -601,6 +633,7 @@ async function handleCommand(command: string) {
   position: fixed; top: 0; bottom: 0; left: 0;
   width: 232px; max-width: 86vw;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  overflow: hidden;
   box-shadow: var(--shadow-overlay);
   transform: translateX(-100%);
   visibility: hidden;

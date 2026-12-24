@@ -36,7 +36,7 @@
           <el-tooltip
             v-for="item in group.items"
             :key="item.to"
-            :content="item.label"
+            :content="navTooltip(item)"
             placement="right"
             :show-after="300"
             :disabled="showLabels"
@@ -45,23 +45,47 @@
               :to="item.to"
               class="nav-item"
               :class="{ 'is-active': item.active(route.path) }"
-              :aria-label="item.label"
+              :aria-label="navAriaLabel(item)"
               :aria-current="item.active(route.path) ? 'page' : undefined"
             >
               <el-icon :size="18"><component :is="item.icon" /></el-icon>
               <span class="nav-label">{{ item.label }}</span>
+              <span v-if="navCount(item) > 0" class="nav-badge" aria-hidden="true">
+                {{ navCount(item) > 99 ? '99+' : navCount(item) }}
+              </span>
             </router-link>
           </el-tooltip>
         </div>
       </nav>
 
       <div class="sidebar-foot">
-        <el-tooltip :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300" :disabled="showLabels">
+        <el-tooltip v-if="!showLabels" :content="isDark ? '切换到浅色' : '切换到深色'" placement="right" :show-after="300">
           <button class="nav-item nav-btn" type="button" @click="toggleTheme" :aria-label="isDark ? '切换到浅色' : '切换到深色'">
             <el-icon :size="18"><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
-            <span class="nav-label">{{ isDark ? '浅色模式' : '深色模式' }}</span>
           </button>
         </el-tooltip>
+        <div v-else class="theme-switch" role="group" aria-label="主题">
+          <button
+            type="button"
+            class="theme-option"
+            :class="{ 'is-active': !isDark }"
+            :aria-pressed="!isDark"
+            @click="setTheme('light')"
+          >
+            <el-icon :size="15"><Sunny /></el-icon>
+            <span>浅色</span>
+          </button>
+          <button
+            type="button"
+            class="theme-option"
+            :class="{ 'is-active': isDark }"
+            :aria-pressed="isDark"
+            @click="setTheme('dark')"
+          >
+            <el-icon :size="15"><Moon /></el-icon>
+            <span>深色</span>
+          </button>
+        </div>
         <el-tooltip v-if="!isNarrow" :content="sidebarCollapsed ? '展开导航' : '收起导航'" placement="right" :show-after="300" :disabled="showLabels">
           <button class="nav-item nav-btn" type="button" @click="toggleSidebar" :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'">
             <el-icon :size="18"><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
@@ -187,6 +211,7 @@ import { branding } from '@/composables/useBranding'
 import http from '@/api/http'
 import { errorMessage } from '@/utils/error'
 import { SETTINGS_UPDATED_EVENT } from '@/utils/appEvents'
+import { reportAPI } from '@/api/reports'
 
 interface SettingsLite {
   system_title?: string
@@ -198,7 +223,7 @@ interface ZabbixInfo {
   server_status?: string
 }
 
-const { isDark, toggleTheme } = useTheme()
+const { isDark, setTheme, toggleTheme } = useTheme()
 
 const route = useRoute()
 const router = useRouter()
@@ -224,6 +249,8 @@ interface NavItem {
   label: string
   icon: Component
   active: (path: string) => boolean
+  badge?: () => number
+  badgeHint?: (count: number) => string
 }
 interface NavGroup {
   title: string
@@ -246,8 +273,14 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       title: '分析',
       items: [
-        { to: '/reports', label: '巡检报告', icon: TrendCharts, active: p => p.startsWith('/reports') },
-        { to: '/faults', label: '故障分析', icon: Warning, active: p => p.startsWith('/faults') },
+        {
+          to: '/reports', label: '巡检报告', icon: TrendCharts, active: p => p.startsWith('/reports'),
+          badge: () => failedReports.value, badgeHint: n => `${n} 份报告未送达`,
+        },
+        {
+          to: '/faults', label: '故障分析', icon: Warning, active: p => p.startsWith('/faults'),
+          badge: () => activeProblems.value ?? 0, badgeHint: n => `当前 ${n} 个活跃问题`,
+        },
       ],
     },
   ]
@@ -265,6 +298,21 @@ const navGroups = computed<NavGroup[]>(() => {
 
 const pageTitle = computed(() => (route.meta.title as string | undefined) || systemTitle.value)
 
+// 侧边栏徽标：活跃故障数（Zabbix 不可达时为 null）+ 未送达报告数
+const activeProblems = ref<number | null>(null)
+const failedReports = ref(0)
+
+function navCount(item: NavItem): number {
+  return Math.max(0, item.badge?.() ?? 0)
+}
+function navAriaLabel(item: NavItem): string {
+  const n = navCount(item)
+  return n > 0 && item.badgeHint ? `${item.label}，${item.badgeHint(n)}` : item.label
+}
+function navTooltip(item: NavItem): string {
+  return navAriaLabel(item)
+}
+
 // AI 分析状态（顶栏展示：启用状态 + 服务商:模型）
 const aiEnabled = ref(false)
 const aiProviderPreset = ref('deepseek')
@@ -280,8 +328,19 @@ const aiProviderName = computed(() => AI_PROVIDER_NAMES[aiProviderPreset.value] 
 const zabbixConnected = computed(() => zabbixInfo.value?.server_status === 'connected')
 const aiTitle = computed(() => `AI 分析已启用：${aiProviderName.value}${aiModel.value ? ` ${aiModel.value}` : ''}`)
 let clockTimer: ReturnType<typeof setInterval> | null = null
+let badgeTimer: ReturnType<typeof setInterval> | null = null
 let narrowMq: MediaQueryList | null = null
 let mobileMq: MediaQueryList | null = null
+
+async function fetchNavBadges() {
+  try {
+    const res = await reportAPI.getNavBadges()
+    activeProblems.value = res?.active_problems ?? null
+    failedReports.value = res?.failed_reports ?? 0
+  } catch {
+    // 静默降级：徽标失败不影响导航使用
+  }
+}
 
 function syncViewport() {
   isNarrow.value = !!narrowMq?.matches
@@ -327,6 +386,7 @@ async function fetchZabbixInfo() {
 
 function handleSettingsUpdated() {
   fetchSettings()
+  void fetchNavBadges()
 }
 
 onMounted(() => {
@@ -334,6 +394,8 @@ onMounted(() => {
   clockTimer = setInterval(updateClock, 1000)
   fetchSettings()
   fetchZabbixInfo()
+  void fetchNavBadges()
+  badgeTimer = setInterval(() => { void fetchNavBadges() }, 60_000)
   window.addEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
   narrowMq = window.matchMedia('(max-width: 1199px)')
   mobileMq = window.matchMedia('(max-width: 899px)')
@@ -345,6 +407,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (clockTimer) clearInterval(clockTimer)
+  if (badgeTimer) clearInterval(badgeTimer)
   window.removeEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated)
   narrowMq?.removeEventListener?.('change', syncViewport)
   mobileMq?.removeEventListener?.('change', syncViewport)
@@ -479,13 +542,49 @@ async function handleCommand(command: string) {
 }
 .nav-item .el-icon { flex-shrink: 0; }
 .nav-label { overflow: hidden; text-overflow: ellipsis; }
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px; height: 18px; padding: 0 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--c-tag-danger-border);
+  background: var(--c-danger-soft); color: var(--c-danger);
+  font-size: 11px; font-weight: 600; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
 .nav-item:focus-visible { outline: 2px solid var(--c-active-border); outline-offset: -2px; }
 .sidebar.is-collapsed .nav-item { justify-content: center; padding: 0; gap: 0; }
 .sidebar.is-collapsed .nav-label { display: none; }
+.sidebar.is-collapsed .nav-badge {
+  position: absolute; top: 5px; right: 5px;
+  margin: 0; min-width: 16px; height: 16px; padding: 0 3px; font-size: 10px;
+}
 
 .sidebar-close { width: 44px; flex: 0 0 44px; padding: 0; justify-content: center; }
 .sidebar-foot { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--c-border); }
 .nav-btn { flex: none; }
+
+.theme-switch {
+  display: flex; gap: 2px;
+  margin: 4px 12px 0; padding: 2px;
+  height: 40px;
+  border: 1px solid var(--c-border);
+  background: var(--c-soft-bg);
+}
+.theme-option {
+  flex: 1;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: none; background: transparent;
+  color: var(--c-text-sub);
+  font: inherit; font-size: 12px; font-weight: 400;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.theme-option:hover { background: var(--c-nav-hover); color: var(--c-text); }
+.theme-option.is-active {
+  background: var(--c-active-bg); color: var(--c-active-color); font-weight: 600;
+}
+.theme-option.is-active .el-icon { color: var(--c-active-border); }
+.theme-option:focus-visible { outline: 2px solid var(--c-active-border); outline-offset: -2px; }
 
 .sidebar-backdrop { position: fixed; inset: 0; z-index: 29; background: var(--el-mask-color); }
 

@@ -712,8 +712,6 @@ a:hover { opacity: 0.85; }
   --el-select-input-focus-border-color: #78a9ff !important;
 }
 
-.sidebar-menu .el-menu-item.is-active { position: relative; }
-
 /* ─── 深色主题全局背景 ─── */
 [data-theme="dark"] body,
 [data-theme="dark"] #app {

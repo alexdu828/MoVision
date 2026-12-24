@@ -1,6 +1,7 @@
 """侧边栏导航徽标接口单测：未送达报告计数与 Zabbix 故障数降级。"""
 
 import asyncio
+import time
 from datetime import date, datetime
 
 import pytest
@@ -25,6 +26,11 @@ class _FakeHttpClient:
 class _FakeZabbixClient:
     def __init__(self):
         self._client = _FakeHttpClient()
+
+
+@pytest.fixture(autouse=True)
+def _reset_nav_cache(monkeypatch):
+    monkeypatch.setattr(nav, "_active_problems_cache", None)
 
 
 @pytest.fixture()
@@ -76,6 +82,46 @@ def test_nav_badges_counts_failed_reports_and_active_problems(db, monkeypatch):
 
     assert res == {"active_problems": 4, "failed_reports": 2}
     assert fake_client._client.closed is True
+
+
+def test_nav_badges_caches_active_problems_until_expiry(db, monkeypatch):
+    calls = {"clients": 0, "fetches": 0}
+
+    async def _fake_get_client(user=None):
+        calls["clients"] += 1
+        return _FakeZabbixClient()
+
+    async def _fake_fetch(client, groupids=None, limit=100):
+        calls["fetches"] += 1
+        return [{"eventid": 1}]
+
+    monkeypatch.setattr(nav, "get_zabbix_client", _fake_get_client)
+    monkeypatch.setattr(nav, "_fetch_zabbix_problems", _fake_fetch)
+
+    first = asyncio.run(nav.get_nav_badges(db=db, user=USER))
+    second = asyncio.run(nav.get_nav_badges(db=db, user=USER))
+    assert first == second == {"active_problems": 1, "failed_reports": 0}
+    assert calls == {"clients": 1, "fetches": 1}
+
+    # 缓存过期后重新拉取 Zabbix
+    monkeypatch.setattr(nav, "_active_problems_cache", (time.monotonic() - 1, 1))
+    third = asyncio.run(nav.get_nav_badges(db=db, user=USER))
+    assert third["active_problems"] == 1
+    assert calls == {"clients": 2, "fetches": 2}
+
+
+def test_nav_badges_short_caches_zabbix_failure(db, monkeypatch):
+    calls = {"clients": 0}
+
+    async def _boom(user=None):
+        calls["clients"] += 1
+        raise RuntimeError("zabbix down")
+
+    monkeypatch.setattr(nav, "get_zabbix_client", _boom)
+
+    assert asyncio.run(nav.get_nav_badges(db=db, user=USER))["active_problems"] is None
+    assert asyncio.run(nav.get_nav_badges(db=db, user=USER))["active_problems"] is None
+    assert calls["clients"] == 1
 
 
 def test_nav_badges_degrades_when_zabbix_unavailable(db, monkeypatch):

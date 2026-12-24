@@ -1,17 +1,17 @@
 // @ts-nocheck
 /**
  * 登录页右侧 Canvas 动效影片 —— 自设计稿交付物逐行移植：
- *   .kit/zabbix-login-design-kit/index.html 第 2853–4092 行（film IIFE 主体 + 预览运行时）。
  * 14s 单形变时间轴：登录 → 巡检台 → 扫描 → 拓扑 → 诊断 → 指令面板 → 报告，循环播放。
  *
  * 与原稿差异（仅接线层）：
  *  - canvas 由工厂参数传入（原为 document.getElementById('previewCanvas')）；
  *  - 字体族 'Plex'/'PlexMono' → 项目自托管的 'IBM Plex Sans'/'IBM Plex Mono'；
  *  - 原页面级接线（window resize / visibilitychange / loginView MutationObserver /
- *    window.__zabbixPreview / 自动启动）替换为底部工厂尾部，由 Vue 组件经
+ *    自动启动）替换为底部工厂尾部，由 Vue 组件经
  *    destroy() 统一清理。绘制代码逐行未动，便于日后与设计稿对拍。
  */
-export function createLoginFilm(canvas) {
+export function createLoginFilm(canvas, getBrandTitle = () => 'Sentinel') {
+  const brandTitle = () => (getBrandTitle() || '').trim() || 'Sentinel';
   const ctx = canvas.getContext('2d');
 const W = 1920, H = 1080, DURATION = 14, CX = 1332, CY = 540;
 const TAU = Math.PI * 2;
@@ -327,7 +327,7 @@ function drawRowIcon(kind, cx, cy, size, color, lw, alpha = 1) {
   ctx.restore();
 }
 
-const ACCOUNT = 'ops@zabbix.cn';
+const ACCOUNT = 'ops@sentinel.cn';
 const CMD = '生成巡检报告';
 function typedAccount(t) {
   const n = ACCOUNT.length;
@@ -391,7 +391,7 @@ BG.height = H;
 function drawChrome() {
   fillRR(96, 63, 40, 40, 9, P.accent);
   drawHexMark(116, 83, 27, P.accentOn);
-  txt('Zabbix 智能巡检系统', 154, 84, 23, 600, P.fg);
+  txt(brandTitle(), 154, 84, 23, 600, P.fg);
   txt('简体中文', 656, 84, 17, 400, P.muted, 1, 'right');
 }
 
@@ -436,8 +436,8 @@ function drawLeft(t) {
   fillRR(104, 201, 10, 10, 0, P.accent);
   txt('ACCOUNT LOGIN', 128, 207, 15, 500, P.fg2, 1, 'left', 'mono', 2.2);
   txt('账号登录', 302, 207, 16, 400, P.muted, 1, 'left', 'sans', 0.8);
-  txt('登录 Zabbix', 100, 290, 64, 300, P.fg);
-  txt('使用巡检系统账号登录', 104, 350, 22, 400, P.fg2);
+  txt('登录 ' + brandTitle(), 100, 290, 64, 300, P.fg);
+  txt('智能巡检 · 故障分析 · 报告管理', 104, 350, 22, 400, P.fg2);
 
   drawInput(t, { x: 104, y: 448, w: 552, h: 76, focus: accFocus, locked, kind: 'account', value: typedAccount(t), error: err });
   drawInput(t, { x: 104, y: 592, w: 552, h: 76, focus: pwFocus, locked, kind: 'password', value: pwCount(t) });

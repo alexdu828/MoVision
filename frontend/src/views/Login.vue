@@ -2,7 +2,7 @@
   <section class="login-view" aria-labelledby="loginTitle">
     <div class="login-panel">
       <header class="login-top">
-        <a class="brand" href="#" @click.prevent="accountEl?.focus()" aria-label="Zabbix 智能巡检系统">
+        <a class="brand" href="#" @click.prevent="accountEl?.focus()" :aria-label="brandTitle">
           <span
             v-if="branding.logo_url"
             class="brand-logo-tile"
@@ -11,7 +11,7 @@
             <img :src="branding.logo_url" alt="" class="brand-logo-img" />
           </span>
           <svg v-else class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0f62fe"/><path d="M16 6.2l7.4 4.3v8.9L16 23.8l-7.4-4.4v-8.9L16 6.2z" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="2.6" fill="#fff"/></svg>
-          <span class="brand-text"><strong>Zabbix 智能巡检系统</strong><span>ZABBIX OPS</span></span>
+          <span class="brand-text"><strong>{{ brandTitle }}</strong><span>OPERATIONS PLATFORM</span></span>
         </a>
         <div class="login-top-right">
           <button type="button" class="text-link" @click="onLang">简体中文</button>
@@ -22,8 +22,8 @@
       <div class="login-content">
         <div class="login-inner">
           <p class="eyebrow"><span class="eyebrow-mark"></span>ACCOUNT LOGIN <span class="slash">/</span> 账号登录</p>
-          <h1 id="loginTitle">登录 Zabbix</h1>
-          <p class="lead">使用巡检账号登录，进入智能巡检工作台。</p>
+          <h1 id="loginTitle">登录 {{ brandTitle }}</h1>
+          <p class="lead">智能巡检 · 故障分析 · 报告管理</p>
 
           <form novalidate autocomplete="on" @submit.prevent="handleSubmit">
             <div class="field" :class="{ 'has-error': !!errors.account }">
@@ -124,7 +124,7 @@
 
       <footer class="login-foot">
         <div class="login-foot-head">
-          <span>© 2026 {{ branding.system_title || 'Zabbix 智能巡检系统' }}</span>
+          <span>© 2026 {{ brandTitle }}</span>
           <span class="mono">v{{ branding.app_version }}</span>
         </div>
         <p class="login-foot-desc">{{ branding.product_description }}</p>
@@ -133,14 +133,14 @@
 
     <aside class="visual-panel" aria-hidden="true">
       <div class="visual-stage">
-        <canvas ref="filmCanvas" class="preview-canvas" role="img" aria-label="Zabbix 智能巡检流程动效"></canvas>
+        <canvas ref="filmCanvas" class="preview-canvas" role="img" :aria-label="`${brandTitle} 登录流程动效`"></canvas>
       </div>
     </aside>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -158,6 +158,7 @@ interface FilmHandle {
 
 const router = useRouter()
 const authStore = useAuthStore()
+const brandTitle = computed(() => branding.system_title || 'Sentinel')
 
 const STORE_REMEMBER = 'patrol_remember_account'
 const STORE_ACCOUNT = 'patrol_saved_account'
@@ -329,7 +330,7 @@ onMounted(async () => {
     const saved = localStorage.getItem(STORE_ACCOUNT)
     if (saved && remember.value) form.username = saved
   } catch { /* ignore */ }
-  if (filmCanvas.value) film = createLoginFilm(filmCanvas.value) as FilmHandle
+  if (filmCanvas.value) film = createLoginFilm(filmCanvas.value, () => brandTitle.value) as FilmHandle
 })
 
 onBeforeUnmount(() => {

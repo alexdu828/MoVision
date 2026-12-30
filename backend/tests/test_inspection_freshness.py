@@ -228,3 +228,36 @@ def test_execute_checks_all_disabled_returns_empty(monkeypatch):
     monkeypatch.setattr(inspector_mod, "ZabbixClient", lambda **kw: fake)
     engine = InspectionEngine("dummy-token")
     assert asyncio.run(engine._execute_checks(_template(), SimpleNamespace(id=1))) == []
+
+
+def test_run_failure_records_exception_class_when_str_empty(monkeypatch):
+    """异常 str 为空（如 httpx.ConnectError('')）时落库异常类名，任务错误不再为空。"""
+    import httpx
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+    from app.database import Base
+    from app.models.models import TaskStatus
+
+    engine_db = create_engine("sqlite://")
+
+    @event.listens_for(engine_db, "connect")
+    def _attach(conn, _):
+        cur = conn.cursor()
+        cur.execute("ATTACH DATABASE ':memory:' AS public")
+        cur.close()
+
+    Base.metadata.create_all(engine_db)
+    db = sessionmaker(bind=engine_db)()
+    try:
+        eng = InspectionEngine("dummy-token")
+
+        async def boom(template, task):
+            raise httpx.ConnectError("")
+
+        monkeypatch.setattr(eng, "_execute_checks", boom)
+        task = asyncio.run(eng.run(SimpleNamespace(id=1, name="模板"), db,
+                                   trigger_type="manual"))
+        assert task.status == TaskStatus.FAILED
+        assert task.error_message == "ConnectError"
+    finally:
+        db.close()

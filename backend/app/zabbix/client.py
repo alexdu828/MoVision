@@ -1,5 +1,6 @@
 """Zabbix API 客户端封装（底层 JSON-RPC）"""
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -41,6 +42,12 @@ class ZabbixAPIError(Exception):
         self.message = message
         self.data = data
         super().__init__(f"[{code}] {message}")
+
+
+def exception_summary(exc: Exception) -> str:
+    """异常摘要：部分 httpx 断连异常 str() 为空，回退异常类名避免错误只剩空串。"""
+    msg = str(exc).strip()
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
 
 
 def normalize_api_url(url: str | None) -> str:
@@ -93,7 +100,11 @@ class ZabbixClient:
         return headers
 
     async def call(self, method: str, params: dict = None) -> Any:
-        """执行 JSON-RPC 调用；非白名单方法在发网前直接拒绝（只读契约）。"""
+        """执行 JSON-RPC 调用；非白名单方法在发网前直接拒绝（只读契约）。
+
+        对断连/超时/429/5xx 做有限次指数退避重试：Zabbix 只读方法幂等，
+        且链路（SD-WAN/反代）在高并发巡检下会瞬时拒绝新连接。
+        """
         if method not in READ_ONLY_METHODS:
             raise ZabbixAPIError(403, f"Zabbix API 只读白名单拒绝方法: {method}")
         if not self._client:
@@ -110,16 +121,58 @@ class ZabbixClient:
             payload["params"] = params
         # Zabbix 7.4 使用 HTTP Bearer Token 认证，不再使用 JSON body 中的 auth 字段
 
-        try:
-            resp = await self._client.post(self.url, json=payload, headers=self._headers_for(method))
-            resp.raise_for_status()
-            data = resp.json()
-        except httpx.TimeoutException:
-            raise ZabbixAPIError(0, f"Zabbix API 请求超时: {method}")
-        except httpx.HTTPStatusError as e:
-            raise ZabbixAPIError(e.response.status_code, f"HTTP 错误: {e}")
-        except json.JSONDecodeError:
-            raise ZabbixAPIError(0, f"响应 JSON 解析失败: {resp.text[:200]}")
+        attempts = max(1, int(settings.ZABBIX_RETRY_ATTEMPTS))
+        backoff = max(0.0, float(settings.ZABBIX_RETRY_BACKOFF_SECONDS))
+        resp = None
+        for attempt in range(attempts):
+            try:
+                resp = await self._client.post(
+                    self.url, json=payload, headers=self._headers_for(method),
+                )
+                status_code = getattr(resp, "status_code", 200)
+                if status_code == 429 or 500 <= status_code < 600:
+                    if attempt + 1 < attempts:
+                        logger.warning(
+                            "Zabbix API 返回 HTTP %s，重试（第 %d/%d 次）: %s",
+                            status_code, attempt + 1, attempts, method,
+                        )
+                        await asyncio.sleep(backoff * (2 ** attempt))
+                        continue
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            except httpx.TimeoutException as e:
+                if attempt + 1 >= attempts:
+                    raise ZabbixAPIError(0, f"Zabbix API 请求超时: {method}") from e
+                logger.warning(
+                    "Zabbix API 请求超时，重试（第 %d/%d 次）: %s",
+                    attempt + 1, attempts, method,
+                )
+            except httpx.HTTPStatusError as e:
+                status_code = e.response.status_code
+                if (status_code == 429 or 500 <= status_code < 600) and attempt + 1 < attempts:
+                    logger.warning(
+                        "Zabbix API 返回 HTTP %s，重试（第 %d/%d 次）: %s",
+                        status_code, attempt + 1, attempts, method,
+                    )
+                else:
+                    raise ZabbixAPIError(status_code, f"HTTP 错误: {e}") from e
+            except httpx.TransportError as e:
+                if attempt + 1 >= attempts:
+                    raise ZabbixAPIError(
+                        0, f"Zabbix API 连接失败: {method}（{exception_summary(e)}）"
+                    ) from e
+                logger.warning(
+                    "Zabbix API 连接瞬时失败，重试（第 %d/%d 次）: %s: %s",
+                    attempt + 1, attempts, method, exception_summary(e),
+                )
+            except json.JSONDecodeError:
+                raise ZabbixAPIError(
+                    0, f"响应 JSON 解析失败: {getattr(resp, 'text', '')[:200]}"
+                )
+            await asyncio.sleep(backoff * (2 ** attempt))
+        else:
+            raise ZabbixAPIError(0, f"Zabbix API 调用失败: {method}")
 
         if "error" in data:
             err = data["error"]

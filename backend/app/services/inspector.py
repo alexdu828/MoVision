@@ -213,7 +213,7 @@ class InspectionEngine:
         except Exception as e:
             logger.exception("巡检执行失败")
             task.status = TaskStatus.FAILED
-            task.error_message = str(e)
+            task.error_message = (str(e).strip() or type(e).__name__)[:2000]
             task.finished_at = datetime.now()
             db.commit()
 

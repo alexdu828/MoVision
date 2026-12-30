@@ -80,6 +80,81 @@ def test_public_apiinfo_version_omits_bearer_auth():
     assert http.calls[-1][2]["Authorization"] == "Bearer secret-token"
 
 
+def test_client_retries_transient_transport_error(monkeypatch):
+    """断连/对端关闭等传输异常应重试，第二次成功不影响调用方。"""
+    import httpx
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ZABBIX_RETRY_BACKOFF_SECONDS", 0)
+
+    class FlakyHTTP:
+        def __init__(self):
+            self.calls = 0
+
+        async def post(self, url, json=None, headers=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise httpx.RemoteProtocolError(
+                    "Server disconnected without sending a response.")
+            return _FakeResp({"jsonrpc": "2.0", "result": ["ok"], "id": json["id"]})
+
+    client = ZabbixClient(url="https://z.example/api_jsonrpc.php")
+    http = FlakyHTTP()
+    client._client = http
+    assert asyncio.run(client.call("host.get", {"output": ["hostid"]})) == ["ok"]
+    assert http.calls == 2
+
+
+def test_client_transport_retry_exhausted_keeps_exception_class(monkeypatch):
+    """重试耗尽后抛 ZabbixAPIError，空 str 异常仍带类名，避免任务错误为空。"""
+    import httpx
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ZABBIX_RETRY_BACKOFF_SECONDS", 0)
+
+    class DeadHTTP:
+        def __init__(self):
+            self.calls = 0
+
+        async def post(self, url, json=None, headers=None):
+            self.calls += 1
+            raise httpx.ConnectError("")
+
+    client = ZabbixClient(url="https://z.example/api_jsonrpc.php")
+    http = DeadHTTP()
+    client._client = http
+    with pytest.raises(ZabbixAPIError) as exc:
+        asyncio.run(client.call("host.get", {}))
+    assert http.calls == 3
+    assert "host.get" in str(exc.value)
+    assert "ConnectError" in str(exc.value)
+
+
+def test_client_does_not_retry_non_transient_http_error(monkeypatch):
+    """普通 4xx 不属于瞬时链路故障，直接失败不重试。"""
+    import httpx
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "ZABBIX_RETRY_BACKOFF_SECONDS", 0)
+
+    class ForbiddenHTTP:
+        def __init__(self):
+            self.calls = 0
+
+        async def post(self, url, json=None, headers=None):
+            self.calls += 1
+            req = httpx.Request("POST", url)
+            return httpx.Response(403, request=req)
+
+    client = ZabbixClient(url="https://z.example/api_jsonrpc.php")
+    http = ForbiddenHTTP()
+    client._client = http
+    with pytest.raises(ZabbixAPIError) as exc:
+        asyncio.run(client.call("host.get", {}))
+    assert http.calls == 1
+    assert exc.value.code == 403
+
+
 def test_collect_incremental_skips_fresh_cursor_and_full_recollects(monkeypatch):
     db = _session()
     try:

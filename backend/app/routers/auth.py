@@ -41,7 +41,8 @@ LOGIN_FAIL_TTL_MINUTES = 60  # 局部失败记录 TTL 兜底（评审 P2#1），
 # Zabbix 凭据健康校验短缓存：避免每次列表/详情/状态请求都重复 host.get / user.login。
 # 键含 URL、凭据与 SSL 校验配置；配置变更或成功校验失败时不命中。
 ZABBIX_CLIENT_CACHE_TTL_SECONDS = 30.0
-ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS = 0.5
+ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS = float(settings.ZABBIX_RETRY_BACKOFF_SECONDS)
+ZABBIX_TRANSIENT_RETRY_ATTEMPTS = max(1, int(settings.ZABBIX_RETRY_ATTEMPTS))
 _ZABBIX_CHOSEN_CACHE: dict[tuple, tuple[str, float]] = {}
 
 
@@ -51,28 +52,31 @@ def _short_exc_text(exc: Exception) -> str:
 
 
 async def _zabbix_post_with_retry(hc, url: str, payload: dict, headers: dict | None = None):
-    """POST Zabbix API；对断连/超时/429/5xx 做一次短延迟重试。
+    """POST Zabbix API；对断连/超时/429/5xx 做有限次指数退避重试。
 
     返回 (response, transient_error)：解析/凭据失败由调用方依据响应体判定，
     这里只负责网络层与 5xx 的瞬时错误，避免把一次链路抖动误判成凭据失效。
     """
     last_err = None
-    for attempt in range(2):
+    attempts = ZABBIX_TRANSIENT_RETRY_ATTEMPTS
+    for attempt in range(attempts):
         try:
             resp = await hc.post(url, json=payload, headers=headers)
             status_code = getattr(resp, "status_code", 200)
             if status_code == 429 or 500 <= status_code < 600:
                 last_err = f"HTTP {status_code}"
-                logger.warning("Zabbix API 返回 %s（第 %s 次）", last_err, attempt + 1)
+                logger.warning("Zabbix API 返回 %s（第 %s/%s 次）",
+                               last_err, attempt + 1, attempts)
             else:
                 return resp, None
         except httpx.TransportError as exc:
             last_err = _short_exc_text(exc)
-            logger.warning("Zabbix API 连接瞬时失败（第 %s 次）: %s", attempt + 1, last_err)
+            logger.warning("Zabbix API 连接瞬时失败（第 %s/%s 次）: %s",
+                           attempt + 1, attempts, last_err)
         except Exception as exc:
             return None, _short_exc_text(exc)
-        if attempt == 0:
-            await asyncio.sleep(ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS)
+        if attempt + 1 < attempts:
+            await asyncio.sleep(ZABBIX_TRANSIENT_RETRY_DELAY_SECONDS * (2 ** attempt))
     return None, last_err
 
 

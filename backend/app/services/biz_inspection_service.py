@@ -320,7 +320,7 @@ async def run_business_inspection(db: Session, chain: BizChain,
     except Exception as e:
         logger.exception("业务巡检执行失败")
         task.status = TaskStatus.FAILED
-        task.error_message = str(e)
+        task.error_message = (str(e).strip() or type(e).__name__)[:2000]
         task.finished_at = datetime.now()
         task.duration_seconds = (task.finished_at - task.started_at).total_seconds()
         db.commit()

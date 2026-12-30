@@ -728,7 +728,7 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
             # engine.run 不抛异常也可能 FAILED（内部已吞掉运行期异常）：
             # 按任务真实状态回写调度状态，避免"任务失败但面板显示成功"、失败提醒失联。
             if task.status == TaskStatus.FAILED:
-                err = (task.error_message or "巡检执行失败")[:500]
+                err = ((task.error_message or "").strip() or "巡检执行失败")[:500]
                 if schedule_job:
                     schedule_job.last_run_at = datetime.now()
                     schedule_job.last_run_status = "failed"
@@ -753,17 +753,18 @@ async def _execute_inspection(template_id: int, schedule_job_id: int):
             logger.info(f"定时巡检完成: task_id={task.id}, score={task.overall_score}")
         except Exception as e:
             logger.exception(f"定时巡检执行失败: {e}")
+            err_text = (str(e).strip() or type(e).__name__)[:500]
             try:
                 if schedule_job is None:
                     schedule_job = db.query(ScheduleJobModel).filter(ScheduleJobModel.id == schedule_job_id).first()
                 if schedule_job:
                     schedule_job.last_run_at = datetime.now()
                     schedule_job.last_run_status = "failed"
-                    schedule_job.last_run_error = str(e)[:500]
+                    schedule_job.last_run_error = err_text
                     db.commit()
             except Exception:
                 pass
-            await _notify_exec_failure(schedule_job_id, str(e)[:200])
+            await _notify_exec_failure(schedule_job_id, err_text[:200])
         finally:
             # 旧执行任务双跑一个周期后停用：无论本次成功/失败，均在本轮结束后退场
             try:

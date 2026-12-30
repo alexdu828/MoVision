@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # httpx 原生支持证书路径）；容器部署以只读卷挂载证书目录后指向容器内路径。
     ZABBIX_VERIFY_SSL: bool = True
     ZABBIX_CA_BUNDLE: str = ""
+    # 网络层瞬时失败重试：总尝试次数与指数退避基数（秒）。覆盖断连/超时/429/5xx；
+    # Zabbix 调用均为只读白名单方法，重试幂等安全。
+    ZABBIX_RETRY_ATTEMPTS: int = 3
+    ZABBIX_RETRY_BACKOFF_SECONDS: float = 0.5
 
     # JWT 配置（前端会话管理）
     # 安全硬性要求：JWT_SECRET 不再提供任何硬编码默认值，必须由 PATROL_JWT_SECRET

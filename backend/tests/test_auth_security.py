@@ -397,6 +397,6 @@ def test_zabbix_client_transient_disconnect_not_reported_as_bad_credentials(db, 
         assert exc.value.status_code == 503
         assert "暂时不可达" in exc.value.detail
         assert "RemoteProtocolError" in exc.value.detail
-        assert calls == 2
+        assert calls == 3
     finally:
         m.invalidate_zabbix_client_cache()

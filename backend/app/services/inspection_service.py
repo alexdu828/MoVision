@@ -66,7 +66,7 @@ async def run_inspection_with_notify(db, user, template, task, schedule_job_id=N
                 schedule.last_run_error = None
             else:
                 schedule.last_run_status = "failed"
-                schedule.last_run_error = (task.error_message or "巡检执行失败")[:500]
+                schedule.last_run_error = ((task.error_message or "").strip() or "巡检执行失败")[:500]
             db.commit()
 
     await generate_inspection_ai(db, task)
